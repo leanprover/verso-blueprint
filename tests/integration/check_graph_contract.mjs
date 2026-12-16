@@ -18,15 +18,13 @@ try {
   });
   const { schema, projections, wireGraph, wireCases, assessment } = JSON.parse(readFileSync(output, "utf8"));
   const defs = schema.$defs;
-  assert.equal(defs["Informal.Graph.GraphData"].properties.schemaVersion.type, "integer");
+  assert.ok(!Object.hasOwn(defs, "Informal.Graph.GraphData"));
   assert.equal(graphDataSchemaVersion, wireGraph.schemaVersion);
-  assert.deepEqual([...statementStatuses].sort(), [...defs["Informal.Graph.StatementStatus"].enum].sort());
-  assert.deepEqual([...proofStatuses].sort(), [...defs["Informal.Graph.ProofStatus"].enum].sort());
+  const values = field => [...new Set(wireCases.map(({ node }) => node[field]))].sort();
+  assert.deepEqual([...statementStatuses].sort(), values("statementStatus"));
+  assert.deepEqual([...proofStatuses].sort(), values("proofStatus"));
 
   const assessmentSchema = defs["Informal.Validation.NodeAssessment"];
-  const graphNodeSchema = defs["Informal.Graph.NodeData"];
-  assert.ok(graphNodeSchema.required.includes("actionableStage"));
-  assert.ok(!Object.hasOwn(graphNodeSchema.properties, "assessment"));
   const singleNodeGraph = (node) => ({ ...wireGraph, nodes: [node] });
   assert.equal(projections.length, 8000);
   assert.equal(projections.filter(({ coherentPair }) => coherentPair).length, 6200);
@@ -40,6 +38,7 @@ try {
         alt.type === (value === null ? "null" : typeof value) && (!alt.enum || alt.enum.includes(value))
       ), `Invalid projection for ${field}: ${JSON.stringify(value)}`);
     }
+    assert.ok(Object.hasOwn(node, "actionableStage"));
     assert.ok(!Object.hasOwn(node, "assessment"));
     assert.equal(decodeGraphData(singleNodeGraph(node)) !== null, accepted,
       `JS disagrees with Lean for ${JSON.stringify(projectedAssessment)} at ${node.actionableStage}`);

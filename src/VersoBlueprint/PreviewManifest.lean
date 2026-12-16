@@ -982,13 +982,6 @@ structure File where
   through `Entry.parent`; each group stores its statement members once.
   -/
   groups : Array GroupRelation := #[]
-  /--
-  Public graph data captured from rendered `{blueprint_graph}` blocks.
-
-  These entries share the same schema as the page-embedded graph data used by
-  the browser runtime.
-  -/
-  graphs : Array Informal.Graph.GraphData := #[]
   /-- Original source documents referenced by source provenance entries. -/
   sourceDocuments : Array Informal.Source.Document := #[]
   /-- Project-wide TeX macro prelude shared by math formulas in this site. -/
@@ -1178,6 +1171,8 @@ structure Files where private mk ::
   other facts that generated consumers need.
   -/
   manifest : File := {}
+  /-- Prepared for HTML emission only. Graph blocks own their rendered payloads. -/
+  graphs : Array Informal.Graph.GraphData := #[]
   /--
   Opaque rendered fragments and their hover payload side table. Consumers join
   this cache with `manifest` by preview key when they need presentation data.
@@ -1532,7 +1527,7 @@ def Files.withPageExtensions (files : Files) (impls : ExtensionImpls) : Extensio
   let index := PreviewArtifactIndex.ofFiles files
   let available := fun key : PreviewKey => index.resolves key.value
   let renderPreview := PreviewResources.immediate available index.defaultMembership
-  Informal.Commands.withPreparedGraphs impls files.manifest.graphs
+  Informal.Commands.withPreparedGraphs impls files.graphs
     |> (Informal.Commands.withSummaryPreviewRendering · renderPreview (some index.defaultKey?))
     |> (Inline.withPreviewRendering · renderPreview)
     |> (Block.withPreviewRendering · renderPreview)
@@ -1560,11 +1555,6 @@ private def Entry.finalizePreviewReferences
       usedBy := entry.usedBy.map (RelatedEntry.finalizePreviewReferences index)
   }
 
-private def graphFinalizePreviewReferences
-    (index : PreviewArtifactIndex) (graph : Informal.Graph.GraphData) :
-    Informal.Graph.GraphData :=
-  graph.filterPreviewReferences fun key => index.resolves key.value
-
 /-- Filter preview references without changing semantic facts. This projection
 alone does not validate serialized artifacts or promote them to emission-ready files. -/
 def File.finalizePreviewReferences
@@ -1577,7 +1567,6 @@ def File.finalizePreviewReferences
         usedBy := node.usedBy.map (RelatedEntry.finalizePreviewReferences index) } }
       previews := file.previews.map (Entry.finalizePreviewReferences index)
       groups := file.groups.map (GroupRelation.finalizePreviewReferences index)
-      graphs := file.graphs.map (graphFinalizePreviewReferences index)
   }
 
 /-- Manifest metadata that was present during traversal but is absent from export. -/
@@ -1854,22 +1843,7 @@ private def checkManifestInternalSchema (json : Json) : Except String Unit := do
     .error <| unsupportedManifestSchemaMessage
       s!"found `{manifestInternalSchemaVersionField}` {version}, expected {manifestInternalSchemaVersion}"
 
-private abbrev GraphStatus := Graph.StatementStatus × Graph.ProofStatus × Option String
-
-private def unassessedGraphStatus : GraphStatus := (.unassessed, .unassessed, none)
-
-private def graphNodeStatus (node : Graph.NodeData) : GraphStatus :=
-  (node.statementStatus, node.proofStatus, node.actionableStage)
-
-private def assessmentGraphStatus (assessment : Validation.NodeAssessment)
-    (stage : Option String) : GraphStatus :=
-  let (statement, proof) := Graph.statusesForAssessment assessment stage
-  (statement, proof, stage)
-
-/-- A persisted catalog has exactly one row per included label. Its primary key
-must name that label's preferred resource. Graph occurrences must agree with
-one another and with the validated native actions and assessment used by queries
-when present. -/
+/-- Check catalog identity, preview selection and native action consistency. -/
 private def File.validateNodes (file : File) : Except String Unit := do
   let expected := collectNodeRows file.previews (fun _ => none)
   let index := file.index
@@ -1914,42 +1888,18 @@ private def File.validateNodes (file : File) : Except String Unit := do
       let (statement, proof) := Graph.statusesForAssessment assessment stage
       if let some error := Graph.statusCoherenceError? statement proof stage then
         throw s!"incoherent status for Blueprint node {row.label}: {error}"
-  let mut seenGraphStatuses : Std.HashMap Name GraphStatus := {}
-  for graph in file.graphs do
-    for node in graph.nodes do
-      let status := graphNodeStatus node
-      if let some previous := seenGraphStatuses[node.label]? then
-        unless previous == status do
-          throw s!"conflicting graph status for {node.label} in graph '{graph.key}'"
-      else
-        seenGraphStatuses := seenGraphStatuses.insert node.label status
-      match index.nodesByLabel.get? node.label with
-      | some row =>
-        if let some assessment := row.assessment then
-          unless status == assessmentGraphStatus assessment (stageMap.get? node.label) do
-            throw s!"graph occurrence disagrees with the node assessment or frontier for {node.label}"
-        else if row.primaryKey.isSome && status != unassessedGraphStatus then
-          throw s!"graph occurrence has assessed status for uncaptured site node {node.label}"
-      | none =>
-        unless status == unassessedGraphStatus do
-          throw s!"assessed graph node {node.label} is missing from the manifest node catalog"
 
-private def readManifest (path : System.FilePath) (includeGraphs : Bool) : IO File := do
+def readFile (path : System.FilePath) : IO File := do
   let json ← readJsonFile path "Blueprint manifest"
   let result : Except String File := do
     checkManifestInternalSchema json
     discard <| json.getObjVal? "nodes"
-    let file : File ← fromJson? (if includeGraphs then json else json.setObjVal! "graphs" (Json.arr #[]))
+    let file : File ← fromJson? json
     file.validateNodes
     return file
   match result with
   | .ok file => return file
   | .error err => throw <| IO.userError s!"could not decode Blueprint manifest {path}: {err}"
-
-def readFile (path : System.FilePath) : IO File := readManifest path true
-
-/-- Read semantic node rows and preview metadata without reconstructing graph layouts. -/
-def readFileWithoutGraphs (path : System.FilePath) : IO File := readManifest path false
 
 private structure SchemaState where
   seen : Std.HashSet Name := {}
@@ -2982,13 +2932,13 @@ def buildPreviewDataFiles
     | some key => keys.insert node.canonical.label key
     | none => keys
   let index := { PreviewArtifactIndex.ofKeys manifest (htmlEntries.map (·.key)) with defaultKeys }
+  let graphKey? := fun label => index.previewKey? (index.defaultKey? label)
   let mut graphEntries := #[]
-  for decoded in Informal.GraphApi.cachedEntries state (some index.defaultKey?) do
+  for decoded in Informal.GraphApi.cachedEntries state (some graphKey?) do
     match decoded with
     | .error err => logError s!"Blueprint manifest: malformed graph entry {err.canonicalName}: {err.message}"
     | .ok stored => graphEntries := graphEntries.push stored.data
   let graphs := graphEntries.qsort (fun a b => a.key < b.key)
-  let manifest := { manifest with graphs }
   let defaultAvailable := index.defaultMembership
   let resolveGraph := Informal.Commands.resolveDeferredGraphs state graphs
   let resolve := fun html => PreviewResources.finish (fun key => index.resolves key.value) html defaultAvailable resolveGraph
@@ -3038,7 +2988,7 @@ def buildPreviewDataFiles
       | .missing _ | .renderError .. => acc
   let declSnippetChunks := (Informal.TraversalIndex.ExternalDeclSnippets.loadChunks state).filter fun c =>
     referencedChunks.contains c.chunkName
-  pure <| Files.mk (manifest.finalizePreviewReferences index) htmlCache declSnippetChunks bodyChunks
+  pure <| Files.mk (manifest.finalizePreviewReferences index) graphs htmlCache declSnippetChunks bodyChunks
 
 private def dumpPreviewDataJson
     (select : Files → Json)
@@ -3153,7 +3103,7 @@ def emitBlueprintPreviewData : BlueprintExtraStep := fun preparedState => do
     s!"{files.declSnippetChunks.size} declaration snippet chunks, " ++
     s!"{files.bodyChunks.size} typed body chunks, " ++
     s!"{files.manifest.sourceDocuments.size} source documents, " ++
-    s!"{files.manifest.graphs.size} graphs"
+    s!"{files.graphs.size} graphs"
   logBuildProgress cfg.verbose s!"{modeDescription} preview data contains {countSummary}"
   let outDir := outDirForMode cfg mode
   let dataDir := outDir / "-verso-data"

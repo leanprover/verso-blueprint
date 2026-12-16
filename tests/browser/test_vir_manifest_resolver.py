@@ -728,8 +728,7 @@ def test_data_api_large_manifest_stays_instant_with_zero_copy_handles(page, vir_
                 blueprint: { satisfied: 2 * nodes.length, total: 2 * nodes.length },
                 nodes: { satisfied: nodes.length, total: nodes.length }, unassessedNodes: 0,
             },
-            graphs: [{schemaVersion: 12, key: 'graph:large', dot: 'digraph {' + heavyBlob.repeat(80) + '}'}],
-            sourceDocuments: [{id: 'paper', title: 'Large paper', raw: heavyBlob}],
+            sourceDocuments: [{id: 'paper', title: 'Large paper', raw: heavyBlob.repeat(81)}],
         };
         const fullBytes = JSON.stringify(manifest).length;
         try {

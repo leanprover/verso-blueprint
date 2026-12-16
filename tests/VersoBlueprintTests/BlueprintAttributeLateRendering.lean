@@ -56,7 +56,7 @@ private def manualImpls : ExtensionImpls := extension_impls%
         toJson entry.toBlockMetadata == toJson resolved.toBlockMetadata &&
         entry.foldCodeBlock == resolved.foldCodeBlock do
       throw <| IO.userError "Module placement, reference, and manifest resolution disagree"
-    let some graphNode := files.manifest.graphs.findSome? fun graph =>
+    let some graphNode := files.graphs.findSome? fun graph =>
         graph.nodes.find? (·.label == label)
       | throw <| IO.userError "Missing attribute graph node"
     unless graphNode.statementUses == entry.statementUses && graphNode.proofUses == entry.proofUses do

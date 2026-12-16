@@ -415,7 +415,6 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
         mkFrontierEdge mfThm `statement (Name.mkSimple "manifest.hidden") false
       ]
     }
-    graphs := #[]
   }
   let derivedModel := zeroGraphManifest.toGraphModel
   ensure (derivedModel.nodes.size == 3)
@@ -438,15 +437,6 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   let zeroGraphPayload := Widget.projectGraphView zeroGraphModel { pos := { line := 0, character := 0 } }
   ensure (zeroGraphPayload.panel.shownNodes > 0 && zeroGraphPayload.panel.totalNodes == 3 && zeroGraphPayload.panel.warnings.isEmpty)
     s!"0-graph manifest must render derived project graph without warnings; got total={zeroGraphPayload.panel.totalNodes}, warnings={zeroGraphPayload.panel.warnings}"
-
-  -- Multi-graph manifests derive the authoritative project graph from `File.toGraphModel`.
-  let multiGraphWithNodes : PreviewManifest.File := {
-    zeroGraphManifest with
-      graphs := #[mkDiskGraph #[mkNode mfDef "Chap1"], mkDiskGraph #[mkNode mfThm "Chap2"]]
-  }
-  let multiWithNodesSnap := Widget.DiskGraphSnapshot.ofFile multiGraphWithNodes
-  ensure (multiWithNodesSnap.model.nodes.size == 3)
-    s!"Expected multi-graph manifest with nodes catalog to derive 3 nodes; got {multiWithNodesSnap.model.nodes.size}"
 
   -- Live source location takes precedence over stale manifest location; disk-only falls back to projected snapshot.
   let liveLoc : Data.SourceLocation := {
@@ -1493,42 +1483,42 @@ private def sortedEdges (edges : Array Graph.EdgeData) : Array (String × String
   let tmpDir ← IO.FS.createTempDir
   try
     let generated ← projectFiles #[]
-    let manifests := #[generated.manifest] ++
-      (← #[#[projectGraphA], #[projectGraphA, projectGraphB]].mapM projectFiles).map (·.manifest)
+    let sites := #[generated] ++ (← #[#[projectGraphA], #[projectGraphA, projectGraphB]].mapM projectFiles)
     -- Generation only advertises usable defaults, including a code-only node without prose,
     -- so the reader can trust `defaultPreview` without re-checking the cache.
     let index := PreviewManifest.PreviewArtifactIndex.ofFiles generated
-    for entry in manifests[0]!.previews.filter (·.defaultPreview) do
+    for entry in generated.manifest.previews.filter (·.defaultPreview) do
       check (index.resolves entry.key) s!"generated default preview {entry.key} does not resolve"
-    check (manifests[0]!.previews.any fun e =>
+    check (generated.manifest.previews.any fun e =>
         e.label == Name.mkSimple "widget.project.code_only" && e.codeOnlyPreview && e.defaultPreview)
       "fixture: the code-only node must have a code-only default preview"
     let modelJson (m : Graph.GraphModel) := (toJson m).compress
-    let reader0 := modelJson manifests[0]!.toGraphModel
-    for h : k in [0:manifests.size] do
-      let manifest := manifests[k]
-      check (manifest.graphs.size == k)
-        s!"[{k} blocks] expected {k} persisted graphs, got {manifest.graphs.size}"
+    let reader0 := modelJson generated.manifest.toGraphModel
+    for h : k in [0:sites.size] do
+      let manifest := sites[k].manifest
+      let graphs := sites[k].graphs
+      check (graphs.size == k)
+        s!"[{k} blocks] expected {k} prepared graphs, got {graphs.size}"
       -- The project catalog does not depend on graph blocks.
-      check (manifest.nodes.map (·.label) == manifests[0]!.nodes.map (·.label))
+      check (manifest.nodes.map (·.label) == generated.manifest.nodes.map (·.label))
         s!"[{k} blocks] node catalog differs from the 0-block catalog"
       check (modelJson manifest.toGraphModel == reader0)
         s!"[{k} blocks] File.toGraphModel differs from the 0-block project"
       let snapshot := Widget.DiskGraphSnapshot.ofFile manifest
       check (modelJson snapshot.model == reader0)
         s!"[{k} blocks] widget disk snapshot differs from the 0-block project"
-      -- Copied-site reads: the written manifest gives the same project, with or without graphs.
       let path := tmpDir / s!"manifest-{k}.json"
-      IO.FS.writeFile path (toJson manifest).compress
-      for (mode, file) in #[("readFile", ← PreviewManifest.readFile path),
-          ("readFileWithoutGraphs", ← PreviewManifest.readFileWithoutGraphs path)] do
-        check (modelJson file.toGraphModel == reader0)
-          s!"[{k} blocks, {mode}] File.toGraphModel differs from the in-memory project"
-        check (modelJson (Widget.DiskGraphSnapshot.ofFile file).model == reader0)
-          s!"[{k} blocks, {mode}] widget disk snapshot differs from the in-memory project"
-      -- Producer vs reader, for every persisted project graph.
+      let json := toJson manifest
+      check (!(json.getObjVal? "graphs").isOk) s!"[{k} blocks] manifest duplicated a graph"
+      IO.FS.writeFile path json.compress
+      let file ← PreviewManifest.readFile path
+      check (modelJson file.toGraphModel == reader0)
+        s!"[{k} blocks] copied manifest differs from the in-memory project"
+      check (modelJson (Widget.DiskGraphSnapshot.ofFile file).model == reader0)
+        s!"[{k} blocks] widget disk snapshot differs from the in-memory project"
+      -- Producer vs reader, for every prepared project graph.
       let projected := manifest.toGraphModel
-      for graph in manifest.graphs do
+      for graph in graphs do
         let tag := s!"[{k} blocks, {graph.key}]"
         check (sortedLabels (projected.nodes.map (·.label)) == sortedLabels (graph.nodes.map (·.label)))
           s!"{tag} node set: reader={sortedLabels (projected.nodes.map (·.label))} producer={sortedLabels (graph.nodes.map (·.label))}"
@@ -1557,7 +1547,7 @@ private def sortedEdges (edges : Array Graph.EdgeData) : Array (String × String
         s!"[{k} blocks] the reference to a captured off-site node must be kept"
       check ((projected.nodes.find? (·.label == impl)).any fun n => n.proofUses.map (·.label) == #[base])
         s!"[{k} blocks] an implementation dependency must be a proof-axis use"
-      for graph in manifest.graphs do
+      for graph in graphs do
         check ((graph.nodes.find? (·.label == impl)).any fun n => n.proofUses.map (·.label) == #[base])
           s!"[{k} blocks, {graph.key}] fixture: the producer must record the implementation dependency"
       let some codeNode := projected.nodes.find? (·.label == codeStmt)
@@ -1583,7 +1573,8 @@ A graph block selects project labels; it cannot add nodes or change dependencies
   let label := Name.mkSimple
   let (base, thm, ghost) := (label "widget.project.base", label "widget.project.thm", label "widget.project.ghost")
   let plain := (← projectFiles #[]).manifest
-  let selected := (← projectFiles #[projectGraphA] #[#[base, thm], #[], #[thm, ghost]]).manifest
+  let site ← projectFiles #[projectGraphA] #[#[base, thm], #[], #[thm, ghost]]
+  let selected := site.manifest
   let json {α} [ToJson α] (a : α) := (toJson a).compress
   -- The catalog and the widget's project do not depend on selections.
   ensure (json selected.nodes == json plain.nodes && json selected.groups == json plain.groups)
@@ -1591,11 +1582,11 @@ A graph block selects project labels; it cannot add nodes or change dependencies
   ensure (json selected.toGraphModel == json plain.toGraphModel &&
       json (Widget.DiskGraphSnapshot.ofFile selected).model == json plain.toGraphModel)
     "Graph selections changed the project read by the widget"
-  ensure (selected.graphs.size == 4) s!"Expected four graph occurrences, got {selected.graphs.size}"
+  ensure (site.graphs.size == 4) s!"Expected four graph occurrences, got {site.graphs.size}"
   let labelsOf (graph : Graph.GraphData) := graph.nodes.map (·.label)
-  let some full := selected.graphs.find? (labelsOf · |>.contains (label "widget.project.code_stmt"))
+  let some full := site.graphs.find? (labelsOf · |>.contains (label "widget.project.code_stmt"))
     | throw <| IO.userError "Missing the whole-project graph"
-  let find (labels : Array Name) := selected.graphs.find? fun g =>
+  let find (labels : Array Name) := site.graphs.find? fun g =>
     (labelsOf g).qsort (·.toString < ·.toString) == labels.qsort (·.toString < ·.toString)
   let some subset := find #[base, thm] | throw <| IO.userError "Missing the base/thm selection"
   let some empty := find #[] | throw <| IO.userError "Missing the explicitly empty selection"

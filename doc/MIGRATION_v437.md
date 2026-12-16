@@ -141,8 +141,8 @@ After upgrading, `lake exe vbp query work-queue` can shrink even when the same t
 - **Blocked native nodes** whose prerequisites lack complete native contracts (for example, a prose-only prerequisite or an unfinished proof-axis dependency) are omitted from `query work-queue` when no sibling native check is ready. The blocker remains visible on the node's own status report.
 - **Missing or unusable external declarations** appear in `frontier.sourceDiagnostics` and no longer create a ready queue step. Summary group health and coverage count these unfinished checks as blocked when the node has no other ready native work.
 
-The internal manifest schema is now **35** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
-Saved `--delay-html` and `--delay-html-multi` checkpoints now use version 3 and bind the manifest and graph schema versions. Regenerate older checkpoints before resuming.
+The current internal manifest schema is **38** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
+Saved `--delay-html` and `--delay-html-multi` checkpoints now use version 4 and bind the manifest and graph schema versions. Regenerate older checkpoints before resuming.
 
 Status consumers should read `validation.standing` with nullable
 `statement`, `implementation`, and `proof` roles, plus `validation.axiomLike`.
@@ -204,6 +204,13 @@ Projects with custom styles or popup scripts should also check these changes.
   `.bp_external_decl_header_status` badge now holds that row's mark in a
   `.bp_code_status_symbol`, with a `bp_code_link_status_*` class and its
   meaning as the tooltip, instead of a word such as `contains sorry`.
+
+### Graph data for custom clients
+
+For the project graph, use Lean's `Informal.PreviewManifest.File.toGraphModel`.
+The bundled browser runtime reads each rendered graph from its own block.
+The private helpers `loadGraphs`, `loadManifestGraphs` and `graphsFromManifest`
+have been removed. Rebuild and deploy the page and its runtime together.
 
 ## Realization binding v4
 
@@ -314,7 +321,7 @@ sites receive the standard rebuild instruction from `lake exe vbp`.
 
 ## Requested work and native checks
 
-Rebuild generated sites and saved HTML checkpoints for internal schema 35.
+Rebuild generated sites and saved HTML checkpoints with the current generator.
 Custom manifest producers should compute
 `let (index, frontier) := snapshot.completionWithFrontier` once. Save that
 frontier with the manifest so the CLI can account for each unfinished result.
@@ -568,3 +575,17 @@ them before resuming.
 Graph-only catalog rows are gone: the manifest node catalog lists the site's
 rendered occurrences, whatever graph blocks the site has. Regenerate sites
 with `lake exe vbp build`.
+
+## Site graph storage and manifest schema 38
+
+Regenerate sites with `lake exe vbp build` and deploy the HTML and data
+together. The manifest no longer contains `graphs`. Each rendered block
+still embeds graph schema 12, including the selected nodes and layout variants.
+
+- To read the project, call `Informal.PreviewManifest.readFile` followed by
+  `File.toGraphModel`. This replaces `readFileWithoutGraphs` as well.
+- During generation, use `PreviewManifest.Files.graphs` for the prepared
+  occurrences. A saved manifest alone cannot tell you which subsets a page
+  rendered. Use the embedded block data for that purpose.
+- CLI integrations calling `Vbp.readManifestForQuery` should use
+  `Vbp.readManifestForSite`. The two paths now share the same reader.

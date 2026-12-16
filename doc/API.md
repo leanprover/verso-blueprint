@@ -24,7 +24,7 @@ implementation notes below document the current format for maintainers.
 The generator writes private data under `-verso-data/`.
 
 - `blueprint-manifest.json` contains semantic entries keyed by preview key,
-  generated-page hrefs, graph records, labels, dependency data, Lean-code
+  generated-page hrefs, labels, dependency data, Lean-code
   associations, a shared group catalog, ownership, tags, priority, effort,
   status metadata, display metadata, and the folding policy needed by reusable
   block renderers.
@@ -643,7 +643,7 @@ carries native validation. The separate `completion` field counts
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 35. Lean/VBP manifest readers check the
+The internal manifest schema is version 38. Lean/VBP manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 
@@ -904,14 +904,12 @@ while retaining old edges, children, or variants. `FromJson GraphData` likewise
 rejects duplicate dependencies and any edge, group-membership, preview mapping,
 or DOT variant that disagrees with the authoritative nodes.
 
-Topology finalization and preview-artifact resolution are separate boundaries.
-`GraphModel.finish` fixes topology and DOT exactly once. Later, after the
-manifest and rendered-fragment cache are both known,
-`PreviewManifest.File.finalizePreviewReferences` uses
-`GraphData.filterPreviewReferences` to remove unavailable preview keys from nodes
-and their variant lookup entries together. That synchronized post-pass cannot
-change nodes' dependencies or parents, derived edges or children, or DOT, and
-cannot rewrite one preview key into another.
+During site generation, the preview artifact index supplies the default key for
+each label only when the manifest and rendered-fragment cache both contain it.
+`GraphApi.finishData` applies that lookup before `GraphModel.finish` builds
+edges, children and DOT variants. For an already finished standalone graph,
+`GraphData.filterPreviewReferences` removes unavailable keys from nodes and
+variant lookups together while preserving topology and DOT.
 
 Once traversal has completed, use `Informal.GraphApi` to finalize either one
 rendered graph block or every graph cached during traversal:
@@ -938,10 +936,13 @@ graph by `GraphApi.resolveModel`. No occurrence copies topology or caches derive
 edges, group children, or render variants.
 `cachedEntries` preserves malformed traversal-cache records as `DecodeError`
 values and successful records as canonical-name/data pairs, so callers can
-report corruption instead of silently omitting graphs. The generated-manifest
-path reports those errors and continues with valid graph entries.
+report corruption instead of silently omitting graphs. Site generation
+reports those errors and continues with valid graph entries.
 
-Generated `blueprint-manifest.json` includes a `graphs` array. Each entry
+Each rendered graph block embeds its own `GraphData` in a
+`script.bp-graph-data` element. During generation, `PreviewManifest.Files.graphs`
+holds the prepared records. The manifest contains the project catalog and
+frontier, independent of graph block count or selection. Each embedded record
 contains `schemaVersion`, `nodes`, `edges`, `groups`, and `variants`, with
 status enums, dependency axes, preview keys, hrefs when traversal resolved
 them, and visual metadata for renderers that want Blueprint's default styling.
@@ -959,9 +960,8 @@ and an `axiomLike` flag. A persisted catalog row can set `axiomLike` only if at 
 one native role is present. Native actions for catalogued nodes require a
 locally unfinished standing for their role. Displayed requirement references
 carry an exact `ref.key`, which explanations use to follow prerequisites across
-projects and off-site nodes. The manifest validates graph statuses against the
-assessment and actionability against frontier actions. An uncaptured row with a primary
-resource requires unassessed graph statuses and no stage. The node catalog comes from the site's
+projects and off-site nodes. Graph construction derives statuses from the assessment and
+frontier actions. An uncaptured node has unassessed statuses and no stage. The node catalog comes from the site's
 rendered occurrences alone; a rendered node without a preview body, such as a
 blank body, gets a bodyless row. Graph blocks add no catalog rows. Captured use rows, requirements,
 actions, and source diagnostics live in `manifest.frontier`. Rebuild generated
@@ -984,13 +984,13 @@ internals when the finalized graph data is available.
 Finalized graph data is traversal-backed. Imported semantic nodes or code-only
 nodes that have no rendered occurrence in the current site are omitted from the
 public graph; explicit unknown-reference diagnostics are retained. Traversal
-selects each graph node's preferred `previewKey`; manifest graph records then
-validate those candidates against the emitted manifest/cache pair. When a
+selects each graph node's preferred `previewKey`. Preview generation filters
+those candidates against the emitted manifest/cache pair. When a
 statement preview is unavailable but a proof preview exists, graph and relation
 UI can point at the proof preview. Bodyless source-backed nodes can point at
 their `externalMarkup:<label>` preview only when that key has a manifest entry
 and rendered cache body. When a retained node has no manifest/cache-backed
-preview in the generated artifact set, the manifest graph's `previewKey` is
+preview in the generated artifact set, the embedded graph's `previewKey` is
 `null` and its bundled variants omit the node from `previewKeyByNodeId`.
 Preview-enabled pages reuse those finalized graph objects. Plain/direct graph
 renderers may retain traversal candidates; the runtime still resolves them through
@@ -1018,8 +1018,8 @@ statement ambiguous, the statement query returns `none`. Use
 
 The bundled graph renderer uses that finalized graph data as its block-level
 source of truth. `GraphApi.finishData` attaches DOT render variants at the one
-point where topology is finalized. Embedded graph records and the generated
-manifest share the projection.
+point where topology is finalized. The page embeds this projection once per
+rendered block.
 
 ## Lean Graft and Render APIs
 

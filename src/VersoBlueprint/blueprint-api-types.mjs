@@ -1,24 +1,6 @@
 /** Internal checks for generated data used by the browser runtime. */
 
 /**
- * JSON loader for graph data.
- *
- * @callback BlueprintFetchJson
- * @param {string} url URL to load.
- * @param {Record<string, unknown>} [options] The resolved load options.
- * @returns {unknown | Promise<unknown>} Parsed JSON data or a promise for it.
- */
-
-/**
- * Common options accepted by the generated-data loaders.
- *
- * @typedef {Object} BlueprintDataApiOptions
- * @property {string} [dataBaseUrl] Base URL used to resolve files under `-verso-data/`.
- * @property {BlueprintFetchJson} [fetchJson] Per-API JSON loader override.
- * @property {RequestInit} [fetchOptions] Options forwarded to `fetch` when no custom loader is supplied.
- */
-
-/**
  * Source file/range for a Blueprint manifest entry.
  *
  * Lines and characters use LSP zero-based UTF-16 coordinates.
@@ -561,12 +543,11 @@
  *
  * @typedef {Object} BlueprintManifestFile
  * @property {BlueprintProgress | null} completion Progress across the entire blueprint.
- * @property {36} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {38} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.
  * @property {BlueprintGroupRelation[]} groups Normalized group catalog referenced by node `parent` fields.
- * @property {BlueprintGraphData[]} graphs Finalized dependency graph payloads.
  * @property {BlueprintSourceDocument[]} sourceDocuments Declared original source documents.
  * @property {string} texPrelude Project-wide TeX macro prelude shared by math formulas in this site.
  */
@@ -619,11 +600,8 @@
 /**
  * Public graph node payload.
  *
- * In manifest-loaded graph records, `previewKey` is the finalized
- * manifest/cache-backed preview key for this label. Embedded page records are
- * emitted earlier and may carry a traversal candidate that the runtime still
- * resolves through the manifest/cache pair. It is `null` when no key is
- * advertised by that record.
+ * Preview-enabled pages finalize `previewKey` against the manifest and cache.
+ * Plain pages may carry a traversal candidate. A null key advertises no preview.
  *
  * @typedef {Object} BlueprintGraphNode
  * @property {string} label Canonical Blueprint node label.
@@ -677,7 +655,7 @@
  */
 
 /**
- * Graph data exported by the Blueprint manifest or embedded in a graph page.
+ * Graph data embedded in a graph page.
  *
  * Node `statementUses`, `proofUses`, and `parent` fields are topology projections.
  * Exact selected-use scope, requirements, actions, and source diagnostics live
@@ -706,7 +684,7 @@
  * @property {BlueprintGraphLayoutOptions} options Rendering options emitted with the variant.
  * @property {BlueprintGraphNodeIdPair[]} selectOnNodeId Two-item `[svgNodeId, variantKey]` pairs selected when the variant is active.
  * @property {BlueprintGraphNodeIdPair[]} hoverOnNodeId Two-item `[svgNodeId, variantKey]` pairs highlighted on hover.
- * @property {BlueprintGraphNodeIdPair[]} previewKeyByNodeId Two-item `[svgNodeId, previewKey]` pairs; manifest records omit nodes without artifact-backed previews.
+ * @property {BlueprintGraphNodeIdPair[]} previewKeyByNodeId Two-item `[svgNodeId, previewKey]` pairs; preview-enabled pages omit nodes without artifact-backed previews.
  */
 
 /**

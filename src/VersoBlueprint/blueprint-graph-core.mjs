@@ -1,6 +1,6 @@
 const version = 1;
 
-/** @import { BlueprintDataApiOptions, BlueprintGraphData, BlueprintGraphVariant } from "./blueprint-api-types.mjs" */
+/** @import { BlueprintGraphData, BlueprintGraphVariant } from "./blueprint-api-types.mjs" */
 
 function defaultGlobalScope() {
   return typeof globalThis !== "undefined" ? globalThis : {};
@@ -373,26 +373,6 @@ export function decodeGraphData(rawData) {
 }
 
 /**
- * Extract graph records that pass the current schema, top-level collection,
- * and render-variant checks. Other records are omitted.
- *
- * @param {unknown} manifest Parsed manifest JSON.
- * @returns {BlueprintGraphData[]}
- */
-export function graphsFromManifest(manifest) {
-  const data =
-    manifest && typeof manifest === "object"
-      ? /** @type {Record<string, unknown>} */ (manifest)
-      : null;
-  if (!data || !Array.isArray(data.graphs)) {
-    return [];
-  }
-  return data.graphs
-    .map(decodeGraphData)
-    .filter(function (graphData) { return !!graphData; });
-}
-
-/**
  * Read embedded graph data from a generated graph page, returning `null` when
  * the payload is missing or fails the current schema, top-level collection, or
  * render-variant checks.
@@ -416,79 +396,14 @@ export function getGraphVariants(root) {
   return data ? data.variants : [];
 }
 
-/**
- * Load and parse JSON using `fetch` or a custom `fetchJson`.
- *
- * @param {string} url URL to load.
- * @param {BlueprintDataApiOptions} [options] Optional loader options.
- * @param {string} [errorPrefix] Prefix used for HTTP errors.
- * @returns {Promise<unknown>}
- */
-export function loadJson(url, options, errorPrefix) {
-  const opts = options && typeof options === "object" ? options : {};
-  if (typeof opts.fetchJson === "function") {
-    return Promise.resolve(opts.fetchJson(url, opts));
-  }
-  const globalScope = defaultGlobalScope();
-  const fetchFn = globalScope && globalScope.fetch;
-  if (typeof fetchFn !== "function") {
-    return Promise.reject(new Error("Blueprint graph API requires fetch or options.fetchJson"));
-  }
-  const prefix =
-    typeof errorPrefix === "string" && errorPrefix.length > 0
-      ? errorPrefix
-      : "Could not load Blueprint JSON";
-  const fetchOptions =
-    opts.fetchOptions && typeof opts.fetchOptions === "object" ? opts.fetchOptions : opts;
-  return fetchFn.call(globalScope, url, fetchOptions).then(function (response) {
-    if (!response.ok) {
-      throw new Error(prefix + ": " + response.status);
-    }
-    return response.json();
-  });
-}
-
-/**
- * Load graph records that pass the current schema, top-level collection, and
- * render-variant checks from a manifest URL. Other records are omitted.
- *
- * @param {string} [url] Manifest URL. Defaults to `blueprint-manifest.json`.
- * @param {BlueprintDataApiOptions} [options] Optional loader options.
- * @returns {Promise<BlueprintGraphData[]>}
- */
-export function loadManifestGraphs(url, options) {
-  const manifestUrl =
-    typeof url === "string" && url.trim() ? url : dataUrl("blueprint-manifest.json");
-  return loadJson(
-    manifestUrl,
-    options,
-    "Could not load Blueprint graph manifest"
-  ).then(graphsFromManifest);
-}
-
-/**
- * Load graph records that pass the current schema, top-level collection, and
- * render-variant checks from the default manifest. Other records are omitted.
- *
- * @param {BlueprintDataApiOptions} [options] Optional loader options.
- * @returns {Promise<BlueprintGraphData[]>}
- */
-export function loadGraphs(options) {
-  return loadManifestGraphs(dataUrl("blueprint-manifest.json"), options);
-}
-
 export const graphCore = {
   version,
   dataUrl,
   graphCanvasFor,
   readGraphJsonScript,
   decodeGraphData,
-  graphsFromManifest,
   getGraphData,
-  getGraphVariants,
-  loadJson,
-  loadManifestGraphs,
-  loadGraphs
+  getGraphVariants
 };
 
 export {
