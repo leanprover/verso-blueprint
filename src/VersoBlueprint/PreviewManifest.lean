@@ -27,6 +27,7 @@ import VersoBlueprint.PreviewManifest.ExternalMarkupRender
 import VersoBlueprint.PreviewRender
 import VersoBlueprint.RenderModel
 import VersoBlueprint.RenderingResolution
+import VersoBlueprint.PreviewBody
 import VersoBlueprint.GraphApi
 import VersoBlueprint.Commands.Graph
 import VersoBlueprint.Git
@@ -619,7 +620,6 @@ def manifestFilename : String := "blueprint-manifest.json"
 
 def htmlCacheFilename : String := "blueprint-html-cache.json"
 
-def declSnippetSubdir : String := "snippets"
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -675,7 +675,7 @@ private def virClientModuleMjs : String := include_str "Commands/blueprint-vir-c
 
 private def reactHostModuleMjs : String := include_str "Commands/blueprint-react-host.mjs"
 
-private def previewRuntimeSnippetsModuleMjs : String := include_str "Commands/preview-runtime-snippets.mjs"
+private def previewRuntimeChunksModuleMjs : String := include_str "Commands/preview-runtime-chunks.mjs"
 
 private def manifestResolverModuleMjs : String := include_str "Commands/manifest-resolver.mjs"
 
@@ -686,7 +686,7 @@ private def previewRuntimeModules : Array (String × String) := #[
   (previewRuntimeSourceMetadataModuleFilename, previewRuntimeSourceMetadataModuleMjs),
   (previewRuntimeHydrationModuleFilename, previewRuntimeHydrationModuleMjs),
   (previewRuntimeApiModuleFilename, previewRuntimeApiModuleMjs),
-  ("preview-runtime-snippets.mjs", previewRuntimeSnippetsModuleMjs),
+  ("preview-runtime-chunks.mjs", previewRuntimeChunksModuleMjs),
   ("page-ui-vir.mjs", pageUiVirModuleMjs),
   ("blueprint-vir-client.mjs", virClientModuleMjs),
   ("blueprint-react-host.mjs", reactHostModuleMjs),
@@ -850,9 +850,13 @@ structure Entry extends Informal.BlockMetadata where
   /-- Canonical Lean code data associated with this informal node, if any. -/
   codeData : Option Informal.BlockCodeData := none
   /-- Ordered declaration occurrences. External declaration entries have one row.
-  Code-only groups use these rows only when every member is external. An empty
-  array selects the normal HTML path for other previews, including mixed groups. -/
+  Code-only groups use these rows only when every member is external. Other
+  previews, including mixed groups, have no rows. -/
   declPopupItems : Array VersoBlueprint.DeclSnippet.DeclPopupItem := #[]
+  /-- Locator of this entry's typed prose body under `-verso-data/bodies/`, when it has
+  prose that the browser renders faithfully (`PreviewBody.resolveBlocks`). Inline main and
+  child popups prefer declaration rows, then this body, then the rendered fragment. -/
+  typedBody : Option VersoBlueprint.ChunkLocator := none
   /--
   Issue number derived from `issueUrl` when its trailing path segment is numeric.
   The manifest builder populates it; `issueUrl` stays authoritative, and an entry
@@ -1178,6 +1182,8 @@ structure Files where private mk ::
   by snippet rows in `Entry.declPopupItems`, written under `-verso-data/snippets/`.
   -/
   declSnippetChunks : Array Informal.DeclSnippet.EmittedDeclChunk := #[]
+  /-- Typed prose bodies referenced by `Entry.typedBody`, written under `-verso-data/bodies/`. -/
+  bodyChunks : Array PreviewBody.PackedChunk := #[]
 deriving Repr
 
 /--
@@ -1977,7 +1983,7 @@ private partial def popupWireSchema (model : Vir.Interface.InterfaceType) :
     let fields ← descriptor.fields.mapM fun field => do
       return (field.name, ← popupWireSchema field.type)
     let schema := requiredObjectSchema fields
-    if name == ``VersoBlueprint.DeclSnippet.DeclSnippetLocator then
+    if name == ``VersoBlueprint.ChunkLocator then
       unless (← get).seen.contains name do
         modify fun st => { st with seen := st.seen.insert name, defs := st.defs.push (name.toString, schema) }
       return jsonSchemaRef name
@@ -2474,6 +2480,8 @@ private structure RenderedResource where
   key : String
   html : Output.Html
   hasProse : Bool := false
+  /-- The prose blocks behind `html`, resolved into a typed body after availability is known. -/
+  proseBlocks : Array PreviewSource.ManualBlock := #[]
   codeOverrides : Array (String × Output.Html) := #[]
 
 /-- A metadata-only external statement has no rendered resource. Each label
@@ -2605,7 +2613,7 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
       let (declPopupItems, codeOverrides, next) := renderFacetCode state entry panels prose?.isSome hovers
       return (some ({ entry with declPopupItems }, some {
         key := entry.key, html := body?.getD codeOnlyBlockPreviewHtml, hasProse := prose?.isSome,
-        codeOverrides }), next)
+        proseBlocks := if prose?.isSome then preview.blocks else #[], codeOverrides }), next)
   if preview.facet == .proof || markup.isEmpty then return (none, hovers)
   let entry := { entry with
     key := externalMarkupEntryKey preview.label, targetKind := .externalMarkup,
@@ -3084,6 +3092,13 @@ def buildPreviewDataFiles
       some <$> entry.codeOverrides.mapM fun (key, body) => do
         return (key, ← serialize s!"{entry.key}/{key}" body)
     pure ({ key := entry.key, html, codeOverrides? } : HtmlCache.Entry)
+  -- Typed bodies select their nested previews with the same default availability as the HTML.
+  let bodies := htmlEntries.filterMap fun entry => do
+    guard !entry.proseBlocks.isEmpty
+    return (entry.key, ← PreviewBody.resolveBlocks state defaultAvailable entry.proseBlocks)
+  let (bodyChunks, bodyLocators) := PreviewBody.pack bodies
+  let manifest := { manifest with
+    previews := manifest.previews.map fun (entry : Entry) => { entry with typedBody := bodyLocators[entry.key]? } }
   let hoverDocs ← hoverState.dedup.contentId.toArray.mapM fun (id, html) => do
     let html ← match resolve html with
       | .ok html => pure html
@@ -3108,7 +3123,7 @@ def buildPreviewDataFiles
       | .missing _ | .renderError .. => acc
   let declSnippetChunks := (Informal.TraversalIndex.ExternalDeclSnippets.loadChunks state).filter fun c =>
     referencedChunks.contains c.chunkName
-  pure <| Files.mk (manifest.finalizePreviewReferences index) htmlCache declSnippetChunks
+  pure <| Files.mk (manifest.finalizePreviewReferences index) htmlCache declSnippetChunks bodyChunks
 
 private def dumpPreviewDataJson
     (select : Files → Json)
@@ -3204,6 +3219,7 @@ def emitBlueprintPreviewData : BlueprintExtraStep := fun preparedState => do
     s!"{files.manifest.previews.size} previews, " ++
     s!"{files.htmlCache.entries.size} HTML cache entries, " ++
     s!"{files.declSnippetChunks.size} declaration snippet chunks, " ++
+    s!"{files.bodyChunks.size} typed body chunks, " ++
     s!"{files.manifest.sourceDocuments.size} source documents, " ++
     s!"{files.manifest.graphs.size} graphs"
   logBuildProgress cfg.verbose s!"{modeDescription} preview data contains {countSummary}"
@@ -3214,10 +3230,15 @@ def emitBlueprintPreviewData : BlueprintExtraStep := fun preparedState => do
     IO.FS.writeFile (dataDir / manifestFilename) (toJson files.manifest).compress
     IO.FS.writeFile (dataDir / htmlCacheFilename) (toJson files.htmlCache).compress
     if !files.declSnippetChunks.isEmpty then
-      let snippetDir := dataDir / declSnippetSubdir
+      let snippetDir := dataDir / VersoBlueprint.declSnippetStore.directory
       IO.FS.createDirAll snippetDir
       for chunk in files.declSnippetChunks do
         IO.FS.writeFile (snippetDir / chunk.chunkName) chunk.json
+    if !files.bodyChunks.isEmpty then
+      let bodyDir := dataDir / VersoBlueprint.previewBodyStore.directory
+      IO.FS.createDirAll bodyDir
+      for chunk in files.bodyChunks do
+        IO.FS.writeFile (bodyDir / chunk.chunkName) chunk.json
   withTimedBuildProgress cfg.verbose s!"writing {modeDescription} Blueprint runtime modules" <|
     writeBlueprintRuntimeModules dataDir
   withTimedBuildProgress cfg.verbose s!"merging {modeDescription} hover docs" <|

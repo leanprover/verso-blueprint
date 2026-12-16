@@ -431,7 +431,7 @@ def install (state : TraverseState) (store : Informal.DeclSnippet.RenderExternal
   state.set chunkOrderStateKey order (by decide)
 
 def lookupLocator? (state : TraverseState) (decl : Name) :
-    Option VersoBlueprint.DeclSnippet.DeclSnippetLocator := do
+    Option VersoBlueprint.ChunkLocator := do
   let obj ← (state.get? (α := Lean.Json) locatorsStateKey).bind Except.toOption
   let val ← (obj.getObjVal? decl.eraseMacroScopes.toString).toOption
   (fromJson? val).toOption
@@ -462,7 +462,7 @@ def loadChunks (state : TraverseState) : Array Informal.DeclSnippet.EmittedDeclC
 
 def load (state : TraverseState) : Informal.DeclSnippet.RenderExternalDeclSnippets :=
   let chunks := loadChunks state
-  let locators : Array (Name × VersoBlueprint.DeclSnippet.DeclSnippetLocator) :=
+  let locators : Array (Name × VersoBlueprint.ChunkLocator) :=
     match (state.get? (α := Lean.Json) locatorListStateKey).bind Except.toOption with
     | some raw => (fromJson? raw).toOption.getD #[]
     | none =>

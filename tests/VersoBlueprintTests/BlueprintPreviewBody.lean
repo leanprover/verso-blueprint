@@ -1,0 +1,193 @@
+/-
+Copyright (c) 2026 Lean FRO LLC. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Author: Emilio J. Gallego Arias
+-/
+
+import VersoBlueprintTests.Blueprint.Support
+import VersoManual.Bibliography
+
+namespace Verso.VersoBlueprintTests.BlueprintPreviewBody
+
+open Lean Verso Verso.Genre.Manual Informal
+open Verso.VersoBlueprintTests.Blueprint.Support
+
+set_option doc.verso true
+
+@[bib "typed.cite"]
+def typed.cite : Verso.Genre.Manual.Bibliography.Citable := .arXiv
+  { title := inlines!"Typed body citation"
+  , authors := #[inlines!"A. Author"]
+  , year := 2026
+  , id := "typed.cite" }
+
+#docs (Genre.Manual) typedBodyDoc "Typed Body Doc" :=
+:::::::
+# Typed Basics
+%%%
+tag := "typed-basics"
+%%%
+
+:::lemma_ "lem:typed.section"
+Read {ref "typed-basics"}[the basics].
+:::
+
+::::lemma_ "lem:typed.block"
+Before a Verso block.
+
+:::paragraph
+A paragraph block.
+:::
+::::
+
+:::lemma_ "lem:typed.inline"
+See _an {index}[indexed term]_.
+:::
+
+:::lemma_ "lem:typed.target"
+Target prose with $`x`.
+:::
+
+:::lemma_ "lem:typed.empty"
+:::
+
+:::lemma_ "lem:typed.source"
+See {bpref "lem:typed.target"}[], the {bpref "lem:typed.target"}[target lemma] and
+{bpref "lem:typed.empty"}[]; compare {Informal.citet typed.cite (kind := lemma) (index := 2)}[].
+:::
+
+{blueprint_bibliography}
+:::::::
+
+/-- Generate the preview data of a whole site, with sections and their tags, as
+`vbp build` does. Any traversal or generation error fails the test. -/
+private def buildSiteFiles (doc : Doc.VersoDoc Genre.Manual) : IO PreviewManifest.Files := do
+  let model : RenderModel := blueprint_render_model%
+  let impls := model.withExtensions extension_impls%
+  let logger : Verso.Logger IO := { (default : Verso.Logger IO) with
+    log := fun severity text _ => if severity == .error then throw (IO.userError text) else pure () }
+  let some document ← (HtmlDocument.traverse .multi { htmlDepth := 1 } doc.toPart).run impls |>.run logger
+    | throw <| IO.userError "Site traversal failed"
+  PreviewManifest.buildPreviewDataFiles impls (fun error => throw (IO.userError error))
+    (PreviewManifest.PreparedPreviewState.prepare document.state)
+
+/-- The `url` of every link in a json-safe body, in document order. -/
+private partial def linkUrls : Json → Array String
+  | .arr items => items.flatMap linkUrls
+  | .obj fields =>
+    let here := match fields.get? "kind", fields.get? "fields" with
+      | some (.str "link"), some linkFields => (linkFields.getObjValAs? String "url").toOption.toArray
+      | _, _ => #[]
+    here ++ fields.toArray.flatMap (linkUrls ·.2)
+  | _ => #[]
+
+/-- The records of an encoded body chunk, by key. -/
+private def chunkRecords (json : Json) : Except String (Array (String × Json)) := do
+  let records ← json.getObjValAs? (Array Json) "records"
+  records.mapM fun record => return (← record.getObjValAs? String "fst", ← record.getObjVal? "snd")
+
+/-- Every resolved reference payload in a json-safe body, in document order. -/
+private partial def resolvedReferences : Json → Array Json
+  | .arr items => items.flatMap resolvedReferences
+  | .obj fields =>
+    let here := match fields.get? "data" with
+      | some data@(.obj inner) => if inner.contains "trigger" then #[data] else #[]
+      | _ => #[]
+    here ++ fields.toArray.flatMap (resolvedReferences ·.2)
+  | _ => #[]
+
+private def statementKey (label : String) : String :=
+  PreviewCache.statementKey (Name.mkSimple label)
+
+/-- The opening tag native HTML would write for these trigger attributes. -/
+private def openingTag (attrs : Array (String × String)) : String :=
+  let html := Lean.Html.render (.element "span" attrs .empty : Verso.Output.Html)
+  (html.splitOn ">")[0]! ++ ">"
+
+/-- info: ok -/
+#guard_msgs in
+#eval show IO Unit from do
+  let files ← buildSiteFiles typedBodyDoc
+  let source := statementKey "lem:typed.source"
+  let target := statementKey "lem:typed.target"
+  let typed := files.manifest.previews.filter (·.typedBody.isSome) |>.map (·.key)
+  unless typed == #[statementKey "lem:typed.section", source, target] do
+    throw <| IO.userError s!"Only faithfully renderable prose has a typed body: {typed}"
+  -- Prose with another extension keeps its rendered fragment, and an empty statement
+  -- stays bodyless.
+  for label in ["lem:typed.block", "lem:typed.inline"] do
+    unless (files.htmlCache.findHtml? (statementKey label)).isSome do
+      throw <| IO.userError s!"{label} lost its rendered fragment"
+  if (files.htmlCache.findHtml? (statementKey "lem:typed.empty")).isSome then
+    throw <| IO.userError "A bodyless entry gained a body"
+  let #[chunk] := files.bodyChunks | throw <| IO.userError "Expected one body chunk"
+  let json ← IO.ofExcept (Json.parse chunk.json)
+  let some sourceLocator := (files.manifest.findEntry? source).bind (·.typedBody)
+    | throw <| IO.userError "Missing source locator"
+  unless sourceLocator.chunkName == chunk.chunkName && sourceLocator.revision == chunk.revision do
+    throw <| IO.userError "The locator names another chunk"
+  -- Authored references and citations never reach the browser unresolved.
+  if hasSubstr chunk.json "\"str\":\"informal\"" || hasSubstr chunk.json "bpCite" then
+    throw <| IO.userError "An authored reference or citation was left unresolved"
+  let references := resolvedReferences json
+  let triggers ← references.mapM fun data =>
+    IO.ofExcept (data.getObjValAs? (Array (String × String)) "trigger")
+  unless triggers.map (·.isEmpty) == #[false, false, true] do
+    throw <| IO.userError "Only references with a selected preview carry a trigger"
+  let some native := files.htmlCache.findHtml? source | throw <| IO.userError "Missing native body"
+  for trigger in triggers.filter (!·.isEmpty) do
+    unless hasSubstr native (openingTag trigger) do
+      throw <| IO.userError s!"Typed and native triggers differ: {openingTag trigger}"
+  let citeUrls := (linkUrls json).filter (hasSubstr · "bp-bib-typed-cite")
+  unless citeUrls.size == 1 && hasSubstr chunk.json "\"value\":\"Author (2026)\"" &&
+      hasSubstr native s!"<a href=\"{citeUrls[0]!}\">Author (2026)</a>" do
+    throw <| IO.userError s!"Typed and native citations differ: {citeUrls} {native}"
+  IO.println "ok"
+
+-- A resolved Verso section reference keeps the link Verso's own HTML renders.
+/-- info: ok -/
+#guard_msgs in
+#eval show IO Unit from do
+  let files ← buildSiteFiles typedBodyDoc
+  let key := statementKey "lem:typed.section"
+  let #[chunk] := files.bodyChunks | throw <| IO.userError "Expected one body chunk"
+  let json ← IO.ofExcept (Json.parse chunk.json)
+  let records ← IO.ofExcept (chunkRecords json)
+  let some (_, body) := records.find? (·.1 == key) | throw <| IO.userError "Missing section body"
+  let #[url] := linkUrls body | throw <| IO.userError s!"Expected one link: {body.compress}"
+  let some native := files.htmlCache.findHtml? key | throw <| IO.userError "Missing native body"
+  unless !url.isEmpty && hasSubstr native s!"<a href=\"{url}\">the basics</a>" do
+    throw <| IO.userError s!"Typed link {url} differs from native {native}"
+  if hasSubstr chunk.json "\"str\":\"ref\"" then
+    throw <| IO.userError "A Verso section reference reached the browser unlowered"
+  IO.println "ok"
+
+-- Producer invariants: each locator names its own entry's record in a written chunk,
+-- records are sorted, unique and nonempty, and the manifest always carries the field.
+/-- info: ok -/
+#guard_msgs in
+#eval show IO Unit from do
+  let files ← buildSiteFiles typedBodyDoc
+  let mut written : Std.HashMap String (Array (String × Json)) := {}
+  for chunk in files.bodyChunks do
+    let json ← IO.ofExcept (Json.parse chunk.json)
+    let records ← IO.ofExcept (chunkRecords json)
+    let keys := records.map (·.1)
+    unless keys == (keys.qsort (· < ·)) && keys.toList.Nodup do
+      throw <| IO.userError s!"{chunk.chunkName} records are not sorted and unique"
+    unless chunk.chunkName.endsWith s!"-{chunk.revision}.json" do
+      throw <| IO.userError s!"{chunk.chunkName} does not carry its revision"
+    written := written.insert chunk.chunkName records
+  for entry in files.manifest.previews do
+    unless (toJson entry).getObjVal? "typedBody" |>.isOk do
+      throw <| IO.userError s!"{entry.key} omits typedBody"
+    let some loc := entry.typedBody | continue
+    unless loc.recordKey == entry.key do
+      throw <| IO.userError s!"{entry.key} names another record {loc.recordKey}"
+    let some records := written[loc.chunkName]?
+      | throw <| IO.userError s!"{entry.key} names an unwritten chunk"
+    let some (_, .arr blocks) := records.find? (·.1 == loc.recordKey)
+      | throw <| IO.userError s!"{entry.key} has no record"
+    if blocks.isEmpty then
+      throw <| IO.userError s!"{entry.key} has an empty body"
+  IO.println "ok"

@@ -23,6 +23,15 @@ if (entry?.codeOnlyPreview) {
 }
 
 if (entry) {
+  // The typed body is always present, as a locator or null.
+  const body: { chunkName: string, revision: string, recordKey: string } | null = entry.typedBody;
+  if (body) body.recordKey.toUpperCase();
+  // @ts-expect-error The typed body may be null.
+  const required: { recordKey: string } = entry.typedBody;
+  void required;
+}
+
+if (entry) {
   // @ts-expect-error Locators belong to snippet rows only.
   void entry.declSnippet;
   for (const row of entry.declPopupItems) {
@@ -130,7 +139,7 @@ if (realizedLink) {
   void [invalidRole, invalidStanding];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 35, completion: null,
+  vbpInternalSchemaVersion: 36, completion: null,
   nodes: [row], previews: [], groups: [], graphs: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{

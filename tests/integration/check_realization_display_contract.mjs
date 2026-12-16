@@ -53,7 +53,7 @@ const display = {
 };
 const missing = { status: "pending", codes: ["witness-unavailable"], blockedBy: [] };
 const manifest = {
-  vbpInternalSchemaVersion: 35,
+  vbpInternalSchemaVersion: 36,
   completion: { blueprint: { satisfied: 1, total: 3 }, nodes: { satisfied: 0, total: 1 }, unassessedNodes: 0 },
   graphs: [], groups: [], previews: [], sourceDocuments: [], texPrelude: "",
   frontier: {

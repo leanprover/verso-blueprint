@@ -159,6 +159,8 @@ public def slidesMainWithBlueprintPreviews
       copyBlueprintManifest config.outputDir previewManifest
     if let some previewHtmlCache := htmlCachePath? then
       copyBlueprintHtmlCache config.outputDir previewHtmlCache
+    if let some previewManifest := previewManifest? then
+      copyBlueprintChunkStores config.outputDir (previewManifest.parent.getD ".")
   pure rc
 
 end Informal.Slides

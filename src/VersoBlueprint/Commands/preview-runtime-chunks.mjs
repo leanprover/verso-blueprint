@@ -3,24 +3,25 @@ import { dataUrl } from "../blueprint-preview-core.mjs";
 const DEFAULT_MAX_CHUNKS = 8;
 
 /**
- * Resolve a revisioned declaration snippet chunk URL under `-verso-data/snippets/`.
+ * Resolve a revisioned data chunk URL under `-verso-data/<directory>/`.
  *
+ * @param {string} directory
  * @param {string} chunkName
  * @param {string | URL} [baseUrl]
  * @returns {string}
  */
-export function snippetChunkUrl(chunkName, baseUrl) {
-  return dataUrl("snippets/" + chunkName, baseUrl?.toString());
+export function chunkUrl(directory, chunkName, baseUrl) {
+  return dataUrl(directory + "/" + chunkName, baseUrl?.toString());
 }
 
 /**
- * Validate a manifest snippet row locator before issuing a network fetch.
+ * Validate a manifest chunk locator before issuing a network fetch.
  * Rejects path traversal or empty keys.
  *
  * @param {unknown} locator
  * @returns {{ chunkName: string, revision: string, recordKey: string } | null}
  */
-export function normalizeDeclSnippetLocator(locator) {
+export function normalizeChunkLocator(locator) {
   if (!locator || typeof locator !== "object") return null;
   const obj = /** @type {Record<string, unknown>} */ (locator);
   const chunkName = typeof obj.chunkName === "string" ? obj.chunkName.trim() : "";
@@ -34,14 +35,14 @@ export function normalizeDeclSnippetLocator(locator) {
 }
 
 /**
- * Default JSON fetcher for browser snippet chunks.
+ * Default JSON fetcher for browser data chunks.
  *
  * @param {string} url
  * @returns {Promise<unknown>}
  */
-async function defaultFetchSnippetJson(url) {
+async function defaultFetchChunkJson(url) {
   if (typeof fetch !== "function") {
-    throw new Error("fetch is unavailable for loading declaration snippet chunk: " + url);
+    throw new Error("fetch is unavailable for loading data chunk: " + url);
   }
   const response = await fetch(url, { credentials: "same-origin" });
   if (!response.ok) {
@@ -51,7 +52,7 @@ async function defaultFetchSnippetJson(url) {
 }
 
 /**
- * Create a bounded LRU declaration-snippet chunk cache with in-flight request
+ * Create a bounded LRU cache for the data chunks of one store directory, with in-flight request
  * deduplication and generation-guarded invalidation (so stale pre-clear loads
  * never decode or overwrite newer cache entries after `clear()` or teardown).
  *
@@ -59,14 +60,18 @@ async function defaultFetchSnippetJson(url) {
  * `FinalizationRegistry` and deterministic `program.dispose()`, so the LRU
  * bounds strong references without needing an explicit per-handle `.release()`.
  *
- * @param {{ maxEntries?: number, onEvict?: ((entry: { cacheKey: string, url: string, revision: string, value: unknown }) => void) | null }} [config]
+ * @param {{ directory: string, maxEntries?: number, onEvict?: ((entry: { cacheKey: string, url: string, revision: string, value: unknown }) => void) | null }} config
  */
-export function createDeclSnippetChunkCache(config) {
+export function createChunkCache(config) {
+  if (!config || typeof config.directory !== "string" || !config.directory) {
+    throw new TypeError("createChunkCache requires a store directory");
+  }
+  const directory = config.directory;
   const maxEntries =
-    config && typeof config.maxEntries === "number" && config.maxEntries >= 1
+    typeof config.maxEntries === "number" && config.maxEntries >= 1
       ? Math.floor(config.maxEntries)
       : DEFAULT_MAX_CHUNKS;
-  const onEvict = config && typeof config.onEvict === "function" ? config.onEvict : null;
+  const onEvict = typeof config.onEvict === "function" ? config.onEvict : null;
 
   /** @type {Map<string, { cacheKey: string, url: string, revision: string, value: unknown }>} */
   const entries = new Map();
@@ -87,15 +92,15 @@ export function createDeclSnippetChunkCache(config) {
    * @param {{ baseUrl?: string | URL, urlResolver?: (chunkName: string) => string, fetchJson?: (url: string) => Promise<unknown>, decode?: (rawJson: unknown, locator: { chunkName: string, revision: string, recordKey: string }) => unknown }} [options]
    */
   async function load(rawLocator, options) {
-    const locator = normalizeDeclSnippetLocator(rawLocator);
+    const locator = normalizeChunkLocator(rawLocator);
     if (!locator) {
-      return { ok: false, url: "", error: "invalid declaration snippet locator" };
+      return { ok: false, url: "", error: "invalid " + directory + " chunk locator" };
     }
     const baseUrl = options && options.baseUrl !== undefined ? options.baseUrl : undefined;
     const url =
       options && typeof options.urlResolver === "function"
         ? options.urlResolver(locator.chunkName)
-        : snippetChunkUrl(locator.chunkName, baseUrl);
+        : chunkUrl(directory, locator.chunkName, baseUrl);
     const cacheKey = url + "@" + locator.revision;
 
     const existing = entries.get(cacheKey);
@@ -120,7 +125,7 @@ export function createDeclSnippetChunkCache(config) {
     const fetchJson =
       options && typeof options.fetchJson === "function"
         ? options.fetchJson
-        : defaultFetchSnippetJson;
+        : defaultFetchChunkJson;
     const decode = options && typeof options.decode === "function" ? options.decode : null;
     const opGeneration = generation;
 
@@ -132,14 +137,14 @@ export function createDeclSnippetChunkCache(config) {
           return /** @type {const} */ ({
             ok: false,
             url,
-            error: "declaration snippet cache cleared during load",
+            error: directory + " chunk cache cleared during load",
           });
         }
         if (!rawJson || typeof rawJson !== "object") {
           return /** @type {const} */ ({
             ok: false,
             url,
-            error: "malformed declaration snippet chunk payload",
+            error: "malformed " + directory + " chunk payload",
           });
         }
         const value = decode ? decode(rawJson, locator) : rawJson;
@@ -147,7 +152,7 @@ export function createDeclSnippetChunkCache(config) {
           return /** @type {const} */ ({
             ok: false,
             url,
-            error: "declaration snippet cache cleared during decode",
+            error: directory + " chunk cache cleared during decode",
           });
         }
         const record = { cacheKey, url, revision: locator.revision, value };

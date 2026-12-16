@@ -195,13 +195,13 @@
  */
 
 /**
- * Manifest locator pointing an external Lean declaration to its revisioned
- * VIR `json-safe-v1` snippet chunk under `-verso-data/snippets/`.
+ * Manifest locator pointing one record to its revisioned VIR `json-safe-v1`
+ * data chunk under `-verso-data/`.
  *
- * @typedef {Object} BlueprintDeclSnippetLocator
- * @property {string} chunkName Content-hashed chunk filename under `-verso-data/snippets/`.
+ * @typedef {Object} BlueprintChunkLocator
+ * @property {string} chunkName Content-hashed chunk filename inside its store directory under `-verso-data/`.
  * @property {string} revision Content revision hash (FNV-1a 64-bit hex) of the encoded chunk JSON.
- * @property {string} recordKey Canonical declaration record key inside the chunk's `records` array.
+ * @property {string} recordKey Record key inside the chunk's `records` array.
  */
 
 /**
@@ -222,7 +222,7 @@
 
 /**
  * Ordered declaration preview row. Only a snippet row requires a chunk load.
- * @typedef {{kind: "snippet", fields: {locator: BlueprintDeclSnippetLocator, badge: BlueprintWireOption<BlueprintDeclHeaderBadge>, origin: BlueprintWireOption<BlueprintDeclHeaderOrigin>}} | {kind: "missing", value: string} | {kind: "renderError", fields: {written: string, message: string, sourceHref: BlueprintWireOption<string>}}} BlueprintDeclPopupItem
+ * @typedef {{kind: "snippet", fields: {locator: BlueprintChunkLocator, badge: BlueprintWireOption<BlueprintDeclHeaderBadge>, origin: BlueprintWireOption<BlueprintDeclHeaderOrigin>}} | {kind: "missing", value: string} | {kind: "renderError", fields: {written: string, message: string, sourceHref: BlueprintWireOption<string>}}} BlueprintDeclPopupItem
  */
 
 /**
@@ -231,7 +231,8 @@
  *
  * @typedef {Object} BlueprintManifestEntry
  * @property {BlueprintCodeData|null} codeData Declaration status facts for this facet as of generation.
- * @property {BlueprintDeclPopupItem[]} declPopupItems Ordered external declaration rows. An empty array selects the HTML path, including for mixed inline and external previews.
+ * @property {BlueprintDeclPopupItem[]} declPopupItems Ordered external declaration rows. Other previews, including mixed inline and external groups, have no rows.
+ * @property {BlueprintChunkLocator | null} typedBody Typed prose body in the `bodies` store, or null. It is present when the entry's prose renders faithfully in the browser, and inline popups then render only this body. Without it, popups use the entry's rendered fragment.
  * @property {string} key Canonical manifest key.
  * @property {"block" | "leanDecl" | "inlineLeanCode" | "citation" | "externalMarkup"} targetKind Target family for interpreting `key` and `label`.
  * @property {string} [label] Canonical Blueprint node label when available.
@@ -560,7 +561,7 @@
  *
  * @typedef {Object} BlueprintManifestFile
  * @property {BlueprintProgress | null} completion Progress across the entire blueprint.
- * @property {35} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {36} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.

@@ -6,7 +6,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprintVir.PageUi.Surface
-public import VersoBlueprintVir.PageUi.DeclPopup
+public import VersoBlueprintVir.PageUi.TypedPopup
 
 public section
 
@@ -99,7 +99,7 @@ private structure InlineCtx where
   updateTimerRef : RuntimeRef (Option Timeout)
   mainSurfaceRef : RuntimeRef (Option PreviewSurface)
   childSurfaceRef : RuntimeRef (Option PreviewSurface)
-  castStateRef : RuntimeRef (Option VersoBlueprint.Vir.DeclSnippet.CastRenderState)
+  castStateRef : RuntimeRef (Option VersoBlueprint.Vir.Manual.CastRenderState)
 
 private def InlineCtx.hideChild (ctx : InlineCtx) : DomM Unit := do
   cancelTimerRef ctx.childHideTimerRef
@@ -203,25 +203,25 @@ private def InlineCtx.showChildForKey (ctx : InlineCtx) (childSurface : PreviewS
     if !titleOverride.isEmpty then return titleOverride
     let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
     return if rawTitle.isEmpty then key else rawTitle
+  let showHtml (html : String) : DomM Unit := do
+    if !(← isCurrent) then return ()
+    let heading ← resolveHeading
+    let committed ← ctx.stateRef.modifyGet fun s =>
+      let (next, ok) := s.commitChildShow token
+      (ok, next)
+    if !committed then return ()
+    if html.isEmpty then
+      ctx.hideChild
+      return ()
+    cancelTimerRef ctx.mainHideTimerRef
+    cancelTimerRef ctx.childHideTimerRef
+    ctx.childActiveTriggerRef.set (some trigger)
+    let _ ← childSurface.showContent heading html (some trigger) (some trigger) (some {})
   let fallbackHtml : DomM Unit :=
     ctx.bridge.resolvePreviewAsync lookupKey
-      (fun res => do
-        let html ← readResolvedPreviewHtml res
-        if !(← isCurrent) then return ()
-        let heading ← resolveHeading
-        let committed ← ctx.stateRef.modifyGet fun s =>
-          let (next, ok) := s.commitChildShow token
-          (ok, next)
-        if !committed then return ()
-        if html.isEmpty then
-          ctx.hideChild
-          return ()
-        cancelTimerRef ctx.mainHideTimerRef
-        cancelTimerRef ctx.childHideTimerRef
-        ctx.childActiveTriggerRef.set (some trigger)
-        let _ ← childSurface.showContent heading html (some trigger) (some trigger) (some {}))
+      (fun res => do showHtml (← readResolvedPreviewHtml res))
       (do if ← isCurrent then ctx.hideChild)
-  tryResolveDeclReactPopup ctx.bridge ctx.castStateRef lookupKey isCurrent
+  tryResolveReactPopup ctx.bridge ctx.castStateRef lookupKey isCurrent
     (onReact := fun node => do
       let committed ← ctx.stateRef.modifyGet fun s =>
         let (next, ok) := s.commitChildShow token
@@ -233,6 +233,7 @@ private def InlineCtx.showChildForKey (ctx : InlineCtx) (childSurface : PreviewS
       ctx.childActiveTriggerRef.set (some trigger)
       let _ ← childSurface.showReactNode heading node (some trigger) (some trigger) (some {}))
     (onFallback := fallbackHtml)
+    (onDiagnostic := showHtml)
     (panelKey := "child")
 
 private def InlineCtx.showChildFromTrigger (ctx : InlineCtx) (trigger : Element) : DomM Unit := do
@@ -339,14 +340,13 @@ private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Element) 
     let (next, t) := s.beginMainShow
     (t, next)
   let isCurrent : DomM Bool := return (← ctx.stateRef.get).isMainRequestCurrent token
+  let showHtml (html : String) : DomM Unit := do
+    if ← isCurrent then ctx.showMainHtml mainSurface trigger key token html
   let fallbackHtml : DomM Unit :=
     ctx.bridge.resolvePreviewAsync lookupKey
-      (fun res => do
-        let html ← readResolvedPreviewHtml res
-        if !(← isCurrent) then return ()
-        ctx.showMainHtml mainSurface trigger key token html)
+      (fun res => do showHtml (← readResolvedPreviewHtml res))
       (do if ← isCurrent then ctx.hideMain)
-  tryResolveDeclReactPopup ctx.bridge ctx.castStateRef lookupKey isCurrent
+  tryResolveReactPopup ctx.bridge ctx.castStateRef lookupKey isCurrent
     (onReact := fun node => do
       ctx.commitMainAndRender mainSurface trigger key token fun heading inPanel nextBehavior => do
         if inPanel then
@@ -362,6 +362,7 @@ private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Element) 
           ctx.activeTriggerRef.set (some trigger)
           let _ ← mainSurface.showReactNode heading node (some trigger) (some trigger) (some nextBehavior))
     (onFallback := fallbackHtml)
+    (onDiagnostic := showHtml)
     (panelKey := "main")
 
 private def InlineCtx.handleTriggerEnter (ctx : InlineCtx) (ev : Event) : DomM Unit := do

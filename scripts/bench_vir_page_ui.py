@@ -245,7 +245,7 @@ DEFAULT_HOVER_SELECTORS = [
     '.bp_inline_preview_ref[data-bp-preview-id]',
 ]
 
-# Matches `declSnippetCache` bounded LRU (`maxEntries: 8`) so warm cycles stay cached.
+# Matches the declaration snippet store's bounded LRU (`maxEntries: 8`) so warm cycles stay cached.
 MAX_WARM_SNIPPET_POOL = 8
 
 SNIPPET_CHUNK_URL_RE = re.compile(r"/snippets/([^/?#]+\.json)(?:[?#]|$)")

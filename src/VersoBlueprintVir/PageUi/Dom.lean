@@ -35,12 +35,15 @@ structure HostBridge where
   renderHtmlInto : Js.Function3 Element Js.String Js.Any Unit
   /-- `hydrate(root, opts)` -/
   hydrate : Js.Function2 Element Js.Any Unit
+  /-- Optional `ensureReactHost()` -> `Promise`, settled once the React host can render typed popups -/
+  ensureReactHost? : Option (Js.Function0 (Js.Promise Js.Any)) := none
   /-- Optional `loadManifestEntry(key)` -> `Promise<ManifestEntry | null>` -/
   loadManifestEntry? : Option (Js.Function1 Js.String (Js.Promise Js.Any)) := none
   /-- Optional `resolveLabel(label, opts)` -> `Promise<BlueprintResolveLabelResult>` -/
   resolveLabel? : Option (Js.Function2 Js.String Js.Any (Js.Promise Js.Any)) := none
-  /-- Optional `loadDeclSnippetChunk(locator)` -> `Promise<{ ok, value }>` -/
-  loadDeclSnippetChunk? : Option (Js.Function1 Js.Any (Js.Promise Js.Any)) := none
+  /-- Optional `loadChunk(directory, decoder, locator)` -> `Promise<{ ok, value }>`, with one
+  bounded cache per store directory; Lean names both (`VersoBlueprint.ChunkStore`) -/
+  loadChunk? : Option (Js.Function3 Js.String Js.String Js.Any (Js.Promise Js.Any)) := none
   /-- Optional `resolveMathComponent(explicitPrelude?)` -> React `MathFormula` component or `null` -/
   resolveMathComponent? : Option (Js.Function1 Js.Any Js.Any) := none
 
@@ -200,9 +203,10 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
     resolvePreview := ← getFn "resolvePreview"
     renderHtmlInto := ← getFn "renderHtmlInto"
     hydrate := ← getFn "hydrate"
+    ensureReactHost? := ← getFnOpt "ensureReactHost"
     loadManifestEntry? := ← getFnOpt "loadManifestEntry"
     resolveLabel? := ← getFnOpt "resolveLabel"
-    loadDeclSnippetChunk? := ← getFnOpt "loadDeclSnippetChunk"
+    loadChunk? := ← getFnOpt "loadChunk"
     resolveMathComponent? := ← getFnOpt "resolveMathComponent"
   }
 

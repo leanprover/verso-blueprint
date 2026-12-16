@@ -203,7 +203,8 @@ def InlinePreviewTarget.manifestBacked (lookupKey title : String) : InlinePrevie
 def InlinePreviewTarget.withLookupKey (triggerId title lookupKey : String) : InlinePreviewTarget :=
   { triggerId, title, lookupKey? := some lookupKey }
 
-private def InlinePreviewTarget.attrs (target : InlinePreviewTarget) : Array (String × String) :=
+/-- The trigger attributes, shared by native HTML and typed preview bodies. -/
+def InlinePreviewTarget.attrs (target : InlinePreviewTarget) : Array (String × String) :=
   let optional (name : String) (value? : Option String) := (value?.map ((name, ·))).toArray
   #[("class", "bp_inline_preview_ref"),
     ("data-bp-preview-id", target.triggerId),

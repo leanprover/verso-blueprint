@@ -666,7 +666,9 @@ hydration.
 | Component | Single owner | Used by | Duplication status |
 | --- | --- | --- | --- |
 | Statement caption and display label | `Informal.BlockHeading` | `NodeDisplay.numberedHeading?` for document occurrences and `PreviewManifest.Entry.heading` for manifest entries | `BlockHeading.title` also supplies proof and code panel titles |
-| Blueprint inline math, external images and references in Cast | `VersoBlueprint.Vir.Manual.createBlueprintManualRenderers` | declaration docstrings | the page owns the highlighter and KaTeX component |
+| Blueprint inline math, external images and references in Cast | `VersoBlueprint.Vir.Manual.createBlueprintManualRenderers`, with one `CastRenderState` per page | declaration docstrings and typed prose bodies | the page owns the highlighter and KaTeX component |
+| Prose reference title, link, nested preview and trigger attributes | `RenderingResolution.reference` and `Reference.previewTarget` | native HTML (`informalReferenceToHtml`) and typed prose bodies (`Informal.PreviewBody.resolveBlocks`) | single resolver; a typed body carries the exact trigger attributes native HTML emits |
+| Citation text and layout | `Cite.CiteInlineData.layout` | native HTML, TeX and typed prose bodies | single layout; each consumer supplies only its text and link nodes |
 | Node wrapper, heading, title row, label, body container, and folded/open details shape | `Informal.Block.Render.renderInformalBlockModel` through `renderInformalBlockShell` | normal Manual blocks, manifest/cache rendering, grafted nodes, Slides nodes | single Lean owner |
 | Statement metadata panel for owner, effort, priority, tags, PR link, and issue link | `Informal.Block.Render.renderStatementMetadataPanel` fed by `MetadataPresentation` | normal Manual blocks and manifest/cache-backed nodes | single node owner; summary renders separate badge views from the same metadata model |
 | Header-extra slot ordering and wrapper classes | `Informal.Block.Render.renderHeaderExtras` | group, uses, used-by, code, and custom extras in normal and manifest-backed nodes | single layout owner |
@@ -682,7 +684,9 @@ hydration.
 | Graft node lookup, diagnostics, and outer graft attrs | `Informal.Graft.renderNodeFromManifestCache` / `renderNodeWithContent` | Manual grafts, Slides grafts, external generated consumers | single graft owner |
 | Browser generated-data URLs and preview keys | `blueprint-preview-core.mjs` | Page stores | Reuses the graph URL helper |
 | Browser graph data | `blueprint-graph-core.mjs` | Page and slide graph runtime | Shared graph projection |
-| Browser preview bodies | `Commands/preview-runtime-render.mjs` | Page and slide previews | Joins entries and rendered fragments |
+| Browser preview bodies | `VersoBlueprintVir.PageUi.TypedPopup` for declaration rows and typed prose bodies; `Commands/preview-runtime-render.mjs` for rendered fragments | Page and slide previews | one selection: declaration rows, then the typed body, then the rendered fragment. A typed body has no HTML recovery path; preview hydrators run on every popup |
+| Typed prose eligibility | `VersoBlueprintRuntime.PreviewBody.typedInlineExtensions`, applied by `Informal.PreviewBody.resolveBlocks` | the generator; the VIR renderers dispatch on the same names | a body with any other extension keeps its rendered fragment |
+| Browser data chunks | `createChunkCache` in `Commands/preview-runtime-chunks.mjs`, one bounded cache per store behind the bridge's `loadChunk(directory, decoder, locator)` | declaration snippets and typed prose bodies | each store's directory and decoder are written once in `VersoBlueprint.ChunkStore` and sent with every request; `Program.lean` checks the decoders against the exports |
 | Browser preview panel behavior, shell, and lifecycle | `VersoBlueprintVir.PageUi.Surface` (`createPreviewPanel` — one-line header of eyebrow and title, whose label goes in the title's tooltip, close button, and body — `createPreviewSurface`, `hidePreviewSurfaces`, `previewMessageHtml`) and `VersoBlueprintVir.PageUi.Placement` (`bindDismissHandlers`, `bindPanelRepositioner`, `bindAnchoredPopover`, `bindPreviewTriggers`, `placeAnchoredPanel`), lazily exposed via `Commands/page-ui-vir.mjs` | every popup: code-summary, summary, inline, relation, Slides, graph, and graph-group previews | single Lean `DomM` shell and lifecycle owner; feature scripts pass only role classes and configuration instead of owning panel slots, trigger lifetimes, dismissal binding, or close-button wiring |
 | Browser inline-preview panel behavior, child panel, and nested hover behavior | `VersoBlueprintVir.PageUi.InlinePreview` configured with explicit host policies plus `VersoBlueprintVir.PageUi.Surface` and `Placement` | inline Lean links, bibliography links, nested previews | Lean `DomM` owner for preview lookup and nested-panel rules; pure state transitions live in `VersoBlueprintRuntime.PopupState`, while panel slots, header updates, close-button behavior, trigger lifetime, pointer checks, and resize/scroll binding share `PageUi.Surface` and `PageUi.Placement` |
 | Browser graph previews | `Commands/graph.mjs` | Graph panels | Shares the page context and VIR surface helpers |
@@ -729,9 +733,14 @@ links, opening nested previews and preserving code token hovers and source
 references still need site-level coverage. Check accessibility with JavaScript
 disabled before using this renderer for complete pages.
 
-Move the page preview, graft and slide readers before retiring the
-rendered-fragment file. Check typed inputs with `vbp check` and compare
-generation time, output size and interaction latency on a reference site.
+Inline prose popups now read typed bodies: `Entry.typedBody` locates the
+blocks in `-verso-data/bodies/`, with references, citations and section
+references resolved by the generator. Prose that the browser cannot render
+faithfully keeps its rendered fragment until its extensions have typed
+renderers. Move the graft, slide, relation and template readers, and remove
+the declaration popups' HTML fallback, before retiring the rendered-fragment
+file. Check typed inputs with `vbp check` and compare generation time, output
+size and interaction latency on a reference site.
 There is no planned persistent HTML cache in the target design.
 
 ### Manifest And Rendered-Fragment Cache Contract

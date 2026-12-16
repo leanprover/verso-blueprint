@@ -9,6 +9,7 @@ meta import Vir.Attributes
 public import VersoBlueprintVir.ExternalMarkup
 import VersoBlueprint.Lib.HtmlId
 public import VersoBlueprintRuntime.ManifestPolicy
+meta import VersoBlueprintRuntime.Chunk
 public import VersoBlueprintVir.DeclSnippet
 public import VersoBlueprintVir.PageUi
 public import Vir.Browser
@@ -169,7 +170,15 @@ for bounded LRU caching on the browser side. -/
 public def VersoBlueprint.DeclSnippet.decodeChunk
     (chunk : VersoBlueprint.Vir.DeclSnippet.ManualDeclChunk) :
     Lean.Vir.RuntimeM Lean.Vir.Js.Any :=
-  VersoBlueprint.Vir.DeclSnippet.toChunkHandle chunk
+  VersoBlueprint.Vir.Manual.toChunkHandle chunk
+
+/-- Decode a revisioned typed prose body chunk via `json-safe-v1` into a self-owning
+`JSL` handle, cached by the browser like declaration chunks. -/
+@[vir_export]
+public def VersoBlueprint.PreviewBody.decodeChunk
+    (chunk : VersoBlueprint.PreviewBody.BodyChunk (Verso.Doc.Block Verso.Genre.Manual)) :
+    Lean.Vir.RuntimeM Lean.Vir.Js.Any :=
+  VersoBlueprint.Vir.Manual.toChunkHandle chunk
 
 /-- Mount the complete Blueprint Page UI controller (delegated inline previews,
 delegated relation panels, template previews, and placement tracker) and return a JS controller handle. -/
@@ -211,3 +220,7 @@ public def VersoBlueprint.PageUi.mountPage
     "bindAnchoredPopover" := ← VersoBlueprint.Vir.PageUi.domFn1 ctrl.bindAnchoredPopover,
     "dispose" := ← VersoBlueprint.Vir.PageUi.domFn0Void ctrl.dispose
   }
+
+-- Each store's decoder, named once in `VersoBlueprint.ChunkStore`, is the export above.
+#guard VersoBlueprint.declSnippetStore.decoder == (``VersoBlueprint.DeclSnippet.decodeChunk).toString
+#guard VersoBlueprint.previewBodyStore.decoder == (``VersoBlueprint.PreviewBody.decodeChunk).toString

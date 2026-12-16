@@ -219,8 +219,8 @@ jobs:
         run: npm run typecheck
       - name: Check browser React host bundle freshness
         run: npm run check:react-host
-      - name: Run snippet chunk cache unit tests
-        run: node --test tests/preview_runtime_snippets.test.mjs
+      - name: Run data chunk cache unit tests
+        run: node --test tests/preview_runtime_chunks.test.mjs
 
   project-template-fresh-repo:
     name: Project Template Fresh Repo

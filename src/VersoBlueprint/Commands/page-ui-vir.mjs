@@ -2,7 +2,7 @@ import { ensureBlueprintReactHost, getBlueprintProgram, registerBeforeProgramDis
 import { escapeHtml, previewDebug } from "./preview-runtime-base.mjs";
 import { hydrateRenderedPreview, setTemplatePreviewDescriptorBinder } from "./preview-runtime-hydration.mjs";
 import { renderHtmlInto, resolveBlueprintPreview } from "./preview-runtime-render.mjs";
-import { createDeclSnippetChunkCache } from "./preview-runtime-snippets.mjs";
+import { createChunkCache } from "./preview-runtime-chunks.mjs";
 
 // Lazy bootstrap for the Lean VIR Page UI engine (`VersoBlueprintVir.PageUi`).
 // Zero `/vir/` network requests are fired on initial static page load or `#fragment`
@@ -20,12 +20,22 @@ let bootstrapBound = false;
 let cleanupBootstrap = null;
 let hashListenerBound = false;
 let unregisterBeforeDispose = null;
-// Bounded LRU cache for decoded VIR `JSL ManualDeclChunk` handles.
+// One bounded LRU cache of decoded VIR `JSL` chunk handles per store directory.
+// Lean names each store's directory and decoder (`VersoBlueprint.ChunkStore`) with
+// every request; a store keeps the decoder it was first requested with.
 // VIR handles are GC-managed via FinalizationRegistry + program.dispose();
 // the LRU caps retained strong references and drops stale pre-clear writes.
-const declSnippetCache = createDeclSnippetChunkCache({
-  maxEntries: 8
-});
+/** @type {Map<string, { decoder: string, cache: ReturnType<typeof createChunkCache> }>} */
+const chunkStores = new Map();
+
+function chunkStore(directory, decoder) {
+  let store = chunkStores.get(directory);
+  if (!store) {
+    store = { decoder, cache: createChunkCache({ directory, maxEntries: 8 }) };
+    chunkStores.set(directory, store);
+  }
+  return store.decoder === decoder ? store : null;
+}
 let cachedMathPrelude = null;
 let cachedMathComponent = null;
 
@@ -92,25 +102,19 @@ function buildHostBridge(preview, expectedGen) {
   }
 
   return {
-    async loadManifestEntry(key) {
-      const entry = await dataApi.loadManifestEntry(key);
-      if (
-        entry &&
-        typeof entry === "object" &&
-        Array.isArray(entry.declPopupItems) &&
-        entry.declPopupItems.length > 0
-      ) {
-        await ensureReactHostReady();
-      }
-      return entry;
-    },
+    ensureReactHost: ensureReactHostReady,
+    loadManifestEntry: dataApi.loadManifestEntry,
     resolveLabel: dataApi.resolveLabel,
     resolvePreview(key) {
       return resolveBlueprintPreview(key, dataApi);
     },
-    async loadDeclSnippetChunk(locator) {
-      const result = await declSnippetCache.load(locator, {
-        urlResolver: name => dataApi.dataUrl("snippets/" + name),
+    async loadChunk(directory, decoder, locator) {
+      const store = chunkStore(directory, decoder);
+      if (!store) {
+        return { ok: false, url: "", error: "chunk store " + directory + " has another decoder" };
+      }
+      const result = await store.cache.load(locator, {
+        urlResolver: name => dataApi.dataUrl(directory + "/" + name),
         fetchJson: dataApi.fetchJson,
         decode(rawJson) {
           if (expectedGen !== mountGeneration || !mountedProgram) {
@@ -118,13 +122,14 @@ function buildHostBridge(preview, expectedGen) {
           }
           return mountedProgram.callWith(
             { argumentRepresentation: "json-safe-v1" },
-            "VersoBlueprint.DeclSnippet.decodeChunk",
+            decoder,
             rawJson
           );
         }
       });
       if (!result.ok) {
-        previewDebug("declSnippet.loadFailed", {
+        previewDebug("chunk.loadFailed", {
+          directory,
           url: result.url,
           error: result.error
         });
@@ -347,7 +352,8 @@ export function disposePageUi() {
     mountedProgram = null;
     try { ctrl.dispose(); } catch (_err) {}
   }
-  declSnippetCache.clear();
+  for (const { cache } of chunkStores.values()) cache.clear();
+  chunkStores.clear();
   cachedMathPrelude = null;
   cachedMathComponent = null;
   mountedCreateMathComponent = null;

@@ -44,7 +44,7 @@ abbrev ManualDeclPayload := DeclPayload DenseSubVersoExport (Verso.Doc.Block Ver
 abbrev ManualDeclChunk := DeclChunk DenseSubVersoExport (Verso.Doc.Block Verso.Genre.Manual)
 
 deriving instance Lean.ToJson, Lean.FromJson for
-  DeclKind, Visibility, DeclModifier, DeclSectionKind, DeclSnippetLocator, DeclHeaderBadge
+  DeclKind, Visibility, DeclModifier, DeclSectionKind, ChunkLocator, DeclHeaderBadge
 
 run_elab do
   Vir.Interface.JsonSafeWriter.generateJson
@@ -78,7 +78,7 @@ instance : Lean.FromJson DeclPopupItem where
     match ← j.getObjValAs? String "kind" with
     | "snippet" =>
       let fields ← j.getObjVal? "fields"
-      let locator ← fields.getObjValAs? DeclSnippetLocator "locator"
+      let locator ← fields.getObjValAs? ChunkLocator "locator"
       let badge ← fromJsonSafeOption (Lean.fromJson? (α := DeclHeaderBadge)) (← fields.getObjVal? "badge")
       let origin ← fromJsonSafeOption fromJsonSafeDeclHeaderOrigin (← fields.getObjVal? "origin")
       pure (.snippet locator badge origin)
@@ -343,6 +343,7 @@ namespace Informal.DeclSnippet
 
 open Lean Meta
 open SubVerso.Highlighting
+open VersoBlueprint (ChunkLocator)
 open VersoBlueprint.DeclSnippet
 
 private def declKindOfConstantKind : ConstantKind → DeclKind
@@ -628,12 +629,12 @@ def EmittedDeclChunk.json (c : EmittedDeclChunk) : String :=
 
 /-- Project-scoped bundle of packed declaration snippet chunks and their per-declaration locators. -/
 structure RenderExternalDeclSnippets where
-  locators : Array (Name × DeclSnippetLocator) := #[]
+  locators : Array (Name × ChunkLocator) := #[]
   chunks : Array EmittedDeclChunk := #[]
 deriving Repr, Inhabited, BEq, ToJson, FromJson
 
 def RenderExternalDeclSnippets.lookupLocator?
-    (store : RenderExternalDeclSnippets) (decl : Name) : Option DeclSnippetLocator :=
+    (store : RenderExternalDeclSnippets) (decl : Name) : Option ChunkLocator :=
   let key := decl.eraseMacroScopes
   (store.locators.find? (·.1 == key)).map (·.2)
 
@@ -822,7 +823,7 @@ where
 /-- Deterministically pack pre-captured `ManualDeclPayload`s into bounded,
 content-hashed, VIR `json-safe-v1`-encoded chunks and manifest locators. -/
 def packDeclPayloads (payloads : Array (Name × ManualDeclPayload)) (maxDeclsPerChunk : Nat := 32) :
-    Except String (Array PackedDeclChunk × Array (Name × DeclSnippetLocator)) := do
+    Except String (Array PackedDeclChunk × Array (Name × ChunkLocator)) := do
   let limit := max 1 maxDeclsPerChunk
   let sorted := payloads.qsort fun a b => a.1.eraseMacroScopes.toString < b.1.eraseMacroScopes.toString
   let mut deduped : Array (Name × ManualDeclPayload) := #[]
@@ -834,7 +835,7 @@ def packDeclPayloads (payloads : Array (Name × ManualDeclPayload)) (maxDeclsPer
       seen := seen.insert key
       deduped := deduped.push (canonical, payload)
   let mut chunks : Array PackedDeclChunk := #[]
-  let mut locators : Array (Name × DeclSnippetLocator) := #[]
+  let mut locators : Array (Name × ChunkLocator) := #[]
   let mut start := 0
   let mut chunkIdx := 0
   while start < deduped.size do
@@ -867,7 +868,7 @@ def RenderExternalDeclSnippets.ofPayloads
 /-- Partition declarations deterministically into bounded, content-hashed `PackedDeclChunk`s
 (encoded via VIR `encodeDeclChunk`) and return the corresponding manifest locators. -/
 def packDeclChunks (decls : Array (Name × ConstantInfo)) (maxDeclsPerChunk : Nat := 32) :
-    MetaM (Except ExternalDeclRenderError (Array PackedDeclChunk × Array (String × DeclSnippetLocator))) := do
+    MetaM (Except ExternalDeclRenderError (Array PackedDeclChunk × Array (String × ChunkLocator))) := do
   let limit := max 1 maxDeclsPerChunk
   let sorted := decls.qsort fun a b => a.1.eraseMacroScopes.toString < b.1.eraseMacroScopes.toString
   let mut deduped : Array (Name × ConstantInfo) := #[]
@@ -878,7 +879,7 @@ def packDeclChunks (decls : Array (Name × ConstantInfo)) (maxDeclsPerChunk : Na
       seen := seen.insert key
       deduped := deduped.push (decl, cinfo)
   let mut chunks : Array PackedDeclChunk := #[]
-  let mut locators : Array (String × DeclSnippetLocator) := #[]
+  let mut locators : Array (String × ChunkLocator) := #[]
   let mut start := 0
   let mut chunkIdx := 0
   while start < deduped.size do

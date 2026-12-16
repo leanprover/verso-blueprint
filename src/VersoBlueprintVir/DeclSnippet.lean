@@ -24,6 +24,7 @@ namespace VersoBlueprint.Vir.DeclSnippet
 
 open Lean.Vir Lean.Vir.React SubVerso.Highlighting
 open VersoBlueprint.DeclSnippet
+open VersoBlueprint.Vir.Manual (CastRenderState)
 open scoped Lean.Vir.Js Lean.Vir.ProofWidgets.Jsx
 
 /-- Concrete dense `SubVerso.Highlighting.Export` table matching the generator. -/
@@ -35,35 +36,6 @@ abbrev ManualDeclMember := DeclMember (Verso.Doc.Block Verso.Genre.Manual)
 abbrev ManualDeclSection := DeclSection (Verso.Doc.Block Verso.Genre.Manual)
 abbrev ManualDeclSnippet := DeclSnippet (Verso.Doc.Block Verso.Genre.Manual)
 abbrev ManualDeclChunk := DeclChunk DenseSubVersoExport (Verso.Doc.Block Verso.Genre.Manual)
-
-/-- Cached page-level `VersoCast` rendering context so `Styles`, `Highlighter`,
-and `Manual` renderers keep one stable React component identity across popup updates. -/
-structure CastRenderState where
-  styles : VersoCast.Renderer.Styles
-  highlighter : VersoCast.Highlighting.Highlighter
-  renderers : VersoCast.Renderer.Renderers Verso.Genre.Manual
-  mathFn : Js.Any
-
-private def renderCastStylesheet (styles : VersoCast.Renderer.Styles) : ReactM Node := do
-  let props ← Js.Object.empty
-  Js.Object.set props styles.strings.keys.href styles.sheetId
-  Js.Object.set props styles.strings.keys.precedence styles.sheetId
-  Node.createElement (← ElementType.tag styles.strings.values.styleTag) props
-    (← Js.Array.ofArray #[← Node.text styles.sheet])
-
-private def getOrCreateCastState
-    (stateRef : RuntimeRef (Option CastRenderState))
-    (mathFn : @& Js.Any) : ReactM CastRenderState := do
-  if let some existing ← stateRef.get then
-    if ← Js.strictEqual existing.mathFn mathFn then
-      return existing
-  let styles ← VersoCast.Renderer.Styles.create
-  let highlighter ← VersoCast.Highlighting.Highlighter.create {}
-  let mathComponent? ← Manual.optionalMathComponent mathFn
-  let renderers ← Manual.createBlueprintManualRenderers styles highlighter mathComponent?
-  let state : CastRenderState := { styles, highlighter, renderers, mathFn }
-  stateRef.set (some state)
-  return state
 
 private def renderSignaturePre
     (highlighter : VersoCast.Highlighting.Highlighter)
@@ -267,7 +239,7 @@ def renderDeclSnippet
   }
   let mut rootChildren : Array Node := #[]
   if includeStylesheet then
-    rootChildren := rootChildren.push (← renderCastStylesheet cast.styles)
+    rootChildren := rootChildren.push (← cast.stylesheet)
   rootChildren := rootChildren.push lineNode
   rootChildren := rootChildren.push bodyNode
   jsx%{<div @props={rootProps}>{Js.Array.ofArray rootChildren}</div>}
@@ -279,15 +251,6 @@ abbrev LoadedDeclRow := DeclRow (DenseSubVersoExport × ManualDeclSnippet)
 def findRecord? (chunk : ManualDeclChunk) (recordKey : String) : Option ManualDeclSnippet :=
   (chunk.records.find? (·.1 == recordKey)).map (·.2)
 
-/-- Wrap a decoded `ManualDeclChunk` in a self-owning `JSL` handle so JS can
-cache it in a bounded LRU map without globals or re-decoding. -/
-def toChunkHandle (chunk : ManualDeclChunk) : RuntimeM Js.Any :=
-  Js.erase <$> LeanRef.toJSL chunk
-
-/-- Unwrap a cached `JSL ManualDeclChunk` handle in O(1). -/
-def fromChunkHandle (handle : @& Js.Any) : RuntimeM ManualDeclChunk :=
-  LeanRef.fromJSL (JsHandleView.unsafeCast handle)
-
 /-- Render one or more declaration rows (from `.leanDecl` or `codeOnlyPreview` statement popups)
 into a `<ul class="bp_code_hover_list bp_external_decl_list">` React tree with one hoisted
 VersoCast stylesheet and zero HTML string splicing. -/
@@ -296,7 +259,7 @@ def renderDeclList
     (rows : Array LoadedDeclRow)
     (mathFn : @& Js.Any)
     (panelKey : String := "main") : ReactM Node := do
-  let cast ← getOrCreateCastState castStateRef mathFn
+  let cast ← CastRenderState.getOrCreate castStateRef mathFn
   let mut items : Array Node := #[]
   for h : idx in [:rows.size] do
     let key := s!"row:{idx}"
@@ -350,7 +313,7 @@ def renderDeclList
           </div>
         </li>
       })
-  let sheet ← renderCastStylesheet cast.styles
+  let sheet ← cast.stylesheet
   jsx%{
     <ul className="bp_code_hover_list bp_external_decl_list">
       {pure sheet}

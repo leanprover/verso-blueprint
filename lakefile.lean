@@ -69,7 +69,7 @@ lean_lib VersoBlueprintVirProgram where
     `VersoBlueprintVir.PageUi.Dom,
     `VersoBlueprintVir.PageUi.Placement,
     `VersoBlueprintVir.PageUi.Surface,
-    `VersoBlueprintVir.PageUi.DeclPopup,
+    `VersoBlueprintVir.PageUi.TypedPopup,
     `VersoBlueprintVir.PageUi.InlinePreview,
     `VersoBlueprintVir.PageUi.RelationPanel,
     `VersoBlueprintVir.PageUi.Template,
@@ -134,7 +134,9 @@ lean_lib VersoBlueprintRuntime where
   srcDir := "src"
   roots := #[
     `VersoBlueprintRuntime.BlockHeading,
+    `VersoBlueprintRuntime.Chunk,
     `VersoBlueprintRuntime.DeclSnippet,
+    `VersoBlueprintRuntime.PreviewBody,
     `VersoBlueprintRuntime.ManifestPolicy,
     `VersoBlueprintRuntime.ManifestResolver,
     `VersoBlueprintRuntime.PopupPlacement,
@@ -234,6 +236,7 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.BlueprintProofLeanRefs.Roundtrip,
     `VersoBlueprintTests.BlueprintInlinePrecision,
     `VersoBlueprintTests.BlueprintLinkHover,
+    `VersoBlueprintTests.BlueprintPreviewBody,
     `VersoBlueprintTests.BlueprintMainWrapper,
     `VersoBlueprintTests.BlueprintPreviewResources,
     `VersoBlueprintTests.BlueprintMathLint,

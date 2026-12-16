@@ -272,6 +272,21 @@ class TestBlueprintSlidesRuntime:
         expect(node.locator(".bp_extra_slot_uses .bp_relation_chip")).to_have_text("uses 2")
         expect(node.locator(".bp_extra_slot_code .bp_code_link")).to_have_count(1)
         expect(node.locator(".bp_extra_slot_used_by .bp_relation_chip")).to_have_text("used by 1")
+        # Typed popups read the deck's own copy of the body chunks, and the slides
+        # hydrator sends their links to the Blueprint site.
+        body_requests: list[str] = []
+        page.on("request", lambda req: body_requests.append(req.url) if "/bodies/" in req.url else None)
+        node.locator(
+            '.bp_content .bp_inline_preview_ref[data-bp-preview-key="multiplication_spec--statement"]'
+        ).first.hover()
+        popup_body = page.locator("#bp-inline-preview-panel .bp_preview_panel_body")
+        expect(popup_body).to_contain_text("repeated addition")
+        popup_link = popup_body.locator("a[href*='addition_spec']").first
+        expect(popup_link).to_have_attribute("data-bp-slide-link", "blueprint")
+        expect(popup_link).to_have_attribute("target", "bp-slide-blueprint")
+        assert body_requests and all(url.startswith(slides_server) for url in body_requests)
+        page.mouse.move(1, 1)
+        expect(page.locator("#bp-inline-preview-panel")).to_be_hidden()
         assert node.locator(".bp_extras > .bp_extra_slot").evaluate_all(
             """slots => slots.map(slot => {
               if (slot.classList.contains("bp_extra_slot_group")) return "group";
