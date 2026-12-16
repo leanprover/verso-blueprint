@@ -98,6 +98,14 @@ def test_declaration_popup_preserves_diagnostic_rows(page, declaration_trigger, 
     assert not any("blueprint-html-cache.json" in url for url in requests)
 
 
+def wait_for_first_token(tokens):
+    # While the first token loads, Playwright's expect snapshots the expanded
+    # summary on each missing-element retry. That can stall rendering in Firefox.
+    token = tokens.first
+    token.wait_for(state="visible", timeout=5000)
+    return token
+
+
 @pytest.mark.parametrize("resource", ["/blueprint-manifest.json", "/snippets/"])
 @pytest.mark.parametrize("persisted", [False, True])
 def test_pagehide_during_declaration_load(page, declaration_trigger, resource, persisted):
@@ -107,7 +115,7 @@ def test_pagehide_during_declaration_load(page, declaration_trigger, resource, p
         }""", persisted)
     tokens = page.locator("#bp-inline-preview-panel [data-verso-token]")
     if persisted:
-        expect(tokens.first).to_be_visible()
+        wait_for_first_token(tokens)
     else:
         expect(tokens).to_have_count(0)
 
@@ -119,15 +127,14 @@ def test_escape_dismisses_cast_before_inline_preview(page, declaration_trigger, 
     panel = main
     if interaction == "child":
         # Reuse the same declaration as a nested trigger in the first panel.
-        expect(main.locator("[data-verso-token]").first).to_be_visible()
+        wait_for_first_token(main.locator("[data-verso-token]"))
         declaration_trigger.evaluate("""trigger => {
             const nested = trigger.cloneNode(true);
             document.querySelector('#bp-inline-preview-panel .bp_preview_panel_title').append(nested);
             nested.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
         }""")
         panel = page.locator("#bp-inline-preview-child-panel")
-    token = panel.locator("code.hl.lean[data-verso-hovers] [data-verso-token-index]").first
-    expect(token).to_be_visible()
+    token = wait_for_first_token(panel.locator("code.hl.lean[data-verso-hovers] [data-verso-token-index]"))
     code_el = panel.locator("code.hl.lean[data-verso-hovers]").first
     source_before = code_el.text_content()
     if interaction != "pointer":
