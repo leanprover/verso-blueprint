@@ -1847,7 +1847,7 @@ class TestPreviewRuntimeRegressions:
         payload = wrap.locator(":scope > script.bp-relation-entries")
         expect(payload).to_have_count(1)
         panel = open_relation_popup(page, chip)
-        expect(payload).to_have_count(0)
+        expect(payload).to_have_count(1)
         relation_list = panel.locator(".bp_relation_list")
         preview_surface = panel.locator(".bp_relation_preview")
 

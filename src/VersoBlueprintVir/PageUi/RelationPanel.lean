@@ -110,8 +110,8 @@ private def readRelationEntries (wrap : @& Element) :
     DomM (Array RelationRow) := do
   let some script ← querySel wrap ":scope > script.bp-relation-entries"
     | return #[]
+  -- The descriptor outlives the panel and supplies its rows again on remount.
   let raw ← getTextTrimmed script
-  script.remove
   if raw.isEmpty then return #[]
   let parsed ← try Js.JSON.parse (← jsStr raw) catch _ => return #[]
   let some arr ← jsAsArray? parsed | return #[]

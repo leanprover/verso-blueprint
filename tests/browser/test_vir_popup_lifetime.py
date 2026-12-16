@@ -166,31 +166,39 @@ def test_escape_dismisses_cast_before_inline_preview(page, declaration_trigger, 
         expect(main).to_be_visible()
 
 
-@pytest.mark.parametrize("kind", ["inline", "template", "relation"])
-def test_dismiss_pending_panel(page, server, kind):
-    """Dismiss a panel while its first selection is loading, even if still hidden."""
+def preview_panel(page, server, kind):
     path = {
         "template": "Blueprint-Summary",
         "relation": "Preview-Relationships",
         "inline": "Inline-Hover-Previews",
     }[kind]
     page.goto(f"{server}/{path}/")
-    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
     if kind == "template":
         trigger = page.locator('.bp_summary_preview_wrap_active[data-bp-preview-key="nested_inner--statement"]').first
         panels = page.locator(".bp_summary_preview_panel")
+        expected = "Nested inner preview definition."
     elif kind == "relation":
         trigger = page.locator(
             '.bp_wrapper[title="prepared_resource_multiple"] .bp_extra_slot_uses .bp_relation_chip'
         ).first
         panels = page.locator(".bp_relation_panel")
+        expected = "Available prepared resource body."
     else:
         trigger = page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_outer--statement"]').first
         panels = page.locator("#bp-inline-preview-panel")
+        expected = "Outer theorem refers to"
 
     def select():
         trigger.dispatch_event("click" if kind == "relation" else "mouseover")
 
+    return panels, select, expected
+
+
+@pytest.mark.parametrize("kind", ["inline", "template", "relation"])
+def test_dismiss_pending_panel(page, server, kind):
+    """Dismiss a panel while its first selection is loading, even if still hidden."""
+    panels, select, expected = preview_panel(page, server, kind)
+    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
     with hold_preview_response(page, "/bodies/", select):
         page.evaluate(blueprint_render_api_script("api.hidePreviewSurfaces(document);"))
         if kind == "relation":
@@ -201,22 +209,18 @@ def test_dismiss_pending_panel(page, server, kind):
     expect(panels.filter(visible=True)).to_have_count(0)
     # A fresh selection of the same key must still work after cancellation.
     select()
-    expected = {
-        "inline": "Outer theorem refers to",
-        "template": "Nested inner preview definition.",
-        "relation": "Available prepared resource body.",
-    }
-    expect(panels.filter(visible=True).first).to_contain_text(expected[kind])
+    expect(panels.filter(visible=True).first).to_contain_text(expected)
 
 
-def test_template_preview_rebinds_after_page_disposal(page, server):
-    page.goto(f"{server}/Blueprint-Summary/")
-    trigger = page.locator('.bp_summary_preview_wrap_active[data-bp-preview-key="nested_inner--statement"]').first
-    panels = page.locator(".bp_summary_preview_panel")
+@pytest.mark.parametrize("kind", ["template", "relation"])
+def test_preview_rebinds_after_page_disposal(page, server, kind):
+    panels, select, expected = preview_panel(page, server, kind)
     for _ in range(2):
         page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
-        trigger.dispatch_event("mouseover")
-        expect(panels.filter(visible=True)).to_contain_text("Nested inner preview definition.")
+        select()
+        if kind == "relation":
+            expect(panels.locator(".bp_relation_item")).to_have_count(2)
+        expect(panels.filter(visible=True)).to_contain_text(expected)
         page.evaluate("async () => (await import('/-verso-data/Commands/page-ui-vir.mjs')).disposePageUi()")
         expect(panels).to_have_count(0)
 
