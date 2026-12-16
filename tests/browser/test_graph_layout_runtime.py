@@ -1191,6 +1191,64 @@ class TestGraphLayoutRuntime:
             }"""
         )
 
+    def test_anchored_group_preview_sits_beside_its_node_inside_the_graph(self, server: str, page: Page):
+        page.set_viewport_size({"width": 1400, "height": 900})
+        goto_graph_page(page, f"{server}/Dependency-Graph/")
+        wait_for_graph(page)
+        page.locator(".bp_graph_view_select").first.select_option("group")
+        wait_for_rendered_variant(page, "group")
+
+        index = page.evaluate(
+            """() => {
+                const block = document.querySelector(".bp_graph_fullwidth");
+                block.__bpGraphState.groupHoverController.setBehavior({ placement: "anchored" });
+                const canvas = document.querySelector(".bp_graph_canvas").getBoundingClientRect();
+                const svg = document.querySelector(".bp_graph_canvas svg");
+                const hoverTargets = svg.__bpVariantState.hoverVariantByNodeId;
+                const nodes = [...svg.querySelectorAll("g.node")];
+                return nodes.findIndex((node) => {
+                    const box = node.getBoundingClientRect();
+                    return hoverTargets.has(node.id) &&
+                        box.left >= canvas.left && box.right <= canvas.right &&
+                        box.top >= canvas.top && box.bottom <= canvas.bottom;
+                });
+            }"""
+        )
+        assert index >= 0, "the group view should show a node with a hover preview"
+        node = page.locator(".bp_graph_canvas svg g.node").nth(index)
+        node.hover()
+
+        page.wait_for_function(
+            """() => {
+                const panel = document.querySelector(".bp_group_hover_preview");
+                return !!panel && !panel.hidden && panel.getAttribute("data-bp-placed") === "1";
+            }"""
+        )
+        geometry = page.evaluate(
+            """(index) => {
+                const rect = (el) => {
+                    const r = el.getBoundingClientRect();
+                    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+                };
+                return {
+                    placement: document.querySelector(".bp_group_hover_preview")
+                        .getAttribute("data-bp-preview-placement"),
+                    panel: rect(document.querySelector(".bp_group_hover_preview")),
+                    node: rect(document.querySelectorAll(".bp_graph_canvas svg g.node")[index]),
+                    block: rect(document.querySelector(".bp_graph_fullwidth"))
+                };
+            }""",
+            index,
+        )
+        panel, node_box, block = geometry["panel"], geometry["node"], geometry["block"]
+        assert geometry["placement"] == "anchored"
+        # The graph places the group preview to the side of its node, `offset` 10px away ...
+        assert panel["left"] >= node_box["right"] + 9 or panel["right"] <= node_box["left"] - 9, geometry
+        assert panel["top"] < node_box["bottom"] and panel["bottom"] > node_box["top"], geometry
+        # ... and keeps it `margin` 10px inside the graph block.
+        assert panel["left"] >= block["left"] + 9 and panel["right"] <= block["right"] - 9, geometry
+        assert panel["top"] >= block["top"] + 9 and panel["bottom"] <= block["bottom"] - 9, geometry
+
     def test_graph_page_does_not_force_extra_vertical_scroll(self, server: str, page: Page):
         page.set_viewport_size({"width": 1400, "height": 900})
         goto_graph_page(page, f"{server}/Dependency-Graph/")
