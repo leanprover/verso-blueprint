@@ -94,11 +94,11 @@ def Snapshot.completionItems (snapshot : Snapshot) : Array Item := Id.run do
   let input := r.contributions
   let retired := input.retiredBlockers.foldl (init := ({} : Std.HashSet Subject)) fun out blocker =>
     -- Retired prerequisites contribute through their selected parent only.
-    if blocker.requirement.isSome then out else
     match blocker.holder with
-    | .declaration key _ => out.insert (.realization key)
-    | .claim key => out.insert (.translation key.translation)
-    | holder => out.insert holder
+    | .requirement _ => out
+    | .subject (.declaration key _) => out.insert (.realization key)
+    | .subject (.claim key) => out.insert (.translation key.translation)
+    | .subject subject => out.insert subject
   let mut out : Array Item := #[]
   for model in r.realizations do
     let subject := Subject.realization model.key

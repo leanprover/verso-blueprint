@@ -87,6 +87,10 @@ private def expand (input : Input) (policies : Array TranslationPolicy := #[poli
 private def parseOptOut (json : String) : Except String PolicyOptOut :=
   (Json.parse json).bind fromJson?
 
+-- Captured on 4310f313. A change to the site encoding alone must not invalidate a judgment.
+private def expectV6 (r : Registry) (key : RequirementKey) (digest : String) : IO Unit :=
+  expect s!"unchanged v6 binding for {key.name}" (r.bindingFor key == some ("vbp-binding-sha256-v6:" ++ digest))
+
 private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) : IO Frontier.Snapshot := do
   let (_, frontier) := (Assessment.Snapshot.ofAssessment {} registry #[] expanded {}).completionWithFrontier
   IO.ofExcept (fromJson? (toJson frontier))
@@ -155,6 +159,7 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
     expect "the diagnostic identifies the authored definition and the reserved key"
       (issues.any fun d => d.code == DiagnosticCode.reservedPolicyIdentity &&
         d.subject == subject.compress && d.provenance.any (·.id == site))
+  expectV6 r q "68137dadaa5f86bfd7be6242f479f10474f90c7a1e5cfff3eb9d73b7ce7c3451"
   let approved ← withMockEvidence expanded.input `approved q mockReview
   let wider := addModel { input with evidence := approved.evidence, reviewSelections := approved.reviewSelections }
     (native main `implementation)
@@ -233,6 +238,7 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
     (.check { validator := `policyControl, outcome := .passed })
   let approved ← withMockEvidence checked `narrowApproval review mockReview
   let r ← registry approved
+  expectV6 r review "95ff4c7a570f14ac1f657753357f4b608e788a7615e63a3f502c791ab2f6dfb9"
   expect "the statement-only override is initially approved and covers the statement"
     ((r.coverageResult owner).any (·.complete) && (r.correspondenceResult owner).any (·.complete))
   let (doc, impl) := documentModel implementation "Computational body"
@@ -294,6 +300,7 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
       !r.evidence.any (fun ev => ev.requirement == judgment || ev.requirement == q) &&
       !r.bindingInputs.any (fun bound => bound.subject == .claim claim) &&
       quarantined.diagnostics.any (·.code == DiagnosticCode.retiredObligation))
+  expectV6 r dependency "3db231127c4029234fe64e745e0b32bc007f4a3b7666685201c42c61f14a3a22"
   expect "retirement blocks the surviving dependent while preserving its local binding"
     ((r.localResult dependency).complete && (r.resultForRequirement dependency).status == .blocked &&
       (r.resultForRequirement dependency).blockedBy == canonical #[q, judgment])
@@ -305,6 +312,7 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
         row.blockedBy.contains q && row.blockedBy.contains judgment))
   let restored ← expand input
   let restored ← registry restored.input
+  expectV6 restored judgment "c3af05cbed7bafbec0b243e74aad8bf59e57e4a48f92e6386a602cef9a0aabd5"
   expect "restoring the exact proof re-admits the saved approval"
     ((restored.localResult judgment).complete && (restored.localResult q).complete &&
       (restored.resultForRequirement dependency).complete)
@@ -341,7 +349,7 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
   expect "removing an implicit reviewer leaves the authored override assessable"
     ((r.correspondenceResult owner).any (·.complete) && (r.localResult q).complete &&
       (r.requirement? retired).isNone && r.reviewSelections.map (·.requirement) == #[q] &&
-      !r.contributions.retiredBlockers.any (·.requirement.isNone) &&
+      r.contributions.retiredBlockers.all (·.holder == .requirement dependent) &&
       (r.resultForRequirement dependent).blockedBy == #[old])
   let explicit := { input with translations := input.translations.map fun row => { row with value.required := #[retired] } }
   let explicit ← expand explicit

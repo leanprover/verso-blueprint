@@ -275,38 +275,38 @@ private def quarantine (input : Input) (live : Std.HashSet TranslationKey)
     bindingInputs := #[], realizations := #[], translations := #[] }
   let mut diagnostics := #[]
   let mut blockers := input.retiredBlockers
-  let strip (holder : Subject) (requirement : Option Name) (keys : Array RequirementKey)
+  let strip (holder : RetiredBlocker.Holder) (keys : Array RequirementKey)
       (blocked : Array RetiredBlocker) : Array RequirementKey × Array RetiredBlocker :=
     keys.foldl (init := (#[], blocked)) fun (kept, blocked) key =>
       match requirementCode key with
       | none => (kept.push key, blocked)
-      | some code => (kept, blocked.push ⟨holder, key, code, requirement⟩)
+      | some code => (kept, blocked.push ⟨holder, key, code⟩)
   for record in input.requirements do
     let key := record.value.key
     if let some code := requirementCode key then
       diagnostics := diagnostics.push (diagnostic key code record.provenance)
       continue
-    let (prerequisites, blocked) := strip key.subject (some key.name) record.value.prerequisites blockers
+    let (prerequisites, blocked) := strip (.requirement key) record.value.prerequisites blockers
     blockers := blocked
     out := { out with requirements := out.requirements.push { record with value.prerequisites := prerequisites } }
   for record in input.claims do
     if let some code := subjectCode (.claim record.value.key) then
       diagnostics := diagnostics.push (diagnostic record.value.key code record.provenance)
     else
-      let (required, blocked) := strip (.claim record.value.key) none record.value.required blockers
+      let (required, blocked) := strip (.subject (.claim record.value.key)) record.value.required blockers
       blockers := blocked
       out := { out with claims := out.claims.push { record with value.required := required } }
   for record in input.translations do
-    let (required, blocked) := strip (.translation record.value.key) none record.value.required blockers
+    let (required, blocked) := strip (.subject (.translation record.value.key)) record.value.required blockers
     blockers := blocked
     out := { out with translations := out.translations.push { record with value.required := required } }
   for record in input.realizations do
     let model := record.value
-    let (required, blocked) := strip (.realization model.key) none model.required blockers
+    let (required, blocked) := strip (.subject (.realization model.key)) model.required blockers
     blockers := blocked
     let mut declarations := #[]
     for decl in model.declarations do
-      let (required, blocked) := strip (.declaration model.key decl.object) none decl.required blockers
+      let (required, blocked) := strip (.subject (.declaration model.key decl.object)) decl.required blockers
       blockers := blocked
       declarations := declarations.push { decl with required }
     let body := if model.isPlanned then RealizationBody.planned else .materialized declarations model.documents

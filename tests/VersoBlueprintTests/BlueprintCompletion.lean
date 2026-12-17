@@ -122,7 +122,7 @@ run_cmd liftTermElabM do
   let retired := { review with name := `retired }
   let .ok unused := admit { input with
       translations := optional.contributions.translations
-      retiredBlockers := #[⟨review.subject, retired, DiagnosticCode.retiredObligation, some review.name⟩] }
+      retiredBlockers := #[⟨.requirement review, retired, DiagnosticCode.retiredObligation⟩] }
     | throwError "Could not admit the detached review"
   let detached : Assessment.Snapshot := { registry := unused, uses := #[] }
   ensure (detached.completionItems == navigation.completionItems)
