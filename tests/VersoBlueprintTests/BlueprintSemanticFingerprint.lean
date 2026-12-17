@@ -439,4 +439,69 @@ run_cmd liftTermElabM do
   finally
     setEnv original
 
+-- Warm delta rollback after partial work and incremental warm-session scaling.
+run_cmd liftTermElabM do
+  let original ← getEnv
+  let project := `deltaScalingProject
+  try
+    let count := 150
+    let mut names : Array Name := Array.mkEmpty count
+    for i in [:count] do
+      let name := Name.mkSimple s!"DeltaScalingNode_{i}"
+      let rhs :=
+        if i == 0 then mkNatLit 0
+        else mkApp2 (mkConst ``Nat.add) (mkConst names[i - 1]!) (mkNatLit i)
+      addDecl <| .defnDecl {
+        name, levelParams := [], type := mkConst ``Nat, value := rhs
+        hints := .abbrev, safety := .safe }
+      names := names.push name
+    let session ← Semantic.newSession
+    let mut stmtDigests : Array String := Array.mkEmpty count
+    let mut implDigests : Array String := Array.mkEmpty count
+    for i in [:count] do
+      let name := names[i]!
+      let .ok stmt ← session.context project #[name] .statement
+        | throwError "Statement capture failed for {name}"
+      let .ok impl ← session.context project #[name] .implementation
+        | throwError "Implementation capture failed for {name}"
+      stmtDigests := stmtDigests.push stmt
+      implDigests := implDigests.push impl
+      if i == 0 || i == 49 || i == 99 then
+        let warmSizes ← session.sizes
+        let nextValid := names[i + 1]!
+        -- A failing multi-root request where the first root is valid and unseen
+        -- must discard its request-local expression/declaration deltas cleanly.
+        let bad ← session.context project #[nextValid, `Missing.DeltaRollbackRoot] .implementation
+        ensure (!bad.isOk) "Missing second root in warm multi-root request was accepted"
+        ensure ((← session.sizes) == warmSizes)
+          "Failed warm multi-root request leaked partial deltas into committed cache"
+        let tracedBad ← withOptions (·.setBool `trace.blueprint.capture.semantic true) do
+          session.context project #[nextValid, `Missing.DeltaRollbackRoot] .statement
+        ensure (!tracedBad.isOk && (← session.sizes) == warmSizes)
+          "Traced failed warm multi-root request mutated committed cache"
+    let finalSizes ← session.sizes
+    ensure (finalSizes.1 > 0 && finalSizes.2 >= count)
+      "Warm incremental session did not populate expected expression/declaration entries"
+    -- Re-querying all roots must be a pure warm hit with identical digests and zero growth.
+    for i in [:count] do
+      let .ok stmt ← session.context project #[names[i]!] .statement
+        | throwError "Warm repeat statement failed"
+      let .ok impl ← session.context project #[names[i]!] .implementation
+        | throwError "Warm repeat implementation failed"
+      ensure (stmt == stmtDigests[i]! && impl == implDigests[i]!)
+        "Warm repeat lookup diverged from committed digest"
+    ensure ((← session.sizes) == finalSizes)
+      "Warm repeat lookups grew the committed semantic tables"
+    -- Spot-check early, middle, and late roots against fresh sessions.
+    for idx in #[0, count / 2, count - 1] do
+      let fresh ← Semantic.newSession
+      let .ok freshStmt ← fresh.context project #[names[idx]!] .statement
+        | throwError "Fresh statement capture failed"
+      let .ok freshImpl ← fresh.context project #[names[idx]!] .implementation
+        | throwError "Fresh implementation capture failed"
+      ensure (freshStmt == stmtDigests[idx]! && freshImpl == implDigests[idx]!)
+        s!"Warm incremental digest at index {idx} differed from a fresh session"
+  finally
+    setEnv original
+
 end VersoBlueprintTests.BlueprintSemanticFingerprint
