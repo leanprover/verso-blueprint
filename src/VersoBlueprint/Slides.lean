@@ -76,8 +76,7 @@ private def slidesMainWithBlueprintRenderer
     (manifest? : Option Informal.PreviewManifest.File)
     (htmlCache? : Option Informal.PreviewManifest.HtmlCache.File)
     (typedBodies : Std.HashMap String (Array Informal.PreviewSource.ManualBlock))
-    (doc : Verso.Doc.Part VersoSlides.Slides)
-    (quiet : Bool := false) : IO UInt32 := do
+    (doc : Verso.Doc.Part VersoSlides.Slides) : IO UInt32 := do
   let config := withBlueprintSlideTexPrelude config htmlCache?
   let assetPlan ← collectSlideAssets config
   let hasError ← IO.mkRef false
@@ -124,8 +123,6 @@ private def slidesMainWithBlueprintRenderer
   VersoSlides.writeVendoredAssets dir config.theme
   writeSlideAssets dir assetPlan
   writeSlideImages dir traverseState.imageFiles
-  unless quiet do
-    IO.println s!"Slides written to {indexPath}"
   if ← hasError.get then
     IO.eprintln "Errors were encountered!"
     pure 1
@@ -157,11 +154,17 @@ public def slidesMainWithBlueprintPreviews
     | some manifest, some dataDir =>
       Informal.PreviewBody.readBodies dataDir (manifest.previews.filterMap (·.typedBody))
     | _, _ => pure {}
-  let rc ← slidesMainWithBlueprintRenderer config manifest? htmlCache? typedBodies doc (quiet := quiet)
-  if rc == 0 then
-    Informal.PreviewManifest.writeBlueprintRuntimeModules (config.outputDir / "-verso-data")
-    writeBlueprintSlidesRuntimeModules config.outputDir
-    copyBlueprintSiteData config.outputDir previewManifest? htmlCachePath?
+  let destination ← VersoBlueprint.HtmlRoutes.resolveCanonicalOutputPath config.outputDir
+  let rc ← VersoBlueprint.OutputTransaction.run destination (deck := true) fun stage => pure do
+    let rc ← slidesMainWithBlueprintRenderer { config with outputDir := stage }
+      manifest? htmlCache? typedBodies doc
+    if rc == 0 then
+      Informal.PreviewManifest.writeBlueprintRuntimeModules (stage / "-verso-data")
+      writeBlueprintSlidesRuntimeModules stage
+      copyBlueprintSiteData stage previewManifest? htmlCachePath?
+    return (rc, false)
+  if rc == 0 && !quiet then
+    IO.println s!"Slides written to {config.outputDir / "index.html"}"
   pure rc
 
 end Informal.Slides

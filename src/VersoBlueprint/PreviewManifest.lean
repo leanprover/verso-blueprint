@@ -33,7 +33,7 @@ import VersoBlueprint.Commands.Graph
 import VersoBlueprint.Git
 import VersoBlueprint.Html
 import VersoBlueprint.HtmlDocument
-import VersoBlueprint.HtmlRoutes
+import VersoBlueprint.OutputTransaction
 import VersoBlueprint.Process
 import VersoBlueprint.Resolve
 import VersoBlueprint.Rosetta
@@ -692,45 +692,6 @@ private def pageRuntimeModules : Array (String × String) := #[
   ("Commands/graph-runtime-id.mjs", graphRuntimeIdModuleMjs)
 ]
 
-/--
-Remove the previous generation's outputs from a generated `directory`. Its files are
-content-hashed, so a regeneration into the same output would otherwise leave old files
-beside the new ones, and Slides would copy them too.
-
-Only entries that `owns` recognizes by name and type are removed, unless `current`
-names them. The pass checks `directory` and its immediate entries without following a
-symbolic link, so a linked directory or entry is left alone. It is not a general
-protection: writing the current generation still assumes a trusted destination, and
-replacement is not atomic. Callers prune after that write succeeds.
--/
-public def pruneStaleOutputs (directory : System.FilePath) (current : Std.HashSet String)
-    (owns : String → IO.FS.FileType → Bool) : IO Unit := do
-  let some root ← (some <$> directory.symlinkMetadata).catchExceptions (fun _ => pure none)
-    | return
-  unless root.type == .dir do return
-  for entry in ← directory.readDir do
-    if current.contains entry.fileName then continue
-    let type := (← entry.path.symlinkMetadata).type
-    unless owns entry.fileName type do continue
-    match type with
-    | .file => IO.FS.removeFile entry.path
-    | .dir => IO.FS.removeDirAll entry.path
-    | _ => pure ()
-
-/-- Whether `name` is a chunk this store writes, as a regular file. -/
-public def ownsChunk (store : VersoBlueprint.ChunkStore) (name : String) (type : IO.FS.FileType) :
-    Bool :=
-  type == .file && store.isChunkName name
-
-/-- Whether `name` is a VIR output: a `<content id>.virres` program pack or the runtime's
-`<content id>` directory. -/
-private def ownsVirOutput (name : String) (type : IO.FS.FileType) : Bool :=
-  let contentId (id : String) := id.length == 64 && VersoBlueprint.isLowerHex id
-  match type, name.splitOn "." with
-  | .file, [id, "virres"] => contentId id
-  | .dir, [id] => contentId id
-  | _, _ => false
-
 private def writeDataFile (dataDir : System.FilePath) (relativePath contents : String) : IO Unit := do
   let path := dataDir / relativePath
   IO.FS.createDirAll (path.parent.getD ".")
@@ -746,9 +707,6 @@ private def writePreviewRuntimeModules (dataDir : System.FilePath) : IO Unit := 
   for module in previewRuntimeModules do
     IO.FS.writeFile (runtimeDir / module.fst) module.snd
 
-/-- The `-verso-data/` subdirectory that holds the VIR runtime and program pack. -/
-private def virOutputPrefix : String := "vir"
-
 /-- Write the private browser runtime under `-verso-data/`. -/
 public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit := do
   IO.FS.createDirAll dataDir
@@ -757,7 +715,7 @@ public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit :=
   writePageRuntimeModules dataDir
   writePreviewRuntimeModules dataDir
   let site ← IO.ofExcept <|
-    (VersoBlueprintVir.resources.forSite virOutputPrefix).mapError reprStr
+    (VersoBlueprintVir.resources.forSite VersoBlueprint.OutputTransaction.virOutputPrefix).mapError reprStr
   unless site.programPacks.size == 1 do
     throw <| IO.userError "Blueprint clients require exactly one VIR program"
   for file in site.files do
@@ -777,9 +735,6 @@ public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit :=
       ("manifestResolveDeclaration", toJson "VersoBlueprint.Manifest.resolveDeclaration"),
       ("manifestInspectSource", toJson "VersoBlueprint.Manifest.inspectSource")])]
   writeDataFile dataDir "Commands/blueprint-vir.mjs" ("export default " ++ config.compress ++ ";\n")
-  -- Each file is `vir/<content id>.virres` or under the runtime's `vir/<content id>/`.
-  let current := site.files.filterMap fun file => (System.FilePath.mk file.path).components[1]?
-  pruneStaleOutputs (dataDir / virOutputPrefix) (.ofArray current) ownsVirOutput
 
 inductive EntryKind where
   | block
@@ -3044,7 +2999,7 @@ private def dumpHtmlCache
   dumpPreviewDataJson (fun files => toJson files.htmlCache)
     text options extensionImpls config externalMarkupConfig
 
-/-- Write the preview data files into a site's data directory: the manifest, the HTML
+/-- Write the preview data files into a fresh site data directory: the manifest, the HTML
 cache, and the declaration snippet and typed body chunks they refer to. -/
 def Files.writeTo (files : Files) (dataDir : System.FilePath) : IO Unit := do
   IO.FS.createDirAll dataDir
@@ -3059,7 +3014,6 @@ def Files.writeTo (files : Files) (dataDir : System.FilePath) : IO Unit := do
       IO.FS.createDirAll directory
       for (name, json) in chunks do
         IO.FS.writeFile (directory / name) json
-    pruneStaleOutputs directory (.ofArray (chunks.map (·.fst))) (ownsChunk store)
 
 
 private def readJsonFileOrEmptyObject (path : System.FilePath) : IO Json := do
@@ -3252,11 +3206,11 @@ where
     let buildMetadata ← readBuildMetadata
     let extraSteps := emitBuildMetadata buildMetadata :: extraSteps
     let canonicalDest ← VersoBlueprint.HtmlRoutes.resolveCanonicalOutputPath cfg.destination
-    let cfg := { cfg with destination := canonicalDest }
     let mayEmitMulti := match cfg.emitHtmlMulti with
       | .no | .delay _ => false
       | _ => true
-    let runEmission : IO (UInt32 × Bool) := do
+    let runEmission (destination publishTo : System.FilePath) : IO (UInt32 × Bool) := do
+      let cfg := { cfg with destination }
       let multiEmittedRef ← IO.mkRef false
       let action : ReaderT ExtensionImpls (BuildLogT IO) Unit := do
         if cfg.emitTeX then
@@ -3272,7 +3226,7 @@ where
           withTimedBuildProgress cfg.verbose s!"word count emission to {wcFile}" <|
             wordCount wcFile cfg.toConfig text
         if pdfOptions.enabled then
-          Informal.TeX.Pdf.compile pdfOptions cfg.toConfig
+          Informal.TeX.Pdf.compile pdfOptions cfg.toConfig publishTo
       let code ← Verso.runWithLogger (action.run extensionImpls)
       return (code, ← multiEmittedRef.get)
     match ← IO.getEnv VersoBlueprint.HtmlRoutes.routeHandoffEnvVar with
@@ -3281,33 +3235,24 @@ where
         -- already holds the output lock, an empty, unreadable, malformed, or
         -- destination-mismatched handoff must fail promptly instead of falling back
         -- to standalone locking (which could deadlock against the parent) or writing
-        -- HTML into a different directory than the parent's receipt destination.
+        -- HTML into a different directory than the parent's staging directory.
         let trimmed := raw.trimAscii.toString
         if trimmed.isEmpty then
           throw <| IO.userError s!"{VersoBlueprint.HtmlRoutes.routeHandoffEnvVar} is set but empty"
         let handoffPath := System.FilePath.mk trimmed
         let handoff ← VersoBlueprint.HtmlRoutes.readRouteHandoff handoffPath
-        if handoff.lockedDestination != canonicalDest.toString then
+        if handoff.stagingDirectory != canonicalDest.toString then
           throw <| IO.userError
-            s!"{VersoBlueprint.HtmlRoutes.routeHandoffEnvVar} locks '{handoff.lockedDestination}', not '{canonicalDest}'"
+            s!"{VersoBlueprint.HtmlRoutes.routeHandoffEnvVar} locks '{handoff.lockedDestination}' and expects staging at '{handoff.stagingDirectory}', got '{canonicalDest}'"
         if mayEmitMulti && handoff.emittedMultiHtml then
           VersoBlueprint.HtmlRoutes.writeRouteHandoff handoffPath { handoff with emittedMultiHtml := false }
-        let (code, multiEmitted) ← runEmission
+        let (code, multiEmitted) ← runEmission canonicalDest handoff.lockedDestination
         if code == 0 && multiEmitted then
           VersoBlueprint.HtmlRoutes.writeRouteHandoff handoffPath
             { handoff with emittedMultiHtml := true }
         pure code
     | none =>
-        let lockDir ← VersoBlueprint.HtmlRoutes.defaultBuildLockDir
-        VersoBlueprint.HtmlRoutes.withBuildOutputLock lockDir canonicalDest do
-          let (code, multiEmitted) ← runEmission
-          if code == 0 && multiEmitted then
-            let previousRoutes ← VersoBlueprint.HtmlRoutes.loadCommittedOwnedHtmlRoutes canonicalDest
-            let pruned ← VersoBlueprint.HtmlRoutes.commitRetiredAndOwnedHtmlRoutes
-              canonicalDest (canonicalDest / "html-multi") previousRoutes
-            if cfg.verbose && !pruned.isEmpty then
-              IO.eprintln s!"Pruned {pruned.size} retired generated HTML route(s): {String.intercalate ", " pruned.toList}"
-          pure code
+        VersoBlueprint.OutputTransaction.run canonicalDest fun stage => pure (runEmission stage canonicalDest)
 
 /-- Generate a document using semantic data captured after all generator imports. -/
 def blueprintMain (text : Part Manual)

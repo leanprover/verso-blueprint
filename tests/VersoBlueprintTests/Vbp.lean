@@ -2298,16 +2298,17 @@ open Verso Genre Manual in
           pure false
         catch _ =>
           pure true
-      unless threw && (← VersoBlueprint.Vbp.loadCommittedOwnedHtmlRoutes site6b) == prev6b do
+      unless threw && (← (html6b / "Old" / "index.html").pathExists) &&
+          (← VersoBlueprint.Vbp.loadCommittedOwnedHtmlRoutes site6b) == prev6b do
         throw <| IO.userError "Inaccessible route dir during prune must throw and retain committed receipt"
     finally
       let _ ← (chmod "700" blockedDir).toBaseIO
     let retryPrev6b ← VersoBlueprint.Vbp.loadCommittedOwnedHtmlRoutes site6b
     let retryPruned6b ← VersoBlueprint.Vbp.commitRetiredAndOwnedHtmlRoutes site6b html6b retryPrev6b
-    unless retryPruned6b == #["/Other/"] &&
+    unless retryPruned6b == #["/Old/", "/Other/"] &&
         !(← (site6b / VersoBlueprint.Vbp.committedOwnedRoutesFilename).pathExists) &&
         (← VersoBlueprint.Vbp.checkHtmlRoutes site6b).isEmpty do
-      throw <| IO.userError s!"Expected /Other/ pruned on retry after restoring permissions: {repr retryPruned6b}"
+      throw <| IO.userError s!"Expected both pages pruned on retry after restoring permissions: {repr retryPruned6b}"
     -- 6c. `canonicalOutputPathKey` propagates permission errors.
     let lockedParent := site6b / "locked-parent"
     IO.FS.createDirAll lockedParent
@@ -2398,6 +2399,7 @@ open Verso Genre Manual in
   let handoffPath7 := site7Parent / "test.handoff.json"
   let initialHandoff : VersoBlueprint.Vbp.RouteHandoff := {
     lockedDestination := (← VersoBlueprint.Vbp.resolveCanonicalOutputPath site7).toString
+    stagingDirectory := (site7Parent / "staging").toString
   }
   VersoBlueprint.Vbp.writeRouteHandoff handoffPath7 initialHandoff
   unless (← VersoBlueprint.Vbp.readRouteHandoff handoffPath7) == initialHandoff do

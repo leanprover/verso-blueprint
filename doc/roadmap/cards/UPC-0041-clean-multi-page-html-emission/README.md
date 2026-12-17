@@ -4,12 +4,12 @@ Status: open
 Kind: upstream-api
 Priority: medium
 Origin: upstream-verso
-Last reviewed: 2026-12-10
+Last reviewed: 2026-12-17
 Owner: none
 Issue: none linked
 PR: none linked
 Upstream timing: next supported-toolchain bump
-Removal target: route-ownership receipt, lock, handoff, and pruning logic in `src/VersoBlueprint/HtmlRoutes.lean`, `src/VersoBlueprint/PreviewManifest.lean`, and `src/VersoBlueprint/VbpMain.lean` (keeping `checkHtmlRoutes` audit semantics only if still needed)
+Removal target: staging in `src/VersoBlueprint/OutputTransaction.lean` and the route-ownership receipt, lock, handoff and pruning logic in `src/VersoBlueprint/HtmlRoutes.lean`, `src/VersoBlueprint/PreviewManifest.lean`, and `src/VersoBlueprint/VbpMain.lean` (keeping `checkHtmlRoutes` audit semantics only if still needed)
 Related cards: UPC-0015, UPC-0039
 
 ## Summary
@@ -22,7 +22,10 @@ Every Verso manual (and every Verso Blueprint project) that rebuilds into an exi
 
 ## Roadmap Decision
 
-Track upstream in Verso (`Manual` multi-page HTML emission). Keep the Blueprint-local committed ownership receipt, shared lock, and handoff workaround landed in `#577` until Verso's emitter owns clean multi-page output natively, then delete the local workaround.
+Keep the VBP transaction until Verso, Lake or another build system can publish
+the entire generator result after post-render checks. Clean multi-page output
+from Verso alone would let us retire the section receipt, while the outer
+transaction would still cover project checks, other formats and slide decks.
 
 ## Reproduction Status
 
@@ -59,4 +62,12 @@ Confirmed and covered by Blueprint's local unit and end-to-end regressions in `t
 ## Current Workaround
 
 - Blueprint implements external per-user output locking (`withBuildOutputLock`), a committed ownership receipt (`<output>/.vbp-owned-html-routes.json`) keyed by exact `(byteSize, mtime, SHA-256)` snapshots of verified Verso section pages, and an exact-destination `VBP_ROUTE_HANDOFF_FILE` handoff between `vbp build` and `blueprintMainCore`.
-- Once Verso provides clean multi-page HTML emission, delete the locking, handoff, receipt, and pruning machinery from `src/VersoBlueprint/HtmlRoutes.lean`, `src/VersoBlueprint/PreviewManifest.lean`, and `src/VersoBlueprint/VbpMain.lean` (along with the corresponding unit/integration tests and `vbp.md` workaround notes).
+- `src/VersoBlueprint/OutputTransaction.lean` renders into a fresh directory on
+  the destination filesystem. Publication uses reversible renames under the
+  output lock. It carries forward unrelated files and leaves unrequested
+  formats alone. A rollback failure retains the workspace for manual recovery.
+  A reader racing publication can observe a rename gap or mixed formats.
+  Power loss and process termination during publication are outside this guarantee.
+- Retire the workaround once the upstream build boundary passes the failed
+  post-render, failed publication, retry and concurrent writer tests, including
+  direct generator entry points and slide deck asset copies.

@@ -2236,9 +2236,22 @@ Use `build --output <dir>` to choose a destination and `query --site <dir>` or
 with `-` with `./`. Argument errors exit with code 2 before loading the project
 or generated data. `check` accepts only `--site <dir>` and rejects extra arguments.
 
-`build` discovers the generator, then uses Lake to build its imports and execute it;
-VBP can optionally serve the result. When a maintainer harness or advanced CI
-job cannot use `vbp`, the equivalent lower-level command is:
+`build` discovers the generator and uses Lake to build its imports. It gives the
+generator a fresh output directory and publishes the result only after the
+generator exits successfully. A failed rebuild leaves the last successful site
+available, including when a project check fails after rendering. Only requested
+formats change. Keep the site on a filesystem with enough space for both copies.
+Use `vbp serve` to preview a site across rebuilds. A server started with its
+working directory inside a replaced HTML directory may need restarting.
+
+Generators and post-render steps should write relative to the supplied output
+directory. Its absolute path is temporary. Use relative links in published files.
+Explicit checkpoint and word-count paths and other writes outside that directory
+are separate side effects.
+
+For a direct generator invocation, the transaction ends when the Blueprint entry
+point returns. Put checks in its `extraSteps` or use `vbp build` to include later
+project checks. For example, a maintainer can run the generator directly with
 
 ```bash
 lake lean <GeneratorMain>.lean -- --run <GeneratorMain>.lean --output _out/site
@@ -2250,7 +2263,9 @@ The project helper can emit TeX and compile a PDF in the same run:
 lake exe vbp build --pdf
 ```
 
-The PDF is written to `_out/site/pdf/main.pdf`. The default engine is
+The PDF is written to `_out/site/pdf/main.pdf`. TeX caches live under
+`.lake/build/verso-blueprint/tex-cache/` and are reused across builds of the
+same destination. The default engine is
 `lualatex`, run with `-shell-escape` because Verso TeX output may include
 assets that require it. Use `--pdf-engine <cmd>` for another
 lualatex-compatible command and `--pdf-runs <n>` to change the number of LaTeX

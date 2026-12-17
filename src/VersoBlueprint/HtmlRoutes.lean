@@ -67,7 +67,7 @@ private def currentSectionRoutes (xref : Json) : Except String (Std.HashSet Stri
 
 /-- Read symlink metadata for `path`, returning `none` only when the path does
 not exist and propagating permission or other I/O errors. -/
-private def symlinkMetadataIfExists (path : FilePath) : IO (Option IO.FS.Metadata) := do
+def symlinkMetadataIfExists (path : FilePath) : IO (Option IO.FS.Metadata) := do
   try
     return some (← path.symlinkMetadata)
   catch
@@ -244,22 +244,15 @@ def snapshotOwnedHtmlRoutes (htmlRoot : FilePath) : IO (Array OwnedHtmlRoute) :=
       }
   return owned.qsort (·.route < ·.route)
 
-/-- Compare `previous` against `htmlRoot / "xref.json"` and remove only verified
-previous-build Verso `index.html` pages that were retired by the current build
-(present in `previous`, absent from the new `xref.json`, still contained under
-real non-symlink directories, and untouched by the current build), then remove
-strictly empty ancestor directories up to (never including) `htmlRoot`.
-
-Returns `some pruned` when cleanup completed (including when `previous` is
-empty), and `none` when `previous` is non-empty but `htmlRoot` or a valid root
-section table in `xref.json` is unavailable so callers can retain the previous
-committed ownership receipt. -/
-private def pruneRetiredHtmlRoutesCore
-    (htmlRoot : FilePath) (previous : Array OwnedHtmlRoute) : IO (Option (Array String)) := do
+/-- Compare the new xref with verified files in the last published tree without
+modifying either. A missing section table leaves the old receipt in force. -/
+private def retiredHtmlRoutes?
+    (htmlRoot newRoot : FilePath) (previous : Array OwnedHtmlRoute) :
+    IO (Option (Array OwnedHtmlRoute)) := do
   if previous.isEmpty then return some #[]
-  let some rootMeta ← symlinkMetadataIfExists htmlRoot | return none
+  let some rootMeta ← symlinkMetadataIfExists newRoot | return none
   unless rootMeta.type == .dir do return none
-  let xrefPath := htmlRoot / "xref.json"
+  let xrefPath := newRoot / "xref.json"
   let some xrefMeta ← symlinkMetadataIfExists xrefPath | return none
   unless xrefMeta.type == .file do return none
   let .ok currentRoutes := Json.parse (← IO.FS.readFile xrefPath) >>= currentSectionRoutes
@@ -268,7 +261,7 @@ private def pruneRetiredHtmlRoutesCore
   let retired := previous.filter fun item => !currentRoutes.contains item.route
   let deepestFirst := retired.qsort fun a b =>
     a.segments.size > b.segments.size || (a.segments.size == b.segments.size && a.route < b.route)
-  let mut pruned : Array String := #[]
+  let mut verified : Array OwnedHtmlRoute := #[]
   for item in deepestFirst do
     let some dir ← resolveContainedDir? htmlRoot item.segments | continue
     let indexPath := dir / "index.html"
@@ -279,6 +272,15 @@ private def pruneRetiredHtmlRoutesCore
         fileMeta.modified.nsec == item.modifiedNsec do continue
     let bytes ← IO.FS.readBinFile indexPath
     unless Informal.SHA256.digest bytes == item.contentSha256 do continue
+    verified := verified.push item
+  return some verified
+
+private def pruneRetiredHtmlRoutesCore
+    (htmlRoot : FilePath) (previous : Array OwnedHtmlRoute) : IO (Option (Array String)) := do
+  let some retired ← retiredHtmlRoutes? htmlRoot htmlRoot previous | return none
+  let mut pruned := #[]
+  for item in retired do
+    let indexPath := item.segments.foldl (· / ·) htmlRoot / "index.html"
     IO.FS.removeFile indexPath
     pruned := pruned.push item.route
     let mut remaining := item.segments.size
@@ -471,6 +473,7 @@ until the full generator process exits) and `blueprintMainCore` (which knows
 whether multi-page HTML emission succeeded). -/
 structure RouteHandoff where
   lockedDestination : String
+  stagingDirectory : String
   emittedMultiHtml : Bool := false
   deriving Repr, BEq, ToJson, FromJson
 
@@ -617,6 +620,20 @@ private def saveCommittedOwnedHtmlRoutes (outputDir : FilePath) (routes : Array 
     IO.FS.removeFile tmp
   writeNewRegularFile tmp (toJson routes).compress
   IO.FS.rename tmp target
+
+/-- Prepare the receipt beside the staged HTML. The publisher retires the returned
+paths together with the rest of the build, including a now-empty receipt. -/
+def stageHtmlRoutes (destination stage : FilePath) : IO (Array FilePath) := do
+  let previous ← loadCommittedOwnedHtmlRoutes destination
+  let some retired ← retiredHtmlRoutes? (destination / "html-multi") (stage / "html-multi") previous
+    | throw <| IO.userError "cannot publish multi-page HTML without a root section table"
+  let current ← snapshotOwnedHtmlRoutes (stage / "html-multi")
+  let paths := retired.map fun item =>
+    item.segments.foldl (· / ·) (FilePath.mk "html-multi") / "index.html"
+  if current.isEmpty then
+    return paths.push ⟨committedOwnedRoutesFilename⟩
+  saveCommittedOwnedHtmlRoutes stage current
+  return paths
 
 private def removeCommittedOwnedHtmlRoutesIfExists (outputDir : FilePath) : IO Unit := do
   let target := outputDir / committedOwnedRoutesFilename

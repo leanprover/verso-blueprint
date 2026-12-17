@@ -237,9 +237,18 @@ def main() -> int:
             if r1_routes != ["/Old-Chapter/"] or not (post_fail / "site/html-multi/Old-Chapter/index.html").exists():
                 raise SystemExit(f"unexpected build 1 state: routes={r1_routes}")
 
+            def published_files() -> dict[Path, bytes]:
+                return {
+                    path.relative_to(post_fail / "site"): path.read_bytes()
+                    for path in (post_fail / "site").rglob("*") if path.is_file()
+                }
+
+            previous = published_files()
             r2 = run_vbp_build("v2-fail-post", "site")
             if r2.returncode != 17:
                 raise SystemExit(f"expected exit 17 from post-render failure, got {r2.returncode}: {r2.stderr}")
+            if published_files() != previous or list(post_fail.glob(".vbp-build-*")):
+                raise SystemExit("post-render failure changed the published tree or leaked staging files")
             r2_routes = [item["route"] for item in json.loads(receipt_file.read_text(encoding="utf-8"))]
             if r2_routes != ["/Old-Chapter/"] or not (post_fail / "site/html-multi/Old-Chapter/index.html").exists():
                 raise SystemExit(

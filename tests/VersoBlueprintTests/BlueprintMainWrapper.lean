@@ -192,6 +192,10 @@ printf '%s\n' "$@" > "$outdir/fake-engine-args.txt"
   printf '%s\n' "${TEXMFCACHE:-}"
   printf '%s\n' "${TEXMFCONFIG:-}"
 } > "$outdir/fake-engine-env.txt"
+if [ -e "$TEXMFCACHE/warmed" ]; then
+  printf 'reused' > "$outdir/fake-cache.txt"
+fi
+touch "$TEXMFCACHE/warmed"
 {
   for name in main.pdf main.aux main.toc main.out main.log; do
     if [ -e "$outdir/$name" ]; then
@@ -241,6 +245,8 @@ private def writeFakePdfEngine (root : System.FilePath) : IO System.FilePath := 
     let code2 ← runPdfBuild
     let argsLog ← IO.FS.readFile (pdfDir / "fake-engine-args.txt")
     let envLog ← IO.FS.readFile (pdfDir / "fake-engine-env.txt")
+    let key ← VersoBlueprint.HtmlRoutes.canonicalOutputPathKey outDir
+    let cache := (← IO.currentDir) / ".lake" / "build" / "verso-blueprint" / "tex-cache" / key
     let staleBeforeLog ← IO.FS.readFile (pdfDir / "fake-stale-before.txt")
     let tex ← IO.FS.readFile (outDir / "tex" / "main.tex")
     pure <|
@@ -254,11 +260,13 @@ private def writeFakePdfEngine (root : System.FilePath) : IO System.FilePath := 
         hasSubstr tex "upstream statement marker" &&
         hasSubstr argsLog "-shell-escape" &&
         hasSubstr argsLog "-halt-on-error" &&
-        hasSubstr argsLog s!"-output-directory={pdfDir}" &&
+        hasSubstr argsLog "-output-directory=" && !hasSubstr argsLog pdfDir.toString &&
+        (← IO.FS.readFile (pdfDir / "fake-cache.txt")) == "reused" &&
+        !(← (outDir / "tex-cache").pathExists) &&
         hasSubstr argsLog "main.tex" &&
-        hasSubstr envLog (outDir / "tex-cache" / "var").toString &&
-        hasSubstr envLog (outDir / "tex-cache" / "cache").toString &&
-        hasSubstr envLog (outDir / "tex-cache" / "config").toString &&
+        hasSubstr envLog (cache / "var").toString &&
+        hasSubstr envLog (cache / "cache").toString &&
+        hasSubstr envLog (cache / "config").toString &&
         staleBeforeLog.trimAscii.isEmpty
 
 private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
@@ -429,12 +437,16 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
   let output := root / "resumed"
   let seen ← IO.mkRef false
   let step : Informal.PreviewManifest.BlueprintExtraStep := fun prepared => do
-    seen.set (prepared.text.titleString == "PDF Smoke" && prepared.config.destination == output)
+    let staged := prepared.config.destination
+    seen.set (prepared.text.titleString == "PDF Smoke" && staged != output &&
+      (← (staged / "html-multi" / "index.html").pathExists) && !(← output.pathExists))
+    IO.FS.writeFile (staged / "post-render.txt") "ready"
   let (_, code) ← IO.FS.withIsolatedStreams <|
     Informal.PreviewManifest.blueprintMain highlightedStartupPatchDoc.toPart (options := [])
       (config := { cfg with destination := output, emitHtmlMulti := .resumeFrom path })
       (extraSteps := [step])
-  unless code == 0 && (← seen.get) && (← (output / "html-multi" / "index.html").pathExists) &&
+  unless code == 0 && (← seen.get) && (← IO.FS.readFile (output / "post-render.txt")) == "ready" &&
+      (← (output / "html-multi" / "index.html").pathExists) &&
       (← (output / "html-multi" / "xref.json").pathExists) do
     throw <| IO.userError "Resume did not emit the checked document and xrefs"
   for (name, config) in #[
@@ -446,6 +458,41 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
         (config := { config with destination })
     unless code != 0 && !(← destination.pathExists) do
       throw <| IO.userError "Rejected HTML inputs still emitted files"
+
+-- Errors after the renderer has written its output still abort the build.
+#eval show IO Unit from do
+  let root ← freshBlueprintMainWrapperRoot "transaction"
+  let destination := root / "site"
+  let html := destination / "html-multi"
+  IO.FS.createDirAll html
+  IO.FS.writeFile (html / "index.html") "old"
+  let cfg : RenderConfig := { features := {}, destination, emitHtmlSingle := .no }
+  let fail : Informal.PreviewManifest.BlueprintExtraStep := fun prepared => do
+    IO.FS.writeFile (prepared.config.destination / "extra") "unfinished"
+    Verso.reportError "failed after rendering"
+  let (messages, code) ← IO.FS.withIsolatedStreams <|
+    Informal.PreviewManifest.blueprintMain pdfSmokeDoc.toPart (options := []) (config := cfg)
+      (extraSteps := [fail])
+  unless code != 0 && hasSubstr messages "failed after rendering" &&
+      (← IO.FS.readFile (html / "index.html")) == "old" && !(← (destination / "extra").pathExists) do
+    throw <| IO.userError "failed post-render step published a partial site"
+  -- Publish html-multi, then force a conflict in the next format. Roll back the
+  -- first tree, including a user file carried forward from the previous site.
+  IO.FS.writeFile (html / "notes") "user"
+  IO.FS.writeFile (destination / "html-single") "conflict"
+  let failed ← try
+      discard <| VersoBlueprint.OutputTransaction.run destination fun stage => pure do
+        for mode in ["html-multi", "html-single"] do
+          IO.FS.createDir (stage / mode)
+          IO.FS.writeFile (stage / mode / "index.html") "new"
+        return (0, false)
+      pure false
+    catch error => pure (hasSubstr error.toString "incompatible existing output")
+  unless failed && (← IO.FS.readFile (html / "index.html")) == "old" &&
+      (← IO.FS.readFile (html / "notes")) == "user" &&
+      (← IO.FS.readFile (destination / "html-single")) == "conflict" &&
+      (← root.readDir).size == 1 do
+    throw <| IO.userError "failed publication did not roll back all formats"
 
 -- CLI dumps must cross the same completion boundary, rather than exporting a
 -- plausible partial manifest after traversal exhaustion.

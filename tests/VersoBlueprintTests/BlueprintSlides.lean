@@ -147,7 +147,13 @@ private def writeSlidesPreviewDataFiles
     let root ← freshSlidesSmokeRoot
     let outDir := root / "slides"
     let deckData := outDir / "-verso-data"
-    let snippets := root / VersoBlueprint.declSnippetStore.directory
+    let site ← VersoBlueprint.HtmlRoutes.resolveCanonicalOutputPath (root / "site")
+    let data := site / "html-multi" / "-verso-data"
+    let publish (resources : Informal.PreviewManifest.Files) :=
+      VersoBlueprint.OutputTransaction.run site fun stage => pure do
+        resources.writeTo (stage / "html-multi" / "-verso-data")
+        return (0, false)
+    let snippets := data / VersoBlueprint.declSnippetStore.directory
     let deckBodies := deckData / VersoBlueprint.previewBodyStore.directory
     let revision := "123456789abcdef0"
     let contentId (c : Char) := String.ofList (List.replicate 64 c)
@@ -173,7 +179,8 @@ private def writeSlidesPreviewDataFiles
       ← link outsideDir (deckData / VersoBlueprint.declSnippetStore.directory /
         VersoBlueprint.declSnippetStore.chunkName 8 revision),
       ← link outsideDir (deckData / "vir" / contentId 'c')]
-    let manifestPath ← writeSlidesPreviewDataFiles root files
+    discard <| publish files
+    let manifestPath := data / Informal.PreviewManifest.manifestFilename
     let rc ← Informal.Slides.slidesMainWithBlueprintPreviews
       { outputDir := outDir }
       (previewManifest? := some manifestPath)
@@ -184,7 +191,7 @@ private def writeSlidesPreviewDataFiles
     let regenerated ← generated.allM (·.pathExists)
     -- A later generation without declaration chunks removes this one's.
     let proseOnly ← buildPreviewDataFor slideGraftSourceDoc
-    proseOnly.writeTo root
+    discard <| publish proseOnly
     let emptied ← generated.allM fun path => return !(← path.pathExists)
     pure <|
       rc == 0 && packs.size == 1 && !generated.isEmpty && regenerated &&
@@ -206,20 +213,29 @@ private def writeSlidesPreviewDataFiles
     let siteStore := root / store.directory
     let deckChunks := files.declSnippetChunks.map
       (outDir / "-verso-data" / store.directory / ·.chunkName)
-    Informal.Slides.copyBlueprintSiteData outDir (some manifestPath) none
+    let render := Informal.Slides.slidesMainWithBlueprintPreviews
+      { outputDir := outDir } (previewManifest? := some manifestPath)
+      staticBlueprintNodeSlideFixture.toPart (quiet := true)
+    unless (← render) == 0 do return false
     let copied ← deckChunks.allM (·.pathExists)
-    -- The site's store becomes a link to its real directory: the copy fails first.
+    -- A late copy failure must preserve even the files written first by the renderer.
+    IO.FS.writeFile (outDir / "index.html") "previous deck"
     IO.FS.rename siteStore (root / "snippets-real")
     discard <| IO.Process.run { cmd := "ln", args := #["-s", "snippets-real", siteStore.toString] }
     let failed ← try
-        Informal.Slides.copyBlueprintSiteData outDir (some manifestPath) none
+        discard render
         pure false
-      catch _ => pure true
-    let kept ← deckChunks.allM (·.pathExists)
-    -- With no store at all, the deck's copies go too.
-    IO.FS.removeFile siteStore
-    Informal.Slides.copyBlueprintSiteData outDir (some manifestPath) none
+      catch error => pure (hasSubstr error.toString "not a plain directory")
+    let kept := (← deckChunks.allM (·.pathExists)) &&
+      (← IO.FS.readFile (outDir / "index.html")) == "previous deck"
+    let prose ← buildPreviewDataFor slideGraftSourceDoc
+    let newManifest ← writeSlidesPreviewDataFiles (root / "prose") prose
+    let rc ← Informal.Slides.slidesMainWithBlueprintPreviews
+      { outputDir := outDir } (previewManifest? := some newManifest)
+      sideBySideBlueprintNodeSlideFixture.toPart (quiet := true)
     let dropped ← deckChunks.allM fun path => return !(← path.pathExists)
+    unless rc == 0 && hasSubstr (← IO.FS.readFile (outDir / "index.html")) "Slide left graft body." do
+      return false
     let names := #["decls-0-0.json", "decls-12-ff.json", "decls-01-ff.json", "decls-1-0ff.json",
       "decls-1-12345678901234567.json", "decls-1-FF.json", "bodies-1-ff.json", "decls-1-ff.txt"]
     pure <|

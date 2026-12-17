@@ -62,16 +62,18 @@ lake lean <GeneratorMain>.lean -- --run <GeneratorMain>.lean --output <output>
 ```
 
 `build --verbose` passes `--verbose` through to the generator run, enabling
-Blueprint generation phase progress. `build` canonicalizes `<output>` before
-invoking the generator, and Blueprint builds serialize concurrent runs targeting
-the same resolved destination via a shared per-user lock directory outside
-`<output>` (keeping `<output>` untouched when a fresh build fails early). After
-each successful multi-page HTML build, the generator records verified stock
-Verso section pages in `<output>/.vbp-owned-html-routes.json`; on subsequent
-multi-page rebuilds, it prunes only unchanged pages from that committed receipt
-that were retired by the new `<output>/html-multi/xref.json` (and removes empty
-directories left behind), leaving failed, single-page, or deferred builds,
-`extraFilesHtml` assets, user-authored files, and symlinks untouched.
+Blueprint generation phase progress. `build` resolves the final destination and
+serializes writers with a per-user lock. It passes a temporary `--output` to the
+generator. Use that path for generated files and post-render checks. The CLI
+publishes only after a successful process exit. A direct Blueprint invocation
+commits at the end of the renderer and its extra steps. The same staging rule
+covers slide decks, including copying their preview data.
+
+The multi-page receipt at `<output>/.vbp-owned-html-routes.json` travels with
+the build. Only unchanged retired section pages from that receipt are dropped.
+Single-page and deferred builds leave the multi-page tree and receipt alone.
+Keep custom files out of reserved generated paths, including the content-named
+VIR runtime directories, program packs and preview chunks in `-verso-data`.
 Pass `--pdf` to build `_out/site/pdf/main.pdf` from the generated TeX output.
 `--pdf-engine <cmd>` and `--pdf-runs <n>` are forwarded to the generator when
 the local project's `vbp` binary supports them; run `lake exe vbp --help` for the

@@ -640,7 +640,10 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
       emitHtmlSingle := .immediately
       emitHtmlMulti := .no
     }
-    -- 1. Incoherent tuple `(ready, none, "proof")`: both generators fail and omit the graph.
+    let expectUnpublished (cfg : Verso.Genre.Manual.RenderConfig) : IO Unit := do
+      if ← cfg.destination.pathExists then
+        throw <| IO.userError s!"Rejected graph published a partial site at {cfg.destination}"
+    -- 1. Incoherent tuple `(ready, none, "proof")`: both generators fail without publishing partial HTML.
     let plainBadCfg := mkCfg "plain-bad"
     let (plainBadOut, plainBadCode) ← IO.FS.withIsolatedStreams <|
       blueprintMain graphDoc (extensionImpls := impls) (options := []) (config := plainBadCfg)
@@ -651,9 +654,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
         plainBadOut.contains "actionable proof requires an incomplete proof" do
       throw <| IO.userError
         s!"Plain blueprintMain failed to reject incoherent graph: code={plainBadCode}, out={plainBadOut}"
-    let plainBadHtml ← IO.FS.readFile (plainBadCfg.destination / "html-single" / "index.html")
-    if plainBadHtml.contains "bp-graph-data" then
-      throw <| IO.userError "Plain blueprintMain serialized a rejected incoherent graph into HTML"
+    expectUnpublished plainBadCfg
     let previewBadCfg := mkCfg "preview-bad"
     let (previewBadOut, previewBadCode) ← IO.FS.withIsolatedStreams <|
       blueprintMainWithPreviewData graphDoc ["--external-markup-render", "none"] impls
@@ -664,9 +665,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
         previewBadOut.contains "actionable proof requires an incomplete proof" do
       throw <| IO.userError
         s!"Preview blueprintMainWithPreviewData failed to reject incoherent graph: code={previewBadCode}, out={previewBadOut}"
-    let previewBadHtml ← IO.FS.readFile (previewBadCfg.destination / "html-single" / "index.html")
-    if previewBadHtml.contains "bp-graph-data" then
-      throw <| IO.userError "Preview blueprintMainWithPreviewData serialized a rejected incoherent graph into HTML"
+    expectUnpublished previewBadCfg
     -- 2. Valid control `(ready, none, "statement")`: both generators succeed and emit valid GraphData.
     let plainGoodCfg := mkCfg "plain-good"
     let (plainGoodOut, plainGoodCode) ← IO.FS.withIsolatedStreams <|
@@ -742,9 +741,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
         plainDupInvalidOut.contains "actionable proof requires an incomplete proof" do
       throw <| IO.userError
         s!"Plain blueprintMain accepted invalid-first duplicate: code={plainDupInvalidCode}, out={plainDupInvalidOut}"
-    let plainDupInvalidHtml ← IO.FS.readFile (plainDupInvalidCfg.destination / "html-single" / "index.html")
-    if plainDupInvalidHtml.contains "bp-graph-data" then
-      throw <| IO.userError "Plain blueprintMain serialized invalid-first duplicate graph into HTML"
+    expectUnpublished plainDupInvalidCfg
     let previewDupInvalidCfg := mkCfg "preview-dup-invalid"
     let (previewDupInvalidOut, previewDupInvalidCode) ← IO.FS.withIsolatedStreams <|
       blueprintMainWithPreviewData graphDoc ["--external-markup-render", "none"]
@@ -753,9 +750,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
         previewDupInvalidOut.contains "actionable proof requires an incomplete proof" do
       throw <| IO.userError
         s!"Preview blueprintMainWithPreviewData accepted invalid-first duplicate: code={previewDupInvalidCode}, out={previewDupInvalidOut}"
-    let previewDupInvalidHtml ← IO.FS.readFile (previewDupInvalidCfg.destination / "html-single" / "index.html")
-    if previewDupInvalidHtml.contains "bp-graph-data" then
-      throw <| IO.userError "Preview blueprintMainWithPreviewData serialized invalid-first duplicate into HTML"
+    expectUnpublished previewDupInvalidCfg
 
 end Verso.VersoBlueprintTests.BlueprintPreviewSchema
 
