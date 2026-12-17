@@ -87,6 +87,10 @@ private def expand (input : Input) (policies : Array TranslationPolicy := #[poli
 private def parseOptOut (json : String) : Except String PolicyOptOut :=
   (Json.parse json).bind fromJson?
 
+private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) : IO Frontier.Snapshot := do
+  let (_, frontier) := (Assessment.Snapshot.ofAssessment {} registry #[] expanded {}).completionWithFrontier
+  IO.ofExcept (fromJson? (toJson frontier))
+
 #eval show IO Unit from do
   let .ok scopedOptOut := parseOptOut "{\"kind\":\"formalization\",\"targetOrigin\":\"PolicyProject\",\"targetFormat\":\"lean\"}"
     | throw <| IO.userError "Rejected valid scoped policy opt-out"
@@ -174,6 +178,18 @@ private def parseOptOut (json : String) : Except String PolicyOptOut :=
   let generated := key main .statement
   let owner : TranslationKey := ⟨policy.targetOrigin, `narrowOverride⟩
   let review := Policies.reviewKey owner `statement_correspondence `MockReviewer
+  -- The delivery stays the same when its owner changes. A saved review
+  -- must identify the active relation even without any rendered node.
+  let checkSavedReview (saved : Frontier.Snapshot) (active : TranslationKey) : IO Unit := do
+    let expected := Policies.reviewKey active `statement_correspondence `MockReviewer
+    let reviews := saved.actions.filterMap fun row => match row.action with
+      | .reviewCorrespondence relation requirement => some (relation, requirement)
+      | _ => none
+    expect "the saved review joins the current delivery owner and its exact check"
+      (reviews == #[(active, expected)] && saved.requirements.any (·.key == expected) &&
+        saved.relations.any (fun row => row.key == active &&
+          (row.openRequests?.bind (·.delivery?)).any (fun delivery =>
+            delivery.target == statement.base && delivery.slot == .statement)))
   let statementCheck : RequirementKey := ⟨.realization statement, `check⟩
   let implementationCheck : RequirementKey := ⟨.realization implementation, `check⟩
   let input := { base with
@@ -200,6 +216,7 @@ private def parseOptOut (json : String) : Except String PolicyOptOut :=
   let observed := ({} : Std.HashMap RealizationBase (Array Name)).insert statement.base #[`implementation]
   let narrow ← expand wider #[policy] observed
   let r ← registry narrow.input
+  checkSavedReview (← savedFrontier r narrow) generated
   expect "a narrow override leaves the generated obligation and its pending implementation visible"
     ((r.translation? generated).any (fun relation => relation.target.map (·.realization) == #[statement, implementation]) &&
       (r.resultForRequirement implementationCheck).status == .pending &&
@@ -209,6 +226,7 @@ private def parseOptOut (json : String) : Except String PolicyOptOut :=
     { record with value.target := #[statement, implementation] } }
   let updated ← expand updated #[policy] observed
   let r ← registry updated.input
+  checkSavedReview (← savedFrontier r updated) owner
   expect "an override that includes the implementation replaces the policy relation and stales its old approval"
     ((r.translation? generated).isNone &&
       (r.coverageResult owner).any (·.status == .pending) &&
@@ -223,6 +241,8 @@ private def parseOptOut (json : String) : Except String PolicyOptOut :=
   let q := Policies.reviewKey proof `statement_correspondence `MockReviewer
   let input := addModel base (prose main `proof)
   let input := { input with
+    realizations := input.realizations.map fun c =>
+      if c.value.key == prose main `statement then { c with value.required := #[dependency] } else c
     claims := #[contribution `authoredClaim { key := claim, interpretation := "Proof translation", required := #[judgment] }]
     requirements := #[
       contribution `review { key := judgment, expected := .review `statement_correspondence `MockReviewer },
@@ -247,6 +267,12 @@ private def parseOptOut (json : String) : Except String PolicyOptOut :=
   expect "retirement blocks the surviving dependent while preserving its local binding"
     ((r.localResult dependency).complete && (r.resultForRequirement dependency).status == .blocked &&
       (r.resultForRequirement dependency).blockedBy == canonical #[q, judgment])
+  let saved ← savedFrontier r quarantined
+  expect "retired checks survive as causes without becoming live requirements again"
+    (!saved.requirements.any (fun row => row.key == q || row.key == judgment) &&
+      (saved.openRealizations?.getD #[]).any (fun row =>
+        row.key == prose main `statement && row.status == .blocked &&
+        row.blockedBy.contains q && row.blockedBy.contains judgment))
   let restored ← expand input
   let restored ← registry restored.input
   expect "restoring the exact proof re-admits the saved approval"
