@@ -143,6 +143,18 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
       (r.translation? (key second .statement)).isSome &&
       (r.translation? (key second .proofCoverage)).isNone &&
       (r.translation? (key main .proofCoverage)).any (·.required.isEmpty))
+  -- Authors may reference the generated keys in evidence, but cannot define them.
+  let some relation := r.translation? first | throw <| IO.userError "Missing policy relation"
+  let some review := r.requirement? q | throw <| IO.userError "Missing policy review"
+  let duplicate := { input with
+    translations := #[contribution `myRelation relation]
+    requirements := #[contribution `myReview review] }
+  let .error issues := Policies.expand duplicate #[policy] {}
+    | throw <| IO.userError "Accepted authored definitions of generated identities"
+  for (site, subject) in #[(`myRelation, toJson first), (`myReview, toJson q)] do
+    expect "the diagnostic identifies the authored definition and the reserved key"
+      (issues.any fun d => d.code == DiagnosticCode.reservedPolicyIdentity &&
+        d.subject == subject.compress && d.provenance.any (·.id == site))
   let approved ← withMockEvidence expanded.input `approved q mockReview
   let wider := addModel { input with evidence := approved.evidence, reviewSelections := approved.reviewSelections }
     (native main `implementation)
