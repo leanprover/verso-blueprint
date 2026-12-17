@@ -203,6 +203,40 @@ def registerSurfaceDismisser (registry : DismissRegistry) (panel : Element)
     updated := updated.push (panel, dismiss)
   registry.set updated
 
+/-- Whether `ev` is an Escape a preview panel may take: one no handler took, outside an
+IME composition, not a held key, and not wanted by a Cast tooltip open in one of
+`panels`, whether the tooltip is inside the panel or in a portal anchored there. Cast's
+document listener runs after ours and closes its tooltip on the first Escape, so a
+panel waits for the next. -/
+def isDismissEscape (ev : Event) (panels : Array Element) : DomM Bool := do
+  let some kb ← KeyboardEvent.fromEvent ev | return false
+  if (← JsValue.toString (← kb.getKey)) != "Escape" then return false
+  let event := toAny ev
+  if (← jsBoolField event "defaultPrevented") || (← jsBoolField event "isComposing") ||
+      (← jsBoolField event "repeat") then return false
+  for panel in panels do
+    if (← querySel panel "[data-verso-hover-popover], [data-verso-hover-anchor]").isSome then return false
+  return true
+
+/-- Close a pinned `panel` on Escape or on a press outside it, while `isOpen` holds. A
+press inside any preview panel keeps it, since popups opened from it stack on it, as
+does a press on a target `keepOpen` names, such as its trigger. `onEscape` runs instead
+of `close` for Escape, for an owner that returns focus first. Both listeners belong to
+`scope`. -/
+def bindPinnedDismissal (scope : DomScope) (panel : Element) (isOpen : DomM Bool)
+    (keepOpen : Element → DomM Bool) (close : DomM Unit)
+    (onEscape : Option (DomM Unit) := none) : DomM Unit := do
+  let doc ← Document.current
+  scope.on doc "pointerdown" (capture := true) fun ev => do
+    if !(← isOpen) then return ()
+    if let some target ← ev.targetOption then
+      if (← closestEl target ".bp_preview_panel").isSome then return ()
+      if ← keepOpen target then return ()
+    close
+  scope.on doc "keydown" fun ev => do
+    if !(← isOpen) then return ()
+    if ← isDismissEscape ev #[panel] then onEscape.getD close
+
 /-- Close every `.bp_preview_panel` under `root`, running registered owner dismissers (even on hidden
 panels so pending async loads are cancelled). -/
 def hidePreviewSurfaces (tracker : PlacementTracker) (registry : DismissRegistry)
@@ -353,12 +387,13 @@ private def PreviewSurface.renderContent (s : PreviewSurface) (content : Preview
     (renderOpts? : Option Js.Any) : DomM Unit :=
   renderPreviewContent s.bridge s.reactRootRef s.reactRootPrefix s.body content renderOpts?
 
-/-- Fill the panel with `fill` under `heading`, then open it at `anchor?`. -/
+/-- Fill the panel with `fill` under `heading`, then open it at `anchor?`. Its chrome
+(eyebrow, status, title link) comes from `source?`, else from the anchor. -/
 private def PreviewSurface.present (s : PreviewSurface)
     (heading headingHref headingTitle : String) (anchor? : Option Element)
-    (fill : DomM Unit) : DomM Unit := do
+    (fill : DomM Unit) (source? : Option Element := none) : DomM Unit := do
   s.setHeading heading headingHref headingTitle
-  s.setSource anchor?
+  s.setSource (source? <|> anchor?)
   fill
   setHidden s.panel false
   s.position anchor?
@@ -369,11 +404,13 @@ def PreviewSurface.showResolved (s : PreviewSurface) (heading : String)
     (headingHref headingTitle : String := "") : DomM Unit :=
   s.present heading headingHref headingTitle anchor? (s.renderContent content none)
 
-/-- Show a synchronous fragment in place of any pending preview. -/
+/-- Show a synchronous fragment in place of any pending preview. The panel opens at
+`anchor?` and takes its chrome from `source?` when that differs, as a popup opened by
+another element does. -/
 def PreviewSurface.showHtml (s : PreviewSurface) (heading html : String)
-    (anchor? : Option Element) : DomM Unit := do
+    (anchor? : Option Element) (source? : Option Element := none) : DomM Unit := do
   let _ ← s.supersede
-  s.showResolved heading (.inr html) anchor?
+  s.present heading "" "" anchor? (s.renderContent (.inr html) none) source?
 
 /-- Update the current request in place. A relation row supplies its source when
 selected, then retains that chrome when the loading message gives way to content. -/

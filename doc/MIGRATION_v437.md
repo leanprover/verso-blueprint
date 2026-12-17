@@ -170,7 +170,7 @@ After upgrading, `lake exe vbp query work-queue` can shrink even when the same t
 - **Blocked native nodes** whose prerequisites lack complete native contracts (for example, a prose-only prerequisite or an unfinished proof-axis dependency) are omitted from `query work-queue` when no sibling native check is ready. The blocker remains visible on the node's own status report.
 - **Missing or unusable external declarations** appear in `frontier.sourceDiagnostics` and no longer create a ready queue step. Summary group health and coverage count these unfinished checks as blocked when the node has no other ready native work.
 
-The current internal manifest schema is **39** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
+The current internal manifest schema is **40** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
 Saved `--delay-html` and `--delay-html-multi` checkpoints now use version 4 and bind the manifest and graph schema versions. Regenerate older checkpoints before resuming.
 
 `vbp query frontier` review paths now reach the review requirement itself.
@@ -641,3 +641,15 @@ Use `PreviewArtifactIndex.resolves` to decide whether a preview can open.
 A code-only group requires its ordered Lean panels and has no body of its own.
 If a panel needs an occurrence-specific badge, source link or docstring policy,
 the parent cache record carries just `codeOverrides`. Otherwise the record is absent.
+
+## Link slugs and schema 40
+
+Rebuild generated manifests for internal schema 40, and recreate saved
+traversal checkpoints. `RealizationDisplay.Link` now carries `slug`, its
+address on its nodes' pages. The slug is the link's name with each run of
+characters other than ASCII letters, digits and `_` made one `-`, and with
+no `-` at either end. A name with none of those characters gets `link`. When
+two links share a slug, the later ones get `-2`, `-3` and so on.
+`#bp-compare=<node>/<slug>` addresses a link's popup, and a link
+explanation's `name` is its slug. A `link` or `claim` `RequirementRef` names
+the link's slug in `subject` and its display name in the new `link` field.

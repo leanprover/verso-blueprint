@@ -8,6 +8,7 @@ import VisualInspection.Chapters.StatusMatrix
 import VisualInspection.Chapters.GraftedBlocks
 import VisualInspection.Chapters.HoverRelations
 import VisualInspection.Chapters.LargeGraph
+import VisualInspection.Chapters.Realizations
 
 open Verso.Genre
 open Verso.Genre.Manual
@@ -28,6 +29,7 @@ focused on layout and status display. Generate it with
 {include 0 VisualInspection.Chapters.GraftedBlocks}
 {include 0 VisualInspection.Chapters.HoverRelations}
 {include 0 VisualInspection.Chapters.LargeGraph}
+{include 0 VisualInspection.Chapters.Realizations}
 
 {blueprint_graph}
 {blueprint_summary}

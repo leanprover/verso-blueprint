@@ -55,6 +55,8 @@ private structure TemplateCtx where
   hideTimerRef : RuntimeRef (Option Timeout)
   hideGenRef : RuntimeRef Nat
   surfaceRef : RuntimeRef (Option PreviewSurface)
+  /-- The root's own behaviour, which a pinned panel returns to when it closes. -/
+  defaultBehavior : PanelBehavior
 
 private def TemplateCtx.cancelHide (ctx : TemplateCtx) : DomM Unit := do
   ctx.hideGenRef.modify (· + 1)
@@ -67,6 +69,7 @@ private def TemplateCtx.hidePanel (ctx : TemplateCtx) : DomM Unit := do
   ctx.activeTriggerRef.set none
   if let some surf ← ctx.surfaceRef.get then
     surf.hideContent
+    let _ ← surf.setBehavior ctx.defaultBehavior
 
 private def TemplateCtx.scheduleHide (ctx : TemplateCtx) : DomM Unit := do
   ctx.cancelHide
@@ -161,6 +164,7 @@ def bindTemplatePreviewRoot
     hideTimerRef := ← RuntimeRef.new none
     hideGenRef := ← RuntimeRef.new 0
     surfaceRef := ← RuntimeRef.new none
+    defaultBehavior
   }
 
   let some surface ← createPreviewSurface bridge tracker registry scope panel
@@ -175,6 +179,37 @@ def bindTemplatePreviewRoot
   scope.on root "focusin" fun ev => do
     let some trigger ← ctx.resolveTrigger ev | return ()
     ctx.showTrigger trigger
+  -- A click, a tap, Enter or Space pins the panel, so touch and keyboard readers can
+  -- use what it holds; a trigger that is a link keeps navigating. Escape, or a press
+  -- outside it and its popups, closes a pinned panel; Escape returns focus to its
+  -- trigger.
+  let pin (trigger : Element) : DomM Unit := do
+    let _ ← surface.setBehavior (PanelBehavior.make "pinned" ctx.defaultBehavior.placement)
+    ctx.showTrigger trigger
+    if let some close ← querySel panel ".bp_preview_panel_close" then focusElement close
+  -- A link anywhere around what was pressed, inside the trigger or around it, navigates.
+  let press (ev : Event) : DomM Unit := do
+    let some trigger ← ctx.resolveTrigger ev | return ()
+    let some target ← ev.targetOption | return ()
+    if (← closestEl target "a[href]").isSome then return ()
+    ev.preventDefault
+    pin trigger
+  scope.on root "click" press
+  scope.on root "keydown" fun ev => do
+    let some kb ← KeyboardEvent.fromEvent ev | return ()
+    let key ← JsValue.toString (← kb.getKey)
+    if key == "Enter" || key == " " then press ev
+  -- A hover panel closes as the pointer leaves; a press outside closes a pinned one.
+  -- Escape closes either, focusing the trigger first: focusing it shows the panel
+  -- again, and hiding afterwards also drops any preview that focus started loading.
+  bindPinnedDismissal scope panel (return !(← isHidden panel))
+    (keepOpen := fun target => do
+      if (← surface.behaviorRef.get).isHover then return true
+      return (← closestEl target ctx.triggerSelector).isSome)
+    ctx.hidePanel
+    (onEscape := some do
+      if let some trigger ← ctx.activeTriggerRef.get then focusElement trigger
+      ctx.hidePanel)
   scope.on root "mouseout" ctx.handleTriggerLeave
   scope.on root "focusout" ctx.handleTriggerLeave
   scope.on panel "mouseenter" fun _ => ctx.cancelHide

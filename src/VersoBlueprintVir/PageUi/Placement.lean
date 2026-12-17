@@ -103,7 +103,13 @@ def computeAndApplyPlacementRect
   let boundaryRect? ← match boundary? with
     | some b => some <$> readElementRect b
     | none => pure none
+  -- Verso's site header is fixed above every panel; a panel placed under it would
+  -- hide its own title and close button.
+  let headerBottom ← match ← docQuerySel (← Document.current) "body > header" with
+    | some header => pure (floatMax 0 (← readElementRect header).bottom)
+    | none => pure 0
   let bounds := computeBounds vw vh boundaryRect? opts.margin
+  let bounds := { bounds with top := floatMax bounds.top (headerBottom + opts.margin) }
 
   clearPanelSizeCaps style
   let mut size ← readElementRect panel

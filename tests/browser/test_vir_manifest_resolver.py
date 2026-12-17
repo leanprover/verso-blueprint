@@ -674,7 +674,7 @@ def test_data_api_large_manifest_stays_instant_with_zero_copy_handles(page, vir_
                         key: {node: label, origin: 'bench', format: 'rocq', role: 'statement'},
                         system: 'rocq', planned: false, slug: 'rocq.statement', language: 'rocq', project: 'bench',
                         role: 'statement', declarations: [], documents: [{format: 'rocq', name: 'Source.v', text: heavyBlob}],
-                        standing: 'unassessed', requirements: [], reasons: [], checkedThrough: [],
+                        standing: 'unassessed', requirements: [], reasons: [], checkedThrough: [], ordinaryNative: false, generated: false,
                     }],
                     links: [], views: [], proofTargets: [], prerequisites: [],
                 },

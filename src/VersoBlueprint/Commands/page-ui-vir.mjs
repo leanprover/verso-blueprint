@@ -13,6 +13,8 @@ import { createChunkCache } from "./preview-runtime-chunks.mjs";
 let pageOwner = null;
 let mountPromise = null;
 let mountGeneration = 0;
+// Captured document text, one content-addressed file each (`RealizationsSection.documentsSubdir`).
+const DOCUMENTS_DIR = "documents";
 let mountedController = null;
 let mountedProgram = null;
 let mountedCreateMathComponent = null;
@@ -37,6 +39,10 @@ function chunkStore(directory, decoder) {
   return store.decoder === decoder ? store : null;
 }
 let cachedMathPrelude = null;
+/** @type {Map<string, Promise<string | null>>} */
+const documentTexts = new Map();
+/** A token for the last layer switch made before the page program mounted. */
+let deferredLayerChoice = null;
 let cachedMathComponent = null;
 
 function openHashDetails() {
@@ -48,6 +54,20 @@ function openHashDetails() {
   try { id = decodeURIComponent(stripped); } catch (_err) {}
   const target = document.getElementById(id);
   if (!(target instanceof Element)) return;
+  // A layer's address shows that layer. The page UI loads its text: when it mounts,
+  // or at once by the change event once it is mounted.
+  if (target instanceof HTMLInputElement && target.matches(".bp_layer_choice > input")) {
+    if (!target.checked) {
+      target.checked = true;
+      if (mountedController) target.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    if (!mountedController) ensurePageUiMounted(pageOwner).catch(() => {});
+  }
+  // A realization popup's address: the page UI opens it once mounted.
+  if (target.matches("button[data-bp-popup]")) {
+    if (!mountedController) ensurePageUiMounted(pageOwner).catch(() => {});
+    return;
+  }
   for (let cur = target.closest("details"); cur; cur = cur.parentElement?.closest("details") ?? null) {
     cur.open = true;
   }
@@ -144,6 +164,20 @@ function buildHostBridge(preview, expectedGen) {
     },
     hydrate(root, opts) {
       hydrateRenderedPreview(root, { ...opts, dataApi });
+    },
+    // One request per file, shared by every layer and popup that shows it. A failed
+    // request is forgotten, so the next show tries again.
+    loadDocumentText(file) {
+      const known = documentTexts.get(file);
+      if (known) return known;
+      const url = new URL("../" + DOCUMENTS_DIR + "/" + encodeURIComponent(file), import.meta.url);
+      const text = fetch(url).then(response => (response.ok ? response.text() : null)).catch(() => null)
+        .then(found => {
+          if (found === null) documentTexts.delete(file);
+          return found;
+        });
+      documentTexts.set(file, text);
+      return text;
     }
   };
 }
@@ -234,6 +268,7 @@ function installLazyBootstrap(preview) {
     document.removeEventListener("mouseover", onPointerOrFocus);
     document.removeEventListener("focusin", onPointerOrFocus);
     document.removeEventListener("click", onClick);
+    document.removeEventListener("change", onChange);
   };
   cleanupBootstrap = cleanup;
 
@@ -296,7 +331,17 @@ function installLazyBootstrap(preview) {
     if (mountedController) return;
     const target = ev.target;
     if (!(target instanceof Element)) return;
-    const chip = target.closest(".bp_relation_wrap > button.bp_relation_chip");
+    // Relation chips and realization popup openers act once the page UI mounts;
+    // links to popups change the hash, which mounts it too.
+    let chip = target.closest(".bp_relation_wrap > button.bp_relation_chip, [data-bp-popup-opens]");
+    // A template preview trigger pins its panel on click; a trigger that is a link
+    // navigates instead.
+    if (!chip) {
+      const tplRoot = target.closest("[data-bp-template-preview-root]");
+      const selector = tplRoot?.getAttribute("data-bp-template-preview-trigger-selector");
+      const trigger = selector ? target.closest(selector) : null;
+      if (trigger && tplRoot?.contains(trigger) && !target.closest("a[href]")) chip = trigger;
+    }
     if (!chip) return;
     ev.preventDefault();
     const detail = ev.detail;
@@ -307,7 +352,29 @@ function installLazyBootstrap(preview) {
     });
   };
 
+  // A layer switches by CSS at once; its text loads once the page UI mounts. The
+  // switch then names the layer in the URL, unless the reader has since moved on.
+  const onChange = (ev) => {
+    if (mountedController) return;
+    const target = ev.target;
+    if (!(target instanceof HTMLInputElement) || !target.matches(".bp_layer_choice > input")) return;
+    // Only the last switch replays: every earlier one is already shown by CSS, and
+    // the page program fills every checked layer when it mounts. Each switch has its
+    // own token, so choosing the same radio again still replays the latest.
+    const choice = {};
+    deferredLayerChoice = choice;
+    const hash = window.location.hash;
+    wakeAnd(() => {
+      if (deferredLayerChoice !== choice) return;
+      deferredLayerChoice = null;
+      if (target.isConnected && target.checked && window.location.hash === hash) {
+        target.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+  };
+
   document.addEventListener("mouseover", onPointerOrFocus);
+  document.addEventListener("change", onChange);
   document.addEventListener("focusin", onPointerOrFocus);
   document.addEventListener("click", onClick);
 }

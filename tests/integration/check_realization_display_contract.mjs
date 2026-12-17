@@ -9,7 +9,7 @@ const lean = { ...prose, format: "lean" };
 const translation = { project: "P", name: "alignment" };
 const refKey = { subject: { realization: { key: prose } }, name: "review" };
 const requirement = {
-  ref: { key: refKey, node: label, kind: "realization", subject: "verso.statement", declaration: "", claim: "", name: "review" },
+  ref: { key: refKey, node: label, kind: "realization", subject: "verso.statement", declaration: "", link: "", claim: "", name: "review" },
   name: "review", kind: "review", declaration: "", validator: "", criterion: "alignment", reviewer: "reviewer",
   witness: "", status: "pending", localStatus: "pending", reviewOutOfDate: false, reasons: [],
   waitsOn: [], inCycle: false, evidence: [],
@@ -18,11 +18,11 @@ const display = {
   realizations: [{
     key: prose, system: null, planned: false, slug: "verso.statement", language: "verso", project: "P",
     role: "statement", declarations: [], documents: [], standing: "awaiting-review",
-    requirements: [{ ...requirement }], reasons: [], checkedThrough: [],
+    requirements: [{ ...requirement }], reasons: [], checkedThrough: [], ordinaryNative: false, generated: false,
   }],
   links: [{
     key: translation, coverageResult: null, correspondenceResult: "pending",
-    name: "alignment", kind: "correspondence", standing: "awaiting-review", hasCorrespondenceContract: true,
+    name: "alignment", slug: "alignment", kind: "correspondence", standing: "awaiting-review", hasCorrespondenceContract: true,
     source: [{ key: prose, system: null, node: label, slug: "verso.statement", role: "target" }],
     target: [{ key: lean, system: "lean", node: label, slug: "lean.statement", role: "target" }],
     reviewers: [], requirements: [{
@@ -53,7 +53,7 @@ const display = {
 };
 const missing = { status: "pending", codes: ["witness-unavailable"], blockedBy: [] };
 const manifest = {
-  vbpInternalSchemaVersion: 39,
+  vbpInternalSchemaVersion: 40,
   completion: { blueprint: { satisfied: 1, total: 3 }, nodes: { satisfied: 0, total: 1 }, unassessedNodes: 0 },
   groups: [], previews: [], sourceDocuments: [], texPrelude: "",
   frontier: {
@@ -291,6 +291,13 @@ try {
       ["missing source key", rows => { delete rows.links[0].source[0].key; }],
       ["missing target key", rows => { delete rows.links[0].target[0].key; }],
       ["invalid link standing", rows => { rows.links[0].standing = "pending"; }],
+      ["missing link slug", rows => { delete rows.links[0].slug; }],
+      ["non-string link slug", rows => { rows.links[0].slug = 1; }],
+      ["non-string requirement reference link", rows => { rows.links[0].requirements[0].ref.link = 1; }],
+      ["missing requirement reference link", rows => { delete rows.realizations[0].requirements[0].ref.link; }],
+      ["missing realization ordinaryNative", rows => { delete rows.realizations[0].ordinaryNative; }],
+      ["non-boolean realization ordinaryNative", rows => { rows.realizations[0].ordinaryNative = "yes"; }],
+      ["missing realization generated", rows => { delete rows.realizations[0].generated; }],
       ["invalid claim standing", rows => { rows.links[0].claims[0].standing = "pending"; }],
       ["invalid view standing", rows => { rows.views[0].standing = "pending"; }],
       ["invalid realization requirement status", rows => { rows.realizations[0].requirements[0].status = "waiting"; }],

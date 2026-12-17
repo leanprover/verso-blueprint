@@ -279,6 +279,8 @@
  * @property {BlueprintRealizationRequirement[]} requirements What must hold for the realization to count.
  * @property {BlueprintRequirementReason[]} reasons Reasons on the realization itself, beyond its requirements' own.
  * @property {string[]} checkedThrough For an unchecked realization, links with complete correspondence to a complete opposite-side peer on the same node.
+ * @property {boolean} ordinaryNative Whether it was captured from the node's own Lean code, which the heading mark checks; an authored Lean alternative is not.
+ * @property {boolean} generated Whether it was captured from the node's own Blueprint blocks, such as the prose its card renders, rather than authored.
  */
 
 /**
@@ -288,8 +290,9 @@
  * @property {BlueprintFrontierRequirementKey} key Exact requirement key used for joins.
  * @property {string} node Label to look the subject up by: a realization's node, or a node at the source of a link.
  * @property {"realization"|"declaration"|"link"|"claim"} kind Kind of subject.
- * @property {string} subject The realization's slug, or the link's name.
+ * @property {string} subject The realization's or the link's slug.
  * @property {string} declaration Declaration of a `declaration` requirement; otherwise empty.
+ * @property {string} link Name of the link of a `link` or `claim` requirement; otherwise empty.
  * @property {string} claim Claim of a `claim` requirement; otherwise empty.
  * @property {string} name Requirement name.
  */
@@ -360,6 +363,7 @@
  * @property {BlueprintFrontierStatus | null} coverageResult Independent coverage status, when applicable.
  * @property {BlueprintFrontierStatus | null} correspondenceResult Independent correspondence status, when applicable.
  * @property {string} name Link name.
+ * @property {string} slug Address on its nodes' pages: its name with each run of characters other than ASCII letters, digits and `_` made one `-`, with no `-` at either end, or `link` when nothing is left; then `-2`, `-3`… for repeats; unique among links.
  * @property {string} kind Link kind, such as `proves` or `correspondence`.
  * @property {BlueprintRealizationAddress[]} source Source realizations.
  * @property {BlueprintRealizationAddress[]} target Target realizations.
@@ -543,7 +547,7 @@
  *
  * @typedef {Object} BlueprintManifestFile
  * @property {BlueprintProgress | null} completion Progress across the entire blueprint.
- * @property {39} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {40} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.

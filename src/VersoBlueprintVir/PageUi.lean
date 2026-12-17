@@ -10,6 +10,7 @@ public import VersoBlueprintVir.PageUi.Placement
 public import VersoBlueprintVir.PageUi.Surface
 public import VersoBlueprintVir.PageUi.InlinePreview
 public import VersoBlueprintVir.PageUi.RelationPanel
+public import VersoBlueprintVir.PageUi.RealizationPopup
 public import VersoBlueprintVir.PageUi.Template
 
 public section
@@ -18,10 +19,11 @@ public section
 Top-level Page UI controller for Blueprint pages (`VersoBlueprintVir.PageUi`).
 
 Owns the single per-page `PlacementTracker`, `DismissRegistry`, delegated
-`InlinePreviewController`, delegated `RelationPanelController`, and
-`[data-bp-template-preview-root]` binder, with unified `MonadFinally`-safe
-`dispose`. Hash-target `<details>` opening runs synchronously in inline
-bootstrap JS so deep links require zero VIR requests.
+`InlinePreviewController`, delegated `RelationPanelController`, delegated
+`RealizationPopupController`, and `[data-bp-template-preview-root]` binder, with
+unified `MonadFinally`-safe `dispose`. Hash-target `<details>` opening runs
+synchronously in inline bootstrap JS, so deep links to them need no VIR requests. A
+deep link to a realization popup mounts the page UI, which opens it.
 -/
 
 namespace VersoBlueprint.Vir.PageUi
@@ -38,6 +40,7 @@ structure PageController where
   scope : DomScope
   inline? : Option InlinePreviewController
   relations : RelationPanelController
+  realizations : RealizationPopupController
 
 def mountPageController (bridgeObj : @& Js.Object) : DomM PageController := do
   let typed ← TypedPreviews.create (← parseHostBridge bridgeObj)
@@ -46,14 +49,19 @@ def mountPageController (bridgeObj : @& Js.Object) : DomM PageController := do
   let scope ← DomScope.create
   let inline? ← mountInlinePreview typed tracker registry
   let relations ← mountRelationPanels typed tracker registry
+  let realizations ← mountRealizationPopups typed tracker registry
+  realizations.openAddressed
   let _ ← bindTemplatePreviewDescriptors typed tracker registry scope none
-  return { typed, tracker, registry, scope, inline?, relations }
+  return { typed, tracker, registry, scope, inline?, relations, realizations }
 
 def PageController.dispose (ctrl : PageController) : DomM Unit := do
   try
     if let some inlineCtrl := ctrl.inline? then
       inlineCtrl.dispose
-    ctrl.relations.dispose
+    try
+      ctrl.relations.dispose
+    finally
+      ctrl.realizations.dispose
   finally
     try
       ctrl.scope.dispose
