@@ -105,7 +105,6 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
   expect "a misspelled target field is named in the error" (message.contains "targetOrign")
 
 #eval show IO Unit from do
-  let second := `policySibling
   let left := Name.mkSimple "foo.bar»"
   let right := Name.str (Name.mkSimple "foo") "bar»"
   let leftKey := key left .statement
@@ -113,6 +112,25 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
   expect "generated identities distinguish structural names with the same displayed spelling"
     (leftKey != rightKey && (fromJson? (toJson leftKey.name)).toOption == some leftKey.name &&
       Policies.reviewKey (key main .statement) left right != Policies.reviewKey (key main .statement) right left)
+  -- Imported policies may use distinct reviewer names that print identically.
+  let policies := #[left, right].map fun reviewer => { policy with requireReview := some (`criterion, reviewer) }
+  let facts : Capture.Facts := { nodes := base.nodes, documents := base.documents, realizations := base.realizations }
+  let .ok assessed := Elaboration.evaluate facts policies | throw <| IO.userError "Rejected distinct reviewers"
+  let owner := key main .statement
+  let a := Policies.reviewKey owner `criterion left
+  let b := Policies.reviewKey owner `criterion right
+  let (_, frontier) := assessed.completionWithFrontier
+  let saved : Frontier.Snapshot ← IO.ofExcept <| fromJson? (toJson frontier)
+  expect "both reviews remain independently addressable after reload"
+    (#[a, b].all fun k => saved.actions.any (·.action == .reviewCorrespondence owner k))
+  let approved ← withMockEvidence assessed.registry.contributions `leftApproval a
+    (.review { criterion := `criterion, reviewer := left, outcome := .passed })
+  let r ← registry approved
+  expect "one approval discharges only the matching reviewer"
+    ((r.localResult a).complete && !(r.localResult b).complete && r.bindingFor a != r.bindingFor b)
+
+#eval show IO Unit from do
+  let second := `policySibling
   let input := addModel { base with nodes := base.nodes.push (node second .definition) } (prose second `statement)
   let first := key main .statement
   let q := Policies.reviewKey first `statement_correspondence `MockReviewer
