@@ -1327,7 +1327,7 @@ private def queryExamples : List (String × List String) := [
 #eval show Bool from Id.run do
   let some peer := sampleGroupManifest.previews.find? (·.label == label "group_peer") | return false
   let some group := sampleGroupManifest.groups[0]? | return false
-  let bodyless := peer.nodeMetadata
+  let bodyless := peer.toNodeOccurrenceMetadata
   let manifest := { sampleGroupManifest with
     previews := sampleGroupManifest.previews.filter (·.key != peer.key) }
   let cache := { sampleGroupCache with entries := sampleGroupCache.entries.filter (·.key != peer.key) }

@@ -936,9 +936,6 @@ def Entry.heading (entry : Entry) (displayLabelOverride? : Option String := none
   let displayLabel := ((displayLabelOverride? <|> entry.displayLabel).getD fallbackLabel).trimAscii.toString
   { caption, displayLabel }
 
-def Entry.nodeMetadata (entry : Entry) : NodeOccurrenceMetadata :=
-  entry.toNodeOccurrenceMetadata
-
 /-- One included label and its independently captured assessment. A resource
 supplies its display metadata when present; an occurrence without a resource
 retains its own metadata and has no preview key. -/
@@ -1351,7 +1348,7 @@ def Index.primaryEntry? (index : Index) (row : NodeRow) : Option Entry :=
   (row.primaryKey.bind index.findEntry?).filter (·.label == row.label)
 
 def Index.nodeMetadata? (index : Index) (row : NodeRow) : Option NodeOccurrenceMetadata :=
-  (index.primaryEntry? row).map Entry.nodeMetadata <|> row.bodyless
+  (index.primaryEntry? row).map Entry.toNodeOccurrenceMetadata <|> row.bodyless
 
 private def GroupRelation.withoutMember (group : GroupRelation) (label : Name) : GroupRelation :=
   { group with entries := group.entries.filter (fun member => member.label != label) }
