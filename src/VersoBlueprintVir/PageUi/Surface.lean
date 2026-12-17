@@ -203,6 +203,21 @@ def registerSurfaceDismisser (registry : DismissRegistry) (panel : Element)
     updated := updated.push (panel, dismiss)
   registry.set updated
 
+/-- Whether `ev` is an Escape that should close a preview panel among `panels`: not
+already handled, not part of an input method's composition, not a held key's repeat,
+and not owed to a Cast tooltip in one of them. Cast's document listener runs after
+ours, so while a panel holds a tooltip, including a pointer hover's, the first Escape
+is Cast's. -/
+def isDismissEscape (ev : Event) (panels : Array Element) : DomM Bool := do
+  let some kb ← KeyboardEvent.fromEvent ev | return false
+  if (← JsValue.toString (← kb.getKey)) != "Escape" then return false
+  let event := toAny ev
+  if (← jsBoolField event "defaultPrevented") || (← jsBoolField event "isComposing") ||
+      (← jsBoolField event "repeat") then return false
+  for panel in panels do
+    if (← querySel panel "[data-verso-hover-popover], [data-verso-hover-anchor]").isSome then return false
+  return true
+
 /-- Close every `.bp_preview_panel` under `root`, running registered owner dismissers (even on hidden
 panels so pending async loads are cancelled). -/
 def hidePreviewSurfaces (tracker : PlacementTracker) (registry : DismissRegistry)

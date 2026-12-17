@@ -354,16 +354,8 @@ def mountInlinePreview
   scope.on doc "mouseout" ctx.handleTriggerLeave
   scope.on doc "focusout" ctx.handleTriggerLeave
   scope.on doc "keydown" fun ev => do
-    if let some kb ← KeyboardEvent.fromEvent ev then
-      let key ← JsValue.toString (← kb.getKey)
-      if key != "Escape" then return ()
-      let event := toAny ev
-      if (← jsBoolField event "defaultPrevented") || (← jsBoolField event "isComposing") ||
-          (← jsBoolField event "repeat") then return ()
-      -- Cast's document listener runs after ours. Leave it the first Escape
-      -- while either inline panel owns a tooltip, including pointer hovers.
-      for surface in [childSurface, mainSurface] do
-        if (← querySel surface.panel "[data-verso-hover-popover], [data-verso-hover-anchor]").isSome then return ()
+    -- Either inline panel's Cast tooltip, including a pointer hover's, takes Escape first.
+    if ← isDismissEscape ev #[childSurface.panel, mainSurface.panel] then
       if ← childSurface.isOpen then ctx.hideChild else ctx.hideMain
 
   scope.on mainSurface.panel "mouseenter" fun _ => ctx.cancelMainHide
