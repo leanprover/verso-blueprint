@@ -54,6 +54,10 @@ function openHashDetails() {
   try { id = decodeURIComponent(stripped); } catch (_err) {}
   const target = document.getElementById(id);
   if (!(target instanceof Element)) return;
+  // A folded panel holding the target opens, so the target shows.
+  for (let cur = target.closest("details"); cur; cur = cur.parentElement?.closest("details") ?? null) {
+    cur.open = true;
+  }
   // A layer's address shows that layer. The page UI loads its text: when it mounts,
   // or at once by the change event once it is mounted.
   if (target instanceof HTMLInputElement && target.matches(".bp_layer_choice > input")) {
@@ -66,11 +70,19 @@ function openHashDetails() {
   // A realization popup's address: the page UI opens it once mounted.
   if (target.matches("button[data-bp-popup]")) {
     if (!mountedController) ensurePageUiMounted(pageOwner).catch(() => {});
-    return;
   }
-  for (let cur = target.closest("details"); cur; cur = cur.parentElement?.closest("details") ?? null) {
-    cur.open = true;
-  }
+}
+
+// A link that opens its preview when pressed, such as the heading's Lean mark, still
+// opens as a link on a modified click: stop the event before any handler pins.
+let modifiedClickBound = false;
+function bindModifiedClicks() {
+  if (modifiedClickBound || typeof document === "undefined") return;
+  modifiedClickBound = true;
+  document.addEventListener("click", (ev) => {
+    if (!(ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey)) return;
+    if (ev.target instanceof Element && ev.target.closest("a[href][data-bp-pins-preview]")) ev.stopPropagation();
+  }, true);
 }
 
 function bindPageLifecycle() {
@@ -331,16 +343,21 @@ function installLazyBootstrap(preview) {
     if (mountedController) return;
     const target = ev.target;
     if (!(target instanceof Element)) return;
-    // Relation chips and realization popup openers act once the page UI mounts;
-    // links to popups change the hash, which mounts it too.
-    let chip = target.closest(".bp_relation_wrap > button.bp_relation_chip, [data-bp-popup-opens]");
+    // Relation chips, realization popup openers and a card's layer and review
+    // buttons act once the page UI mounts; links to popups change the hash, which
+    // mounts it too.
+    let chip = target.closest(
+      ".bp_relation_wrap > button.bp_relation_chip, [data-bp-popup-opens], [data-bp-layer-show], [data-bp-link-review]"
+    );
     // A template preview trigger pins its panel on click; a trigger that is a link
     // navigates instead.
     if (!chip) {
       const tplRoot = target.closest("[data-bp-template-preview-root]");
       const selector = tplRoot?.getAttribute("data-bp-template-preview-trigger-selector");
       const trigger = selector ? target.closest(selector) : null;
-      if (trigger && tplRoot?.contains(trigger) && !target.closest("a[href]")) chip = trigger;
+      if (trigger && tplRoot?.contains(trigger) && !target.closest("a[href]:not([data-bp-pins-preview])")) {
+        chip = trigger;
+      }
     }
     if (!chip) return;
     ev.preventDefault();
@@ -352,22 +369,27 @@ function installLazyBootstrap(preview) {
     });
   };
 
-  // A layer switches by CSS at once; its text loads once the page UI mounts. The
-  // switch then names the layer in the URL, unless the reader has since moved on.
+  // A layer, or side by side, switches by CSS at once; its text loads once the page
+  // UI mounts. A layer switch then names the layer in the URL, unless the reader has
+  // since moved on.
   const onChange = (ev) => {
     if (mountedController) return;
     const target = ev.target;
-    if (!(target instanceof HTMLInputElement) || !target.matches(".bp_layer_choice > input")) return;
-    // Only the last switch replays: every earlier one is already shown by CSS, and
-    // the page program fills every checked layer when it mounts. Each switch has its
-    // own token, so choosing the same radio again still replays the latest.
+    if (!(target instanceof HTMLInputElement) || !target.matches(".bp_layer_choice > input, .bp_side_by_side > input")) return;
+    // Only the last layer switch replays: every earlier one is already shown by CSS,
+    // and the page program fills every checked layer when it mounts. Each switch has
+    // its own token, so choosing the same radio again still replays the latest.
+    const isLayer = target.matches(".bp_layer_choice > input");
     const choice = {};
-    deferredLayerChoice = choice;
+    if (isLayer) deferredLayerChoice = choice;
     const hash = window.location.hash;
     wakeAnd(() => {
-      if (deferredLayerChoice !== choice) return;
-      deferredLayerChoice = null;
-      if (target.isConnected && target.checked && window.location.hash === hash) {
+      if (isLayer) {
+        if (deferredLayerChoice !== choice) return;
+        deferredLayerChoice = null;
+      }
+      const stillChosen = !isLayer || target.checked;
+      if (target.isConnected && stillChosen && window.location.hash === hash) {
         target.dispatchEvent(new Event("change", { bubbles: true }));
       }
     });
@@ -383,6 +405,7 @@ export function startPageUi(preview) {
   if (typeof document === "undefined") return;
   claimPage(preview);
   bindPageLifecycle();
+  bindModifiedClicks();
   if (document.readyState === "loading") {
     const generation = mountGeneration;
     document.addEventListener("DOMContentLoaded", () => {

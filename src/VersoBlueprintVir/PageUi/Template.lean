@@ -187,11 +187,12 @@ def bindTemplatePreviewRoot
     let _ ← surface.setBehavior (PanelBehavior.make "pinned" ctx.defaultBehavior.placement)
     ctx.showTrigger trigger
     if let some close ← querySel panel ".bp_preview_panel_close" then focusElement close
-  -- A link anywhere around what was pressed, inside the trigger or around it, navigates.
+  -- A link anywhere around what was pressed, inside the trigger or around it,
+  -- navigates, except a link that opens its preview, such as the heading's Lean mark.
   let press (ev : Event) : DomM Unit := do
     let some trigger ← ctx.resolveTrigger ev | return ()
     let some target ← ev.targetOption | return ()
-    if (← closestEl target "a[href]").isSome then return ()
+    if (← closestEl target "a[href]:not([data-bp-pins-preview])").isSome then return ()
     ev.preventDefault
     pin trigger
   scope.on root "click" press
@@ -202,13 +203,18 @@ def bindTemplatePreviewRoot
   -- A hover panel closes as the pointer leaves; a press outside closes a pinned one.
   -- Escape closes either, focusing the trigger first: focusing it shows the panel
   -- again, and hiding afterwards also drops any preview that focus started loading.
+  -- A trigger that wraps a link, such as the Lean mark, takes no focus itself, so its
+  -- link does.
   bindPinnedDismissal scope panel (return !(← isHidden panel))
     (keepOpen := fun target => do
       if (← surface.behaviorRef.get).isHover then return true
       return (← closestEl target ctx.triggerSelector).isSome)
     ctx.hidePanel
     (onEscape := some do
-      if let some trigger ← ctx.activeTriggerRef.get then focusElement trigger
+      if let some trigger ← ctx.activeTriggerRef.get then
+        let focusable := "a[href], button, [tabindex]"
+        if ← matchesSel trigger focusable then focusElement trigger
+        else focusElement ((← querySel trigger focusable).getD trigger)
       ctx.hidePanel)
   scope.on root "mouseout" ctx.handleTriggerLeave
   scope.on root "focusout" ctx.handleTriggerLeave

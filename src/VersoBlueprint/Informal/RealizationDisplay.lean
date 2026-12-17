@@ -308,19 +308,26 @@ mark already covers. An authored Lean alternative is a claim beside the mark. -/
 def Node.openRealizations (node : Node) : Array Realization :=
   node.realizations.filter fun r => !r.ordinaryNative && isOpen r.standing r.requirements
 
-/-- The links touching `owner`'s realizations that are open, except those the mark
-already covers: generated links, and links without reviews whose every semantic end
-is one of `owner`'s ordinary native realizations, such as its Lean proof proving its
-Lean statement. A review is never covered: the mark checks code, not reviews. Context
-ends only feed a review, so they do not decide this. -/
-def Node.openLinks (node : Node) (owner : String) : Array Link :=
+/-- The links touching `owner`'s realizations that its card shows, open or not, except
+those the mark already covers: generated links, and links without reviews whose every
+semantic end is one of `owner`'s ordinary native realizations, such as its Lean proof
+proving its Lean statement. A review is never covered: the mark checks code, not
+reviews. Context ends only feed a review, so they do not decide this. -/
+def Node.cardLinks (node : Node) (owner : String) : Array Link :=
   let coveredByMark (address : Address) := address.node == owner &&
     node.realizations.any fun r => r.slug == address.slug && r.ordinaryNative
   node.links.filter fun link =>
-    let requirements := link.allRequirements
-    isOpen link.standing requirements && !link.generated &&
-      (requirements.any (·.kind == "review") ||
+    !link.generated &&
+      (link.allRequirements.any (·.kind == "review") ||
         !((link.source ++ link.target).filter (·.role == .semantic)).all coveredByMark)
+
+/-- Whether a link is open: its standing is not complete. -/
+def Link.stillOpen (link : Link) : Bool :=
+  isOpen link.standing link.allRequirements
+
+/-- The links `owner`'s card shows (`cardLinks`) that are open. -/
+def Node.openLinks (node : Node) (owner : String) : Array Link :=
+  (node.cardLinks owner).filter (·.stillOpen)
 
 /-- How many claims are open beside the node's mark. -/
 def Node.openClaimCount (node : Node) (owner : String) : Nat :=

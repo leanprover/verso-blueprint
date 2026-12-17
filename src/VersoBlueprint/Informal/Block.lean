@@ -139,6 +139,10 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
           match selectedMarkupAndContent? with
           | some (_, selectedContent) => pure selectedContent
           | none => blocks.mapM goB
+        -- The card's links, always under the statement. Their comparisons are popups
+        -- of this card (`popupAnchors` below).
+        let content := if data.isProof then content
+          else content.push (RealizationsSection.linkStrip (Data.Label.publicString data.label) data.realizations)
         let codeEntry := (headingParts?.map (·.codeEntry)).getD .empty
         let usesEntry := RelatedPanel.renderUsesExtra s data renderPreview
         let headerExtras := HeaderExtras.forFacet data.isProof (HeaderExtra.uses usesEntry) fun _ => {
@@ -146,7 +150,6 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
           usedBy? := some (HeaderExtra.usedBy (RelatedPanel.renderUsedByExtra s data renderPreview))
           markup? := renderExternalMarkupHeaderExtra? markup
           code? := some (HeaderExtra.code (.seq #[codeEntry,
-            RealizationsSection.openClaims (Data.Label.publicString data.label) data.realizations (popups := true),
             RealizationsSection.popupAnchors (Data.Label.publicString data.label) data.realizations
               (RealizationsSection.Previews.ofState s data.label)]))
         }

@@ -410,45 +410,41 @@ def test_block_parts_join_into_one_card(named_site, page: Page):
     assert_no_runtime_errors(errors)
 
 
-def test_unfinished_lean_code_is_not_an_open_claim(named_site, page: Page):
-    """Unfinished Lean code is the mark's to say: its generated formalization links add no count."""
+def test_unfinished_lean_code_shows_no_links(named_site, page: Page):
+    """Unfinished Lean code is the mark's to say: its generated formalization links are not on the card."""
     errors = record_runtime_errors(page)
     page.goto(f"{named_site('visual_inspection')}/Status-Matrix/")
     # sorry, axiom, missing declaration and open prerequisites all have prose and Lean only.
     expect(page.locator('[data-bp-owner="status_sorry"] .bp_code_link').first).to_contain_text("⚠")
+    expect(page.locator(".bp_card_links")).to_have_count(0)
     expect(page.locator(".bp_open_claims_chip")).to_have_count(0)
     assert_no_runtime_errors(errors)
 
 
-def test_open_claims_count_beside_the_lean_mark(named_site, page: Page):
-    """Open claims beyond the Lean code are a count beside the mark, listed on hover."""
+def test_card_links_are_always_on_the_card(named_site, page: Page):
+    """A card's links are pills under its statement, open ones first; no count sits beside the mark."""
     errors = record_runtime_errors(page)
     page.goto(f"{named_site('visual_inspection')}/Realizations/")
-    heading = page.locator('.bp_wrapper[data-bp-owner="realization_sort_perm"] .bp_extra_slot_code').first
-    # The mark keeps meaning the Lean code's status.
-    expect(heading.locator(".bp_code_link")).to_contain_text("✓")
-    chip = heading.locator(".bp_open_claims_chip")
-    expect(chip).to_have_text("2 open")
-
-    chip.hover()
-    panel = page.locator(".bp_open_claims_panel").filter(visible=True)
-    # Placed beside its count, like the Lean mark's own preview.
-    chip_box, panel_box = chip.bounding_box(), panel.bounding_box()
-    assert panel_box["y"] - (chip_box["y"] + chip_box["height"]) < 40, (chip_box, panel_box)
-    claims = panel.locator(".bp_open_claim")
-    expect(claims).to_have_count(2)
-    expect(claims.filter(has_text="Prose statement → Lean statement")).to_contain_text("review out of date")
-    expect(claims.filter(has_text="Rocq statement → Lean statement")).to_contain_text(
-        "awaiting review by BobMock"
+    card = page.locator('.bp_wrapper[data-bp-owner="realization_sort_perm"]').first
+    # The mark keeps meaning the Lean code's status, and the pills say what is open.
+    expect(card.locator(".bp_extra_slot_code .bp_code_link")).to_contain_text("✓")
+    expect(card.locator(".bp_open_claims_chip")).to_have_count(0)
+    pills = card.locator(".bp_card_links summary.bp_link_pill")
+    expect(pills.locator(".bp_link_pill_ends")).to_have_text(
+        ["Prose statement ↔ Lean statement", "Rocq statement ↔ Lean statement", "Rocq proof proves Rocq statement"]
     )
-    # A Lean proof proving its Lean statement is the mark's business, and Rocq code
-    # that nothing checks makes no claim: neither is listed.
-    expect(panel).not_to_contain_text("proves")
+    expect(pills.locator(".bp_realization_status")).to_have_text(
+        ["↻ review out of date", "◐ awaiting review by BobMock", "not assessed"]
+    )
+    # A Lean proof proving its Lean statement is the mark's business, so it is no pill.
+    expect(card.locator(".bp_card_links")).not_to_contain_text("Lean proof")
+    # Each link has one home: none inside the layers.
+    expect(page.locator(".bp_layers .bp_link_pill")).to_have_count(0)
 
-    external = page.locator(
-        '.bp_wrapper[data-bp-owner="realization_external"] .bp_extra_slot_code .bp_open_claims_chip'
-    ).first
-    expect(external).to_have_text("1 open")
+    external = page.locator('.bp_wrapper[data-bp-owner="realization_external"]').first
+    expect(external.locator(".bp_card_links .bp_link_pill_ends")).to_have_text(["Reader statement ↔ Lean statement"])
+    # A card with nothing beyond Lean and its prose has no links.
+    expect(page.locator('.bp_wrapper[data-bp-owner="realization_insertion_sort"] .bp_card_links')).to_have_count(0)
     assert_no_runtime_errors(errors)
 
 
@@ -504,34 +500,38 @@ def test_every_popup_opener_has_its_popup(named_site, page: Page, path: str):
     assert dead == [], f"openers without a popup on {path}: {sorted(set(dead))}"
 
 
-def test_lean_mark_lists_every_realization_with_its_links(named_site, page: Page):
-    """The Lean mark's preview lists each realization, Lean first, with its links."""
+def test_lean_mark_says_what_its_plus_is(named_site, page: Page):
+    """The Lean mark's preview names the Lean parts, then each other language with its actions."""
     errors = record_runtime_errors(page)
     page.goto(f"{named_site('visual_inspection')}/Realizations/")
-    panel = lean_mark_preview(page, "realization_sort_perm")
-    rows = panel.locator(".bp_inventory_row")
-    expect(rows.first.locator(".bp_inventory_name")).to_have_text("Lean statement")
-    rocq = rows.filter(has=page.locator(".bp_inventory_name", has_text="Rocq statement"))
-    expect(rocq.locator(".bp_inventory_links")).to_contain_text("Rocq statement → Lean statement")
+    card = page.locator('.bp_wrapper[data-bp-owner="realization_sort_perm"]').first
+    mark = card.locator(".bp_extra_slot_code .bp_code_link")
+    expect(mark.locator(".bp_code_link_more")).to_have_text("+1")
+    expect(mark).to_have_attribute("title", re.compile(r"Also shown in Rocq\.$"))
+    plain = page.locator('.bp_wrapper[data-bp-owner="realization_insertion_sort"] .bp_extra_slot_code')
+    expect(plain.locator(".bp_code_link_more")).to_have_count(0)
 
-    # A link opens its comparison beside itself.
-    opener = rocq.locator("button.bp_realization_compare", has_text="Rocq statement → Lean statement")
-    opener.click()
-    popup = page.locator(".bp_realization_popup_compare").filter(visible=True)
-    expect(popup).to_be_visible()
-    expect(opener).to_have_attribute("aria-expanded", "true")
-    expect(popup.locator(".bp_preview_panel_eyebrow")).to_have_text("Compare · Correspondence")
-    expect(popup.locator(".bp_comparison_assumptions li")).to_contain_text("Nat, which also contains 0")
-    expect(popup.locator(".bp_comparison_review")).to_contain_text("Needs a review by BobMock")
-    sides = popup.locator(".bp_comparison_side")
-    expect(sides.locator(".bp_comparison_side_name")).to_have_text(["Rocq statement", "Lean statement"])
-    # Rocq shows its captured file; Lean the rendered code block defining its declarations.
-    expect(sides.nth(0).locator(".bp_comparison_document pre")).to_contain_text("Fixpoint insertion_sort")
-    # Its declarations sit in two blocks, so it shows both.
-    expect(sides.nth(1).locator(".bp_comparison_preview")).to_have_count(2)
-    expect(sides.nth(1).locator(".bp_comparison_preview").last).to_contain_text("theorem insertionSort_perm")
+    # Pinned by a click, Escape closes it and returns focus to the mark's link.
+    mark.click()
+    pinned = page.locator(".bp_code_summary_preview_panel").filter(visible=True)
+    expect(pinned.locator(".bp_preview_panel_close")).to_be_focused()
     page.keyboard.press("Escape")
-    expect(popup).to_be_hidden()
+    expect(pinned).to_have_count(0)
+    expect(mark).to_be_focused()
+    mark.blur()
+    page.mouse.move(5, 600)
+
+    panel = lean_mark_preview(page, "realization_sort_perm")
+    expect(panel.locator(".bp_lean_parts .bp_realization_name")).to_have_text(["Lean statement", "Lean proof"])
+    shows = panel.locator(".bp_layer_shows")
+    expect(shows.locator(".bp_comparison_label")).to_have_text("Also on this card · +1")
+    row = shows.locator(".bp_layer_show_row")
+    expect(row).to_have_count(1)
+    expect(row.locator(".bp_layer_show_name")).to_have_text("Rocq")
+    expect(row.locator(".bp_realization_status")).to_have_text("not assessed")
+    expect(row.locator(".bp_layer_show")).to_have_text(["Show", "Side by side", "Review"])
+    # Links are on the card, not listed again here.
+    expect(panel.locator(".bp_link_pill, .bp_realization_compare")).to_have_count(0)
     assert_no_runtime_errors(errors)
 
 
@@ -540,7 +540,7 @@ def test_lean_mark_opens_a_realization(named_site, page: Page):
     errors = record_runtime_errors(page)
     page.goto(f"{named_site('visual_inspection')}/Realizations/")
     panel = lean_mark_preview(page, "realization_sort_perm")
-    panel.locator("button.bp_inventory_name", has_text="Lean statement").click()
+    panel.locator(".bp_lean_parts button.bp_realization_name", has_text="Lean statement").click()
     popup = page.locator(".bp_realization_popup_realization").filter(visible=True)
     expect(popup.locator(".bp_preview_panel_title")).to_have_text("Lean statement")
     expect(popup.locator(".bp_comparison_preview")).to_have_count(2)
@@ -553,32 +553,12 @@ def test_lean_mark_opens_a_realization(named_site, page: Page):
     assert_no_runtime_errors(errors)
 
 
-def test_open_claim_opens_its_comparison(named_site, page: Page):
-    """An open claim opens its comparison; prose shows its rendered statement."""
-    errors = record_runtime_errors(page)
-    page.goto(f"{named_site('visual_inspection')}/Realizations/")
-    chip = page.locator(
-        '.bp_wrapper[data-bp-owner="realization_sort_perm"] .bp_extra_slot_code .bp_open_claims_chip'
-    ).first
-    chip.hover()
-    claims = page.locator(".bp_open_claims_panel").filter(visible=True)
-    # The panel is titled in words, not with its template id.
-    expect(claims.locator(".bp_preview_panel_title")).to_have_text("2 open claims")
-    claims.locator("button.bp_open_claim_name", has_text="Prose statement → Lean statement").click()
-    popup = page.locator(".bp_realization_popup_compare").filter(visible=True)
-    expect(popup.locator(".bp_comparison_review")).to_contain_text("made for earlier content")
-    expect(popup.locator(".bp_comparison_side").first.locator(".bp_comparison_preview")).to_contain_text(
-        "insertion sort returns a permutation"
-    )
-    assert_no_runtime_errors(errors)
-
-
 def test_realization_popup_toggles_closes_outside_and_takes_keyboard_focus(named_site, page: Page):
     """An opener toggles its popup, a click elsewhere closes it, and the keyboard moves into it."""
     errors = record_runtime_errors(page)
     page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-realization=realization_sort_perm%2Frocq.statement")
     realization = page.locator(".bp_realization_popup_realization").filter(visible=True)
-    opener = realization.locator(".bp_realization_popup_links button", has_text="Rocq statement → Lean statement")
+    opener = realization.locator(".bp_realization_popup_links button", has_text="Rocq statement ↔ Lean statement")
     popup = page.locator(".bp_realization_popup_compare")
     # One popup at a time: the comparison replaces the realization.
     opener.click()
@@ -586,8 +566,9 @@ def test_realization_popup_toggles_closes_outside_and_takes_keyboard_focus(named
     expect(realization).to_be_hidden()
 
     page.goto(f"{named_site('visual_inspection')}/Realizations/")
-    panel = lean_mark_preview(page, "realization_sort_perm")
-    opener = panel.locator("button.bp_realization_compare", has_text="Rocq statement → Lean statement")
+    pill = page.locator('[id="bp-review=realization_sort_perm/rocqStatement"]')
+    pill.locator("summary").click()
+    opener = pill.locator(".bp_link_review_compare")
     opener.click()
     expect(popup).to_be_visible()
     opener.click()
@@ -599,14 +580,13 @@ def test_realization_popup_toggles_closes_outside_and_takes_keyboard_focus(named
     page.locator('.bp_wrapper[data-bp-owner="realization_external"] p').first.click()
     expect(popup).to_be_hidden()
 
-    panel = lean_mark_preview(page, "realization_sort_perm")
-    opener = panel.locator("button.bp_realization_compare", has_text="Rocq statement → Lean statement")
     opener.focus()
     page.keyboard.press("Enter")
     expect(popup).to_be_visible()
     expect(popup.locator(".bp_preview_panel_close")).to_be_focused()
     page.keyboard.press("Escape")
     expect(popup).to_be_hidden()
+    expect(opener).to_be_focused()
     assert_no_runtime_errors(errors)
 
 
@@ -620,7 +600,7 @@ def test_realization_address_opens_it_with_its_links(named_site, page: Page):
     expect(popup.locator(".bp_explain_note")).to_have_attribute("data-bp-reason-code", "no-requirements")
     expect(popup.locator(".bp_comparison_document pre")).to_contain_text("Fixpoint insert")
     links = popup.locator(".bp_realization_popup_links button")
-    expect(links).to_have_text(["Rocq proof proves Rocq statement", "Rocq statement → Lean statement"])
+    expect(links).to_have_text(["Rocq proof proves Rocq statement", "Rocq statement ↔ Lean statement"])
     # Opened by address, it sits beside its card.
     card = page.locator('.bp_wrapper[data-bp-owner="realization_sort_perm"]').first
     card_box, popup_box = card.bounding_box(), popup.bounding_box()
@@ -665,7 +645,7 @@ def test_popup_opened_from_a_popup_sits_beside_the_card(named_site, page: Page):
     errors = record_runtime_errors(page)
     page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-realization=realization_sort_perm%2Frocq.statement")
     realization = page.locator(".bp_realization_popup_realization").filter(visible=True)
-    realization.locator(".bp_realization_popup_links button", has_text="Rocq statement → Lean statement").click()
+    realization.locator(".bp_realization_popup_links button", has_text="Rocq statement ↔ Lean statement").click()
     popup = page.locator(".bp_realization_popup_compare").filter(visible=True)
     expect(popup).to_be_visible()
     card = page.locator('.bp_wrapper[data-bp-owner="realization_sort_perm"]').first
@@ -677,39 +657,15 @@ def test_popup_opened_from_a_popup_sits_beside_the_card(named_site, page: Page):
     assert_no_runtime_errors(errors)
 
 
-def test_open_claims_chip_pins_on_click_and_keyboard(named_site, page: Page):
-    """Click and Enter pin the open-claims panel; Escape closes it and returns focus."""
-    errors = record_runtime_errors(page)
-    page.goto(f"{named_site('visual_inspection')}/Realizations/")
-    chip = page.locator(
-        '.bp_wrapper[data-bp-owner="realization_sort_perm"] .bp_extra_slot_code .bp_open_claims_chip'
-    ).first
-    claims = page.locator(".bp_open_claims_panel").filter(visible=True)
-    chip.click()
-    expect(claims).to_be_visible()
-    # Pinned: moving the pointer away does not close it.
-    page.mouse.move(5, 600)
-    page.wait_for_timeout(500)
-    expect(claims).to_be_visible()
-    expect(claims.locator(".bp_preview_panel_close")).to_be_focused()
-    page.keyboard.press("Escape")
-    expect(claims).to_be_hidden()
-    expect(chip).to_be_focused()
-    page.keyboard.press("Enter")
-    expect(claims).to_be_visible()
-    page.mouse.click(5, 600)
-    expect(claims).to_be_hidden()
-    assert_no_runtime_errors(errors)
-
-
-def test_lean_code_panel_switches_between_realization_layers(named_site, page: Page):
-    """A card with realizations in other languages switches its code panel between them."""
+def test_lean_mark_shows_another_layer_and_back(named_site, page: Page):
+    """The Lean mark's preview shows another layer on the card; the layer says what it is and leads back."""
     errors = record_runtime_errors(page)
     page.goto(f"{named_site('visual_inspection')}/Realizations/")
     layers = page.locator('.bp_layers[data-bp-owner="realization_sort_perm"]').first
     lean = layers.locator('.bp_layer[data-bp-layer="lean"]')
     rocq = layers.locator('.bp_layer[data-bp-layer="rocq"]')
-    expect(layers.locator(".bp_layer_choice")).to_have_text(["Lean", "Rocq"])
+    # No switch on the card: Lean shows, and the layer state is hidden radios.
+    expect(layers.locator(".bp_layer_tools")).to_be_hidden()
     expect(layers.locator('input[value="lean"]')).to_be_checked()
     expect(lean).to_be_visible()
     expect(lean).to_contain_text("orderedInsert_perm")
@@ -717,35 +673,146 @@ def test_lean_code_panel_switches_between_realization_layers(named_site, page: P
     # Prose is the card itself, not a layer.
     expect(layers.locator('input[value="verso"]')).to_have_count(0)
 
-    layers.locator(".bp_layer_choice", has_text="Rocq").click()
+    # A folded code panel opens when the preview shows one of its layers.
+    panel_details = layers.locator("xpath=ancestor::details[1]")
+    panel_details.evaluate("(details) => { details.open = false; }")
+    history_length = page.evaluate("history.length")
+    preview = lean_mark_preview(page, "realization_sort_perm")
+    preview.locator(".bp_layer_show", has_text=re.compile(r"^Show$")).click()
+    expect(preview).to_be_hidden()
+    expect(panel_details).to_have_attribute("open", "")
+    expect(layers.locator('input[value="rocq"]')).to_be_checked()
     expect(rocq).to_be_visible()
+    expect(rocq).to_be_focused()
     expect(lean).to_be_hidden()
     # The statement and proof share one file and one status, so one heading.
     head = rocq.locator(".bp_layer_part_head")
-    expect(head.locator(".bp_inventory_name")).to_have_text(["Rocq statement and proof"])
+    expect(head.locator(".bp_realization_name")).to_have_text(["Rocq statement and proof"])
     expect(head.locator(".bp_realization_status")).to_have_text(["not assessed"])
-    expect(rocq.locator(".bp_layer_links")).to_contain_text("Rocq statement → Lean statement")
     expect(rocq.locator("pre")).to_contain_text("Fixpoint insert")
+    # The panel's header steps back: its Lean status does not describe Rocq.
+    expect(panel_details.locator(":scope > summary .bp_code_panel_summary")).to_be_hidden()
 
-    # A radio group: arrow keys move between layers.
-    layers.locator('input[value="rocq"]').focus()
-    page.keyboard.press("ArrowLeft")
-    expect(lean).to_be_visible()
-    expect(rocq).to_be_hidden()
-
-    # The address names the layer shown, without adding history entries.
-    expect(page).to_have_url(re.compile(r"#bp-view=realization_sort_perm/lean$"))
-    history_length = page.evaluate("history.length")
-    layers.locator(".bp_layer_choice", has_text="Rocq").click()
+    # The address names the layer shown, keeping the page, without adding history.
     expect(page).to_have_url(re.compile(r"/Realizations/#bp-view=realization_sort_perm/rocq$"))
     assert page.evaluate("history.length") == history_length
-    # The written address keeps the page, despite Verso's `<base href>`, so it can be shared.
     page.reload()
     expect(layers.locator('input[value="rocq"]')).to_be_checked()
     expect(rocq.locator("pre")).to_contain_text("Fixpoint insert")
 
-    # A card with nothing beyond Lean and its prose has no switcher.
-    expect(page.locator('.bp_wrapper[data-bp-owner="realization_insertion_sort"] .bp_layer_bar')).to_have_count(0)
+    # "Back to Lean" leads back.
+    rocq.locator(".bp_layer_back").click()
+    expect(lean).to_be_visible()
+    expect(rocq).to_be_hidden()
+    expect(lean).to_be_focused()
+    expect(page).to_have_url(re.compile(r"#bp-view=realization_sort_perm/lean$"))
+    expect(panel_details.locator(":scope > summary .bp_code_panel_summary")).to_be_visible()
+
+    # A card with nothing beyond Lean and its prose has no layers.
+    expect(page.locator('.bp_wrapper[data-bp-owner="realization_insertion_sort"] .bp_layers')).to_have_count(0)
+    assert_no_runtime_errors(errors)
+
+
+def test_link_pill_opens_its_review_in_place(named_site, page: Page):
+    """A link pill opens its claims and reviews in place, saying the review state once."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    card = page.locator('.bp_wrapper[data-bp-owner="realization_sort_perm"]').first
+    review = card.locator('[id="bp-review=realization_sort_perm/proseStatement"]')
+    pill = review.locator("summary.bp_link_pill")
+    expect(pill.locator(".bp_link_pill_ends")).to_have_text("Prose statement ↔ Lean statement")
+    expect(pill.locator(".bp_realization_status")).to_have_text("↻ review out of date")
+    expect(pill).to_have_class(re.compile(r"\bbp_link_pill_stale\b"))
+
+    body = review.locator(".bp_link_review_body")
+    expect(body).to_be_hidden()
+    pill.click()
+    expect(body).to_be_visible()
+    expect(body.locator(".bp_comparison_claim_text")).to_have_text("The prose statement says what the Lean statement says.")
+    # Said once: a sentence for who and what, then the review without its marks.
+    expect(body.locator(".bp_comparison_review")).to_have_text(
+        "The selected review by AliceMock was made for earlier content."
+    )
+    expect(body.locator(".bp_evidence_review")).to_contain_text("AliceMock approves")
+    expect(body).not_to_contain_text("recorded for other content")
+    expect(body).not_to_contain_text("Requires")
+    expect(body.locator(".bp_realization_status")).to_have_count(0)
+
+    # One pill is open at a time.
+    other = card.locator('[id="bp-review=realization_sort_perm/rocqStatement"]')
+    other.locator("summary").click()
+    expect(body).to_be_hidden()
+    pill.click()
+    expect(other.locator(".bp_link_review_body")).to_be_hidden()
+
+    # The realizations themselves compare in the link's popup.
+    compare = body.locator(".bp_link_review_compare")
+    compare.click()
+    popup = page.locator(".bp_realization_popup_compare").filter(visible=True)
+    expect(popup.locator(".bp_preview_panel_title")).to_have_text("Prose statement ↔ Lean statement")
+    expect(popup.locator(".bp_comparison_side").first.locator(".bp_comparison_preview")).to_contain_text(
+        "insertion sort returns a permutation"
+    )
+    page.keyboard.press("Escape")
+    expect(popup).to_be_hidden()
+    expect(compare).to_be_focused()
+    pill.click()
+    expect(body).to_be_hidden()
+    assert_no_runtime_errors(errors)
+
+
+def test_review_opens_a_layers_link_on_the_card(named_site, page: Page):
+    """"Review" in the Lean mark's preview opens the layer's link to Lean on the card and moves there."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    preview = lean_mark_preview(page, "realization_sort_perm")
+    preview.locator(".bp_layer_show", has_text="Review").click()
+    expect(preview).to_be_hidden()
+    review = page.locator('[id="bp-review=realization_sort_perm/rocqStatement"]')
+    body = review.locator(".bp_link_review_body")
+    expect(body).to_be_visible()
+    expect(review.locator("summary")).to_be_focused()
+    expect(body.locator(".bp_comparison_assumptions li")).to_contain_text("Nat, which also contains 0")
+    # Awaited: the pill already says by whom, so the body does not repeat it.
+    expect(body.locator(".bp_comparison_review")).to_have_count(0)
+    # Its address opens it too.
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-review=realization_sort_perm%2FrocqProof")
+    expect(page.locator('[id="bp-review=realization_sort_perm/rocqProof"] .bp_link_review_body')).to_be_visible()
+    assert_no_runtime_errors(errors)
+
+
+def test_side_by_side_shows_lean_beside_a_layer(named_site, page: Page):
+    """"Side by side" keeps Lean in the first column and the other layer in the second, on wide cards only."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    layers = page.locator('.bp_layers[data-bp-owner="realization_sort_perm"]').first
+    lean = layers.locator('.bp_layer[data-bp-layer="lean"]')
+    rocq = layers.locator('.bp_layer[data-bp-layer="rocq"]')
+    expect(lean.locator(".bp_layer_caption")).to_be_hidden()
+    preview = lean_mark_preview(page, "realization_sort_perm")
+    preview.locator(".bp_layer_show", has_text="Side by side").click()
+    expect(layers.locator(".bp_side_by_side input")).to_be_checked()
+    expect(lean).to_be_visible()
+    expect(rocq).to_be_visible()
+    expect(rocq.locator("pre")).to_contain_text("Fixpoint insert")
+    expect(lean.locator(".bp_layer_caption")).to_contain_text("Lean")
+    lean_box, rocq_box = lean.bounding_box(), rocq.bounding_box()
+    assert abs(lean_box["y"] - rocq_box["y"]) < 2 and lean_box["x"] < rocq_box["x"]
+    # Both describe themselves, so the panel's header still reads for Lean.
+    panel_details = layers.locator("xpath=ancestor::details[1]")
+    expect(panel_details.locator(":scope > summary .bp_code_panel_summary")).to_be_visible()
+
+    # A narrow card shows one layer, the chosen one.
+    page.set_viewport_size({"width": 390, "height": 844})
+    expect(lean).to_be_hidden()
+    expect(rocq).to_be_visible()
+    page.set_viewport_size({"width": 1280, "height": 900})
+
+    # "Back to Lean" ends side by side.
+    rocq.locator(".bp_layer_back").click()
+    expect(layers.locator(".bp_side_by_side input")).not_to_be_checked()
+    expect(lean).to_be_visible()
+    expect(rocq).to_be_hidden()
     assert_no_runtime_errors(errors)
 
 
@@ -773,23 +840,29 @@ def test_layers_show_once_per_node(named_site, page: Page):
     expect(page.locator(".bp_code_panel", has_text="insertionSort_perm")).to_have_count(1)
 
 
-def test_linked_lean_mark_follows_its_link(named_site, page: Page):
-    """A Lean mark that links to the card's own code follows the link when clicked, before
-    and after the page program mounts, instead of pinning its preview."""
+def test_linked_lean_mark_opens_its_popup(named_site, page: Page):
+    """The heading's Lean mark is the card's menu: a click or Enter pins its popup even
+    when it links to the card's code, before and after the page program mounts. A
+    modified click still opens the link."""
     errors = record_runtime_errors(page)
     page.goto(f"{named_site('visual_inspection')}/Realizations/")
     mark = page.locator('.bp_wrapper[title="realization_sort_perm"] .bp_extra_slot_code a.bp_code_link')
-    href = mark.get_attribute("href")
-    assert href and "#" in href, href
-    fragment = href.split("#", 1)[1]
+    url = page.url
     mark.click()
-    expect(page).to_have_url(re.compile("#" + re.escape(fragment) + "$"))
-    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-view=realization_sort_perm/rocq")
-    expect(page.locator('.bp_layer[data-bp-layer="rocq"] pre').first).to_contain_text("Fixpoint insert")
-    mark.click()
-    expect(page).to_have_url(re.compile("#" + re.escape(fragment) + "$"))
+    pinned = page.locator(".bp_code_summary_preview_panel").filter(visible=True)
+    expect(pinned.locator(".bp_preview_panel_close")).to_be_focused()
+    assert page.url == url
+    page.keyboard.press("Escape")
+    expect(mark).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(pinned.locator(".bp_preview_panel_close")).to_be_focused()
+    assert page.url == url
+    page.keyboard.press("Escape")
+    with page.context.expect_page() as opened:
+        mark.click(modifiers=["Control"])
+    assert "#" in opened.value.url, opened.value.url
+    assert page.url == url
     assert_no_runtime_errors(errors)
-
 
 def test_layer_address_does_not_overwrite_later_navigation(named_site, page: Page):
     """A layer address fills its layer once the program mounts, without taking back the
@@ -827,13 +900,13 @@ def test_document_retries_after_a_failed_load(named_site, page: Page):
             route.continue_()
 
     page.route("**/-verso-data/documents/**", fail_once)
-    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-view=realization_sort_perm/rocq")
     layers = page.locator('.bp_layers[data-bp-owner="realization_sort_perm"]')
     rocq = layers.locator('.bp_layer[data-bp-layer="rocq"] pre')
-    layers.locator(".bp_layer_choice", has_text="Rocq").click()
     expect(rocq).to_contain_text("could not be loaded")
-    layers.locator(".bp_layer_choice", has_text="Lean").click()
-    layers.locator(".bp_layer_choice", has_text="Rocq").click()
+    page.evaluate("location.hash = 'bp-view=realization_sort_perm/lean'")
+    expect(layers.locator('input[value="lean"]')).to_be_checked()
+    page.evaluate("location.hash = 'bp-view=realization_sort_perm/rocq'")
     expect(rocq).to_contain_text("Fixpoint insert")
     assert_no_runtime_errors(errors)
 
@@ -916,10 +989,16 @@ def test_last_layer_choice_before_mount_names_the_url(named_site, page: Page):
     page.route("**/-verso-data/vir/**", lambda route: held.append(route) if hold["on"] else route.continue_())
     page.goto(f"{named_site('visual_inspection')}/Realizations/")
     layers = page.locator('.bp_layers[data-bp-owner="realization_sort_perm"]')
-    layers.locator(".bp_layer_choice", has_text="Rocq").click()
+
+    def choose(language):
+        # The radios are hidden; a choice checks one and fires `change`.
+        layers.locator(f'input[value="{language}"]').evaluate(
+            "e => { e.checked = true; e.dispatchEvent(new Event('change', { bubbles: true })); }")
+
+    choose("rocq")
     page.evaluate("history.replaceState(null, '', location.pathname + '#later')")
-    layers.locator(".bp_layer_choice", has_text="Lean").click()
-    layers.locator(".bp_layer_choice", has_text="Rocq").click()
+    choose("lean")
+    choose("rocq")
     page.wait_for_function("() => true")
     assert held, "the page program was not requested before the switches"
     hold["on"] = False
