@@ -715,7 +715,7 @@ public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit :=
   writePageRuntimeModules dataDir
   writePreviewRuntimeModules dataDir
   let site ← IO.ofExcept <|
-    (VersoBlueprintVir.resources.forSite VersoBlueprint.OutputTransaction.virOutputPrefix).mapError reprStr
+    (VersoBlueprintVir.resources.forSite "vir").mapError reprStr
   unless site.programPacks.size == 1 do
     throw <| IO.userError "Blueprint clients require exactly one VIR program"
   for file in site.files do
@@ -3143,8 +3143,7 @@ private def emitBlueprintHtml
     (how : EmitHtml)
     (mode : Mode)
     (cfg : RenderConfig)
-    (text : Part Manual)
-    (multiEmittedRef? : Option (IO.Ref Bool) := none) : EmitM Unit := do
+    (text : Part Manual) : EmitM Unit := do
   if let .no := how then return
   let modeDescription := htmlModeDescription mode
   let document? ← match how with
@@ -3185,9 +3184,6 @@ private def emitBlueprintHtml
     emitBlueprintPreviewData prepared
   for step in extraSteps do
     step prepared
-  if let .multi := mode then
-    if let some ref := multiEmittedRef? then
-      ref.set true
 
 private def blueprintMainCore (text : Part Manual)
     (extensionImpls : ExtensionImpls := by exact extension_impls%)
@@ -3206,12 +3202,9 @@ where
     let buildMetadata ← readBuildMetadata
     let extraSteps := emitBuildMetadata buildMetadata :: extraSteps
     let canonicalDest ← VersoBlueprint.HtmlRoutes.resolveCanonicalOutputPath cfg.destination
-    let mayEmitMulti := match cfg.emitHtmlMulti with
-      | .no | .delay _ => false
-      | _ => true
-    let runEmission (destination publishTo : System.FilePath) : IO (UInt32 × Bool) := do
+    let runEmission (destination publishTo : System.FilePath)
+        (workspaceRoot? : Option System.FilePath := none) : IO UInt32 := do
       let cfg := { cfg with destination }
-      let multiEmittedRef ← IO.mkRef false
       let action : ReaderT ExtensionImpls (BuildLogT IO) Unit := do
         if cfg.emitTeX then
           withTimedBuildProgress cfg.verbose "TeX emission" <| do
@@ -3220,15 +3213,13 @@ where
 
         emitBlueprintHtml extraSteps previewConfig? cfg.emitHtmlSingle .single cfg text
         emitBlueprintHtml extraSteps previewConfig? cfg.emitHtmlMulti .multi cfg text
-          (multiEmittedRef? := some multiEmittedRef)
 
         if let some wcFile := cfg.wordCount then
           withTimedBuildProgress cfg.verbose s!"word count emission to {wcFile}" <|
             wordCount wcFile cfg.toConfig text
         if pdfOptions.enabled then
-          Informal.TeX.Pdf.compile pdfOptions cfg.toConfig publishTo
-      let code ← Verso.runWithLogger (action.run extensionImpls)
-      return (code, ← multiEmittedRef.get)
+          Informal.TeX.Pdf.compile pdfOptions cfg.toConfig publishTo workspaceRoot?
+      Verso.runWithLogger (action.run extensionImpls)
     match ← IO.getEnv VersoBlueprint.HtmlRoutes.routeHandoffEnvVar with
     | some raw =>
         -- When `VBP_ROUTE_HANDOFF_FILE` is advertised by a parent `vbp build` that
@@ -3244,13 +3235,7 @@ where
         if handoff.stagingDirectory != canonicalDest.toString then
           throw <| IO.userError
             s!"{VersoBlueprint.HtmlRoutes.routeHandoffEnvVar} locks '{handoff.lockedDestination}' and expects staging at '{handoff.stagingDirectory}', got '{canonicalDest}'"
-        if mayEmitMulti && handoff.emittedMultiHtml then
-          VersoBlueprint.HtmlRoutes.writeRouteHandoff handoffPath { handoff with emittedMultiHtml := false }
-        let (code, multiEmitted) ← runEmission canonicalDest handoff.lockedDestination
-        if code == 0 && multiEmitted then
-          VersoBlueprint.HtmlRoutes.writeRouteHandoff handoffPath
-            { handoff with emittedMultiHtml := true }
-        pure code
+        runEmission canonicalDest handoff.lockedDestination (some handoff.workspaceRoot)
     | none =>
         VersoBlueprint.OutputTransaction.run canonicalDest fun stage => pure (runEmission stage canonicalDest)
 

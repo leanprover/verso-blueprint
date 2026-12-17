@@ -5,26 +5,48 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoBlueprint.HtmlRoutes
-import VersoBlueprint.TeX.Pdf
-import VersoBlueprintRuntime.Chunk
 
 namespace VersoBlueprint.OutputTransaction
 
-open System HtmlRoutes
+open System HtmlRoutes Lean
 
-/-- Stage on the destination filesystem, without creating a missing output parent
-on a failed first build. Exclusive creation also keeps concurrent preparations apart. -/
-private partial def workspace (parent : FilePath) : IO FilePath := do
-  unless ← parent.isDir do
-    let some next := parent.parent | throw <| IO.userError s!"no output parent for {parent}"
-    return ← workspace next
-  let dir := parent / s!".vbp-build-{← IO.Process.getPID}-{← IO.rand 0 1000000000}"
-  try
-    IO.FS.createDir dir
-    return dir
-  catch
-    | .alreadyExists .. => workspace parent
-    | error => throw error
+def markerName : String := ".vbp-generated.json"
+
+/-- Inventory paths relative to one generated directory. A trailing slash denotes
+a directory. Links are leaves, including links to other directories. -/
+private def inventory (root : FilePath) : IO (Array String) := do
+  let mut pending := #[(root, "")]
+  let mut paths := #[]
+  while let some (dir, base) := pending.back? do
+    pending := pending.pop
+    for entry in ← dir.readDir do
+      let name := base ++ entry.fileName
+      if (← entry.path.symlinkMetadata).type == .dir then
+        pending := pending.push (entry.path, name ++ "/")
+        paths := paths.push (name ++ "/")
+      else
+        paths := paths.push name
+  return paths.qsort (· < ·)
+
+/-- Mark only freshly generated output. Include the marker itself so the file
+list describes exactly what will be published. -/
+private def mark (fresh : FilePath) : IO Unit := do
+  let marker := fresh / markerName
+  if (← symlinkMetadataIfExists marker).isSome then
+    throw <| IO.userError s!"Reserved generator marker already exists at {marker}"
+  IO.FS.writeFile marker ""
+  IO.FS.writeFile marker (toJson (← inventory fresh)).compress
+
+private def additions (live : FilePath) : IO (Array String) := do
+  let marker := live / markerName
+  let refuse := IO.userError s!"Refusing to replace {live} without a valid {markerName}. Move or delete this folder after saving your files, or choose a different output directory."
+  let some metadata ← symlinkMetadataIfExists marker | throw refuse
+  unless metadata.type == .file do throw refuse
+  let .ok paths := Json.parse (← IO.FS.readFile marker) >>= fromJson? (α := Array String)
+    | throw refuse
+  let known := Std.HashSet.ofArray paths
+  unless known.contains markerName do throw refuse
+  return (← inventory live).filter fun path => !known.contains path
 
 /-- Each rename is reversible until the entire publication has succeeded.
 Every target is vacant, including on the reverse path. -/
@@ -34,133 +56,100 @@ private def move (moves : Moves) (source target : FilePath) : IO Unit := do
   IO.FS.rename source target
   moves.modify ((source, target) :: ·)
 
-/-- The `-verso-data/` subdirectory holding the VIR runtime and program pack. -/
-def virOutputPrefix : String := "vir"
-
-private def generatedData (path : FilePath) (kind : IO.FS.FileType) : Bool := Id.run do
-  let some dir := path.parent | return false
-  let some name := path.fileName | return false
-  return if dir.fileName == some virOutputPrefix then
-    let contentId (id : String) := id.length == 64 && isLowerHex id
-    match kind, name.splitOn "." with
-    | .file, [id, "virres"] => contentId id
-    | .dir, [id] => contentId id
-    | _, _ => false
-  else
-    kind == .file && [declSnippetStore, previewBodyStore].any fun store =>
-      dir.fileName == some store.directory && store.isChunkName name
-
-private def parentDirs (paths : Std.HashSet FilePath) : Std.HashSet FilePath := Id.run do
-  let mut dirs : Std.HashSet FilePath := {}
-  for path in paths do
-    let mut next := path.parent
-    while let some dir := next do
-      if dirs.contains dir then break
-      dirs := dirs.insert dir
-      next := dir.parent
-  return dirs
-
-/-- Keep unrelated files, including symlinks, without ever following them. Move
-whole unshared subtrees unless a retired page or data store lies inside. -/
-private partial def carryForward (moves : Moves) (retired parents : Std.HashSet FilePath)
-    (data? : Option FilePath) (old fresh relative : FilePath) : IO Unit := do
-  let previous ← old.symlinkMetadata
-  let current? ← symlinkMetadataIfExists fresh
-  if let some current := current? then
-    unless previous.type == current.type && (current.type == .dir || current.type == .file) do
-      throw <| IO.userError s!"incompatible existing output at {relative}"
-    if current.type == .file then return
-  else
-    if previous.type == .file && retired.contains relative then return
-    let mut needsVisit := parents.contains relative
-    if let some data := data? then
-      if relative.parent.bind (·.parent) == some data && generatedData relative previous.type then
-        return
-      needsVisit := needsVisit || relative == data || relative.parent == some data
-    if previous.type != .dir || !needsVisit then
-      move moves old fresh
-      return
-    IO.FS.createDir fresh
-  let entries ← old.readDir
-  for entry in entries do
-    carryForward moves retired parents data? entry.path (fresh / entry.fileName) (relative / entry.fileName)
-  if current?.isNone && !entries.isEmpty && (← fresh.readDir).isEmpty then
-    IO.FS.removeDir fresh
-
-private def install (moves : Moves) (retired : Std.HashSet FilePath) (data? : Option FilePath)
-    (live fresh backup relative : FilePath) : IO Unit := do
-  if (← symlinkMetadataIfExists live).isSome then
-    carryForward moves retired (parentDirs retired) data? live fresh relative
-    move moves live backup
-  move moves fresh live
-
+/-- Site formats are independent. A slide deck owns its entire directory.
+Check every destination before the first rename. -/
 private def publish (moves : Moves) (destination fresh backup : FilePath)
-    (deck multi : Bool) : IO Unit := do
-  let entries ← fresh.readDir
-  if entries.isEmpty then return
-  let mut retired : Std.HashSet FilePath := {}
-  if multi then
-    retired := .ofArray (← stageHtmlRoutes destination fresh)
+    (deck : Bool) : IO (Array String) := do
+  let mut outputs := #[]
+  if deck then
+    outputs := #[(fresh, destination, backup)]
+  else
+    for entry in (← fresh.readDir).qsort (·.fileName < ·.fileName) do
+      outputs := outputs.push (entry.path, destination / entry.fileName, backup / entry.fileName)
+  if outputs.isEmpty then return #[]
+  let mut warnings := #[]
+  for (source, live, _) in outputs do
+    let kind := (← source.symlinkMetadata).type
+    if kind == .dir then mark source
+    else unless kind == .file do throw <| IO.userError s!"Unsupported generated output at {source}"
+    if let some previous ← symlinkMetadataIfExists live then
+      unless previous.type == kind do
+        throw <| IO.userError s!"Refusing to replace incompatible existing output at {live}"
+      if kind == .dir then
+        let added ← additions live
+        unless added.isEmpty do
+          let listed := String.intercalate "\n" (added.toList.map fun name => "  " ++ (toJson name).compress)
+          warnings := warnings.push s!"WARNING: Blueprint owns {live} and removed these added paths:\n{listed}\nDeclare files in the document or add them during deployment."
   if (← symlinkMetadataIfExists destination).isNone then
     IO.FS.createDirAll (destination.parent.getD ".")
     move moves fresh destination
-  else if deck then
-    install moves {} (some (FilePath.mk "." / "-verso-data")) destination fresh backup "."
   else
-    -- A site can share its parent with other outputs, including deferred formats.
-    IO.FS.createDir backup
-    if retired.contains ⟨committedOwnedRoutesFilename⟩ then
-      let receipt := destination / committedOwnedRoutesFilename
-      if (← symlinkMetadataIfExists receipt).isSome then
-        move moves receipt (backup / committedOwnedRoutesFilename)
-    for entry in (← fresh.readDir).qsort (·.fileName < ·.fileName) do
-      let name := entry.fileName
-      if name == "pdf" then
-        for file in Informal.TeX.Pdf.generatedFilenames do
-          retired := retired.insert (FilePath.mk name / file)
-      let data? := if name == "html-multi" || name == "html-single" then
-          some (FilePath.mk name / "-verso-data")
-        else none
-      install moves retired data?
-        (destination / name) entry.path (backup / name) name
+    unless deck do IO.FS.createDir backup
+    for (source, live, old) in outputs do
+      if (← symlinkMetadataIfExists live).isSome then move moves live old
+      move moves source live
+  return warnings
+
+/-- Stage beside the destination without creating missing output parents on failure. -/
+private partial def existingParent (path : FilePath) : IO FilePath := do
+  let some parent := path.parent | throw <| IO.userError s!"Invalid output path {path}"
+  if ← parent.isDir then return parent
+  existingParent parent
+
+/-- Only this destination's writer can create a stage under the lock. Never
+reclaim a lookalike, a link, or a stage that may still contain the old output. -/
+private def reclaim (parent : FilePath) (tag : String) (destination : FilePath) : IO Unit := do
+  for entry in ← parent.readDir do
+    unless entry.fileName.startsWith tag do continue
+    unless (← entry.path.symlinkMetadata).type == .dir do continue
+    if (← symlinkMetadataIfExists (entry.path / "old")).isSome then continue
+    let owner := entry.path / ".vbp-stage"
+    let some metadata ← symlinkMetadataIfExists owner | continue
+    unless metadata.type == .file do continue
+    unless (← IO.FS.readFile owner) == destination.toString do continue
+    IO.FS.removeDirAll entry.path
 
 /-- Prepare imports before locking. Run the entire generator under the output lock,
 including any post-render checks, then publish only on success. A failed rollback
 leaves the backup in place for recovery. Directory renames do not provide crash
 atomicity or a snapshot for readers racing the commit. -/
-def run (destination : FilePath)
-    (prepare : FilePath → IO (IO (UInt32 × Bool))) (deck := false) : IO UInt32 := do
-  let some parent := destination.parent | throw <| IO.userError "invalid output root"
+def run (destination : FilePath) (prepare : FilePath → IO (IO UInt32))
+    (deck := false) : IO UInt32 := do
   if deck then
     let cwd ← IO.FS.realPath (← IO.currentDir)
-    if cwd == destination || (parentDirs {cwd}).contains destination then
-      throw <| IO.userError "select a separate output directory for the slide deck"
-  let dir ← workspace parent
+    if cwd == destination || cwd.toString.startsWith (destination.toString ++ FilePath.pathSeparator.toString) then
+      throw <| IO.userError "Select a separate output directory for the slide deck"
+  let parent ← existingParent destination
+  let tag := s!".vbp-build-{← canonicalOutputPathKey destination}-"
+  let dir := parent / s!"{tag}{← IO.Process.getPID}-{← IO.monoNanosNow}"
   let fresh := dir / "new"
-  let cleanup ← IO.mkRef true
-  try
-    unless System.Platform.isWindows do
-      IO.setAccessRights dir { user := { read := true, write := true, execution := true } }
-    IO.FS.createDir fresh
-    let generate ← prepare fresh
-    let lockDir ← defaultBuildLockDir
-    withBuildOutputLock lockDir destination do
-      let (code, multi) ← generate
+  let generate ← prepare fresh
+  withBuildOutputLock (← defaultBuildLockDir) destination do
+    reclaim parent tag destination
+    IO.FS.createDir dir
+    let cleanup ← IO.mkRef true
+    try
+      unless System.Platform.isWindows do
+        IO.setAccessRights dir { user := { read := true, write := true, execution := true } }
+      IO.FS.writeFile (dir / ".vbp-stage") destination.toString
+      IO.FS.createDir fresh
+      let code ← generate
       if code != 0 then return code
       let moves ← IO.mkRef []
-      try
-        publish moves destination fresh (dir / "old") deck multi
-      catch error =>
-        for (source, target) in ← moves.get do
-          try IO.FS.rename target source
-          catch failure =>
-            cleanup.set false
-            throw <| IO.userError s!"{error}\nRollback failed. Recover outputs in {dir}: {failure}"
-        throw error
+      let warnings ← try
+          publish moves destination fresh (dir / "old") deck
+        catch error =>
+          for (source, target) in ← moves.get do
+            try IO.FS.rename target source
+            catch failure =>
+              cleanup.set false
+              throw <| IO.userError s!"{error}\nRollback failed. Recover outputs in {dir}: {failure}"
+          throw error
+      for warning in warnings do IO.eprintln warning
       return 0
-  finally
-    if ← cleanup.get then
-      if let .error err ← (IO.FS.removeDirAll dir).toBaseIO then
-        IO.eprintln s!"Could not clean build directory {dir}: {err}"
+    finally
+      if ← cleanup.get then
+        if let .error err ← (IO.FS.removeDirAll dir).toBaseIO then
+          IO.eprintln s!"Could not clean build directory {dir}: {err}"
 
 end VersoBlueprint.OutputTransaction

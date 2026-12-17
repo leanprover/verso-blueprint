@@ -154,6 +154,9 @@ public def slidesMainWithBlueprintPreviews
     | some manifest, some dataDir =>
       Informal.PreviewBody.readBodies dataDir (manifest.previews.filterMap (·.typedBody))
     | _, _ => pure {}
+  if let some metadata ← VersoBlueprint.HtmlRoutes.symlinkMetadataIfExists config.outputDir then
+    unless metadata.type == .dir do
+      throw <| IO.userError s!"Expected a plain slide output directory at {config.outputDir}"
   let destination ← VersoBlueprint.HtmlRoutes.resolveCanonicalOutputPath config.outputDir
   let rc ← VersoBlueprint.OutputTransaction.run destination (deck := true) fun stage => pure do
     let rc ← slidesMainWithBlueprintRenderer { config with outputDir := stage }
@@ -162,7 +165,7 @@ public def slidesMainWithBlueprintPreviews
       Informal.PreviewManifest.writeBlueprintRuntimeModules (stage / "-verso-data")
       writeBlueprintSlidesRuntimeModules stage
       copyBlueprintSiteData stage previewManifest? htmlCachePath?
-    return (rc, false)
+    return rc
   if rc == 0 && !quiet then
     IO.println s!"Slides written to {config.outputDir / "index.html"}"
   pure rc

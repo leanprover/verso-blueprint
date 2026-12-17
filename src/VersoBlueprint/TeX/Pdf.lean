@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 
 import VersoManual
 import VersoBlueprint.HtmlRoutes
+import VersoBlueprint.Rosetta.PackageTarget
 import VersoBlueprint.PreviewManifest.Cli
 
 namespace Informal.TeX.Pdf
@@ -59,20 +60,6 @@ private def prepareTexCache (cacheRoot : System.FilePath) : IO Unit := do
   IO.FS.createDirAll (cacheRoot / "cache")
   IO.FS.createDirAll (cacheRoot / "config")
 
-def generatedFilenames : Array String :=
-  #["main.pdf", "main.aux", "main.toc", "main.out", "main.log"]
-
-private def removeGeneratedFileIfExists (path : System.FilePath) : BuildLogT IO Unit := do
-  if ← path.pathExists then
-    if ← path.isDir then
-      Verso.reportError s!"Refusing to remove directory at generated PDF output path {path}"
-    else
-      IO.FS.removeFile path
-
-private def clearGeneratedFiles (pdfDir : System.FilePath) : BuildLogT IO Unit := do
-  for filename in generatedFilenames do
-    removeGeneratedFileIfExists (pdfDir / filename)
-
 private def compilePass
     (opts : PdfOptions)
     (texDir pdfDir cacheRoot : System.FilePath)
@@ -100,7 +87,7 @@ private def compilePass
     pure false
 
 def compile (opts : PdfOptions) (cfg : Verso.Genre.Manual.Config)
-    (publishTo : System.FilePath) : BuildLogT IO Unit := do
+    (publishTo : System.FilePath) (workspaceRoot? : Option System.FilePath) : BuildLogT IO Unit := do
   let destination ← absolutePath cfg.destination
   let texDir := destination / "tex"
   let texPath := texDir / "main.tex"
@@ -109,10 +96,15 @@ def compile (opts : PdfOptions) (cfg : Verso.Genre.Manual.Config)
     return
   let pdfDir := destination / "pdf"
   IO.FS.createDirAll pdfDir
-  clearGeneratedFiles pdfDir
   -- Reuse TeX state across fresh staging directories under the same output lock.
   let key ← VersoBlueprint.HtmlRoutes.canonicalOutputPathKey publishTo
-  let cacheRoot := (← IO.currentDir) / ".lake" / "build" / "verso-blueprint" / "tex-cache" / key
+  let root? ← match workspaceRoot? with
+    | some root => pure (some root)
+    | none => RosettaReplay.nearestLakeConfigDirSelf? (← IO.currentDir)
+  let cacheRoot := match root? with
+    | some root => root / ".lake" / "build" / "verso-blueprint" / "tex-cache" / key
+    -- Outside a Lake project, use temporary storage beside the staged outputs.
+    | none => (destination.parent.getD destination) / "tex-cache"
   for pass in [1:opts.runs + 1] do
     unless ← compilePass opts texDir pdfDir cacheRoot pass cfg.verbose do
       return

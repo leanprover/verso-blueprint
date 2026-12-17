@@ -4,13 +4,13 @@ Status: open
 Kind: upstream-api
 Priority: medium
 Origin: upstream-lean
-Last reviewed: 2026-12-08
+Last reviewed: 2026-12-17
 Owner: none
 Issue: none linked
 PR: none linked
 Upstream timing: next supported-toolchain bump
 Removal target: `withPrivateStagingDir`, `ensureRegularOrAbsentDestination`, and the Unix-only guard in `src/VersoBlueprint/Rosetta/Analysis.lean` (`saveRosettaBundle`)
-Related cards: none
+Related cards: UPC-0043
 
 ## Summary
 
@@ -38,6 +38,7 @@ Confirmed directly in `src/VersoBlueprint/Rosetta/Analysis.lean` (`saveRosettaBu
 
 - Owns portable `IO.FS` primitives for safe temporary staging directories/files and atomic no-follow file publication.
 - Does not own Rosetta bundle schema validation or serialization (`Rosetta.Bundle.toJsonString`).
+- [`UPC-0043`](../UPC-0043-transactional-generated-directory-targets/README.md) covers writer locking and publication after a whole build action succeeds. Filesystem primitives can land independently.
 
 ## Expected Behavior
 

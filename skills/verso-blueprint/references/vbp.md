@@ -69,11 +69,13 @@ publishes only after a successful process exit. A direct Blueprint invocation
 commits at the end of the renderer and its extra steps. The same staging rule
 covers slide decks, including copying their preview data.
 
-The multi-page receipt at `<output>/.vbp-owned-html-routes.json` travels with
-the build. Only unchanged retired section pages from that receipt are dropped.
-Single-page and deferred builds leave the multi-page tree and receipt alone.
-Keep custom files out of reserved generated paths, including the content-named
-VIR runtime directories, program packs and preview chunks in `-verso-data`.
+HTML, TeX and PDF directories and whole slide decks carry a
+`.vbp-generated.json` path list. A build refuses to replace an unmarked
+directory. Choose a new output or move the old directory aside. Rebuilds
+replace requested directories wholesale and warn about removed additions.
+Edits to generated paths are overwritten silently. Keep custom inputs outside
+these directories.
+
 Pass `--pdf` to build `_out/site/pdf/main.pdf` from the generated TeX output.
 `--pdf-engine <cmd>` and `--pdf-runs <n>` are forwarded to the generator when
 the local project's `vbp` binary supports them; run `lake exe vbp --help` for the

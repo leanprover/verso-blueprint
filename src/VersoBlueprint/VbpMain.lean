@@ -560,24 +560,19 @@ def build (args : List String) : IO UInt32 := do
                       prepareGeneratorCommand context { opts with output := stage }
                     catch error =>
                       IO.eprintln s!"vbp build: generator run failed: {error}"
-                      return pure (1, false)
+                      return pure 1
                   return do
                     let lockDir ← VersoBlueprint.Vbp.defaultBuildLockDir
                     let destKey ← VersoBlueprint.Vbp.canonicalOutputPathKey canonicalOutput
                     let pid ← IO.Process.getPID
                     let handoffPath := lockDir / s!"{destKey}.{pid}.handoff.json"
                     VersoBlueprint.Vbp.writeRouteHandoff handoffPath {
-                      lockedDestination := canonicalOutput.toString, stagingDirectory := stage.toString }
+                      lockedDestination := canonicalOutput.toString
+                      stagingDirectory := stage.toString
+                      workspaceRoot := context.workspace.root.dir.toString }
                     try
-                      let code ← runPreparedGenerator context.generatorFile spawnArgs
+                      runPreparedGenerator context.generatorFile spawnArgs
                         #[(VersoBlueprint.Vbp.routeHandoffEnvVar, some handoffPath.toString)]
-                      if code != 0 then return (code, false)
-                      let handoff ← VersoBlueprint.Vbp.readRouteHandoff handoffPath
-                      if handoff.lockedDestination != canonicalOutput.toString ||
-                          handoff.stagingDirectory != stage.toString then
-                        throw <| IO.userError
-                          s!"route handoff destination mismatch for '{canonicalOutput}' at '{stage}'"
-                      return (0, handoff.emittedMultiHtml)
                     finally
                       let _ ← (VersoBlueprint.Vbp.removeRouteHandoffIfExists handoffPath).toBaseIO
                 pure (canonicalOutput, code)

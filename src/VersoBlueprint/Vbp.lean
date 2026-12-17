@@ -716,10 +716,6 @@ def checkGeneratedData (data : PersistedGeneratedData) : Array String :=
   checkDefaultPreviews index manifest.previews errors
 
 export VersoBlueprint.HtmlRoutes (
-  OwnedHtmlRoute
-  committedOwnedRoutesFilename
-  snapshotOwnedHtmlRoutes
-  pruneRetiredHtmlRoutes
   validateOutputPathSyntax
   splitAbsolutePathRoot
   resolveCanonicalOutputPath
@@ -734,8 +730,6 @@ export VersoBlueprint.HtmlRoutes (
   writeRouteHandoff
   readRouteHandoff
   removeRouteHandoffIfExists
-  loadCommittedOwnedHtmlRoutes
-  commitRetiredAndOwnedHtmlRoutes
 )
 
 /-- Report known Verso manual pages outside the current section routes. This

@@ -136,68 +136,38 @@ private def writeSlidesPreviewDataFiles
   files.writeTo root
   pure (root / Informal.PreviewManifest.manifestFilename)
 
--- Regenerating into the same site and deck drops the earlier generation's chunks and VIR
--- files. Only generated names are removed: other files and folders, and anything reached
--- through a symbolic link, survive. A generation with no chunks empties the stores.
-/-- info: true -/
-#guard_msgs in
-#eval
-  show IO Bool from do
-    let files ← buildPreviewDataFor leanCodeLinkPreviewDoc
-    let root ← freshSlidesSmokeRoot
-    let outDir := root / "slides"
-    let deckData := outDir / "-verso-data"
-    let site ← VersoBlueprint.HtmlRoutes.resolveCanonicalOutputPath (root / "site")
-    let data := site / "html-multi" / "-verso-data"
-    let publish (resources : Informal.PreviewManifest.Files) :=
-      VersoBlueprint.OutputTransaction.run site fun stage => pure do
-        resources.writeTo (stage / "html-multi" / "-verso-data")
-        return (0, false)
-    let snippets := data / VersoBlueprint.declSnippetStore.directory
-    let deckBodies := deckData / VersoBlueprint.previewBodyStore.directory
-    let revision := "123456789abcdef0"
-    let contentId (c : Char) := String.ofList (List.replicate 64 c)
-    let plant (path : System.FilePath) : IO System.FilePath := do
-      IO.FS.createDirAll (path.parent.getD ".")
-      IO.FS.writeFile path "planted"
-      pure path
-    let link (target path : System.FilePath) : IO System.FilePath := do
-      IO.FS.createDirAll (path.parent.getD ".")
-      discard <| IO.Process.run { cmd := "ln", args := #["-s", target.toString, path.toString] }
-      pure path
-    let outside ← plant (root / "outside" / "decls-0-0123456789abcdef.json")
-    let outsideDir ← IO.FS.realPath (root / "outside")
-    let stale := #[
-      ← plant (snippets / VersoBlueprint.declSnippetStore.chunkName 7 revision),
-      ← plant (deckBodies / VersoBlueprint.previewBodyStore.chunkName 9 revision),
-      ← plant (deckData / "vir" / s!"{contentId 'a'}.virres"),
-      ← plant (deckData / "vir" / contentId 'b' / "bundle.json")]
-    let kept := #[outside,
-      ← plant (snippets / "notes.txt"),
-      ← plant (snippets / "keep" / VersoBlueprint.declSnippetStore.chunkName 3 revision),
-      ← plant (deckData / "vir" / "keep" / "bundle.json"),
-      ← link outsideDir (deckData / VersoBlueprint.declSnippetStore.directory /
-        VersoBlueprint.declSnippetStore.chunkName 8 revision),
-      ← link outsideDir (deckData / "vir" / contentId 'c')]
-    discard <| publish files
-    let manifestPath := data / Informal.PreviewManifest.manifestFilename
-    let rc ← Informal.Slides.slidesMainWithBlueprintPreviews
-      { outputDir := outDir }
-      (previewManifest? := some manifestPath)
-      staticBlueprintNodeSlideFixture.toPart
-      (quiet := true)
-    let packs := (← (deckData / "vir").readDir).filter (·.fileName.endsWith ".virres")
-    let generated := files.declSnippetChunks.map (snippets / ·.chunkName)
-    let regenerated ← generated.allM (·.pathExists)
-    -- A later generation without declaration chunks removes this one's.
-    let proseOnly ← buildPreviewDataFor slideGraftSourceDoc
-    discard <| publish proseOnly
-    let emptied ← generated.allM fun path => return !(← path.pathExists)
-    pure <|
-      rc == 0 && packs.size == 1 && !generated.isEmpty && regenerated &&
-        proseOnly.declSnippetChunks.isEmpty && emptied &&
-        (← stale.allM fun path => return !(← path.pathExists)) &&
-        (← kept.allM fun path => return (← path.symlinkMetadata.toBaseIO).toOption.isSome)
+-- A deck owns its whole marked folder. Refuse even an empty unmarked folder.
+-- On a rebuild remove all added paths, without following a link to outside data.
+#eval show IO Unit from do
+  let files ← buildPreviewDataFor leanCodeLinkPreviewDoc
+  let root ← freshSlidesSmokeRoot
+  let manifestPath ← writeSlidesPreviewDataFiles root files
+  let deck := root / "slides"
+  let render := Informal.Slides.slidesMainWithBlueprintPreviews
+    { outputDir := deck } (previewManifest? := some manifestPath)
+    staticBlueprintNodeSlideFixture.toPart (quiet := true)
+  IO.FS.createDir deck
+  let refused ← try
+      discard render
+      pure false
+    catch error => pure (error.toString.contains "without a valid")
+  unless refused && (← deck.readDir).isEmpty do
+    throw <| IO.userError "Unmarked deck was replaced"
+  IO.FS.removeDir deck
+  unless (← render) == 0 do throw <| IO.userError "First slide publication failed"
+  let outside := root / "outside"
+  IO.FS.createDir outside
+  IO.FS.writeFile (outside / "private") "keep"
+  let link := deck / "link"
+  discard <| IO.Process.run { cmd := "ln", args := #["-s", (← IO.FS.realPath outside).toString, link.toString] }
+  let added := deck / "-verso-data" / "vir" / "extra.txt"
+  IO.FS.writeFile added "user"
+  let (warnings, code) ← IO.FS.withIsolatedStreams render
+  unless code == 0 && warnings.contains "WARNING" && warnings.contains "link" &&
+      warnings.contains "-verso-data/vir/extra.txt" && !warnings.contains "private" &&
+      !(← added.pathExists) && !(← link.pathExists) &&
+      (← IO.FS.readFile (outside / "private")) == "keep" do
+    throw <| IO.userError s!"Wrong deck ownership behavior: {warnings}"
 
 -- A deck keeps its chunks when the site's store cannot be read as a plain directory,
 -- and drops them when the site genuinely has no store of that kind.

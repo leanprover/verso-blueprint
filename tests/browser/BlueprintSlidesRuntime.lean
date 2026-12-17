@@ -70,7 +70,6 @@ def run (args : List String) : IO UInt32 := do
     let outputDir := System.FilePath.mk outputDirArg
     let manifestPath := System.FilePath.mk manifestArg
     let htmlCachePath := System.FilePath.mk htmlCacheArg
-    IO.FS.createDirAll outputDir
     Informal.Slides.slidesMainWithBlueprintPreviews
       { outputDir := outputDir }
       (previewManifest? := some manifestPath)

@@ -2137,6 +2137,10 @@ def main : IO UInt32 :=
     (%doc MyTalk.Deck.deck)
 ```
 
+Choose a dedicated slide output path. The generator creates the directory and
+replaces the whole deck on a successful rebuild. Keep the source site outside
+the deck directory. See [Generated output ownership](#generated-output-ownership).
+
 When `previewHtmlCache?` is omitted, the wrapper looks for
 `blueprint-html-cache.json` next to the provided manifest. Pass
 `previewHtmlCache?` explicitly if the cache lives elsewhere.
@@ -2256,6 +2260,26 @@ project checks. For example, a maintainer can run the generator directly with
 ```bash
 lake lean <GeneratorMain>.lean -- --run <GeneratorMain>.lean --output _out/site
 ```
+
+### Generated output ownership
+
+The generator owns each site format directory (`html-multi/`, `html-single/`,
+`tex/`, `pdf/`) and the entire output directory of a slide deck. A successful
+build replaces each requested directory as a unit. Other formats and sibling
+files in the site root remain in place.
+
+**Keep edits and custom assets outside generated directories.** Each directory
+has a `.vbp-generated.json` marker listing the files and directories from the
+last build. The marker travels with the generated site and contains only
+relative paths. A rebuild removes added files and lists them on standard error.
+Edits to listed files disappear without a warning because the marker records
+paths only. Include assets in the document or copy them during deployment.
+
+Choose a path that does not yet exist for a new deck. The generator refuses to
+replace even an empty directory without a valid marker. For existing builds,
+follow the [one-time migration](MIGRATION_v437.md#generated-output-directories).
+
+### PDF generation
 
 The project helper can emit TeX and compile a PDF in the same run:
 

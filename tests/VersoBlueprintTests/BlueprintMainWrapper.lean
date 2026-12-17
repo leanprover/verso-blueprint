@@ -242,7 +242,8 @@ private def writeFakePdfEngine (root : System.FilePath) : IO System.FilePath := 
     IO.FS.writeFile (pdfDir / "main.toc") "stale toc"
     IO.FS.writeFile (pdfDir / "main.out") "stale out"
     IO.FS.writeFile (pdfDir / "main.log") "stale log"
-    let code2 ← runPdfBuild
+    IO.FS.writeFile (outDir / "tex" / "manual.sty") "hand-added"
+    let (warnings, code2) ← IO.FS.withIsolatedStreams runPdfBuild
     let argsLog ← IO.FS.readFile (pdfDir / "fake-engine-args.txt")
     let envLog ← IO.FS.readFile (pdfDir / "fake-engine-env.txt")
     let key ← VersoBlueprint.HtmlRoutes.canonicalOutputPathKey outDir
@@ -251,7 +252,10 @@ private def writeFakePdfEngine (root : System.FilePath) : IO System.FilePath := 
     let tex ← IO.FS.readFile (outDir / "tex" / "main.tex")
     pure <|
       code1 == 0 &&
-        code2 == 0 &&
+        code2 == 0 && warnings.contains "manual.sty" && warnings.contains "main.aux" &&
+        !(← (outDir / "tex" / "manual.sty").pathExists) &&
+        (← (outDir / "tex" / VersoBlueprint.OutputTransaction.markerName).pathExists) &&
+        (← (pdfDir / VersoBlueprint.OutputTransaction.markerName).pathExists) &&
         (← (pdfDir / "main.pdf").pathExists) &&
         !(← (pdfDir / "main.aux").pathExists) &&
         !(← (pdfDir / "main.toc").pathExists) &&
@@ -464,8 +468,13 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
   let root ← freshBlueprintMainWrapperRoot "transaction"
   let destination := root / "site"
   let html := destination / "html-multi"
-  IO.FS.createDirAll html
-  IO.FS.writeFile (html / "index.html") "old"
+  let build (modes : List String) (value : String) :=
+    VersoBlueprint.OutputTransaction.run destination fun stage => pure do
+      for mode in modes do
+        IO.FS.createDir (stage / mode)
+        IO.FS.writeFile (stage / mode / "index.html") value
+      return 0
+  discard <| build ["html-multi"] "old"
   let cfg : RenderConfig := { features := {}, destination, emitHtmlSingle := .no }
   let fail : Informal.PreviewManifest.BlueprintExtraStep := fun prepared => do
     IO.FS.writeFile (prepared.config.destination / "extra") "unfinished"
@@ -476,23 +485,54 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
   unless code != 0 && hasSubstr messages "failed after rendering" &&
       (← IO.FS.readFile (html / "index.html")) == "old" && !(← (destination / "extra").pathExists) do
     throw <| IO.userError "failed post-render step published a partial site"
-  -- Publish html-multi, then force a conflict in the next format. Roll back the
-  -- first tree, including a user file carried forward from the previous site.
+  -- A conflict in a later format must not publish an earlier one.
   IO.FS.writeFile (html / "notes") "user"
   IO.FS.writeFile (destination / "html-single") "conflict"
   let failed ← try
-      discard <| VersoBlueprint.OutputTransaction.run destination fun stage => pure do
-        for mode in ["html-multi", "html-single"] do
-          IO.FS.createDir (stage / mode)
-          IO.FS.writeFile (stage / mode / "index.html") "new"
-        return (0, false)
+      discard <| build ["html-multi", "html-single"] "new"
       pure false
     catch error => pure (hasSubstr error.toString "incompatible existing output")
   unless failed && (← IO.FS.readFile (html / "index.html")) == "old" &&
       (← IO.FS.readFile (html / "notes")) == "user" &&
       (← IO.FS.readFile (destination / "html-single")) == "conflict" &&
       (← root.readDir).size == 1 do
-    throw <| IO.userError "failed publication did not roll back all formats"
+    throw <| IO.userError "Failed publication changed the previous output"
+  let marker := html / VersoBlueprint.OutputTransaction.markerName
+  let refused := do
+    try
+      discard <| build ["html-multi"] "new"
+      pure false
+    catch error => pure (error.toString.contains html.toString)
+  for invalid in ["broken", "[]"] do
+    IO.FS.writeFile marker invalid
+    unless ← refused do throw <| IO.userError "Accepted malformed ownership marker"
+  let outside := root / "outside"
+  IO.FS.rename marker outside
+  discard <| IO.Process.run { cmd := "ln", args := #["-s", outside.toString, marker.toString] }
+  unless (← refused) && (← IO.FS.readFile outside) == "[]" &&
+      (← IO.FS.readFile (html / "notes")) == "user" do
+    throw <| IO.userError "Linked marker allowed replacement"
+
+-- Reclaim interrupted renders only for the locked destination. Keep any backup.
+#eval show IO Unit from do
+  let root ← freshBlueprintMainWrapperRoot "abandoned"
+  let destination := root / "site"
+  let tag := s!".vbp-build-{← VersoBlueprint.HtmlRoutes.canonicalOutputPathKey destination}-"
+  let stage (name owner : String) := do
+    let dir := root / (tag ++ name)
+    IO.FS.createDirAll (dir / "new")
+    IO.FS.writeFile (dir / ".vbp-stage") owner
+    return dir
+  let abandoned ← stage "abandoned" destination.toString
+  let recovery ← stage "recovery" destination.toString
+  IO.FS.createDir (recovery / "old")
+  let unrelated ← stage "other" "another destination"
+  let lookalike := root / (tag ++ "unknown")
+  IO.FS.createDir lookalike
+  discard <| VersoBlueprint.OutputTransaction.run destination fun _ => pure (pure 0)
+  unless !(← abandoned.pathExists) && (← (recovery / "old").pathExists) &&
+      (← unrelated.pathExists) && (← lookalike.pathExists) && !(← destination.pathExists) do
+    throw <| IO.userError "Abandoned stage cleanup crossed the ownership boundary"
 
 -- CLI dumps must cross the same completion boundary, rather than exporting a
 -- plausible partial manifest after traversal exhaustion.
