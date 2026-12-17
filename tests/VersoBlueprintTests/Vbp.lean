@@ -16,10 +16,17 @@ abbrev HtmlCacheFile := Informal.PreviewManifest.HtmlCache.File
 abbrev PersistedFiles := Informal.PreviewManifest.PersistedFiles
 abbrev RelatedEntry := Informal.PreviewManifest.RelatedEntry
 
-private def executeQuery (manifest : ManifestFile) (args : List String) : Except String Json :=
+private def executeQueryResult (manifest : ManifestFile) (args : List String) :
+    Except String (Except VersoBlueprint.Vbp.MissingLabel Json) :=
   match VersoBlueprint.Vbp.parseQueryPlan args with
-  | .ok none => .ok VersoBlueprint.Vbp.querySelectorsJson
+  | .ok none => .ok (.ok VersoBlueprint.Vbp.querySelectorsJson)
   | .ok (some plan) => .ok (plan.run manifest)
+  | .error err => .error err
+
+private def executeQuery (manifest : ManifestFile) (args : List String) : Except String Json :=
+  match executeQueryResult manifest args with
+  | .ok (.ok json) => .ok json
+  | .ok (.error missing) => .error s!"unknown-label:{missing.label}"
   | .error err => .error err
 
 private def persistedFiles (manifest : ManifestFile) (htmlCache : HtmlCacheFile) :
@@ -1210,12 +1217,14 @@ private def queryExamples : List (String × List String) := [
 #guard_msgs in
 #eval
   show Bool from
-    match executeQuery sampleManifest ["node", "missing_label"] with
-    | .ok json =>
-        jsonHasApiStability json &&
+    match executeQueryResult sampleManifest ["node", "missing_label"] with
+    | .ok (.error missing) =>
+        let json := missing.toJson
+        missing == { label := "missing_label" } &&
+          jsonHasApiStability json &&
           jsonStringField? json "error" == some "unknown-label" &&
           jsonStringField? json "label" == some "missing_label"
-    | .error _ => false
+    | _ => false
 
 /-- info: true -/
 #guard_msgs in
@@ -5101,5 +5110,208 @@ open Verso Genre Manual Informal VersoBlueprintTests.Blueprint.Support in
         why.causes.map (·.ref.node) == #["query-offsite-gap"] &&
         why.start.map (·.node) == some "query-offsite-gap") do
       throw <| IO.userError s!"CLI did not retain the final off-site cause: {hopOut}"
+
+section LabelAddressContract
+
+set_option verso.blueprint.project "LabelAddressFixture"
+set_option verso.blueprint.policies "[{\"kind\":\"formalization\",\"sourceOrigin\":\"LabelAddressFixture\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"LabelAddressFixture\",\"targetFormat\":\"lean\"}]"
+
+open Verso Genre Manual Informal in
+#docs (Manual) labelAddressDoc "Label Addressing Fixture" :=
+:::::::
+:::group "group:addr"
+Label Address Group.
+:::
+:::definition "def:showcase.base" (parent := "group:addr")
+Base punctuated definition.
+:::
+:::theorem "def:showcase.ready" (parent := "group:addr") (uses := "def:showcase.base")
+Ready theorem citing a punctuated label.
+:::
+:::definition "Foo.Bar" (parent := "group:addr")
+Flat dotted label.
+:::
+:::definition "012" (parent := "group:addr")
+Numeric-looking label.
+:::
+:::definition "plain" (parent := "group:addr")
+Plain identifier label.
+:::
+:::::::
+
+open Informal in
+private def labelAddressModel : RenderModel := blueprint_render_model%
+
+open Verso Genre Manual Informal in
+#eval show IO Unit from do
+  let site ← freshVbpFixtureRoot
+  let config : RenderConfig := { destination := site, emitHtmlSingle := .no, features := {} }
+  let (messages, code) ← IO.FS.withIsolatedStreams <|
+    PreviewManifest.blueprintMainWithPreviewData labelAddressDoc.toPart []
+      (by exact extension_impls%) (config := config) (model := labelAddressModel)
+  unless code == 0 do
+    throw <| IO.userError s!"Could not generate label-addressing fixture: {messages}"
+  let manifest ← VersoBlueprint.Vbp.readManifestForSite site
+  let index := manifest.index
+  -- Verify unified lookup contract across Index.findNodeRow?, File.findNodeRow?, and File.findPrimaryQueryableEntry?
+  for (pub, canon) in #[
+      ("def:showcase.base", "«def:showcase.base»"),
+      ("def:showcase.ready", "«def:showcase.ready»"),
+      ("Foo.Bar", "«Foo.Bar»"),
+      ("012", "«012»"),
+      ("plain", "plain")] do
+    let some idxPub := index.findNodeRow? pub
+      | throw <| IO.userError s!"Index.findNodeRow? missed public label {pub}"
+    let some idxCanon := index.findNodeRow? canon
+      | throw <| IO.userError s!"Index.findNodeRow? missed canonical label {canon}"
+    let some filePub := manifest.findNodeRow? pub
+      | throw <| IO.userError s!"File.findNodeRow? missed public label {pub}"
+    let some fileCanon := manifest.findNodeRow? canon
+      | throw <| IO.userError s!"File.findNodeRow? missed canonical label {canon}"
+    let some entryPub := manifest.findPrimaryQueryableEntry? pub
+      | throw <| IO.userError s!"File.findPrimaryQueryableEntry? missed public label {pub}"
+    let some entryCanon := manifest.findPrimaryQueryableEntry? canon
+      | throw <| IO.userError s!"File.findPrimaryQueryableEntry? missed canonical label {canon}"
+    unless idxPub.label == idxCanon.label && filePub.label == idxPub.label &&
+        fileCanon.label == idxPub.label && entryPub.key == entryCanon.key &&
+        entryPub.label == idxPub.label do
+      throw <| IO.userError s!"Lookup entry points disagreed on {pub} vs {canon}"
+  -- Non-canonical over-quoting and malformed names must be rejected by all three entry points.
+  for bad in #["«plain»", "««x»»", "missing-label"] do
+    unless (index.findNodeRow? bad).isNone && (manifest.findNodeRow? bad).isNone &&
+        (manifest.findPrimaryQueryableEntry? bad).isNone do
+      throw <| IO.userError s!"Lookup unexpectedly accepted rejected/missing input {bad}"
+  -- Read a structural target directly from a #641 frontier result and Navigation query.
+  let nav := VersoBlueprint.Vbp.Navigation.prepare manifest
+  let some readyRow := manifest.findNodeRow? "def:showcase.ready"
+    | throw <| IO.userError "Missing def:showcase.ready node row"
+  let some readyKey := readyRow.realizations.realizations[0]?.map (·.key)
+    | throw <| IO.userError "Missing realization key on def:showcase.ready"
+  let some directUses := nav.directUses? readyKey
+    | throw <| IO.userError s!"Navigation.directUses? missed {repr readyKey}"
+  let some baseTarget := directUses[0]?.bind (·.selectedTargets[0]?)
+    | throw <| IO.userError s!"Navigation.directUses? missed def:showcase.base target on {repr readyKey}"
+  let structuralTargetNode := match toJson baseTarget.node with
+    | .str s => s
+    | other => other.compress
+  unless structuralTargetNode == "«def:showcase.base»" do
+    throw <| IO.userError s!"Expected structural Name JSON «def:showcase.base», got {structuralTargetNode}"
+  -- Verify frontier --full exposes both public dependency.label and canonical realization.key.node.
+  let .ok (.ok frFullJson) := executeQueryResult manifest ["frontier", "def:showcase.ready", "--full"]
+    | throw <| IO.userError "frontier --full failed"
+  let some deps := jsonArrayField? frFullJson "dependencies"
+    | throw <| IO.userError "frontier --full missing dependencies"
+  let some baseDep := deps.find? (fun d => jsonStringField? d "label" == some "def:showcase.base")
+    | throw <| IO.userError s!"frontier --full missing def:showcase.base dependency: {frFullJson.compress}"
+  let depStructNode :=
+    (baseDep.getObjVal? "realization" >>= (·.getObjVal? "key") >>= (·.getObjValAs? String "node")).toOption
+  unless depStructNode == some "«def:showcase.base»" do
+    throw <| IO.userError s!"frontier --full lost canonical RealizationKey.node: {repr depStructNode}"
+  -- Exercise all nine node selectors (+ frontier --full) via pure query plans on the single loaded manifest.
+  let nodeSelectors : Array (String → List String) := #[
+    fun l => ["node", l],
+    fun l => ["node-compact", l],
+    fun l => ["status", l],
+    fun l => ["frontier", l],
+    fun l => ["frontier", l, "--full"],
+    fun l => ["realizations", l],
+    fun l => ["why-not-complete", l],
+    fun l => ["uses", l],
+    fun l => ["used-by", l],
+    fun l => ["group", l]
+  ]
+  for (pub, canon) in #[
+      ("def:showcase.base", structuralTargetNode),
+      ("def:showcase.ready", "«def:showcase.ready»"),
+      ("Foo.Bar", "«Foo.Bar»"),
+      ("012", "«012»"),
+      ("plain", "plain")] do
+    for mkArgs in nodeSelectors do
+      match executeQueryResult manifest (mkArgs pub), executeQueryResult manifest (mkArgs canon) with
+      | .ok (.ok pubJson), .ok (.ok canonJson) =>
+          unless pubJson.compress == canonJson.compress do
+            throw <| IO.userError s!"Selector {mkArgs pub} disagreed with {mkArgs canon}"
+          unless jsonStringField? canonJson "label" == some pub do
+            throw <| IO.userError
+              s!"Selector {mkArgs canon} did not echo public label {pub}: {canonJson.compress}"
+      | _, _ =>
+          throw <| IO.userError s!"Selector {mkArgs pub} / {mkArgs canon} failed unexpectedly"
+  -- Unknown labels, over-quoting, and malformed names must yield typed MissingLabel across all selectors.
+  for bad in #["missing-label", "«plain»", "««x»»"] do
+    for mkArgs in nodeSelectors do
+      match executeQueryResult manifest (mkArgs bad) with
+      | .ok (.error missing) =>
+          unless missing == { label := bad } && jsonHasApiStability missing.toJson &&
+              jsonStringField? missing.toJson "error" == some "unknown-label" &&
+              jsonStringField? missing.toJson "label" == some bad do
+            throw <| IO.userError s!"Malformed MissingLabel payload for {mkArgs bad}: {missing.toJson.compress}"
+      | _ =>
+          throw <| IO.userError s!"Expected typed MissingLabel for {mkArgs bad}"
+  -- Exercise Main.query exit codes (0 ok, 1 unknown-label JSON, 2 parse error) without repeating the matrix.
+  let cli (args : List String) :=
+    IO.FS.withIsolatedStreams (VersoBlueprint.Vbp.Main.query (["--site", site.toString] ++ args))
+  let (okOut, okCode) ← cli ["status", structuralTargetNode]
+  let okJson ← IO.ofExcept (Json.parse okOut)
+  unless okCode == 0 && jsonStringField? okJson "label" == some "def:showcase.base" do
+    throw <| IO.userError s!"Expected exit 0 for canonical status query, got rc={okCode} out={okOut}"
+  let (missOut, missCode) ← cli ["status", "«plain»"]
+  let missJson ← IO.ofExcept (Json.parse missOut)
+  unless missCode == 1 && jsonHasApiStability missJson &&
+      jsonStringField? missJson "error" == some "unknown-label" &&
+      jsonStringField? missJson "label" == some "«plain»" do
+    throw <| IO.userError s!"Expected exit 1 + unknown-label JSON for «plain», got rc={missCode} out={missOut}"
+  let (_, badUsageCode) ← cli ["bogus"]
+  unless badUsageCode == 2 do
+    throw <| IO.userError s!"Expected exit 2 for unknown selector, got {badUsageCode}"
+  -- Independent hierarchical producer (`Foo.Bar`): "Foo.Bar" resolves across all 9 selectors; "«Foo.Bar»" is rejected.
+  let hierLabel : Name := Name.str `Foo "Bar"
+  let hierManifest : ManifestFile := withNodeRows {
+    previews := #[{
+      key := Informal.PreviewCache.statementKey hierLabel
+      targetKind := .block
+      label := hierLabel
+      facet := .statement
+      kind := some .theorem
+      title := "Hierarchical Theorem"
+    }]
+  }
+  let hierIndex := hierManifest.index
+  unless (hierIndex.findNodeRow? "Foo.Bar").map (·.label) == some hierLabel &&
+      (hierManifest.findNodeRow? "Foo.Bar").map (·.label) == some hierLabel &&
+      (hierManifest.findPrimaryQueryableEntry? "Foo.Bar").map (·.label) == some hierLabel &&
+      (hierIndex.findNodeRow? "«Foo.Bar»").isNone &&
+      (hierManifest.findNodeRow? "«Foo.Bar»").isNone &&
+      (hierManifest.findPrimaryQueryableEntry? "«Foo.Bar»").isNone do
+    throw <| IO.userError "Hierarchical Name lookup aliased flat quoted spelling or missed Foo.Bar"
+  for mkArgs in nodeSelectors do
+    match executeQueryResult hierManifest (mkArgs "Foo.Bar"),
+          executeQueryResult hierManifest (mkArgs "«Foo.Bar»") with
+    | .ok (.ok json), .ok (.error missing) =>
+        unless jsonStringField? json "label" == some "Foo.Bar" && missing == { label := "«Foo.Bar»" } do
+          throw <| IO.userError s!"Hierarchical query {mkArgs "Foo.Bar"} disagreed on spelling or MissingLabel"
+    | _, _ =>
+        throw <| IO.userError s!"Unexpected hierarchical query results for {mkArgs "Foo.Bar"}"
+  -- Literal "[anonymous]" simple name must resolve via both public and canonical spellings without hitting Name.anonymous.
+  let anonLiteral : Name := Name.mkSimple "[anonymous]"
+  let anonManifest : ManifestFile := withNodeRows {
+    previews := #[{
+      key := Informal.PreviewCache.statementKey anonLiteral
+      targetKind := .block
+      label := anonLiteral
+      facet := .statement
+      kind := some .definition
+      title := "Literal Anonymous"
+    }]
+  }
+  let anonIndex := anonManifest.index
+  unless (anonIndex.findNodeRow? "[anonymous]").map (·.label) == some anonLiteral &&
+      (anonIndex.findNodeRow? "«[anonymous]»").map (·.label) == some anonLiteral &&
+      (anonManifest.findNodeRow? "[anonymous]").map (·.label) == some anonLiteral &&
+      (anonManifest.findNodeRow? "«[anonymous]»").map (·.label) == some anonLiteral &&
+      (anonManifest.findPrimaryQueryableEntry? "[anonymous]").map (·.label) == some anonLiteral &&
+      (anonManifest.findPrimaryQueryableEntry? "«[anonymous]»").map (·.label) == some anonLiteral do
+    throw <| IO.userError "Literal [anonymous] simple-name lookup failed"
+
+end LabelAddressContract
 
 end Verso.VersoBlueprintTests.Vbp

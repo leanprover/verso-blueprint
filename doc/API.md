@@ -852,6 +852,30 @@ Use the assessment's selected requests for completion. For a review, look up
 its `requirement` key in `manifest.frontier.requirements` and inspect the
 row's `status` and `prerequisites`. Apply project holds separately.
 
+#### Node Label Addressing and CLI Exit Contract
+
+Once CLI option parsing yields a label argument, node-scoped manifest lookups
+(`Index.findNodeRow?`, `File.findNodeRow?`, `File.findPrimaryQueryableEntry?`,
+and all nine node-scoped `vbp query` selectors) resolve either the readable
+public label (`label` / `authoredLabel`) or the canonical serialized Lean `Name`
+emitted in structural fields such as `RealizationKey.node` (for example,
+`"def:showcase.base"` or `"«def:showcase.base»"`), while rejecting non-canonical
+over-quoting (such as `"«plain»"` for a plain label `"plain"`). Because global
+CLI option parsing runs before selector lookup (for example, literal `--site` is
+parsed as the `--site` option), pass the canonical structural spelling (such as
+`"«--site»"`) when addressing flag-like labels on the CLI; `frontier` also
+continues to accept `--` before `--`-prefixed labels. Any non-flag `<label>`
+argument can be supplied in either spelling—including a structural `node` key
+read directly from a frontier action, path step, or use edge—though a referenced
+off-site node can still be absent from the site's manifest. Structural keys
+retain their lossless serialized Lean `Name` encoding and node responses always
+report the readable public spelling in `label`. In Lean,
+`VersoBlueprint.Vbp.QueryPlan.run` now returns `Except MissingLabel Json`. When
+a requested label is absent from the manifest, `vbp query` writes structured
+JSON (`{"apiStability":"unstable","error":"unknown-label","label":...}`) to
+`stdout` and exits with status `1`, while selector or option parse errors write
+to `stderr` and exit with status `2`.
+
 #### Rendering source-backed previews
 
 Generator-side Lean callers can configure source-backed external-markup cache

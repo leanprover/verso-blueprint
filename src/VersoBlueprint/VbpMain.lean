@@ -610,8 +610,13 @@ def query (args : List String) : IO UInt32 := do
         | .ok (some plan) =>
             try
               let manifest ← VersoBlueprint.Vbp.readManifestForSite opts.site
-              printJson (plan.run manifest)
-              pure 0
+              match plan.run manifest with
+              | .ok json =>
+                  printJson json
+                  pure 0
+              | .error missing =>
+                  printJson missing.toJson
+                  pure 1
             catch err =>
               IO.eprintln err.toString
               pure 1
