@@ -213,8 +213,8 @@ private def FrontierIndex.walk (index : FrontierIndex) (roots : Array Realizatio
   let mut head := 0
   let mut traversedPolicies : Std.HashSet TranslationKey := {}
   let mut traversedRelationRequirements : Std.HashSet TranslationKey := {}
-  while head < vertices.size do
-    let current := vertices[head]!
+  while h : head < vertices.size do
+    let current := vertices[head]
     head := head + 1
     let mut neighbors := index.neighbors current
     if let some key := current.realization? then
@@ -765,11 +765,8 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
           for outKey in check.outstanding do
             openModels := openModels.insert outKey
     for relation in index.incidences[key]?.getD #[] do
-      let (sr, rels, om, omModels) := recordRelation relation seenRelations relations omittedCompletedRelations openModels
-      seenRelations := sr
-      relations := rels
-      omittedCompletedRelations := om
-      openModels := omModels
+      (seenRelations, relations, omittedCompletedRelations, openModels) :=
+        recordRelation relation seenRelations relations omittedCompletedRelations openModels
     if index.actionsAt.contains (.realization key) then openModels := openModels.insert key
   for edge in manifest.frontier.uses do
     if seenModels.contains edge.source then continue
@@ -871,8 +868,9 @@ def Query.directUses? (query : Query) (root : RealizationKey) : Option (Array Us
   return query.index.uses[root]?.getD #[]
 
 /-- One path per action reachable from this exact key, or none for an absent
-key. A known key with no actions may still have failed checks. Paths can include
-citations and do not imply that work is required or approved for dispatch. -/
+key. A known key with no actions may still have failed checks. Reachable
+reviews can be optional or blocked on prerequisites. Check obligations and
+readiness separately before dispatch. -/
 def Query.reachableActions? (query : Query) (root : RealizationKey) : Option (Array ActionPath) := do
   guard (query.index.known.contains root)
   return (query.index.walk #[root]).actionPaths query.index

@@ -3567,6 +3567,18 @@ run_cmd liftTermElabM do
   finally
     setEnv before
 
+-- A review outside the selected obligations stays discoverable even when
+-- every selected request has been met.
+#eval show IO Unit from do
+  let input ← withMockEvidence fixture `nativeProof proofKey mockProof
+  let input ← withMockEvidence input `claimReview reviewKey mockReview
+  let snapshot : Assessment.Snapshot := { registry := ← registry input, uses := #[] }
+  let query := VersoBlueprint.Vbp.Navigation.prepare { frontier := snapshot.frontier }
+  let some routes := query.reachableActions? leanKey | throw (IO.userError "Missing the Lean endpoint")
+  expect "An optional review remains reachable on a complete blueprint"
+    (snapshot.completionIndex.progress.blueprint.complete && snapshot.registry.actionable.isEmpty &&
+      routes.map (·.action) == #[.reviewCorrespondence translationKey relationReviewKey])
+
 -- An unwritten proof can already be a prerequisite of a correspondence.
 -- Reaching its requirement must expose creation without inventing a realization.
 private def requestedProposition : Prop := True
@@ -3584,19 +3596,32 @@ run_cmd liftTermElabM do
     let review : RequirementKey := ⟨.translation link, `faithful⟩
     Authoring.configureProject `blueprintFixtures
     Authoring.expectNative `requestedProof a.node ``requestedProposition
+    let .ok baseline ← Assessment.run | throwError "Could not assess the proof request"
     Authoring.stage `dependentReview {
       translations := #[{ key := link, kind := .correspondence, source := #[a], target := #[b], required := #[review] }]
       requirements := #[{ key := review, expected := .review `fidelity `Alice, prerequisites := #[demand] }] }
     let .ok snapshot ← Assessment.run | throwError "Could not assess the dependent review"
+    let some counts := baseline.completionIndex.byNode[b.node]? | throwError "Missing helper obligations"
+    unless snapshot.completionIndex.byNode[b.node]? == some counts do
+      throwError "The correspondence changed the helper's own obligations"
+    unless snapshot.registry.reviewStandingFor review == .awaitingReview &&
+        snapshot.frontier.requirements.any (fun row =>
+          row.key == review && row.status == .blocked && row.prerequisites == #[demand]) do
+      throwError "The review awaits evidence locally but depends on the missing proof"
     let manifest := frontierFixture b.node snapshot.frontier (some (snapshot.assessmentFor b.node))
       ((Informal.RealizationDisplay.Index.build snapshot.registry).node b.node)
     let some routes := (VersoBlueprint.Vbp.Navigation.prepare manifest).reachableActions? b
       | throwError "Missing the review endpoint"
     let cli ← IO.ofExcept (executeQuery manifest ["frontier", "frontier-demand-helper"])
+    let actions ← typedActions cli
+    let reviewAction := Action.reviewCorrespondence link review
+    unless routes.any (fun r => r.action == reviewAction && r.reviewAnchor? == some b) &&
+        actions.contains reviewAction do
+      throwError "A blocked review must remain reachable from its endpoint"
     unless (snapshot.registry.realization? proof).isNone &&
         routes.any (fun r => r.action == .createTarget proof &&
           r.path.map (·.target) == #[.requirement review, .requirement demand]) &&
-        (← typedActions cli).contains (.createTarget proof) do
+        actions.contains (.createTarget proof) do
       throwError "Navigation lost a proof requested through a review prerequisite"
   finally
     setEnv before

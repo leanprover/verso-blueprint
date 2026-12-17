@@ -714,12 +714,12 @@ off-site nodes. From each reached target it also follows the pending, visible
 citation checks owned by that exact target, so a chain of prose citations reaches
 its last link. A citation from a prose source outside the walk that holds a
 reached target is reported among `unresolvedPrerequisites`, without opening the
-source's other policy targets. The walk answers what is reachable: an authored
-route is navigation, not proof that an action unblocks the root. A row with open
-citation checks carries `blocksRoot`, true when one of the targets it holds is
-among the root's own targets or the destinations their pending checks wait on,
-transitively. Rows without citation checks carry no `blocksRoot`, because the
-snapshot does not record which work a failed or off-site selection holds.
+source's other policy targets. `nextActions` shows reachable work, including
+[optional reviews and reviews waiting on prerequisites](#navigating-from-one-realization).
+A row with open citation checks carries `blocksRoot`. It is true when a target
+held by the row is one of the root's own targets or a destination their pending
+checks wait on, transitively. Rows without citation checks carry no `blocksRoot`,
+because the snapshot does not record which work a failed or off-site selection holds.
 
 The `path` for `finish-native` or `review-correspondence` ends at the exact
 requirement. A review's `label` names the source of the final `relation`
@@ -821,12 +821,19 @@ def inspectGoals (site : Informal.PreviewManifest.File)
 
 The node-wide `vbp query frontier` starts from all the node's keys and keeps
 one path to shared work. Filtering that path by role can lose other routes.
-To schedule shared work once, group by the typed `Action` and retain each
-goal's path. Navigation includes incidental citations and blueprint-wide
-reviews. For example, a correspondence between A and B can await review
-while its completion also requires a missing proof of A. Starting at B
-can reveal both tasks even when B has met all its own obligations.
-Use the assessment for completion and apply project holds separately.
+Group shared work by the typed `Action` and retain each goal's path.
+
+Both `reachableActions?` and `nextActions` follow incidental citations and
+blueprint-wide relations.
+Check separately whether the goal requires it and whether it can start.
+An optional review can appear even when the blueprint is complete.
+A correspondence between A and B can await review locally while a missing
+proof of A blocks the check. Starting at B can reveal both actions even
+when B has met all its own obligations.
+
+Use the assessment's selected requests for completion. For a review, look up
+its `requirement` key in `manifest.frontier.requirements` and inspect the
+row's `status` and `prerequisites`. Apply project holds separately.
 
 #### Rendering source-backed previews
 
