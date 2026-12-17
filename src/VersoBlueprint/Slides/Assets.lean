@@ -153,8 +153,10 @@ public def copyBlueprintSiteData (outputDir : System.FilePath)
     let dataDir := manifest.parent.getD "."
     for store in [VersoBlueprint.declSnippetStore, VersoBlueprint.previewBodyStore] do
       let source := dataDir / store.directory
-      unless ← source.isDir do continue
-      for file in ← source.readDir do
+      let files ← if ← source.isDir then source.readDir else pure #[]
+      Informal.PreviewManifest.pruneStaleOutputs (blueprintSlidesDataPath outputDir store.directory)
+        (files.map (·.fileName))
+      for file in files do
         copy file.path (store.directory / file.fileName)
   if let some htmlCache := htmlCache? then
     copy htmlCache Informal.PreviewManifest.htmlCacheFilename

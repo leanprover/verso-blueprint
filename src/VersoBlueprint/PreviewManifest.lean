@@ -692,6 +692,15 @@ private def pageRuntimeModules : Array (String × String) := #[
   ("Commands/graph-runtime-id.mjs", graphRuntimeIdModuleMjs)
 ]
 
+/-- Remove the entries of a generated `directory` that `current` does not name. Its files
+are content-hashed, so a regeneration into the same output would otherwise leave the
+previous generation's files beside the new ones, and Slides would copy them too. -/
+public def pruneStaleOutputs (directory : System.FilePath) (current : Array String) : IO Unit := do
+  unless ← directory.isDir do return
+  for entry in ← directory.readDir do
+    unless current.contains entry.fileName do
+      if ← entry.path.isDir then IO.FS.removeDirAll entry.path else IO.FS.removeFile entry.path
+
 private def writeDataFile (dataDir : System.FilePath) (relativePath contents : String) : IO Unit := do
   let path := dataDir / relativePath
   IO.FS.createDirAll (path.parent.getD ".")
@@ -707,6 +716,9 @@ private def writePreviewRuntimeModules (dataDir : System.FilePath) : IO Unit := 
   for module in previewRuntimeModules do
     IO.FS.writeFile (runtimeDir / module.fst) module.snd
 
+/-- The `-verso-data/` subdirectory that holds the VIR runtime and program pack. -/
+private def virOutputPrefix : String := "vir"
+
 /-- Write the private browser runtime under `-verso-data/`. -/
 public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit := do
   IO.FS.createDirAll dataDir
@@ -715,9 +727,12 @@ public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit :=
   writePageRuntimeModules dataDir
   writePreviewRuntimeModules dataDir
   let site ← IO.ofExcept <|
-    (VersoBlueprintVir.resources.forSite "vir").mapError reprStr
+    (VersoBlueprintVir.resources.forSite virOutputPrefix).mapError reprStr
   unless site.programPacks.size == 1 do
     throw <| IO.userError "Blueprint clients require exactly one VIR program"
+  -- Each file is `vir/<content id>.virres` or under the runtime's `vir/<content id>/`.
+  pruneStaleOutputs (dataDir / virOutputPrefix) <| site.files.filterMap fun file =>
+    (System.FilePath.mk file.path).components[1]?
   for file in site.files do
     let path := dataDir / file.path
     IO.FS.createDirAll (path.parent.getD dataDir)
@@ -3012,8 +3027,9 @@ def Files.writeTo (files : Files) (dataDir : System.FilePath) : IO Unit := do
   let bodies := files.bodyChunks.map fun chunk => (chunk.chunkName, chunk.json)
   for (store, chunks) in [(VersoBlueprint.declSnippetStore, snippets),
       (VersoBlueprint.previewBodyStore, bodies)] do
+    let directory := dataDir / store.directory
+    pruneStaleOutputs directory (chunks.map (·.fst))
     unless chunks.isEmpty do
-      let directory := dataDir / store.directory
       IO.FS.createDirAll directory
       for (name, json) in chunks do
         IO.FS.writeFile (directory / name) json

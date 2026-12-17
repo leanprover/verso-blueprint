@@ -136,6 +136,37 @@ private def writeSlidesPreviewDataFiles
   files.writeTo root
   pure (root / Informal.PreviewManifest.manifestFilename)
 
+-- Regenerating into the same site and deck drops the earlier generation's content-hashed
+-- chunks and VIR files instead of keeping and copying them beside the new ones.
+/-- info: true -/
+#guard_msgs in
+#eval
+  show IO Bool from do
+    let files ← buildPreviewDataFor leanCodeLinkPreviewDoc
+    let root ← freshSlidesSmokeRoot
+    let outDir := root / "slides"
+    let deckData := outDir / "-verso-data"
+    let plant (path : System.FilePath) : IO System.FilePath := do
+      IO.FS.createDirAll (path.parent.getD ".")
+      IO.FS.writeFile path "stale"
+      pure path
+    let siteChunk ← plant (root / VersoBlueprint.declSnippetStore.directory / "stale.json")
+    let deckChunk ← plant (deckData / VersoBlueprint.previewBodyStore.directory / "stale.json")
+    let deckPack ← plant (deckData / "vir" / "stale.virres")
+    let deckRuntime ← plant (deckData / "vir" / "stale" / "bundle.json")
+    let manifestPath ← writeSlidesPreviewDataFiles root files
+    let rc ← Informal.Slides.slidesMainWithBlueprintPreviews
+      { outputDir := outDir }
+      (previewManifest? := some manifestPath)
+      staticBlueprintNodeSlideFixture.toPart
+      (quiet := true)
+    let packs := (← (deckData / "vir").readDir).filter (·.fileName.endsWith ".virres")
+    pure <|
+      rc == 0 && packs.size == 1 &&
+        !(← siteChunk.pathExists) && !(← deckChunk.pathExists) &&
+        !(← deckPack.pathExists) && !(← deckRuntime.pathExists) &&
+        (← (Informal.Slides.blueprintSlidesManifestPath outDir).pathExists)
+
 -- A code-only slide node has no parent record. Compact slides omit the panels.
 #eval show IO Unit from do
   let node := blueprintNode "code" (PreviewCache.statementKey `code)
