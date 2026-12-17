@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import Lean
+import Std.Sync.Mutex
 import VersoBlueprint.Util.SHA256
 
 namespace VersoBlueprint.OutputTransaction
@@ -206,6 +207,15 @@ private def openValidatedLockHandle (lockDir lockPath : FilePath) : IO IO.FS.Han
       throw <| IO.userError s!"refusing to lock non-regular build lock path: {lockPath}"
   IO.FS.Handle.mk lockPath .append
 
+/-- A generator may synchronously start another build, including on a worker
+task. Count actual critical sections across this process. Never hold this mutex
+while waiting on a file lock or running user code. -/
+private initialize activeWriters : Std.Mutex Nat ← Std.Mutex.new 0
+
+private def withWriter (act : IO α) : IO α := do
+  activeWriters.atomically (modify (· + 1))
+  try act finally activeWriters.atomically (modify (· - 1))
+
 /-- Take the barrier first. Non-ASCII paths need it exclusively because a
 Unicode alias can coincide with an ASCII destination on some filesystems.
 ASCII writers share the barrier and lock their own destination exclusively. -/
@@ -217,21 +227,27 @@ private def withOutputLocks (lockDir outputDir : FilePath)
   let barrier := buildNonAsciiBarrierLockPath lockDir
   let target ← buildLockPath lockDir outputDir
   if target == barrier then
-    hold barrier true act
+    hold barrier true (withWriter act)
   else
-    hold barrier false (hold target true act)
-
-/-- Serialize writers across workspaces and path aliases, including first builds
-before the output exists. Release both locks on every exit. -/
-def withBuildOutputLock (lockDir outputDir : FilePath) (act : IO α) : IO α :=
-  withOutputLocks lockDir outputDir (act := act) fun handle exclusive action => do
-    handle.lock exclusive
-    try action finally let _ ← handle.unlock.toBaseIO
+    hold barrier false (hold target true (withWriter act))
 
 /-- Return none immediately if another build holds a conflicting lock. -/
 def tryWithBuildOutputLock (lockDir outputDir : FilePath) (act : IO α) : IO (Option α) :=
   withOutputLocks lockDir outputDir (act := some <$> act) fun handle exclusive action => do
     unless ← handle.tryLock exclusive do return none
+    try action finally let _ ← handle.unlock.toBaseIO
+
+/-- Top-level builds wait for competing writers. A nested build must never
+wait on the process or parent that is waiting for it. Even distinct destinations
+can conflict on the Unicode barrier. Always acquire the full set of locks. -/
+def withBuildOutputLock (lockDir outputDir : FilePath) (act : IO α)
+    (parentHoldsLock := false) : IO α := do
+  if parentHoldsLock || (← activeWriters.atomically get) != 0 then
+    let some result ← tryWithBuildOutputLock lockDir outputDir act
+      | throw <| IO.userError s!"Another build holds a conflicting output lock for {outputDir}. Retry separately once that build finishes."
+    return result
+  withOutputLocks lockDir outputDir (act := act) fun handle exclusive action => do
+    handle.lock exclusive
     try action finally let _ ← handle.unlock.toBaseIO
 
 end VersoBlueprint.OutputTransaction

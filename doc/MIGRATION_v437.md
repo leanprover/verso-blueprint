@@ -11,7 +11,13 @@ back up and move aside the existing `html-multi/`, `html-single/`, `tex/` and
 and let the generator create its output directory. Remove any code that
 pre-creates the deck folder. You can delete the old
 `.vbp-owned-html-routes.json` receipt from the site root. It cannot authorize
-replacement of a directory.
+replacement of a directory. The old `tex-cache/` under the output root is
+also unused and can be removed.
+
+Write generator assets and run post-render checks against the supplied
+temporary destination. Run dependent slide builds after the site is published.
+If you previously wrote to the root of a mounted volume, use a subdirectory
+so the staging directory and destination share a writable filesystem.
 
 Each new directory contains a `.vbp-generated.json` file listing generated
 paths. Keep the marker in the build directory. Future successful builds

@@ -342,15 +342,55 @@ def main() -> int:
                 f"  IO.FS.writeFile {json.dumps(str(cold_lock_marker), ensure_ascii=False)} coldLockRunTag\n",
                 encoding="utf-8",
             )
+            # Both a direct renderer and a vbp child can start a second
+            # build while the outer writer holds the exclusive Unicode barrier.
             (cold_lock_project / "ColdLockMain.lean").write_text(
-                "import ColdLockHelper\n"
-                "import VersoBlueprint\n"
-                "open Verso Genre Manual in\n"
-                "#docs (Manual) doc \"Cold Lock Doc\" :=\n"
-                ":::::::\n# Chapter\nBody.\n:::::::\n"
-                "def main (args : List String) : IO UInt32 :=\n"
-                "  Informal.PreviewManifest.blueprintMainWithPreviewData doc.toPart args\n"
-                "    (by exact extension_impls%) (config := { htmlDepth := 2, emitHtmlSingle := .no, features := {} })\n",
+                """import ColdLockHelper
+import VersoBlueprint
+import VersoBlueprint.Slides
+open Verso VersoSlides
+
+#docs (Genre.Manual) doc "Cold Lock Doc" :=
+:::::::
+# Chapter
+Body.
+:::::::
+
+#docs (Slides) deck "Deck" :=
+:::::::
+# Slide
+Body.
+:::::::
+
+def buildDeck : IO UInt32 :=
+  Informal.Slides.slidesMainWithBlueprintPreviews
+    { outputDir := "deck" } (doc := deck.toPart) (quiet := true)
+
+def expectConflict : IO Unit := do
+  try
+    discard buildDeck
+  catch e =>
+    if e.toString.contains "Another build holds a conflicting output lock" then return
+    throw e
+  throw <| IO.userError "Nested deck bypassed the site lock"
+
+def main (args : List String) : IO UInt32 := do
+  if args == ["--direct"] then
+    let site ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath "École"
+    discard <| VersoBlueprint.OutputTransaction.run site fun _ => pure do
+      expectConflict
+      return 0
+    -- Independent ASCII outputs can still nest under the shared barrier.
+    let ascii ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath "site"
+    if ascii.toString.toList.all (·.val < 128) then
+      let rc ← VersoBlueprint.OutputTransaction.run ascii fun _ => pure buildDeck
+      if rc != 0 then return rc
+    -- A standalone deck still succeeds after the outer lock is released.
+    return ← buildDeck
+  expectConflict
+  Informal.PreviewManifest.blueprintMainWithPreviewData doc.toPart args
+    (by exact extension_impls%) (config := { htmlDepth := 2, emitHtmlSingle := .no, features := {} })
+""",
                 encoding="utf-8",
             )
             r_cold_lock = subprocess.run(
@@ -365,6 +405,7 @@ def main() -> int:
                 r_cold_lock.returncode != 0
                 or not cold_lock_marker.exists()
                 or cold_lock_marker.read_text(encoding="utf-8") != cold_lock_tag
+                or (cold_lock_project / "deck").exists()
                 or not (cold_lock_project / "École/html-multi/Chapter/index.html").exists()
             ):
                 raise SystemExit(
@@ -372,6 +413,17 @@ def main() -> int:
                     f"marker_exists={cold_lock_marker.exists()}):\n"
                     f"stdout:\n{r_cold_lock.stdout}\nstderr:\n{r_cold_lock.stderr}"
                 )
+
+            direct = subprocess.run(
+                [str(LEAN_LOW_PRIORITY), "lake", "lean", "ColdLockMain.lean",
+                 "--", "--run", "ColdLockMain.lean", "--direct"],
+                cwd=cold_lock_project,
+                text=True,
+                capture_output=True,
+                timeout=90,
+            )
+            if direct.returncode or not (cold_lock_project / "deck/index.html").is_file():
+                raise SystemExit(f"nested deck lock regression: {direct.stdout}\n{direct.stderr}")
 
             # An unreadable, missing, or malformed advertised VBP_ROUTE_HANDOFF_FILE must
             # fail promptly with a diagnostic instead of falling back to standalone locking

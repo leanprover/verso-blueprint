@@ -12,6 +12,10 @@ open Lean System
 
 private def handoffEnvVar := "VBP_ROUTE_HANDOFF_FILE"
 
+/-- A child generator inherits a parent-held lock even when it starts a
+separate output build, such as a deck, without reading the site handoff. -/
+def advertisedHandoff? : IO (Option String) := IO.getEnv handoffEnvVar
+
 /-- The parent owns the output lock until the entire generator process exits. -/
 structure Handoff where
   lockedDestination : String
@@ -48,6 +52,6 @@ def readHandoff? (stage : FilePath) (advertised : Option String) : IO (Option Ha
   return some handoff
 
 def generatorHandoff? (stage : FilePath) : IO (Option Handoff) := do
-  readHandoff? stage (← IO.getEnv handoffEnvVar)
+  readHandoff? stage (← advertisedHandoff?)
 
 end VersoBlueprint.OutputTransaction

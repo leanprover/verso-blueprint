@@ -4,7 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.OutputTransaction.Lock
+import VersoBlueprint.OutputTransaction.Handoff
 import Std.Data.HashSet
 
 namespace VersoBlueprint.OutputTransaction
@@ -131,7 +131,8 @@ def Internal.runWithRename (rename : FilePath → FilePath → IO Unit)
   let dir := parent / s!"{tag}{← IO.Process.getPID}-{← IO.monoNanosNow}"
   let fresh := dir / "new"
   let generate ← prepare fresh
-  withBuildOutputLock (← defaultBuildLockDir) destination do
+  withBuildOutputLock (← defaultBuildLockDir) destination
+      (parentHoldsLock := (← advertisedHandoff?).isSome) do
     reclaim parent tag destination
     IO.FS.createDir dir
     let cleanup ← IO.mkRef true

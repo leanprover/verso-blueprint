@@ -67,7 +67,9 @@ serializes writers with a per-user lock. It passes a temporary `--output` to the
 generator. Use that path for generated files and post-render checks. The CLI
 publishes only after a successful process exit. A direct Blueprint invocation
 commits at the end of the renderer and its extra steps. The same staging rule
-covers slide decks, including copying their preview data.
+covers slide decks, including copying their preview data. Build a dependent
+deck after the site completes. Nested builds fail promptly on lock conflicts,
+including conflicts caused by the shared Unicode path lock.
 
 HTML, TeX and PDF directories and whole slide decks carry a
 `.vbp-generated.json` path list. A build refuses to replace an unmarked

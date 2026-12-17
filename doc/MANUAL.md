@@ -2141,6 +2141,18 @@ Choose a dedicated slide output path. The generator creates the directory and
 replaces the whole deck on a successful rebuild. Keep the source site outside
 the deck directory. See [Generated output ownership](#generated-output-ownership).
 
+Build a deck that uses a generated site **after the site build finishes**.
+A nested build tries its output lock once. If the lock is busy, the build
+reports a conflict immediately so it cannot wait on its own caller. This can
+happen even with separate directories when either path contains non-ASCII
+characters, because the lock also protects against Unicode path aliases.
+The same rule applies to another task that requests output while a writer
+is active in its process. Independent top-level processes wait their turn.
+
+A direct Lean generator cannot tell a subprocess launched by your own code
+that it holds a lock. Start that subprocess after the generator returns.
+Waiting for it inside a rendering step can deadlock if the locks conflict.
+
 When `previewHtmlCache?` is omitted, the wrapper looks for
 `blueprint-html-cache.json` next to the provided manifest. Pass
 `previewHtmlCache?` explicitly if the cache lives elsewhere.
@@ -2244,7 +2256,10 @@ or generated data. `check` accepts only `--site <dir>` and rejects extra argumen
 generator a fresh output directory and publishes the result only after the
 generator exits successfully. A failed rebuild leaves the last successful site
 available, including when a project check fails after rendering. Only requested
-formats change. Keep the site on a filesystem with enough space for both copies.
+formats change. The generator stages output beside the destination and uses
+renames to publish it. Use a writable parent on the same filesystem with
+enough space for both copies. For a mounted volume, choose a subdirectory of
+the volume as the output path.
 Use `vbp serve` to preview a site across rebuilds. A server started with its
 working directory inside a replaced HTML directory may need restarting.
 
@@ -2289,7 +2304,8 @@ lake exe vbp build --pdf
 
 The PDF is written to `_out/site/pdf/main.pdf`. TeX caches live under
 `.lake/build/verso-blueprint/tex-cache/` and are reused across builds of the
-same destination. The default engine is
+same destination. Direct runs outside a Lake workspace use a temporary cache.
+The default engine is
 `lualatex`, run with `-shell-escape` because Verso TeX output may include
 assets that require it. Use `--pdf-engine <cmd>` for another
 lualatex-compatible command and `--pdf-runs <n>` to change the number of LaTeX
