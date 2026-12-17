@@ -74,10 +74,8 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
         diagnosticHtml: dataApi.manifestDiagnosticHtml(key)
       };
     }
-    // Grafts render the node body and its code panels separately. Code-only
-    // bodies therefore have an inert cache fragment; standalone hovers must
-    // compose the associated Lean fragments using explicit manifest metadata.
-    if (html && manifestEntry.codeOnlyPreview === true) {
+    // A group can have overrides but never needs a parent fragment.
+    if (manifestEntry.codeOnlyPreview === true && dataApi.readHtmlCacheStatus().state === "ready") {
       const group = await dataApi.resolveCodeGroup(key, manifestEntry, htmlCacheEntry);
       if (group.reason) {
         return {

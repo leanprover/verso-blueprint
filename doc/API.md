@@ -530,9 +530,9 @@ HTML cache entry keys are audit errors, even when their payloads agree. Matching
 keys across the two files are expected and are not duplicates.
 A cache key with an empty or whitespace-only body is unavailable and receives an
 audit diagnostic even if nothing references it. Blank detection agrees with the
-browser's `String.trim()` contract, including Unicode whitespace. A preview with
-a typed body must have no cache body. Its cache record, if any, must carry
-`codeOverrides`.
+browser's `String.trim()` contract, including Unicode whitespace. Typed prose
+and code-only groups omit the cache body. The generator writes a record for
+them only when the occurrence has panel overrides.
 
 Source-provenance data also lives in the manifest. Declared source documents
 are exported as `sourceDocuments`. Each manifest entry carries a `sources` array
@@ -648,7 +648,7 @@ When neither facet has a resource, `primaryKey` is null and `bodyless` supplies
 the occurrence metadata and canonical link. The node still participates in
 status, counts and the work queue.
 
-The internal manifest schema is version 38. Lean/VBP manifest readers check the
+The internal manifest schema is version 39. Lean/VBP manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 
@@ -678,17 +678,21 @@ references are `Informal.Inline.resolvedReference` extensions, whose data
 carries the label, the link and the preview trigger attributes of the native
 HTML. Citations and resolved Verso section references are ordinary links. Prose
 with any other extension has no typed body and keeps its rendered fragment.
-Prose with a typed body has no rendered fragment. Its HTML cache record, if it
-has one, holds only the `codeOverrides` of its code panels. Every preview surface
-chooses once: declaration rows, then the typed body, then the rendered fragment.
-These are inline main and child popups, relation and template previews, and
-surfaces shown with `surface.showPreview({previewKey, ...})`, such as the graph
-panel. Content that cannot load shows the same preview diagnostic on every
-surface; declaration rows and typed bodies never fall back to the HTML cache. The graph opens nothing
-for a node without a preview body. Native readers (grafts and Slides) render typed bodies with
-`Graft.RenderContext.bodyHtml?`, from the context of `ofDataDirectory` for a
-written site or `ofFiles` for data generated in the same process. Generated data
-is private to one VBP version: readers trust it and do not repair it.
+
+Inline popups, child popups, relation panels, template previews and callers
+of `surface.showPreview({previewKey, ...})` share one selection rule. They use
+declaration rows first, then typed prose, then rendered fragments. If a
+selected row or typed body fails to load, the surface shows a diagnostic.
+A graph node without an available preview opens nothing.
+
+A code-only block has no body of its own. Its preview comes from its ordered
+Lean panels. When the block has no declaration rows, the fragment renderer
+composes those panels even if the parent has no cache record.
+
+Native readers (grafts and Slides) render typed bodies with
+`Graft.RenderContext.bodyHtml?`. Use `ofDataDirectory` for a written site
+or `ofFiles` for data generated in the same process. Generated data is
+private to one VBP version. Readers trust it and do not repair it.
 
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
 `manifest.frontier.actionableStageMap` projects ready native declaration checks by
@@ -1103,8 +1107,10 @@ need direct lookup. `PreviewManifest.HtmlCache.File.findHtml?` finds only
 rendered fragments, so it misses prose with a typed body. For
 client-facing node lists, use `PreviewManifest.File.nodes` or `vbp query labels`.
 `nodeEntries` and `findPrimaryQueryableEntry?` select existing display resources.
-A bodyless occurrence has a node row even when it supplies no preview resource. Code
-panels can reuse `HtmlCache.File.codeHtmlBodies`.
+A bodyless occurrence has a node row even when it supplies no preview resource.
+For code-only blocks, `RenderContext.bodyHtml?` returns `none`. Use
+`PreviewArtifactIndex.resolves` for availability. Full grafts and Slides require
+every panel in the group. Compact nodes omit the panels.
 
 A declaration can have different badges or source links in two blocks. The
 HTML cache entry for a block may carry `codeOverrides`, an array of

@@ -778,7 +778,7 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
       ("code-backed statements retain only their code previews",
         theorem21Entry.codeOnlyPreview && proposition24Entry.codeOnlyPreview &&
           #[theorem21Key, proposition24Key].all (fun key =>
-            (showcaseFiles.htmlCache.findHtml? key).any (!hasSubstr · "bp_external_markdown_body"))),
+            (showcaseFiles.htmlCache.findHtml? key).isNone)),
       ("theorem 2.1 keeps Lean keys",
         theorem21Entry.leanCodePreviewKeys.any (hasSubstr · "Nat.add") &&
           theorem21Entry.leanCodePreviewKeys.any (hasSubstr · "Nat.mul")),

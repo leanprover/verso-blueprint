@@ -507,22 +507,14 @@ private def pushMissingBody
   else
     errors.push s!"missing preview body for {context}: {key}"
 
-private def pushMissingManifestKey
-    (index : PreviewArtifactIndex) (errors : Array String) (context key : String) :
-    Array String :=
-  if index.hasManifestKey key then
-    errors
-  else
-    errors.push s!"missing manifest entry for {context}: {key}"
-
 private def checkPreviewReference
     (index : PreviewArtifactIndex) (context key : String) (errors : Array String) :
     Array String :=
-  let errors := pushMissingManifestKey index errors context key
-  let errors := pushMissingBody index errors context key
-  if index.hasManifestKey key && index.hasBody key && !index.resolves key then
-    errors.push s!"preview for {context} has no usable Lean fragments: {key}"
-  else errors
+  if index.resolves key then errors
+  else if !index.hasManifestKey key then
+    errors.push s!"missing manifest entry for {context}: {key}"
+  else
+    errors.push s!"preview for {context} has neither a body nor a complete Lean code group: {key}"
 
 private def checkRelatedEntries
     (index : PreviewArtifactIndex) (context : String) (entries : Array RelatedEntry)
@@ -667,17 +659,20 @@ def checkGeneratedData (data : PersistedGeneratedData) : Array String :=
   let keyErrors := duplicateKeyErrors "manifest preview" (manifest.previews.map (·.key)) ++
     duplicateKeyErrors "HTML cache" (data.htmlCache.entries.map (·.key))
   let manifestIndex := manifest.index
-  -- Prose with a typed body has no fragment: its record exists only for code overrides.
+  -- Only occurrence-specific panel overrides need a record for these previews.
   let cacheErrors := data.htmlCache.entries.foldl (init := keyErrors) fun errors entry =>
-    let typed := (manifestIndex.findEntry? entry.key).any (·.typedBody.isSome)
-    match entry.html?, typed with
-    | some _, true => errors.push s!"typed preview {entry.key} also has an HTML cache body"
-    | some _, false =>
-      if entry.hasBody then errors else errors.push s!"empty HTML cache body for key {entry.key}"
-    | none, true =>
-      if entry.codeOverrides?.isSome then errors
+    let preview := manifestIndex.findEntry? entry.key
+    let typed := preview.any (·.typedBody.isSome)
+    let codeOnly := preview.any (·.codeOnlyPreview)
+    match entry.html? with
+    | some _ =>
+      if typed then errors.push s!"typed preview {entry.key} also has an HTML cache body"
+      else if codeOnly then errors.push s!"code-only preview {entry.key} also has an HTML cache body"
+      else if entry.hasBody then errors else errors.push s!"empty HTML cache body for key {entry.key}"
+    | none =>
+      if !(typed || codeOnly) then errors.push s!"empty HTML cache body for key {entry.key}"
+      else if entry.codeOverrides?.any (!·.isEmpty) then errors
       else errors.push s!"HTML cache record {entry.key} has neither a body nor code overrides"
-    | none, false => errors.push s!"empty HTML cache body for key {entry.key}"
   let errors := manifest.previews.foldl
     (fun errors entry =>
       let errors :=

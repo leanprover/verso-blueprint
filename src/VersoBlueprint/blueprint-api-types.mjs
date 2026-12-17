@@ -230,7 +230,7 @@
  * @property {BlueprintUseRef[]} proofUses Structured proof dependency refs.
  * @property {boolean} foldProofBlock Whether the canonical proof shell is collapsed for proof entries.
  * @property {boolean} foldCodeBlock Whether the associated code panel is collapsed for this canonical traversal entry.
- * @property {boolean} codeOnlyPreview Whether preview readers compose associated Lean fragments instead of the inert block body.
+ * @property {boolean} codeOnlyPreview Whether ordered Lean panels supply the whole preview without a parent body.
  * @property {boolean} sourceBackedPreview Whether the preview body was rendered from external source markup rather than native Verso prose.
  * @property {boolean} defaultPreview Whether the generated output selected this entry for default label previews.
  * @property {string[]} leanCodePreviewKeys Associated Lean-code manifest/cache keys, in display order.
@@ -398,7 +398,7 @@
  *
  * @typedef {Object} BlueprintHtmlCacheEntry
  * @property {string} key Canonical cache key.
- * @property {string} [html] Rendered HTML fragment. Absent for prose with a typed body (`BlueprintManifestEntry.typedBody`), whose record exists only for its `codeOverrides`.
+ * @property {string} [html] Rendered HTML fragment. Typed prose and code-only groups have a record only for `codeOverrides`.
  * @property {string[][]} [codeOverrides] Two-item `[codeKey, html]` pairs for panels that differ from their canonical fragments.
  */
 
@@ -543,7 +543,7 @@
  *
  * @typedef {Object} BlueprintManifestFile
  * @property {BlueprintProgress | null} completion Progress across the entire blueprint.
- * @property {38} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {39} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.

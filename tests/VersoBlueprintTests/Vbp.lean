@@ -1348,7 +1348,7 @@ private def queryExamples : List (String × List String) := [
       "bodyless node group_peer references missing manifest group: sample_group" &&
     (check missingMember bodyless).contains "bodyless node group_peer is missing from manifest group: sample_group"
 
-/- An unadvertised inert code-only shell is valid with no code keys. -/
+/- A code-only group needs a panel for publication, but never a parent fragment. -/
 /-- info: true -/
 #guard_msgs in
 #eval
@@ -1356,11 +1356,18 @@ private def queryExamples : List (String × List String) := [
   let entry : Informal.PreviewManifest.Entry := {
     key, targetKind := .block, label := label "code_shell", facet := .statement
     title := "Code shell", codeOnlyPreview := true }
-  let cache : HtmlCacheFile := { entries := #[{ key, html? := some "<span></span>" }] }
-  let check (keys : Array String) := VersoBlueprint.Vbp.checkGeneratedData <|
-    persistedFiles (withNodeRows { previews := #[{ entry with leanCodePreviewKeys := keys }] }) cache
+  let member := { entry with key := "member", targetKind := .leanDecl, codeOnlyPreview := false }
+  let panel : Informal.PreviewManifest.HtmlCache.Entry := { key := member.key, html? := some "<pre>x</pre>" }
+  let check (keys : Array String) (extra : Array Informal.PreviewManifest.HtmlCache.Entry := #[]) :=
+    VersoBlueprint.Vbp.checkGeneratedData <| persistedFiles
+      (withNodeRows { previews := #[{ entry with leanCodePreviewKeys := keys }, member] })
+      { entries := #[panel] ++ extra }
   (check #[]).isEmpty &&
-    check #[key] == #[s!"self-referential Lean preview key on {key}"]
+    check #[key] == #[s!"self-referential Lean preview key on {key}"] &&
+    (check #[member.key]).isEmpty &&
+    (check #[member.key] #[{ key, codeOverrides? := some #[(member.key, "override")] }]).isEmpty &&
+    (check #[member.key] #[{ key, html? := some "<span></span>" }]).contains
+      s!"code-only preview {key} also has an HTML cache body"
 
 /-- info: true -/
 #guard_msgs in

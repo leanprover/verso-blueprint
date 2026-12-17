@@ -829,6 +829,9 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
     unless preview.codeOnlyPreview && preview.declPopupItems.size == 1 do
       throw <| IO.userError "Expected one code-only popup row"
     let cache ← IO.ofExcept <| Lean.fromJson? (α := PreviewManifest.HtmlCache.File) (Lean.toJson output.htmlCache)
+    unless (cache.index.findEntry? shortKey).any (fun record =>
+        record.html?.isNone && record.codeOverrides?.any (!·.isEmpty)) do
+      throw <| IO.userError "A code-only occurrence did not retain just its panel override"
     let bodies := cache.codeHtmlBodies preview
     unless bodies.size == 1 && hasSubstr bodies[0]! expected do
       throw <| IO.userError s!"Occurrence override missing '{expected}'"
@@ -926,7 +929,6 @@ for (const entry of {(toJson invalid).compress}) assert.throws(() => decode(entr
     entries := #[
       {
         key := groupKey
-        html? := some "<div class=\"bp_code_only_preview\"></div>"
         codeOverrides? := some #[(declKey, "<div class=\"override-second\">override</div>")]
       },
       { key := proseKey, html? := some "<p>Prose body.</p>" },
@@ -944,7 +946,7 @@ for (const entry of {(toJson invalid).compress}) assert.throws(() => decode(entr
   let validCtx := Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some fullCache) (logError := logError)
   let some validContent ← validCtx.renderedContent? fullNode groupEntry
     | throw <| IO.userError "Valid mixed code-only group was rejected"
-  unless validContent.codeBodies.size == 2 &&
+  unless validContent.body.render.isEmpty && validContent.codeBodies.size == 2 &&
       validContent.codeBodies[0]!.render == "<pre>inline-first</pre>" &&
       validContent.codeBodies[1]!.render == "<div class=\"override-second\">override</div>" &&
       (← logs.get).isEmpty do
@@ -986,7 +988,7 @@ for (const entry of {(toJson invalid).compress}) assert.throws(() => decode(entr
   logs.set #[]
   let some compactContent ← missingCtx.renderedContent? compactNode groupEntry
     | throw <| IO.userError "Compact code-only graft was rejected"
-  unless compactContent.codeBodies.isEmpty && (← logs.get).isEmpty do
+  unless compactContent.body.render.isEmpty && compactContent.codeBodies.isEmpty && (← logs.get).isEmpty do
     throw <| IO.userError "Compact code-only graft kept code panels or logged an error"
   let compactRendered := (← Informal.Graft.renderNodeFromManifestCache {} missingCtx compactNode).render
   unless !hasSubstr compactRendered "Blueprint code-only group incomplete" do

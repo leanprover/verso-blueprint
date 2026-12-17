@@ -416,8 +416,8 @@ private def hasCodeOnlyAttributePreview
     (files : Informal.PreviewManifest.Files) (label declaration : String) : Bool :=
   let key := Informal.PreviewCache.statementKey (Name.mkSimple label)
   match files.manifest.previews.find? (·.key == key), files.htmlCache.findHtml? key with
-  | some entry, some body =>
-      body.contains "bp_code_only_preview_body" &&
+  | some entry, none =>
+      entry.codeOnlyPreview &&
       !entry.leanCodePreviewKeys.isEmpty &&
       entry.kind == some .definition &&
       (files.htmlCache.codeHtmlBodies entry |>.any (·.contains declaration))

@@ -562,16 +562,16 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
   let key := PreviewCache.statementKey `code_without_fragment
   let entry : PreviewManifest.Entry := {
     label := `code_without_fragment, key, targetKind := .block, facet := .statement
-    title := "Inert code-only body", codeOnlyPreview := true, defaultPreview := true }
+    title := "Empty code group", codeOnlyPreview := true, defaultPreview := true }
   let files : PreviewManifest.PersistedFiles := {
     manifest := { previews := #[entry] }
-    htmlCache := { entries := #[{ key, html? := some "<span></span>" }] } }
+    htmlCache := {} }
   let index := PreviewManifest.PreviewArtifactIndex.ofPersistedFiles files
-  unless index.hasBody key && !index.resolves key &&
-      (VersoBlueprint.Vbp.checkGeneratedData files).any (fun error => hasSubstr error "no usable Lean fragments") do
-    throw <| IO.userError "An inert code-only body alone satisfied standalone preview validation"
+  unless !index.hasBody key && !index.resolves key &&
+      (VersoBlueprint.Vbp.checkGeneratedData files).any (fun error => hasSubstr error "complete Lean code group") do
+    throw <| IO.userError "A code-only default preview without members passed validation"
   let withoutDefault := { files with manifest := { previews := #[{ entry with defaultPreview := false }] } }
   unless (VersoBlueprint.Vbp.checkGeneratedData withoutDefault).isEmpty do
-    throw <| IO.userError "An unadvertised inert graft body was rejected"
+    throw <| IO.userError "An unadvertised metadata-only group was rejected"
 
 end Verso.VersoBlueprintTests.BlueprintPreviewResources

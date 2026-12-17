@@ -136,6 +136,20 @@ private def writeSlidesPreviewDataFiles
   files.writeTo root
   pure (root / Informal.PreviewManifest.manifestFilename)
 
+-- A code-only slide node has no parent record. Compact slides omit the panels.
+#eval show IO Unit from do
+  let node := blueprintNode "code" (PreviewCache.statementKey `code)
+  let group := { manifestBlockEntry node.key #["panel"] with label := `code, codeOnlyPreview := true }
+  let ctx := Graft.RenderContext.ofPreviewData?
+    (some { previews := #[group, manifestCodeEntry "panel"] })
+    (some { entries := #[htmlCacheEntry "panel" "<pre>slide code</pre>"] })
+    (logError := fun msg => throw <| IO.userError msg)
+  let full ← Informal.Slides.renderBlueprintSlideNode ctx node
+  let compact ← Informal.Slides.renderBlueprintSlideNode ctx { node with compact := true }
+  unless hasSubstr full.render "slide code" && !hasSubstr compact.render "slide code" &&
+      hasSubstr compact.render "bp_slide_node_blueprint" do
+    throw <| IO.userError "Slide did not preserve full and compact code-only rendering"
+
 /-- info: true -/
 #guard_msgs in
 #eval
