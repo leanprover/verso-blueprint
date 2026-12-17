@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from scripts.blueprint_harness_backports import (
@@ -423,6 +426,17 @@ def preferred_worktree_base_ref(path: Path) -> str:
     return preferred_release_ref(path)
 
 
+def resolve_worktree_base_ref(repo_root: Path, path: Path) -> str:
+    try:
+        return preferred_worktree_base_ref(path)
+    except SystemExit as err:
+        if "expected a numeric Lean release branch" not in str(err):
+            raise
+        # Experimental worktrees may use a nightly toolchain. Compare them to
+        # the root release line instead of aborting worktree lifecycle commands.
+        return preferred_release_ref(repo_root)
+
+
 def worktree_path_exists(path: Path) -> bool:
     return path.exists()
 
@@ -437,7 +451,7 @@ def worktree_attached_release_branch(branch: str | None, base_ref: str) -> str |
 
 
 def ref_merged_into_worktree_base(repo_root: Path, ref: str, worktree_path: Path) -> bool:
-    base_ref = preferred_worktree_base_ref(worktree_path)
+    base_ref = resolve_worktree_base_ref(repo_root, worktree_path)
     if ref_oid(repo_root, ref) is None or ref_oid(repo_root, base_ref) is None:
         return False
     return is_ancestor(repo_root, ref, base_ref)
@@ -456,13 +470,133 @@ def merged_clean_worktree_candidates(repo_root: Path, current_path: Path) -> lis
         if record.branch is None or record.branch == release_branch:
             continue
         if worktree_path_exists(path) and worktree_attached_release_branch(
-            record.branch, preferred_worktree_base_ref(path)
+            record.branch, resolve_worktree_base_ref(repo_root, path)
         ):
             continue
         if not record.merged_into_main or record.dirty:
             continue
         candidates.append((record.name, path, record.branch))
     return candidates
+
+
+LAKE_ARTIFACT_NAME_RE = re.compile(r"[0-9a-f]{16}(?:\.[A-Za-z0-9._-]+)?")
+
+
+@dataclass(frozen=True)
+class LakeCacheGcStats:
+    toolchains_scanned: int
+    kept_outputs: int
+    removed_outputs: int
+    kept_artifacts: int
+    kept_bytes: int
+    removed_artifacts: int
+    removed_bytes: int
+    dry_run: bool
+
+
+def gc_lake_artifact_cache(
+    cache_root: Path,
+    *,
+    max_age_hours: float = 24.0,
+    artifact_grace_hours: float = 6.0,
+    dry_run: bool = False,
+    now: float | None = None,
+) -> LakeCacheGcStats:
+    if max_age_hours < 0:
+        raise SystemExit("[blueprint-harness] `--max-age-hours` must be non-negative")
+    if artifact_grace_hours < 0:
+        raise SystemExit("[blueprint-harness] `--artifact-grace-hours` must be non-negative")
+
+    current_time = time.time() if now is None else now
+    output_cutoff = current_time - max_age_hours * 3600.0
+    artifact_cutoff = current_time - artifact_grace_hours * 3600.0
+
+    toolchains_scanned = 0
+    kept_outputs = 0
+    removed_outputs = 0
+    kept_artifacts = 0
+    kept_bytes = 0
+    removed_artifacts = 0
+    removed_bytes = 0
+
+    if not cache_root.is_dir():
+        return LakeCacheGcStats(0, 0, 0, 0, 0, 0, 0, dry_run)
+
+    for toolchain_dir in sorted(cache_root.iterdir()):
+        if not toolchain_dir.is_dir() or toolchain_dir.is_symlink():
+            continue
+        outputs_dir = toolchain_dir / "outputs"
+        artifacts_dir = toolchain_dir / "artifacts"
+        if not outputs_dir.is_dir() and not artifacts_dir.is_dir():
+            continue
+        toolchains_scanned += 1
+        referenced_artifacts: set[str] = set()
+
+        if outputs_dir.is_dir():
+            for walk_root, _dirs, files in os.walk(outputs_dir):
+                for filename in files:
+                    file_path = Path(walk_root) / filename
+                    try:
+                        stat_info = file_path.lstat()
+                    except OSError:
+                        continue
+                    if file_path.is_symlink():
+                        continue
+                    last_touch = max(stat_info.st_mtime, stat_info.st_atime)
+                    if last_touch >= output_cutoff:
+                        kept_outputs += 1
+                        try:
+                            text = file_path.read_text(encoding="utf-8", errors="replace")
+                        except OSError:
+                            continue
+                        referenced_artifacts.update(LAKE_ARTIFACT_NAME_RE.findall(text))
+                    else:
+                        if not dry_run:
+                            try:
+                                file_path.unlink()
+                            except OSError:
+                                continue
+                        removed_outputs += 1
+
+        if artifacts_dir.is_dir():
+            for entry in os.scandir(artifacts_dir):
+                try:
+                    stat_info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                    continue
+                last_touch = max(stat_info.st_mtime, stat_info.st_atime)
+                if entry.name in referenced_artifacts or last_touch >= artifact_cutoff:
+                    kept_artifacts += 1
+                    kept_bytes += stat_info.st_size
+                else:
+                    if not dry_run:
+                        try:
+                            os.unlink(entry.path)
+                        except OSError:
+                            continue
+                    removed_artifacts += 1
+                    removed_bytes += stat_info.st_size
+
+    return LakeCacheGcStats(
+        toolchains_scanned=toolchains_scanned,
+        kept_outputs=kept_outputs,
+        removed_outputs=removed_outputs,
+        kept_artifacts=kept_artifacts,
+        kept_bytes=kept_bytes,
+        removed_artifacts=removed_artifacts,
+        removed_bytes=removed_bytes,
+        dry_run=dry_run,
+    )
+
+
+def format_mib_or_gib(num_bytes: int) -> str:
+    gib = num_bytes / (1024**3)
+    if gib >= 1.0:
+        return f"{gib:.2f} GiB"
+    mib = num_bytes / (1024**2)
+    return f"{mib:.2f} MiB"
 
 
 def local_branch_ref(repo_root: Path, branch: str) -> str | None:
@@ -1588,6 +1722,27 @@ def command_worktree_prune_candidates(_: argparse.Namespace) -> int:
     return 0
 
 
+def command_lake_cache_gc(args: argparse.Namespace) -> int:
+    layout = detect_harness_layout(Path(__file__))
+    stats = gc_lake_artifact_cache(
+        layout.lake_artifact_cache_root,
+        max_age_hours=args.max_age_hours,
+        artifact_grace_hours=args.artifact_grace_hours,
+        dry_run=args.dry_run,
+    )
+    prefix = "[blueprint-harness] lake-cache-gc (dry-run):" if stats.dry_run else "[blueprint-harness] lake-cache-gc:"
+    if stats.toolchains_scanned == 0:
+        print(f"{prefix} no toolchain caches found under {layout.lake_artifact_cache_root}")
+        return 0
+    verb = "would remove" if stats.dry_run else "removed"
+    print(
+        f"{prefix} scanned {stats.toolchains_scanned} toolchain cache(s); "
+        f"kept {stats.kept_outputs} outputs / {stats.kept_artifacts} artifacts ({format_mib_or_gib(stats.kept_bytes)}); "
+        f"{verb} {stats.removed_outputs} outputs / {stats.removed_artifacts} artifacts ({format_mib_or_gib(stats.removed_bytes)})"
+    )
+    return 0
+
+
 def command_worktree_retire(args: argparse.Namespace) -> int:
     layout = detect_harness_layout(Path(__file__))
     release_branch = local_release_ref(layout.repo_root)
@@ -1621,7 +1776,7 @@ def command_worktree_retire(args: argparse.Namespace) -> int:
             raise SystemExit(f"[blueprint-harness] unknown worktree `{name}`")
         if records[name].locked:
             raise SystemExit(f"[blueprint-harness] worktree `{name}` is locked; unlock it before retiring")
-        base_ref = preferred_worktree_base_ref(path)
+        base_ref = resolve_worktree_base_ref(layout.repo_root, path)
         if worktree_attached_release_branch(branch, base_ref):
             raise SystemExit(
                 f"[blueprint-harness] cannot retire a linked worktree attached to release branch `{branch}`"
@@ -2176,6 +2331,29 @@ def add_worktree_lifecycle_commands(subparsers) -> None:
     worktree_release.add_argument("--status", default="done", help="Final status label.")
     worktree_release.add_argument("--summary", default=None, help="Optional final summary.")
     worktree_release.set_defaults(func=command_worktree_release)
+
+    lake_cache_gc = subparsers.add_parser(
+        "lake-cache-gc",
+        help="Garbage-collect stale unreferenced entries from the shared Lake artifact cache.",
+    )
+    lake_cache_gc.add_argument(
+        "--max-age-hours",
+        type=float,
+        default=24.0,
+        help="Retain Lake cache output records accessed or modified within this many hours (default: 24).",
+    )
+    lake_cache_gc.add_argument(
+        "--artifact-grace-hours",
+        type=float,
+        default=6.0,
+        help="Retain recently touched artifacts even if unreferenced by an output record (default: 6).",
+    )
+    lake_cache_gc.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report reclaimable cache entries without deleting anything.",
+    )
+    lake_cache_gc.set_defaults(func=command_lake_cache_gc)
 
 
 def add_path_commands(subparsers) -> None:
