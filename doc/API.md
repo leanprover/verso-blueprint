@@ -845,6 +845,31 @@ Use the assessment's selected requests for completion. For a review, look up
 its `requirement` key in `manifest.frontier.requirements` and inspect the
 row's `status` and `prerequisites`. Apply project holds separately.
 
+#### Node Label Addressing and CLI Exit Contract
+
+All node selectors and the Lean lookups `Index.findNodeRow?`,
+`File.findNodeRow?` and `File.findPrimaryQueryableEntry?` accept both the
+readable public label and the canonical serialized Lean `Name`. For example,
+a flat label `def:showcase.base` also resolves as `«def:showcase.base»`.
+You can pass a structural `node` from a frontier action, path or use edge
+directly to a selector. Structural keys keep their lossless encoding.
+Node responses use the readable public spelling in `label`. Non-canonical
+quoting such as `«plain»` for `plain` is rejected.
+
+Option parsing happens first. Use `«--site»` to address a node named
+`--site` with any selector. The `frontier` selector also accepts a literal
+label after `--`, as in `vbp query frontier -- --site`.
+
+In Lean, `VersoBlueprint.Vbp.QueryPlan.run` returns `Except MissingLabel Json`.
+For CLI callers, check the exit status and the output stream together.
+
+| Query result | Exit status | Output |
+| --- | ---: | --- |
+| Success, including an empty result | 0 | JSON on stdout |
+| Unknown label, including a dependency absent from the site catalog | 1 | JSON on stdout with `"error":"unknown-label"` and the supplied `label` |
+| Missing, unreadable or invalid site manifest | 1 | Diagnostic on stderr |
+| Invalid selector or option syntax | 2 | Diagnostic on stderr |
+
 #### Rendering source-backed previews
 
 Generator-side Lean callers can configure source-backed external-markup cache

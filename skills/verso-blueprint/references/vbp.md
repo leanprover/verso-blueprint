@@ -175,7 +175,17 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
 - `code <decl>`: statement-level entries with Lean preview keys or code data containing the declaration text.
 - `stats`: site-wide census of distinct included node labels, including `statements`, `capturedNodeCount`, `uncapturedNodeCount`, `actionableCount` (matching `work-queue`), `proseOnlyCount` and `readyProseCount` (matching `prose-backlog.readyCount`), `unresolvedReferenceCount` (matching `prose-backlog.unresolvedReferenceCount`), `failedSelectionCount` (total captured dependency selections with an error across included nodes, including non-native/prose and hidden selections), `failedNativeSelectionCount` (subset selected by ordinary native Lean realizations), `failedSelectionsByCode` (counts by selection diagnostic code such as `missing-realization`, `planned-realization`, or `missing-node`), `sourceDiagnosticCount` (matching `diagnostics.sourceDiagnosticCount`), `byCompletionState` (requested work), `byNativeState` (`complete`, `locally-complete-blocked`, `native-actionable`, `native-blocked`, `prose-only`, `uncaptured`), `byKind`, `byOwner`, and `byTag`. The separate `completion` totals include the entire admitted blueprint, even work outside the site. Prefer `stats` over sweeping `node-compact` across every label when summarizing site progress; check `failedSelectionCount`, `failedNativeSelectionCount`, and `sourceDiagnosticCount` alongside `actionableCount` and `unresolvedReferenceCount`, and drill into them with `diagnostics` because on-site cross-package selection failures, hidden/non-visible selection failures, and source diagnostics do not appear in `work-queue` or off-site `unresolvedReferenceCount`.
 
-If generated data is missing, run `lake exe vbp build` first. If a label is unknown, `query` returns JSON with `"error":"unknown-label"`.
+If generated data is missing, run `lake exe vbp build` first. Node selectors
+accept public labels and canonical Lean names such as the `node` field of a
+frontier action. For a label that looks like an option, use its canonical
+spelling, for example `«--site»`. The `frontier` selector also accepts the
+literal label after `--`.
+
+On exit 1, check the output stream. JSON on stdout with
+`"error":"unknown-label"` means the site has no such node. This can happen
+for an off-site dependency. A diagnostic on stderr means the site could
+not be read. Invalid arguments exit 2 with a diagnostic on stderr.
+A successful query with an empty result exits 0.
 
 ## Completeness evidence
 
