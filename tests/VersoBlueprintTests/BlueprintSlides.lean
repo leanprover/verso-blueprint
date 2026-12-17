@@ -136,8 +136,9 @@ private def writeSlidesPreviewDataFiles
   files.writeTo root
   pure (root / Informal.PreviewManifest.manifestFilename)
 
--- Regenerating into the same site and deck drops the earlier generation's content-hashed
--- chunks and VIR files instead of keeping and copying them beside the new ones.
+-- Regenerating into the same site and deck drops the earlier generation's chunks and VIR
+-- files. Only generated names are removed: other files and folders, and anything reached
+-- through a symbolic link, survive. A generation with no chunks empties the stores.
 /-- info: true -/
 #guard_msgs in
 #eval
@@ -146,14 +147,31 @@ private def writeSlidesPreviewDataFiles
     let root ← freshSlidesSmokeRoot
     let outDir := root / "slides"
     let deckData := outDir / "-verso-data"
+    let snippets := root / VersoBlueprint.declSnippetStore.directory
+    let deckBodies := deckData / VersoBlueprint.previewBodyStore.directory
+    let revision := "0123456789abcdef"
+    let contentId (c : Char) := String.ofList (List.replicate 64 c)
     let plant (path : System.FilePath) : IO System.FilePath := do
       IO.FS.createDirAll (path.parent.getD ".")
-      IO.FS.writeFile path "stale"
+      IO.FS.writeFile path "planted"
       pure path
-    let siteChunk ← plant (root / VersoBlueprint.declSnippetStore.directory / "stale.json")
-    let deckChunk ← plant (deckData / VersoBlueprint.previewBodyStore.directory / "stale.json")
-    let deckPack ← plant (deckData / "vir" / "stale.virres")
-    let deckRuntime ← plant (deckData / "vir" / "stale" / "bundle.json")
+    let link (target path : System.FilePath) : IO System.FilePath := do
+      IO.FS.createDirAll (path.parent.getD ".")
+      discard <| IO.Process.run { cmd := "ln", args := #["-s", target.toString, path.toString] }
+      pure path
+    let outside ← plant (root / "outside" / "decls-0-0123456789abcdef.json")
+    let outsideDir ← IO.FS.realPath (root / "outside")
+    let stale := #[
+      ← plant (snippets / VersoBlueprint.declSnippetStore.chunkName 7 revision),
+      ← plant (deckBodies / VersoBlueprint.previewBodyStore.chunkName 9 revision),
+      ← plant (deckData / "vir" / s!"{contentId 'a'}.virres"),
+      ← plant (deckData / "vir" / contentId 'b' / "bundle.json")]
+    let kept := #[outside,
+      ← plant (snippets / "notes.txt"),
+      ← plant (snippets / "keep" / VersoBlueprint.declSnippetStore.chunkName 3 revision),
+      ← plant (deckData / "vir" / "keep" / "bundle.json"),
+      ← link outsideDir (snippets / VersoBlueprint.declSnippetStore.chunkName 8 revision),
+      ← link outsideDir (deckData / "vir" / contentId 'c')]
     let manifestPath ← writeSlidesPreviewDataFiles root files
     let rc ← Informal.Slides.slidesMainWithBlueprintPreviews
       { outputDir := outDir }
@@ -161,11 +179,17 @@ private def writeSlidesPreviewDataFiles
       staticBlueprintNodeSlideFixture.toPart
       (quiet := true)
     let packs := (← (deckData / "vir").readDir).filter (·.fileName.endsWith ".virres")
+    let generated := files.declSnippetChunks.map (snippets / ·.chunkName)
+    let regenerated ← generated.allM (·.pathExists)
+    -- A later generation without declaration chunks removes this one's.
+    let proseOnly ← buildPreviewDataFor slideGraftSourceDoc
+    proseOnly.writeTo root
+    let emptied ← generated.allM fun path => return !(← path.pathExists)
     pure <|
-      rc == 0 && packs.size == 1 &&
-        !(← siteChunk.pathExists) && !(← deckChunk.pathExists) &&
-        !(← deckPack.pathExists) && !(← deckRuntime.pathExists) &&
-        (← (Informal.Slides.blueprintSlidesManifestPath outDir).pathExists)
+      rc == 0 && packs.size == 1 && !generated.isEmpty && regenerated &&
+        proseOnly.declSnippetChunks.isEmpty && emptied &&
+        (← stale.allM fun path => return !(← path.pathExists)) &&
+        (← kept.allM fun path => return (← path.symlinkMetadata.toBaseIO).toOption.isSome)
 
 -- A code-only slide node has no parent record. Compact slides omit the panels.
 #eval show IO Unit from do

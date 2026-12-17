@@ -122,7 +122,7 @@ def pack (bodies : Array (String × Array PreviewSource.ManualBlock)) (perChunk 
     let records := sorted.extract start (start + limit)
     let json := encodeChunk { records }
     let revision := VersoBlueprint.DeclSnippet.contentRevisionHex json
-    let chunkName := s!"bodies-{chunks.size}-{revision}.json"
+    let chunkName := VersoBlueprint.previewBodyStore.chunkName chunks.size revision
     chunks := chunks.push { chunkName, revision, json }
     for (key, _) in records do
       locators := locators.insert key { chunkName, revision, recordKey := key }

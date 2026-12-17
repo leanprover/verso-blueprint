@@ -692,14 +692,43 @@ private def pageRuntimeModules : Array (String × String) := #[
   ("Commands/graph-runtime-id.mjs", graphRuntimeIdModuleMjs)
 ]
 
-/-- Remove the entries of a generated `directory` that `current` does not name. Its files
-are content-hashed, so a regeneration into the same output would otherwise leave the
-previous generation's files beside the new ones, and Slides would copy them too. -/
-public def pruneStaleOutputs (directory : System.FilePath) (current : Array String) : IO Unit := do
-  unless ← directory.isDir do return
+/--
+Remove the previous generation's outputs from a generated `directory`. Its files are
+content-hashed, so a regeneration into the same output would otherwise leave old files
+beside the new ones, and Slides would copy them too.
+
+Only entries that `owns` recognizes by name and type are removed, unless `current`
+names them. Nothing is followed through a symbolic link: a linked `directory` is left
+alone, and so is a linked entry inside it. Callers prune after writing the current
+generation, so a failed write keeps the previous one.
+-/
+public def pruneStaleOutputs (directory : System.FilePath) (current : Std.HashSet String)
+    (owns : String → IO.FS.FileType → Bool) : IO Unit := do
+  let some root ← (some <$> directory.symlinkMetadata).catchExceptions (fun _ => pure none)
+    | return
+  unless root.type == .dir do return
   for entry in ← directory.readDir do
-    unless current.contains entry.fileName do
-      if ← entry.path.isDir then IO.FS.removeDirAll entry.path else IO.FS.removeFile entry.path
+    if current.contains entry.fileName then continue
+    let type := (← entry.path.symlinkMetadata).type
+    unless owns entry.fileName type do continue
+    match type with
+    | .file => IO.FS.removeFile entry.path
+    | .dir => IO.FS.removeDirAll entry.path
+    | _ => pure ()
+
+/-- Whether `name` is a chunk this store writes, as a regular file. -/
+public def ownsChunk (store : VersoBlueprint.ChunkStore) (name : String) (type : IO.FS.FileType) :
+    Bool :=
+  type == .file && store.isChunkName name
+
+/-- Whether `name` is a VIR output: a `<content id>.virres` program pack or the runtime's
+`<content id>` directory. -/
+private def ownsVirOutput (name : String) (type : IO.FS.FileType) : Bool :=
+  let contentId (id : String) := id.length == 64 && VersoBlueprint.isLowerHex id
+  match type, name.splitOn "." with
+  | .file, [id, "virres"] => contentId id
+  | .dir, [id] => contentId id
+  | _, _ => false
 
 private def writeDataFile (dataDir : System.FilePath) (relativePath contents : String) : IO Unit := do
   let path := dataDir / relativePath
@@ -730,9 +759,6 @@ public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit :=
     (VersoBlueprintVir.resources.forSite virOutputPrefix).mapError reprStr
   unless site.programPacks.size == 1 do
     throw <| IO.userError "Blueprint clients require exactly one VIR program"
-  -- Each file is `vir/<content id>.virres` or under the runtime's `vir/<content id>/`.
-  pruneStaleOutputs (dataDir / virOutputPrefix) <| site.files.filterMap fun file =>
-    (System.FilePath.mk file.path).components[1]?
   for file in site.files do
     let path := dataDir / file.path
     IO.FS.createDirAll (path.parent.getD dataDir)
@@ -750,6 +776,9 @@ public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit :=
       ("manifestResolveDeclaration", toJson "VersoBlueprint.Manifest.resolveDeclaration"),
       ("manifestInspectSource", toJson "VersoBlueprint.Manifest.inspectSource")])]
   writeDataFile dataDir "Commands/blueprint-vir.mjs" ("export default " ++ config.compress ++ ";\n")
+  -- Each file is `vir/<content id>.virres` or under the runtime's `vir/<content id>/`.
+  let current := site.files.filterMap fun file => (System.FilePath.mk file.path).components[1]?
+  pruneStaleOutputs (dataDir / virOutputPrefix) (.ofArray current) ownsVirOutput
 
 inductive EntryKind where
   | block
@@ -3025,11 +3054,11 @@ def Files.writeTo (files : Files) (dataDir : System.FilePath) : IO Unit := do
   for (store, chunks) in [(VersoBlueprint.declSnippetStore, snippets),
       (VersoBlueprint.previewBodyStore, bodies)] do
     let directory := dataDir / store.directory
-    pruneStaleOutputs directory (chunks.map (·.fst))
     unless chunks.isEmpty do
       IO.FS.createDirAll directory
       for (name, json) in chunks do
         IO.FS.writeFile (directory / name) json
+    pruneStaleOutputs directory (.ofArray (chunks.map (·.fst))) (ownsChunk store)
 
 
 private def readJsonFileOrEmptyObject (path : System.FilePath) : IO Json := do

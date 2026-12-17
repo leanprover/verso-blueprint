@@ -152,12 +152,16 @@ public def copyBlueprintSiteData (outputDir : System.FilePath)
     copy manifest Informal.PreviewManifest.manifestFilename
     let dataDir := manifest.parent.getD "."
     for store in [VersoBlueprint.declSnippetStore, VersoBlueprint.previewBodyStore] do
+      let owns := Informal.PreviewManifest.ownsChunk store
       let source := dataDir / store.directory
-      let files ← if ← source.isDir then source.readDir else pure #[]
-      Informal.PreviewManifest.pruneStaleOutputs (blueprintSlidesDataPath outputDir store.directory)
-        (files.map (·.fileName))
-      for file in files do
-        copy file.path (store.directory / file.fileName)
+      let mut copied : Std.HashSet String := {}
+      if (← source.symlinkMetadata.toBaseIO).toOption.any (·.type == .dir) then
+        for file in ← source.readDir do
+          if owns file.fileName (← file.path.symlinkMetadata).type then
+            copy file.path (store.directory / file.fileName)
+            copied := copied.insert file.fileName
+      Informal.PreviewManifest.pruneStaleOutputs
+        (blueprintSlidesDataPath outputDir store.directory) copied owns
   if let some htmlCache := htmlCache? then
     copy htmlCache Informal.PreviewManifest.htmlCacheFilename
 
