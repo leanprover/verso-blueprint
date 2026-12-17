@@ -2989,7 +2989,8 @@ def buildPreviewDataFiles
     hoverDocs := hoverDocs.qsort (fun a b => a.id < b.id)
     texPrelude
   }
-  let chunks := (Informal.TraversalIndex.ExternalDeclSnippets.loadChunks state).foldl
+  let loadedChunks := Informal.TraversalIndex.ExternalDeclSnippets.loadChunks state
+  let chunks := loadedChunks.foldl
     (init := ({} : Std.HashMap String Informal.DeclSnippet.EmittedDeclChunk)) fun acc c =>
       acc.insert c.chunkName c
   let mut referencedChunks : Std.HashSet String := {}
@@ -2997,12 +2998,11 @@ def buildPreviewDataFiles
     for item in entry.declPopupItems do
       let .snippet loc _ _ := item | continue
       let found := (chunks.get? loc.chunkName).filter (·.revision == loc.revision)
-      unless (found.bind (·.record? loc.recordKey)).isSome do
+      unless (found.bind (·.chunk.record? loc.recordKey)).isSome do
         throw <| IO.userError
           s!"Blueprint manifest: preview {entry.key} has a declaration popup for record {loc.recordKey} of snippet chunk {loc.chunkName} ({loc.revision}), which was not produced"
       referencedChunks := referencedChunks.insert loc.chunkName
-  let declSnippetChunks := (Informal.TraversalIndex.ExternalDeclSnippets.loadChunks state).filter fun c =>
-    referencedChunks.contains c.chunkName
+  let declSnippetChunks := loadedChunks.filter fun c => referencedChunks.contains c.chunkName
   let manifest ← IO.ofExcept <| (manifest.finalizePreviewReferences index).mapError
     fun error => IO.userError s!"Blueprint manifest: {error}"
   pure <| Files.mk manifest graphs htmlCache declSnippetChunks bodyChunks

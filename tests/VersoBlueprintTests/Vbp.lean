@@ -716,7 +716,7 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
       withNodeRows { sampleUnfinalizedReferenceManifest with
         previews := (sampleUnfinalizedReferenceManifest.previews.set! 0 source).push markupEntry
         groups := sampleUnfinalizedReferenceManifest.groups.map fun group =>
-          { group with entries := keep group.entries } }
+          { group with entries := (keep group.entries).push markupRef } }
     let resolvedKeys (result : Except String ManifestFile) (markup : Option String) :=
       match result with
       | .ok finalized =>
@@ -735,9 +735,19 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
               ("cache_only_target", none)] &&
             groupKeys == #[
               ("valid_target", some "informal:valid_target:statement"),
-              ("cache_only_target", none)]
+              ("cache_only_target", none),
+              ("markup_target", markup)]
         | none => false
       | .error _ => false
+    -- A bodyless node's own relations are resolved like any other.
+    let bodylessUses := #[related "missing_cache_target" "Missing-cache target"
+      "informal:missing_cache_target:statement"]
+    let bodylessMetadata : Informal.PreviewManifest.NodeOccurrenceMetadata :=
+      { label := label "bodyless_node", title := "Bodyless node", uses := bodylessUses }
+    let bodylessRow : Informal.PreviewManifest.NodeRow :=
+      { label := label "bodyless_node", assessment := none, bodyless := some bodylessMetadata }
+    let resolvableManifest := withSource resolvableSource
+    let bodylessManifest := { resolvableManifest with nodes := resolvableManifest.nodes.push bodylessRow }
     let renderedMarkup := { sampleUnfinalizedReferenceCache with
       entries := sampleUnfinalizedReferenceCache.entries.push
         { key := markupKey, html? := some "<div>markup</div>" } }
@@ -750,7 +760,9 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
       fails (withSource { resolvableSource with leanCodePreviewKeys := #["informal:valid_target:statement"] })
         "is not a Lean code preview" &&
       fails (withSource { resolvableSource with uses := source.uses })
-        "refers to missing_cache_target, but informal:missing_cache_target:statement has no body"
+        "refers to missing_cache_target, but informal:missing_cache_target:statement has no body" &&
+      -- A bodyless node's own relations are resolved like any other.
+      fails bodylessManifest "node bodyless_node refers to missing_cache_target"
 
 -- Serialized cache availability and audits agree with the browser's blank-body
 -- contract, including Unicode whitespace. Unreferenced invalid entries also fail.

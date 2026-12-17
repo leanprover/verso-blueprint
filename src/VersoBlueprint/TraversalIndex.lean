@@ -83,10 +83,16 @@ def decodeObjectData [FromJson α] (obj : Verso.Multi.Object) :
   | .ok data =>
       .ok { canonicalName := obj.canonicalName, data }
 
-/-- Decode every object in a traversal domain without discarding malformed entries. -/
+/-- Decode every object in a traversal domain without discarding malformed entries.
+An object filed under a key other than its own canonical name is malformed: lookups
+by that key would otherwise find data that names something else. -/
 def decodeDomainEntries [FromJson α] (domain : Verso.Multi.Domain) :
     Array (Except DecodeError (StoredEntry α)) :=
-  domain.objects.toArray.map fun (_key, obj) => decodeObjectData obj
+  domain.objects.toArray.map fun (key, obj) =>
+    if key == obj.canonicalName then decodeObjectData obj
+    else
+      let message := s!"stored under '{key}' but its canonical name is '{obj.canonicalName}'"
+      .error { canonicalName := key, message }
 
 /-- Decode every object in a named traversal store, returning an empty array when absent. -/
 def decodeStoreEntries [FromJson α] (state : TraverseState) (domainName : Name) :
@@ -449,7 +455,7 @@ def lookupSnippet? (state : TraverseState) (decl : Name) :
     Option (VersoBlueprint.DeclSnippet.DenseSubVersoExport × VersoBlueprint.DeclSnippet.ManualDeclSnippet) := do
   let loc ← lookupLocator? state decl
   let emitted ← lookupChunk? state loc.chunkName
-  pure (emitted.chunk.exports, ← emitted.record? loc.recordKey)
+  pure (emitted.chunk.exports, ← emitted.chunk.record? loc.recordKey)
 
 def loadChunks (state : TraverseState) : Array Informal.DeclSnippet.EmittedDeclChunk :=
   match (state.get? (α := Lean.Json) chunkOrderStateKey).bind Except.toOption with

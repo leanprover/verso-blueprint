@@ -138,6 +138,11 @@ structure DeclChunk (Export Block : Type) where
   records : Array (String × DeclSnippet Block) := #[]
 deriving Repr, Inhabited, BEq
 
+/-- The record stored under `recordKey` in this chunk. -/
+def DeclChunk.record? (chunk : DeclChunk Export Block) (recordKey : String) :
+    Option (DeclSnippet Block) :=
+  (chunk.records.find? (·.1 == recordKey)).map (·.2)
+
 /-- CSS class, semantic marker, and Lean keyword shown for a declaration. -/
 structure DeclPresentation where
   kindClass : String

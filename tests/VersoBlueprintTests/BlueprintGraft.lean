@@ -519,6 +519,24 @@ private def renderAuditNode
   unless (← errors.get).any (fun message =>
       hasSubstr message "thm:graft.facet.code" && hasSubstr message s!"Missing Blueprint Lean-code preview '{key}'") do
     throw <| IO.userError "Export silently dropped a required Lean-code panel"
+  -- A required panel filed under its key but naming another preview is reported,
+  -- not exported under the other name with the required key silently dropped.
+  let some previews := state.domains.get? Informal.LeanCodePreviewKey.domainName
+    | throw <| IO.userError "Missing Lean-code preview domain"
+  let some stored := previews.objects.get? key
+    | throw <| IO.userError "Missing stored inline panel"
+  let misfiledObject := { stored with canonicalName := "elsewhere" }
+  let misfiledDomain := { previews with objects := previews.objects.insert key misfiledObject }
+  let .ok misfiled := Lean.fromJson? (α := TraverseState)
+    ((Lean.toJson state).setObjVal! "domains"
+      (Lean.toJson (state.domains.insert Informal.LeanCodePreviewKey.domainName misfiledDomain)))
+    | throw <| IO.userError "Could not restore state with a misfiled Lean-code panel"
+  errors.set #[]
+  let _ ← PreviewManifest.buildPreviewDataFiles manualImpls (fun message => errors.modify (·.push message))
+    (PreviewManifest.PreparedPreviewState.prepare misfiled)
+  unless (← errors.get).any (fun message =>
+      hasSubstr message s!"stored under '{key}' but its canonical name is 'elsewhere'") do
+    throw <| IO.userError s!"Export accepted a misfiled Lean-code panel: {← errors.get}"
   let (_, externalState) ← traverseManualDocBlocksAndState manualImpls manualMultiNodeGraftDoc
   let externalKey := TraversalIndex.LeanCodePreviews.lookupKey ``graftManualLeftValue
   let .ok external := RenderingResolution.codePanelByKey externalState externalKey

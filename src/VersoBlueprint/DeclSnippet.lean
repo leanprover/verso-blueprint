@@ -623,10 +623,6 @@ structure EmittedDeclChunk where
   chunk : ManualDeclChunk
 deriving Repr, Inhabited, BEq, ToJson, FromJson
 
-/-- The record stored under `recordKey` in this chunk. -/
-def EmittedDeclChunk.record? (c : EmittedDeclChunk) (recordKey : String) : Option ManualDeclSnippet :=
-  (c.chunk.records.find? (·.1 == recordKey)).map (·.2)
-
 /-- Encode the chunk into VIR `json-safe-v1` wire format for `-verso-data/snippets/`. -/
 def EmittedDeclChunk.json (c : EmittedDeclChunk) : String :=
   encodeDeclChunk c.chunk
@@ -647,7 +643,7 @@ def RenderExternalDeclSnippets.lookupSnippet?
     Option (DenseSubVersoExport × ManualDeclSnippet) := do
   let loc ← store.lookupLocator? decl
   let emitted ← store.chunks.find? (·.chunkName == loc.chunkName)
-  pure (emitted.chunk.exports, ← emitted.record? loc.recordKey)
+  pure (emitted.chunk.exports, ← emitted.chunk.record? loc.recordKey)
 
 private structure ChunkMergeState where
   tokens : Array Token := #[]

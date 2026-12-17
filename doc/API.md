@@ -520,7 +520,8 @@ A preview key resolves (`PreviewArtifactIndex.resolves`) when it has a manifest
 entry and a body: an HTML cache fragment, typed prose, or, for a code-only
 preview, every one of its Lean code panels.
 `File.finalizePreviewReferences` resolves every relation, group entry and Lean
-code key against that index. Three targets have no preview by design: a label
+code key against that index. A reference opens its target's default preview
+when that resolves. Otherwise, three targets have no preview by design: a label
 outside the site, a node recorded without a body (`NodeRow.bodyless`), and a
 node whose primary entry is semantic-only external markup (generated with
 `--external-markup-render none`). Any other unresolved reference, or a Lean
@@ -860,7 +861,8 @@ raw HTML disabled and falls back to escaped source if MD4Lean cannot render the
 fragment; TeX falls back to escaped source. `.source` always emits escaped
 source; `.none` keeps
 external-markup entries semantic-only with no generated HTML-cache fragment.
-A relation to such a semantic-only node is serialized without a preview key.
+A relation to such a node is serialized without a preview key, unless the
+node has another facet that resolves, such as a proof.
 Every other relation, graph and Lean code preview reference must resolve, or
 generation fails, as described under "Keyed source and realization data".
 Plain/direct renderers without prepared resource data may still start from
@@ -897,9 +899,8 @@ Use `PreviewManifest.File.groupForEntry?` in Lean to exclude the current entry.
 
 Relation entries in `uses`, `usedBy`, and top-level `groups[*].entries` carry
 their own `previewKey` field. That field is either a non-empty key that resolves
-through both the manifest and rendered-fragment cache, or `null` when the
-related node has no manifest/cache-backed preview in the generated artifact
-set. Fresh generated data does not use an empty string as a no-preview sentinel.
+(`PreviewArtifactIndex.resolves`), or `null` when the related node has no
+preview by design. Fresh generated data does not use an empty string as a no-preview sentinel.
 
 Use `Informal.PreviewManifest.previewMetadataLosses state manifest` to audit
 whether traversal-preview metadata survived manifest construction. A non-empty
