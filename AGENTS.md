@@ -245,10 +245,31 @@
   and linking it from this index unless the user explicitly asks to open or
   update an upstream GitHub issue
 
+## Duplication
+
+Duplicated code and data are the main source of drift in this repository. A
+second copy of a fact or a second implementation of a job tends to go stale
+silently, and later changes then fix only one of the two. Check these rules
+before publishing a change, and in every review:
+
+1. Every authoritative fact has one owner and one stored form. Any other form is
+   derived when it is read, or listed as an intentional projection in
+   [Workflow Sources Of Truth](doc/DESIGN_RATIONALE.md#workflow-sources-of-truth).
+   A change that adds a stored fact updates that table in the same PR.
+2. A shared abstraction owns the whole job, including its fallbacks and error
+   handling. Callers configure it; they do not reimplement part of it beside it.
+3. Before publishing, search for code that already does the same thing: the
+   same bridge call, renderer, decoder, copy helper or restated schema. Fix
+   what turns up in the same change, or record it as a follow-up.
+4. Before removing a field, audit its readers on both sides of the file
+   boundary: producers, persisted sites, browser decoders, and indirect
+   readers such as derived JSON instances.
+5. A size-cap increase is a duplication signal. A PR that raises a cap says in
+   its description what was checked and why the growth is not a second copy.
+6. A review asks: what existing code or data already does this?
+
 ## General Recommendations
 
-- Avoid duplication strongly.
-- Keep one source of truth for each data point.
 - Prefer descriptive names over abbreviations.
 - Do not introduce new inductives unless strictly necessary.
 - When adding or updating file authorship headers, prefer the name of the human

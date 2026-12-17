@@ -467,7 +467,13 @@ The same flow can be read as four contracts:
 ### Workflow Sources Of Truth
 
 The main rule is: each fact has one owning phase, and later phases project from
-that owner.
+that owner. A fact also has one stored form in generated data. Any other form
+of the same fact is derived when it is read, or appears in the list of
+intentional projections below with the reason it exists. A change that adds a
+stored fact updates this table in the same PR; the
+[Duplication](../AGENTS.md#duplication) rules in `AGENTS.md` say how changes
+are checked against it. Known duplicate forms that still await removal are
+listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 
 | Fact family | Owner | Stored as | Main consumers |
 | --- | --- | --- | --- |
@@ -482,7 +488,21 @@ that owner.
 | Lean code preview fragments | Traversal | `TraversalIndex.LeanCodePreviews` | Lean links, manifest/cache emission |
 | Rendered preview bodies | Preview-data emission | `blueprint-html-cache.json` | browser runtime, Slides, custom generated consumers |
 | Semantic preview/catalog entries | Preview-data emission | `blueprint-manifest.json` | browser runtime, Slides, audit/custom UIs |
+| Included node rows | Preview-data emission | `PreviewManifest.File.nodes` (`NodeRow`) | CLI queries and status |
+| Group catalog | Preview-data emission from group declarations | `PreviewManifest.File.groups` (`GroupRelation`); entries refer to it through `Entry.parent` | CLI queries, `vbp check` |
+| Realization frontier and project completion | Realization capture and assessment | `Realizations.Frontier.Snapshot` and `Assessment.Completion.Progress`, stored as `File.frontier` and `File.completion` | CLI frontier and status, generated consumers |
+| Declaration snippets | Preview-data emission | content-hashed chunks in `-verso-data/snippets/`, named by `declSnippetStore` | browser runtime, Slides |
+| Typed preview bodies | Preview-data emission | content-hashed chunks in `-verso-data/bodies/`, named by `previewBodyStore` | browser typed popups, Slides |
+| VIR program and runtime | `VersoBlueprintVir.resources.forSite` | `-verso-data/vir/<content id>.virres` and the runtime directory `-verso-data/vir/<content id>/` | browser runtime |
 | Interaction state | Browser runtime | DOM state only | previews, panels, graph controls, custom wrappers |
+
+Intentional projections, each kept for the reason given:
+
+- Generated manifest entries project traversal state. Detached consumers read
+  the manifest, while the generator reads traversal state; see below.
+- The rendered-fragment cache holds HTML projections of semantic entries for
+  consumers that have no typed renderer yet. It shrinks as typed bodies replace
+  it.
 
 This is why Blueprint keeps manifest state and traversal state separate even
 when they describe the same object. Traversal state is the live, generator-local
@@ -654,7 +674,8 @@ A rendered Blueprint node is intentionally assembled from a small set of owned
 components. When adding or changing node UI, use this table as the duplication
 check: a component should have one semantic renderer, with genre- or
 browser-specific code limited to configuration, lookup, insertion, or
-hydration.
+hydration. This table covers rendering code; the data a node renders has its
+owners in [Workflow Sources Of Truth](#workflow-sources-of-truth).
 
 | Component | Single owner | Used by | Duplication status |
 | --- | --- | --- | --- |
