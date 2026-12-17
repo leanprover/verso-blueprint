@@ -255,9 +255,13 @@ before publishing a change, and in every review:
 1. Every authoritative fact has one owner and one stored form. Any other form is
    derived when it is read, or listed as an intentional projection in
    [Workflow Sources Of Truth](doc/DESIGN_RATIONALE.md#workflow-sources-of-truth).
-   A change that adds a stored fact updates that table in the same PR.
-2. A shared abstraction owns the whole job, including its fallbacks and error
-   handling. Callers configure it; they do not reimplement part of it beside it.
+   A change that adds or moves an owning phase, a persisted record family or a
+   deliberate second form updates that table in the same PR. Individual fields
+   are not listed there; the Lean types are their schema.
+2. A shared abstraction owns its whole responsibility, including the fallbacks
+   and error handling within it. Callers configure it; they do not reimplement
+   part of it beside it. For example, a renderer owns rendering errors, while
+   the enclosing build owns publication and recovery.
 3. Before publishing, search for code that already does the same thing: the
    same bridge call, renderer, decoder, copy helper or restated schema. Fix
    what turns up in the same change, or record it as a follow-up.

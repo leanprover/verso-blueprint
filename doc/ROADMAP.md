@@ -199,27 +199,34 @@ Work:
 1. remove the known duplicate stored forms, so that each fact keeps the one
    stored form that [Workflow Sources Of Truth](DESIGN_RATIONALE.md#workflow-sources-of-truth)
    requires:
-   - a declaration is stored in up to five forms: `externalDecls`, popup items
-     with a pre-rendered badge, snippet chunks, rendered-cache HTML, and
-     `sourceLocation` with a second range convention. Keep the typed snippet
-     record, keep the badge as status data mapped in one place, and keep one
-     range convention. The cache's declaration HTML goes last, with the
-     rendered-fragment cache in
+   - declaration content and occurrence facts overlap across `externalDecls`,
+     popup items, snippet chunks, rendered-cache HTML and `sourceLocation`.
+     Keep canonical content in the shared snippet. Keep occurrence facts
+     (status, missing or render error, origin and placement-specific source)
+     on each occurrence, including a missing declaration that has a row but no
+     snippet. Derive the badge's presentation record from status in one place,
+     and unify ranges only where they describe the same span. The cache's
+     declaration HTML goes last, with the rendered-fragment cache in
      [Declaration previews](#declaration-previews-after-587)
    - realization requirements and relations appear both in node rows and in
-     `frontier`; each requirement names its declaration three times, and
-     obligation keys hex-encode fields stored beside them. Merge them into one
-     requirement record and one relation record with typed keys
+     `frontier`; a requirement on a declaration names that declaration three
+     times, and obligation keys hex-encode fields stored beside them. Merge
+     them into one requirement record and one relation record with typed keys
+   - the project TeX prelude is written to both the manifest and the
+     rendered-fragment cache, and the preview runtime reads both. Keep it in the
+     manifest when the cache retires
    - the dependency graph's page JSON repeats preview fields that the manifest
      stores
    - server-rendered pages repeat per-link preview attributes that the preview
      key determines, and code-summary templates repeat the manifest's
      declaration data
-   - Blueprint's stylesheets are emitted twice on every page until Verso
-     orders inline stylesheets (UPC-0027)
    - `authoredLabel` always equals the label, and `foldCodeBlock`,
      `foldProofBlock` and `relationPanelsOpenOnHover` are serialized only to
      rebuild block data for grafts
+
+   and the known duplicated code and styles:
+   - Blueprint's stylesheets are emitted twice on every page until Verso
+     orders inline stylesheets (UPC-0027)
    - repeated traversal-store decoding and validation-message assembly across
      preview, source and status data
 2. keep `Informal.Environment.DirectiveDraft` separate from `Data.NodeInventory`.
