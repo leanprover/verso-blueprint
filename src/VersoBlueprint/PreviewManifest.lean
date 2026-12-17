@@ -795,6 +795,25 @@ structure GroupRelation where
   entries : Array RelatedEntry := #[]
 deriving Inhabited, Repr, ToJson, FromJson
 
+/-- A node's display information, independent of a rendered preview resource. A
+manifest entry extends it; a node without a resource keeps it alone. -/
+structure NodeOccurrenceMetadata extends Informal.BlockMetadata where
+  /-- Authored/display label text, preserving string-authored punctuation without pretty-name quoting. -/
+  authoredLabel : String := labelString label
+  /-- Kind (definition, proposition, lemma, theorem, corollary). -/
+  kind : Option Informal.Data.NodeKind := none
+  /-- Resolved display title for this node. -/
+  title : String
+  /-- Canonical link target for the rendered informal node. -/
+  href : Option String := none
+  /-- Resolved display title for the parent/group, if any. -/
+  parentTitle : Option String := none
+  /-- Informal nodes used by this node, with facet-bound dependency facts and preview keys. -/
+  uses : Array RelatedEntry := #[]
+  /-- Informal statement nodes that depend on this node, with dependency axes and preview keys. -/
+  usedBy : Array RelatedEntry := #[]
+deriving Inhabited, Repr, ToJson, FromJson
+
 /--
 Semantic preview entry consumed by generated renderers and custom tools.
 
@@ -803,19 +822,13 @@ titles, hrefs, relations, code associations, ownership, tags, and other
 metadata. Do not add rendered HTML bodies here; put reusable presentation in
 `HtmlCache.Entry` and join it to this semantic entry by `key` at render time.
 -/
-structure Entry extends Informal.BlockMetadata where
+structure Entry extends NodeOccurrenceMetadata where
   /-- Composite manifest lookup key for this target family. -/
   key : String
   /-- Manifest target family. -/
   targetKind : EntryKind
-  /-- Authored/display label text, preserving string-authored punctuation without pretty-name quoting. -/
-  authoredLabel : String := labelString label
   /-- Which preview variant this entry contains; non-block entries use `statement`. -/
   facet : PreviewCache.Facet
-  /-- Kind (definition, proposition, lemma, theorem, corollary). -/
-  kind : Option Informal.Data.NodeKind := none
-  /-- Resolved display title for this manifest entry. -/
-  title : String
   /--
   Structured heading caption for renderers that need to lay out the title. A
   proof's caption and label name its statement, as in "Proof of Theorem 1".
@@ -823,13 +836,9 @@ structure Entry extends Informal.BlockMetadata where
   displayCaption : Option String := none
   /-- Structured heading label or number for renderers that need to lay out the title. -/
   displayLabel : Option String := none
-  /-- Canonical link target for the rendered informal node. -/
-  href : Option String := none
   /-- Source location lookup result for this manifest entry. -/
   sourceLocation : Informal.Data.SourceLocationResult :=
     Informal.Data.SourceLocationResult.unavailable "source location unavailable for this manifest entry"
-  /-- Resolved display title for the parent/group, if any. -/
-  parentTitle : Option String := none
   /-- Manifest/cache-backed preview keys for Lean code previews associated with this entry. -/
   leanCodePreviewKeys : Array String := #[]
   /-- This facet has no body of its own. Its ordered Lean panels supply the preview. -/
@@ -864,10 +873,6 @@ structure Entry extends Informal.BlockMetadata where
   externalMarkup : Array Informal.Data.ExternalMarkup := #[]
   /-- Original-source provenance attached to this entry. Lean entries may aggregate several nodes. -/
   sources : Array Informal.Source.Ref := #[]
-  /-- Informal nodes used by this entry, with facet-bound dependency facts and preview keys. -/
-  uses : Array RelatedEntry := #[]
-  /-- Informal statement nodes that depend on this entry, with dependency axes and preview keys. -/
-  usedBy : Array RelatedEntry := #[]
 deriving Inhabited, Repr, ToJson, FromJson
 
 /-- Related dependencies that belong to this manifest entry's selected facet. -/
@@ -916,27 +921,8 @@ def Entry.heading (entry : Entry) (displayLabelOverride? : Option String := none
   let displayLabel := ((displayLabelOverride? <|> entry.displayLabel).getD fallbackLabel).trimAscii.toString
   { caption, displayLabel }
 
-/-- Display information independent of a rendered preview resource. -/
-structure NodeOccurrenceMetadata extends Informal.BlockMetadata where
-  authoredLabel : String := labelString label
-  kind : Option Informal.Data.NodeKind := none
-  title : String
-  href : Option String := none
-  parentTitle : Option String := none
-  uses : Array RelatedEntry := #[]
-  usedBy : Array RelatedEntry := #[]
-  deriving Inhabited, Repr, ToJson, FromJson
-
-def Entry.nodeMetadata (entry : Entry) : NodeOccurrenceMetadata := {
-  toBlockMetadata := entry.toBlockMetadata
-  authoredLabel := entry.authoredLabel
-  kind := entry.kind
-  title := entry.title
-  href := entry.href
-  parentTitle := entry.parentTitle
-  uses := entry.uses
-  usedBy := entry.usedBy
-}
+def Entry.nodeMetadata (entry : Entry) : NodeOccurrenceMetadata :=
+  entry.toNodeOccurrenceMetadata
 
 /-- One included label and its independently captured assessment. A resource
 supplies its display metadata when present; an occurrence without a resource
