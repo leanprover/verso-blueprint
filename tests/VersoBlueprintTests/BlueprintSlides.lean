@@ -149,7 +149,7 @@ private def writeSlidesPreviewDataFiles
     let deckData := outDir / "-verso-data"
     let snippets := root / VersoBlueprint.declSnippetStore.directory
     let deckBodies := deckData / VersoBlueprint.previewBodyStore.directory
-    let revision := "0123456789abcdef"
+    let revision := "123456789abcdef0"
     let contentId (c : Char) := String.ofList (List.replicate 64 c)
     let plant (path : System.FilePath) : IO System.FilePath := do
       IO.FS.createDirAll (path.parent.getD ".")
@@ -170,7 +170,8 @@ private def writeSlidesPreviewDataFiles
       ← plant (snippets / "notes.txt"),
       ← plant (snippets / "keep" / VersoBlueprint.declSnippetStore.chunkName 3 revision),
       ← plant (deckData / "vir" / "keep" / "bundle.json"),
-      ← link outsideDir (snippets / VersoBlueprint.declSnippetStore.chunkName 8 revision),
+      ← link outsideDir (deckData / VersoBlueprint.declSnippetStore.directory /
+        VersoBlueprint.declSnippetStore.chunkName 8 revision),
       ← link outsideDir (deckData / "vir" / contentId 'c')]
     let manifestPath ← writeSlidesPreviewDataFiles root files
     let rc ← Informal.Slides.slidesMainWithBlueprintPreviews
@@ -190,6 +191,40 @@ private def writeSlidesPreviewDataFiles
         proseOnly.declSnippetChunks.isEmpty && emptied &&
         (← stale.allM fun path => return !(← path.pathExists)) &&
         (← kept.allM fun path => return (← path.symlinkMetadata.toBaseIO).toOption.isSome)
+
+-- A deck keeps its chunks when the site's store cannot be read as a plain directory,
+-- and drops them when the site genuinely has no store of that kind.
+/-- info: true -/
+#guard_msgs in
+#eval
+  show IO Bool from do
+    let files ← buildPreviewDataFor leanCodeLinkPreviewDoc
+    let root ← freshSlidesSmokeRoot
+    let outDir := root / "slides"
+    let manifestPath ← writeSlidesPreviewDataFiles root files
+    let store := VersoBlueprint.declSnippetStore
+    let siteStore := root / store.directory
+    let deckChunks := files.declSnippetChunks.map
+      (outDir / "-verso-data" / store.directory / ·.chunkName)
+    Informal.Slides.copyBlueprintSiteData outDir (some manifestPath) none
+    let copied ← deckChunks.allM (·.pathExists)
+    -- The site's store becomes a link to its real directory: the copy fails first.
+    IO.FS.rename siteStore (root / "snippets-real")
+    discard <| IO.Process.run { cmd := "ln", args := #["-s", "snippets-real", siteStore.toString] }
+    let failed ← try
+        Informal.Slides.copyBlueprintSiteData outDir (some manifestPath) none
+        pure false
+      catch _ => pure true
+    let kept ← deckChunks.allM (·.pathExists)
+    -- With no store at all, the deck's copies go too.
+    IO.FS.removeFile siteStore
+    Informal.Slides.copyBlueprintSiteData outDir (some manifestPath) none
+    let dropped ← deckChunks.allM fun path => return !(← path.pathExists)
+    let names := #["decls-0-0.json", "decls-12-ff.json", "decls-01-ff.json", "decls-1-0ff.json",
+      "decls-1-12345678901234567.json", "decls-1-FF.json", "bodies-1-ff.json", "decls-1-ff.txt"]
+    pure <|
+      !deckChunks.isEmpty && copied && failed && kept && dropped &&
+        names.map store.isChunkName == #[true, true, false, false, false, false, false, false]
 
 -- A code-only slide node has no parent record. Compact slides omit the panels.
 #eval show IO Unit from do

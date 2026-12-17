@@ -698,9 +698,10 @@ content-hashed, so a regeneration into the same output would otherwise leave old
 beside the new ones, and Slides would copy them too.
 
 Only entries that `owns` recognizes by name and type are removed, unless `current`
-names them. Nothing is followed through a symbolic link: a linked `directory` is left
-alone, and so is a linked entry inside it. Callers prune after writing the current
-generation, so a failed write keeps the previous one.
+names them. The pass checks `directory` and its immediate entries without following a
+symbolic link, so a linked directory or entry is left alone. It is not a general
+protection: writing the current generation still assumes a trusted destination, and
+replacement is not atomic. Callers prune after that write succeeds.
 -/
 public def pruneStaleOutputs (directory : System.FilePath) (current : Std.HashSet String)
     (owns : String → IO.FS.FileType → Bool) : IO Unit := do

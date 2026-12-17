@@ -48,14 +48,20 @@ def isLowerHex (text : String) : Bool :=
 def ChunkStore.chunkName (store : ChunkStore) (index : Nat) (revision : String) : String :=
   s!"{store.chunkPrefix}-{index}-{revision}.json"
 
-/-- Whether `name` has the shape of `chunkName`, so that it belongs to this store. -/
+/-- Whether `digits` is written without leading zeros, as `Nat.toDigits` writes a number. -/
+private def isUnpadded (digits : String) : Bool :=
+  digits == "0" || !digits.startsWith "0"
+
+/-- Whether `name` is a name `chunkName` writes: an unpadded decimal index and an
+unpadded 64-bit hexadecimal revision, as the generators produce them. -/
 def ChunkStore.isChunkName (store : ChunkStore) (name : String) : Bool :=
   match name.splitOn "-" with
   | [chunkPrefix, index, last] =>
     match last.splitOn "." with
     | [revision, "json"] =>
-      chunkPrefix == store.chunkPrefix && !index.isEmpty && index.all Char.isDigit &&
-        isLowerHex revision
+      chunkPrefix == store.chunkPrefix &&
+        !index.isEmpty && index.all Char.isDigit && isUnpadded index &&
+        isLowerHex revision && revision.length ≤ 16 && isUnpadded revision
     | _ => false
   | _ => false
 

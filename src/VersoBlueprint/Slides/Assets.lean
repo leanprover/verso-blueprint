@@ -154,12 +154,22 @@ public def copyBlueprintSiteData (outputDir : System.FilePath)
     for store in [VersoBlueprint.declSnippetStore, VersoBlueprint.previewBodyStore] do
       let owns := Informal.PreviewManifest.ownsChunk store
       let source := dataDir / store.directory
+      let unsupported (what : String) : IO Unit :=
+        throw <| IO.userError s!"Blueprint slides: chunk store {source} {what}; the deck keeps its previous chunks"
+      -- A site without chunks of this kind has no store. Anything else that cannot be
+      -- read as a plain directory of chunks stops the copy before the deck is pruned.
       let mut copied : Std.HashSet String := {}
-      if (← source.symlinkMetadata.toBaseIO).toOption.any (·.type == .dir) then
+      match ← source.symlinkMetadata.toBaseIO with
+      | .error (.noFileOrDirectory ..) => pure ()
+      | .error error => unsupported s!"cannot be read: {error}"
+      | .ok metadata =>
+        unless metadata.type == .dir do unsupported "is not a plain directory"
         for file in ← source.readDir do
-          if owns file.fileName (← file.path.symlinkMetadata).type then
-            copy file.path (store.directory / file.fileName)
-            copied := copied.insert file.fileName
+          unless store.isChunkName file.fileName do continue
+          unless owns file.fileName (← file.path.symlinkMetadata).type do
+            unsupported s!"holds {file.fileName}, which is not a plain file"
+          copy file.path (store.directory / file.fileName)
+          copied := copied.insert file.fileName
       Informal.PreviewManifest.pruneStaleOutputs
         (blueprintSlidesDataPath outputDir store.directory) copied owns
   if let some htmlCache := htmlCache? then
