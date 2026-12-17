@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprint.LakeWorkspace
 import VersoBlueprint.Vbp
 import VersoBlueprint.OutputTransaction
+import VersoBlueprint.OutputTransaction.Handoff
 import Lake.CLI.Actions
 
 open Lean
@@ -553,7 +554,7 @@ def build (args : List String) : IO UInt32 := do
         | .ok context =>
             let (canonicalOutput, code) ←
               try
-                let canonicalOutput ← VersoBlueprint.Vbp.resolveCanonicalOutputPath opts.output
+                let canonicalOutput ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath opts.output
                 let code ← VersoBlueprint.OutputTransaction.run canonicalOutput fun stage => do
                   -- Build generator imports before acquiring the destination lock.
                   let spawnArgs ← try
@@ -562,19 +563,8 @@ def build (args : List String) : IO UInt32 := do
                       IO.eprintln s!"vbp build: generator run failed: {error}"
                       return pure 1
                   return do
-                    let lockDir ← VersoBlueprint.Vbp.defaultBuildLockDir
-                    let destKey ← VersoBlueprint.Vbp.canonicalOutputPathKey canonicalOutput
-                    let pid ← IO.Process.getPID
-                    let handoffPath := lockDir / s!"{destKey}.{pid}.handoff.json"
-                    VersoBlueprint.Vbp.writeRouteHandoff handoffPath {
-                      lockedDestination := canonicalOutput.toString
-                      stagingDirectory := stage.toString
-                      workspaceRoot := context.workspace.root.dir.toString }
-                    try
-                      runPreparedGenerator context.generatorFile spawnArgs
-                        #[(VersoBlueprint.Vbp.routeHandoffEnvVar, some handoffPath.toString)]
-                    finally
-                      let _ ← (VersoBlueprint.Vbp.removeRouteHandoffIfExists handoffPath).toBaseIO
+                    let env ← VersoBlueprint.OutputTransaction.handoffEnv canonicalOutput stage context.workspace.root.dir
+                    runPreparedGenerator context.generatorFile spawnArgs #[env]
                 pure (canonicalOutput, code)
               catch err =>
                 IO.eprintln s!"vbp build: {err.toString}"

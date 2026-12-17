@@ -34,6 +34,7 @@ import VersoBlueprint.Git
 import VersoBlueprint.Html
 import VersoBlueprint.HtmlDocument
 import VersoBlueprint.OutputTransaction
+import VersoBlueprint.OutputTransaction.Handoff
 import VersoBlueprint.Process
 import VersoBlueprint.Resolve
 import VersoBlueprint.Rosetta
@@ -3201,7 +3202,7 @@ where
     let cfg := if pdfOptions.enabled then { cfg with emitTeX := true } else cfg
     let buildMetadata ← readBuildMetadata
     let extraSteps := emitBuildMetadata buildMetadata :: extraSteps
-    let canonicalDest ← VersoBlueprint.HtmlRoutes.resolveCanonicalOutputPath cfg.destination
+    let canonicalDest ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath cfg.destination
     let runEmission (destination publishTo : System.FilePath)
         (workspaceRoot? : Option System.FilePath := none) : IO UInt32 := do
       let cfg := { cfg with destination }
@@ -3220,21 +3221,8 @@ where
         if pdfOptions.enabled then
           Informal.TeX.Pdf.compile pdfOptions cfg.toConfig publishTo workspaceRoot?
       Verso.runWithLogger (action.run extensionImpls)
-    match ← IO.getEnv VersoBlueprint.HtmlRoutes.routeHandoffEnvVar with
-    | some raw =>
-        -- When `VBP_ROUTE_HANDOFF_FILE` is advertised by a parent `vbp build` that
-        -- already holds the output lock, an empty, unreadable, malformed, or
-        -- destination-mismatched handoff must fail promptly instead of falling back
-        -- to standalone locking (which could deadlock against the parent) or writing
-        -- HTML into a different directory than the parent's staging directory.
-        let trimmed := raw.trimAscii.toString
-        if trimmed.isEmpty then
-          throw <| IO.userError s!"{VersoBlueprint.HtmlRoutes.routeHandoffEnvVar} is set but empty"
-        let handoffPath := System.FilePath.mk trimmed
-        let handoff ← VersoBlueprint.HtmlRoutes.readRouteHandoff handoffPath
-        if handoff.stagingDirectory != canonicalDest.toString then
-          throw <| IO.userError
-            s!"{VersoBlueprint.HtmlRoutes.routeHandoffEnvVar} locks '{handoff.lockedDestination}' and expects staging at '{handoff.stagingDirectory}', got '{canonicalDest}'"
+    match ← VersoBlueprint.OutputTransaction.generatorHandoff? canonicalDest with
+    | some handoff =>
         runEmission canonicalDest handoff.lockedDestination (some handoff.workspaceRoot)
     | none =>
         VersoBlueprint.OutputTransaction.run canonicalDest fun stage => pure (runEmission stage canonicalDest)

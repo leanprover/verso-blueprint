@@ -715,23 +715,6 @@ def checkGeneratedData (data : PersistedGeneratedData) : Array String :=
   let errors := checkManifestGroupIntegrity manifest errors
   checkDefaultPreviews index manifest.previews errors
 
-export VersoBlueprint.HtmlRoutes (
-  validateOutputPathSyntax
-  splitAbsolutePathRoot
-  resolveCanonicalOutputPath
-  canonicalOutputPathKey
-  defaultBuildLockDir
-  buildNonAsciiBarrierLockPath
-  buildLockPath
-  withBuildOutputLock
-  tryWithBuildOutputLock
-  routeHandoffEnvVar
-  RouteHandoff
-  writeRouteHandoff
-  readRouteHandoff
-  removeRouteHandoffIfExists
-)
-
 /-- Report known Verso manual pages outside the current section routes. This
 audit reads regular index files in the selected HTML tree and leaves the tree
 untouched. Artifact-only directories have no Verso cross-reference table. -/

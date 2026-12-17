@@ -154,10 +154,10 @@ public def slidesMainWithBlueprintPreviews
     | some manifest, some dataDir =>
       Informal.PreviewBody.readBodies dataDir (manifest.previews.filterMap (·.typedBody))
     | _, _ => pure {}
-  if let some metadata ← VersoBlueprint.HtmlRoutes.symlinkMetadataIfExists config.outputDir then
+  if let some metadata ← VersoBlueprint.OutputTransaction.symlinkMetadataIfExists config.outputDir then
     unless metadata.type == .dir do
       throw <| IO.userError s!"Expected a plain slide output directory at {config.outputDir}"
-  let destination ← VersoBlueprint.HtmlRoutes.resolveCanonicalOutputPath config.outputDir
+  let destination ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath config.outputDir
   let rc ← VersoBlueprint.OutputTransaction.run destination (deck := true) fun stage => pure do
     let rc ← slidesMainWithBlueprintRenderer { config with outputDir := stage }
       manifest? htmlCache? typedBodies doc

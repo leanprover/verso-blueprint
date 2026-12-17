@@ -33,16 +33,19 @@ system can provide the same guarantees for the entry points we support.
 
 The CLI regression builds a site with an old chapter, renders a replacement
 and exits with code 17. It compares every published file with the previous
-build, then retries successfully. The Lean tests also exercise a conflict
-during publication of a second format and a failed slide asset copy.
+build, then retries successfully. The Lean tests distinguish a conflict
+caught before publication from a failed third install after two replacements.
+They also force a recovery failure and check that independent formats are
+restored and the remaining backup survives. A separate test covers a failed
+slide asset copy.
 
 ## Preliminary Analysis
 
 The build action knows when all project checks have passed. A renderer sees
 only its own output. The smallest useful target owns one directory exclusively.
 Projects can put user files outside that directory or declare them as inputs
-to copy into each generation. Blueprint applies this rule per format and requires an explicit
-migration for existing unmarked directories.
+to copy into each generation. Blueprint applies this rule per format and
+requires an explicit migration for existing unmarked directories.
 
 ## Scope Boundary
 
@@ -50,6 +53,15 @@ migration for existing unmarked directories.
 - [UPC-0041](../UPC-0041-clean-multi-page-html-emission/README.md) covers Verso's section routes and HTML emission.
 - Blueprint selects the outputs and validates their semantics. Lake would
   coordinate writers and publish the completed target.
+
+## Related implementations
+
+Beam's `Transaction.run` collects failures from a prepared recovery plan.
+VIR's `NativePayload.promote` can replace a single verified directory.
+Blueprint journals completed renames across multiple outputs. Compare these
+approaches before choosing a shared Lean primitive. Verso's `manualMain`
+can use it for standalone builds, while an embedding project needs to keep
+publication pending until its own checks finish.
 
 ## Expected Behavior
 
@@ -67,7 +79,7 @@ migration for existing unmarked directories.
 
 - [Blueprint PR #643](https://github.com/leanprover/verso-blueprint/pull/643) introduces the local transaction.
 - [CLI failure and retry](../../../../tests/integration/check_vbp_failure_protocol.py)
-- [Multi-format rollback](../../../../tests/VersoBlueprintTests/BlueprintMainWrapper.lean)
+- [Multi-format preflight and rollback](../../../../tests/VersoBlueprintTests/BlueprintMainWrapper.lean)
 - [Slide asset failure](../../../../tests/VersoBlueprintTests/BlueprintSlides.lean)
 
 ## Current Workaround

@@ -5,7 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoManual
-import VersoBlueprint.HtmlRoutes
+import VersoBlueprint.OutputTransaction.Lock
 import VersoBlueprint.Rosetta.PackageTarget
 import VersoBlueprint.PreviewManifest.Cli
 
@@ -97,7 +97,7 @@ def compile (opts : PdfOptions) (cfg : Verso.Genre.Manual.Config)
   let pdfDir := destination / "pdf"
   IO.FS.createDirAll pdfDir
   -- Reuse TeX state across fresh staging directories under the same output lock.
-  let key ← VersoBlueprint.HtmlRoutes.canonicalOutputPathKey publishTo
+  let key ← VersoBlueprint.OutputTransaction.canonicalOutputPathKey publishTo
   let root? ← match workspaceRoot? with
     | some root => pure (some root)
     | none => RosettaReplay.nearestLakeConfigDirSelf? (← IO.currentDir)

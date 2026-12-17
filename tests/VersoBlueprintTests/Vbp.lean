@@ -1833,10 +1833,10 @@ open Verso Genre Manual in
   let site5Parent ← freshVbpFixtureRoot
   IO.FS.createDirAll site5Parent
   let site5 := site5Parent / "site"
-  let key5Before ← VersoBlueprint.Vbp.canonicalOutputPathKey site5
-  let key5Dot ← VersoBlueprint.Vbp.canonicalOutputPathKey (site5 / ".")
-  let key5Slash ← VersoBlueprint.Vbp.canonicalOutputPathKey (System.FilePath.mk s!"{site5}/")
-  let key5MissingDotDot ← VersoBlueprint.Vbp.canonicalOutputPathKey (site5Parent / "new-parent" / ".." / "site")
+  let key5Before ← VersoBlueprint.OutputTransaction.canonicalOutputPathKey site5
+  let key5Dot ← VersoBlueprint.OutputTransaction.canonicalOutputPathKey (site5 / ".")
+  let key5Slash ← VersoBlueprint.OutputTransaction.canonicalOutputPathKey (System.FilePath.mk s!"{site5}/")
+  let key5MissingDotDot ← VersoBlueprint.OutputTransaction.canonicalOutputPathKey (site5Parent / "new-parent" / ".." / "site")
   unless key5Before == key5Dot && key5Before == key5Slash && key5Before == key5MissingDotDot do
     throw <| IO.userError "canonicalOutputPathKey must normalize '.', trailing '/', and missing-tail '..' before creation"
   -- Fresh ASCII case aliases and cross-boundary Unicode normalization / case-folding /
@@ -1846,23 +1846,23 @@ open Verso Genre Manual in
   -- whether the checkout path itself contains non-ASCII characters), and also cover a non-ASCII
   -- ancestor directory.
   IO.FS.withTempDir fun tmpDir => do
-    let emptyParent ← VersoBlueprint.Vbp.resolveCanonicalOutputPath tmpDir
+    let emptyParent ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath tmpDir
     let isVerifiedAsciiRoot := !emptyParent.toString.toList.any (·.val >= 128)
     let aliasLockDir ← freshVbpFixtureRoot
-    let keyEmptyLower ← VersoBlueprint.Vbp.canonicalOutputPathKey (emptyParent / "site")
-    let keyEmptyUpper ← VersoBlueprint.Vbp.canonicalOutputPathKey (emptyParent / "Site")
-    let keySiblingA ← VersoBlueprint.Vbp.canonicalOutputPathKey (emptyParent / "site-a")
-    let keySiblingB ← VersoBlueprint.Vbp.canonicalOutputPathKey (emptyParent / "site-b")
+    let keyEmptyLower ← VersoBlueprint.OutputTransaction.canonicalOutputPathKey (emptyParent / "site")
+    let keyEmptyUpper ← VersoBlueprint.OutputTransaction.canonicalOutputPathKey (emptyParent / "Site")
+    let keySiblingA ← VersoBlueprint.OutputTransaction.canonicalOutputPathKey (emptyParent / "site-a")
+    let keySiblingB ← VersoBlueprint.OutputTransaction.canonicalOutputPathKey (emptyParent / "site-b")
     unless keyEmptyLower == keyEmptyUpper && keySiblingA != keySiblingB do
       throw <| IO.userError "canonicalOutputPathKey must coalesce ASCII case aliases while separating distinct ASCII paths"
     let lockConflict (held other : System.FilePath) : IO Bool :=
-      VersoBlueprint.Vbp.withBuildOutputLock aliasLockDir held do
-        return (← VersoBlueprint.Vbp.tryWithBuildOutputLock aliasLockDir other (pure ())).isNone
-    let lockPathAsciiK ← VersoBlueprint.Vbp.buildLockPath aliasLockDir (emptyParent / "K")
-    let lockPathKelvin ← VersoBlueprint.Vbp.buildLockPath aliasLockDir (emptyParent / "K")
-    let lockPathEcoleUpper ← VersoBlueprint.Vbp.buildLockPath aliasLockDir (emptyParent / "École")
-    let lockPathEcoleNfd ← VersoBlueprint.Vbp.buildLockPath aliasLockDir (emptyParent / "e\u0301cole")
-    unless lockPathKelvin == VersoBlueprint.Vbp.buildNonAsciiBarrierLockPath aliasLockDir &&
+      VersoBlueprint.OutputTransaction.withBuildOutputLock aliasLockDir held do
+        return (← VersoBlueprint.OutputTransaction.tryWithBuildOutputLock aliasLockDir other (pure ())).isNone
+    let lockPathAsciiK ← VersoBlueprint.OutputTransaction.buildLockPath aliasLockDir (emptyParent / "K")
+    let lockPathKelvin ← VersoBlueprint.OutputTransaction.buildLockPath aliasLockDir (emptyParent / "K")
+    let lockPathEcoleUpper ← VersoBlueprint.OutputTransaction.buildLockPath aliasLockDir (emptyParent / "École")
+    let lockPathEcoleNfd ← VersoBlueprint.OutputTransaction.buildLockPath aliasLockDir (emptyParent / "e\u0301cole")
+    unless lockPathKelvin == VersoBlueprint.OutputTransaction.buildNonAsciiBarrierLockPath aliasLockDir &&
         lockPathEcoleUpper == lockPathKelvin &&
         lockPathEcoleNfd == lockPathKelvin do
       throw <| IO.userError "buildLockPath must route non-ASCII destinations to the shared/exclusive barrier lock"
@@ -1880,36 +1880,36 @@ open Verso Genre Manual in
       throw <| IO.userError "withBuildOutputLock must serialize ASCII case and Unicode cross-boundary aliases (including K/K)"
     -- Destinations under a non-ASCII ancestor directory must also route to the barrier lock and serialize.
     let nonAsciiAncestor := emptyParent / "É-ancestor"
-    let lockPathNonAsciiAncA ← VersoBlueprint.Vbp.buildLockPath aliasLockDir (nonAsciiAncestor / "site-a")
-    let lockPathNonAsciiAncB ← VersoBlueprint.Vbp.buildLockPath aliasLockDir (nonAsciiAncestor / "site-b")
-    unless lockPathNonAsciiAncA == VersoBlueprint.Vbp.buildNonAsciiBarrierLockPath aliasLockDir &&
+    let lockPathNonAsciiAncA ← VersoBlueprint.OutputTransaction.buildLockPath aliasLockDir (nonAsciiAncestor / "site-a")
+    let lockPathNonAsciiAncB ← VersoBlueprint.OutputTransaction.buildLockPath aliasLockDir (nonAsciiAncestor / "site-b")
+    unless lockPathNonAsciiAncA == VersoBlueprint.OutputTransaction.buildNonAsciiBarrierLockPath aliasLockDir &&
         lockPathNonAsciiAncB == lockPathNonAsciiAncA &&
         (← lockConflict (nonAsciiAncestor / "site-a") (nonAsciiAncestor / "site-b")) do
       throw <| IO.userError "destinations under a non-ASCII ancestor must serialize via the barrier lock"
     IO.FS.createDirAll (emptyParent / "École")
     unless (← lockConflict (emptyParent / "École") (emptyParent / "école")) &&
         (← lockConflict (emptyParent / "École") (emptyParent / "e\u0301cole")) &&
-        (← VersoBlueprint.Vbp.tryWithBuildOutputLock aliasLockDir (emptyParent / "K") (pure ())).isSome &&
-        (← VersoBlueprint.Vbp.tryWithBuildOutputLock aliasLockDir (emptyParent / "K") (pure ())).isSome do
+        (← VersoBlueprint.OutputTransaction.tryWithBuildOutputLock aliasLockDir (emptyParent / "K") (pure ())).isSome &&
+        (← VersoBlueprint.OutputTransaction.tryWithBuildOutputLock aliasLockDir (emptyParent / "K") (pure ())).isSome do
       throw <| IO.userError "withBuildOutputLock must preserve Unicode serialization after creation and release locks on exit"
   -- Windows drive-relative paths are rejected; drive-rooted and UNC roots are preserved.
-  unless !(VersoBlueprint.Vbp.validateOutputPathSyntax "C:site" (isWin := true)).isOk &&
-      !(VersoBlueprint.Vbp.validateOutputPathSyntax "C:" (isWin := true)).isOk &&
-      !(VersoBlueprint.Vbp.validateOutputPathSyntax "\\site" (isWin := true)).isOk &&
-      !(VersoBlueprint.Vbp.validateOutputPathSyntax "/site" (isWin := true)).isOk &&
-      (VersoBlueprint.Vbp.validateOutputPathSyntax "C:\\site" (isWin := true)).isOk &&
-      (VersoBlueprint.Vbp.validateOutputPathSyntax "C:/site" (isWin := true)).isOk &&
-      (VersoBlueprint.Vbp.validateOutputPathSyntax "\\\\server\\share\\site" (isWin := true)).isOk &&
-      (VersoBlueprint.Vbp.validateOutputPathSyntax "site" (isWin := true)).isOk &&
-      (VersoBlueprint.Vbp.validateOutputPathSyntax "C:site" (isWin := false)).isOk &&
-      VersoBlueprint.Vbp.splitAbsolutePathRoot "/a//./b/" (isWin := false) == ("/", #["a", "b"]) &&
-      VersoBlueprint.Vbp.splitAbsolutePathRoot "c:/Users/./out/" (isWin := true) == ("C:\\", #["Users", "out"]) &&
-      VersoBlueprint.Vbp.splitAbsolutePathRoot "\\\\server\\share\\dir\\..\\site\\" (isWin := true) ==
+  unless !(VersoBlueprint.OutputTransaction.validateOutputPathSyntax "C:site" (isWin := true)).isOk &&
+      !(VersoBlueprint.OutputTransaction.validateOutputPathSyntax "C:" (isWin := true)).isOk &&
+      !(VersoBlueprint.OutputTransaction.validateOutputPathSyntax "\\site" (isWin := true)).isOk &&
+      !(VersoBlueprint.OutputTransaction.validateOutputPathSyntax "/site" (isWin := true)).isOk &&
+      (VersoBlueprint.OutputTransaction.validateOutputPathSyntax "C:\\site" (isWin := true)).isOk &&
+      (VersoBlueprint.OutputTransaction.validateOutputPathSyntax "C:/site" (isWin := true)).isOk &&
+      (VersoBlueprint.OutputTransaction.validateOutputPathSyntax "\\\\server\\share\\site" (isWin := true)).isOk &&
+      (VersoBlueprint.OutputTransaction.validateOutputPathSyntax "site" (isWin := true)).isOk &&
+      (VersoBlueprint.OutputTransaction.validateOutputPathSyntax "C:site" (isWin := false)).isOk &&
+      VersoBlueprint.OutputTransaction.splitAbsolutePathRoot "/a//./b/" (isWin := false) == ("/", #["a", "b"]) &&
+      VersoBlueprint.OutputTransaction.splitAbsolutePathRoot "c:/Users/./out/" (isWin := true) == ("C:\\", #["Users", "out"]) &&
+      VersoBlueprint.OutputTransaction.splitAbsolutePathRoot "\\\\server\\share\\dir\\..\\site\\" (isWin := true) ==
         ("\\\\server\\share", #["dir", "..", "site"]) do
     throw <| IO.userError "Windows path syntax validation or splitAbsolutePathRoot failed"
   -- Default POSIX lock dir lives under `/tmp` with a single numeric UID identity (independent of `TMPDIR` / `PATH`).
   if !System.Platform.isWindows then
-    let defaultLock ← VersoBlueprint.Vbp.defaultBuildLockDir
+    let defaultLock ← VersoBlueprint.OutputTransaction.defaultBuildLockDir
     let prefixStr := "/tmp/verso-blueprint-vbp-locks-uid-"
     let suffix := (defaultLock.toString.drop prefixStr.length).toString
     unless defaultLock.toString.startsWith prefixStr && !suffix.isEmpty && suffix.toList.all Char.isDigit do
@@ -1922,14 +1922,14 @@ open Verso Genre Manual in
     throw <| IO.userError s!"Failed to create dangling symlink fixture: {lnDangling.stderr}"
   let danglingRejected ←
     try
-      discard <| VersoBlueprint.Vbp.canonicalOutputPathKey danglingLink
+      discard <| VersoBlueprint.OutputTransaction.canonicalOutputPathKey danglingLink
       pure false
     catch _ =>
       pure true
   unless danglingRejected do
     throw <| IO.userError "canonicalOutputPathKey must reject dangling symlinks"
-  let lockPath5Before ← VersoBlueprint.Vbp.buildLockPath lockDir site5
-  VersoBlueprint.Vbp.withBuildOutputLock lockDir site5 do
+  let lockPath5Before ← VersoBlueprint.OutputTransaction.buildLockPath lockDir site5
+  VersoBlueprint.OutputTransaction.withBuildOutputLock lockDir site5 do
     let probe ← IO.FS.Handle.mk lockPath5Before .append
     if (← probe.tryLock (exclusive := true)) then
       let _ ← probe.unlock.toBaseIO
@@ -1944,10 +1944,10 @@ open Verso Genre Manual in
     cmd := "ln", args := #["-s", "site", validLink.toString] }
   unless lnValid.exitCode == 0 do
     throw <| IO.userError s!"Failed to create valid symlink fixture: {lnValid.stderr}"
-  let lockPath5After ← VersoBlueprint.Vbp.buildLockPath lockDir site5
-  let lockPath5DotDotAfter ← VersoBlueprint.Vbp.buildLockPath lockDir (site5Parent / "new-parent" / ".." / "site")
-  let lockPath5Symlink ← VersoBlueprint.Vbp.buildLockPath lockDir validLink
-  let lockPath5UpperAfter ← VersoBlueprint.Vbp.buildLockPath lockDir (site5Parent / "Site")
+  let lockPath5After ← VersoBlueprint.OutputTransaction.buildLockPath lockDir site5
+  let lockPath5DotDotAfter ← VersoBlueprint.OutputTransaction.buildLockPath lockDir (site5Parent / "new-parent" / ".." / "site")
+  let lockPath5Symlink ← VersoBlueprint.OutputTransaction.buildLockPath lockDir validLink
+  let lockPath5UpperAfter ← VersoBlueprint.OutputTransaction.buildLockPath lockDir (site5Parent / "Site")
   unless lockPath5After == lockPath5Before &&
       lockPath5DotDotAfter == lockPath5Before &&
       lockPath5Symlink == lockPath5Before &&
@@ -1966,7 +1966,7 @@ open Verso Genre Manual in
     try
       let failed6c ←
         try
-          discard <| VersoBlueprint.Vbp.canonicalOutputPathKey (lockedParent / "child")
+          discard <| VersoBlueprint.OutputTransaction.canonicalOutputPathKey (lockedParent / "child")
           pure false
         catch _ =>
           pure true
@@ -1999,25 +1999,23 @@ open Verso Genre Manual in
       (← IO.FS.readFile (html / "index.html")) == "unmanaged" &&
       !(← (html / VersoBlueprint.OutputTransaction.markerName).pathExists) do
     throw <| IO.userError "Unmarked multi-page tree was adopted or blocked another format"
-  -- Verify RouteHandoff roundtrip & cleanup.
-  let handoffPath7 := site7Parent / "test.handoff.json"
-  let initialHandoff : VersoBlueprint.Vbp.RouteHandoff := {
-    lockedDestination := (← VersoBlueprint.Vbp.resolveCanonicalOutputPath site7).toString
-    stagingDirectory := (site7Parent / "staging").toString
-    workspaceRoot := site7Parent.toString
-  }
-  VersoBlueprint.Vbp.writeRouteHandoff handoffPath7 initialHandoff
-  unless (← VersoBlueprint.Vbp.readRouteHandoff handoffPath7) == initialHandoff do
-    throw <| IO.userError "RouteHandoff roundtrip mismatch"
-  VersoBlueprint.Vbp.removeRouteHandoffIfExists handoffPath7
-  let missingThrew ←
-    try
-      discard <| VersoBlueprint.Vbp.readRouteHandoff handoffPath7
-      pure false
-    catch _ =>
-      pure true
-  unless missingThrew do
-    throw <| IO.userError "readRouteHandoff must throw after removal"
+
+-- The CLI handoff lives until child exit and is cleaned up with the stage.
+open VersoBlueprint.OutputTransaction in
+#eval show IO Unit from do
+  let root ← freshVbpFixtureRoot
+  let site := root / "site"
+  IO.FS.createDirAll root
+  discard <| VersoBlueprint.OutputTransaction.run site fun stage => pure do
+    let (_, path) ← handoffEnv site stage root
+    let some h ← readHandoff? stage path | throw <| IO.userError "Missing output handoff"
+    unless h.lockedDestination == site.toString && h.workspaceRoot == root.toString do
+      throw <| IO.userError "Output handoff roundtrip mismatch"
+    IO.FS.writeFile (stage / "result") "ok"
+    return 0
+  unless (← root.readDir).size == 1 && (← site.readDir).size == 1 &&
+      (← IO.FS.readFile (site / "result")) == "ok" do
+    throw <| IO.userError "Leaked a private output handoff"
 
 private def queryImplementation : Nat := by sorry
 

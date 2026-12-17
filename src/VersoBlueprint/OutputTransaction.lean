@@ -4,11 +4,12 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.HtmlRoutes
+import VersoBlueprint.OutputTransaction.Lock
+import Std.Data.HashSet
 
 namespace VersoBlueprint.OutputTransaction
 
-open System HtmlRoutes Lean
+open System Lean
 
 def markerName : String := ".vbp-generated.json"
 
@@ -48,17 +49,25 @@ private def additions (live : FilePath) : IO (Array String) := do
   unless known.contains markerName do throw refuse
   return (← inventory live).filter fun path => !known.contains path
 
-/-- Each rename is reversible until the entire publication has succeeded.
-Every target is vacant, including on the reverse path. -/
-private abbrev Moves := IO.Ref (List (FilePath × FilePath))
-
-private def move (moves : Moves) (source target : FilePath) : IO Unit := do
-  IO.FS.rename source target
-  moves.modify ((source, target) :: ·)
+/-- Undo completed moves in reverse order. If the new output could not be
+moved aside, leave its backup alone. Other formats can still be restored. -/
+private def rollback (rename : FilePath → FilePath → IO Unit)
+    (moves : List (FilePath × FilePath)) : IO (Array String) := do
+  let mut failures := #[]
+  for (source, target) in moves do
+    try
+      if (← symlinkMetadataIfExists source).isSome then
+        failures := failures.push s!"Kept {target} because {source} is occupied"
+      else
+        rename target source
+    catch failure =>
+      failures := failures.push s!"Could not restore {source} from {target}: {failure}"
+  return failures
 
 /-- Site formats are independent. A slide deck owns its entire directory.
 Check every destination before the first rename. -/
-private def publish (moves : Moves) (destination fresh backup : FilePath)
+private def publish (move : FilePath → FilePath → IO Unit)
+    (destination fresh backup : FilePath)
     (deck : Bool) : IO (Array String) := do
   let mut outputs := #[]
   if deck then
@@ -82,12 +91,12 @@ private def publish (moves : Moves) (destination fresh backup : FilePath)
           warnings := warnings.push s!"WARNING: Blueprint owns {live} and removed these added paths:\n{listed}\nDeclare files in the document or add them during deployment."
   if (← symlinkMetadataIfExists destination).isNone then
     IO.FS.createDirAll (destination.parent.getD ".")
-    move moves fresh destination
+    move fresh destination
   else
     unless deck do IO.FS.createDir backup
     for (source, live, old) in outputs do
-      if (← symlinkMetadataIfExists live).isSome then move moves live old
-      move moves source live
+      if (← symlinkMetadataIfExists live).isSome then move live old
+      move source live
   return warnings
 
 /-- Stage beside the destination without creating missing output parents on failure. -/
@@ -109,11 +118,9 @@ private def reclaim (parent : FilePath) (tag : String) (destination : FilePath) 
     unless (← IO.FS.readFile owner) == destination.toString do continue
     IO.FS.removeDirAll entry.path
 
-/-- Prepare imports before locking. Run the entire generator under the output lock,
-including any post-render checks, then publish only on success. A failed rollback
-leaves the backup in place for recovery. Directory renames do not provide crash
-atomicity or a snapshot for readers racing the commit. -/
-def run (destination : FilePath) (prepare : FilePath → IO (IO UInt32))
+/-- Expose the rename operation for deterministic failure tests. -/
+def Internal.runWithRename (rename : FilePath → FilePath → IO Unit)
+    (destination : FilePath) (prepare : FilePath → IO (IO UInt32))
     (deck := false) : IO UInt32 := do
   if deck then
     let cwd ← IO.FS.realPath (← IO.currentDir)
@@ -136,20 +143,30 @@ def run (destination : FilePath) (prepare : FilePath → IO (IO UInt32))
       let code ← generate
       if code != 0 then return code
       let moves ← IO.mkRef []
+      let move (source target : FilePath) := do
+        rename source target
+        moves.modify ((source, target) :: ·)
       let warnings ← try
-          publish moves destination fresh (dir / "old") deck
+          publish move destination fresh (dir / "old") deck
         catch error =>
-          for (source, target) in ← moves.get do
-            try IO.FS.rename target source
-            catch failure =>
-              cleanup.set false
-              throw <| IO.userError s!"{error}\nRollback failed. Recover outputs in {dir}: {failure}"
-          throw error
+          let failures ← rollback rename (← moves.get)
+          if failures.isEmpty then throw error
+          cleanup.set false
+          let details := String.intercalate "\n" failures.toList
+          throw <| IO.userError s!"{error}\nRollback failed. Recover outputs in {dir}\n{details}"
       for warning in warnings do IO.eprintln warning
       return 0
     finally
       if ← cleanup.get then
         if let .error err ← (IO.FS.removeDirAll dir).toBaseIO then
           IO.eprintln s!"Could not clean build directory {dir}: {err}"
+
+/-- Prepare imports before locking. Run the entire generator under the output lock,
+including any post-render checks, then publish only on success. A failed rollback
+leaves the backup in place for recovery. Directory renames do not provide crash
+atomicity or a snapshot for readers racing the commit. -/
+def run (destination : FilePath) (prepare : FilePath → IO (IO UInt32))
+    (deck := false) : IO UInt32 :=
+  Internal.runWithRename IO.FS.rename destination prepare deck
 
 end VersoBlueprint.OutputTransaction

@@ -332,11 +332,11 @@ def main() -> int:
                 encoding="utf-8",
             )
             (cold_lock_project / "ColdLockHelper.lean").write_text(
-                "import VersoBlueprint.HtmlRoutes\n"
+                "import VersoBlueprint.OutputTransaction.Lock\n"
                 f"def coldLockRunTag : String := {json.dumps(cold_lock_tag)}\n"
                 "#eval show IO Unit from do\n"
-                "  let lockDir ← VersoBlueprint.HtmlRoutes.defaultBuildLockDir\n"
-                "  let got ← VersoBlueprint.HtmlRoutes.tryWithBuildOutputLock lockDir \"ascii-unrelated\" (pure ())\n"
+                "  let lockDir ← VersoBlueprint.OutputTransaction.defaultBuildLockDir\n"
+                "  let got ← VersoBlueprint.OutputTransaction.tryWithBuildOutputLock lockDir \"ascii-unrelated\" (pure ())\n"
                 "  unless got.isSome do\n"
                 "    throw <| IO.userError \"output lock was unexpectedly held during import compilation\"\n"
                 f"  IO.FS.writeFile {json.dumps(str(cold_lock_marker), ensure_ascii=False)} coldLockRunTag\n",

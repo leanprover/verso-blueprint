@@ -246,7 +246,7 @@ private def writeFakePdfEngine (root : System.FilePath) : IO System.FilePath := 
     let (warnings, code2) ← IO.FS.withIsolatedStreams runPdfBuild
     let argsLog ← IO.FS.readFile (pdfDir / "fake-engine-args.txt")
     let envLog ← IO.FS.readFile (pdfDir / "fake-engine-env.txt")
-    let key ← VersoBlueprint.HtmlRoutes.canonicalOutputPathKey outDir
+    let key ← VersoBlueprint.OutputTransaction.canonicalOutputPathKey outDir
     let cache := (← IO.currentDir) / ".lake" / "build" / "verso-blueprint" / "tex-cache" / key
     let staleBeforeLog ← IO.FS.readFile (pdfDir / "fake-stale-before.txt")
     let tex ← IO.FS.readFile (outDir / "tex" / "main.tex")
@@ -513,11 +513,54 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
       (← IO.FS.readFile (html / "notes")) == "user" do
     throw <| IO.userError "Linked marker allowed replacement"
 
+-- Fail the last installation after two replacements. With a second fault
+-- during recovery, preserve that backup and still restore the first format.
+#eval show IO Unit from do
+  for failRecovery in [false, true] do
+    let root ← freshBlueprintMainWrapperRoot "publication-rollback"
+    let site := root / "site"
+    let write (value : String) (stage : System.FilePath) : IO (IO UInt32) := pure do
+      for name in ["html-multi", "html-single", "pdf"] do
+        IO.FS.createDir (stage / name)
+        IO.FS.writeFile (stage / name / "value") value
+      return 0
+    discard <| VersoBlueprint.OutputTransaction.run site (write "old")
+    let value (dir : System.FilePath) := IO.FS.readFile (dir / "value")
+    let recovery ← IO.mkRef (none : Option System.FilePath)
+    let rename (source target : System.FilePath) := do
+      if target == site / "pdf" && (← value source) == "new" then
+        unless (← value (site / "html-multi")) == "new" &&
+            (← value (site / "html-single")) == "new" && !(← target.pathExists) do
+          throw <| IO.userError "Expected two completed installs and a vacant PDF destination"
+        let some stage := source.parent.bind (·.parent) | throw <| IO.userError "Missing stage"
+        recovery.set (some stage)
+        -- Force the real filesystem rename below to fail.
+        IO.FS.rename source (stage / "withdrawn")
+      if failRecovery && source == site / "html-single" && (← recovery.get).isSome then
+        throw <| IO.userError "injected recovery failure"
+      IO.FS.rename source target
+    let message ← try
+        discard <| VersoBlueprint.OutputTransaction.Internal.runWithRename rename site (write "new")
+        pure ""
+      catch error => pure error.toString
+    let some stage ← recovery.get | throw <| IO.userError s!"Did not reach final installation: {message}"
+    unless message.contains "pdf" && (← value (site / "html-multi")) == "old" &&
+        (← value (site / "pdf")) == "old" do
+      throw <| IO.userError s!"Independent formats were not restored: {message}"
+    if failRecovery then
+      unless message.contains "injected recovery failure" && message.contains stage.toString &&
+          message.contains "occupied" && (← value (site / "html-single")) == "new" &&
+          (← value (stage / "old" / "html-single")) == "old" do
+        throw <| IO.userError s!"Failed recovery lost diagnostics or the backup: {message}"
+    else
+      unless (← value (site / "html-single")) == "old" && !(← stage.pathExists) do
+        throw <| IO.userError s!"Incomplete rollback: {message}"
+
 -- Reclaim interrupted renders only for the locked destination. Keep any backup.
 #eval show IO Unit from do
   let root ← freshBlueprintMainWrapperRoot "abandoned"
   let destination := root / "site"
-  let tag := s!".vbp-build-{← VersoBlueprint.HtmlRoutes.canonicalOutputPathKey destination}-"
+  let tag := s!".vbp-build-{← VersoBlueprint.OutputTransaction.canonicalOutputPathKey destination}-"
   let stage (name owner : String) := do
     let dir := root / (tag ++ name)
     IO.FS.createDirAll (dir / "new")
