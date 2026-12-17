@@ -508,6 +508,17 @@ private def renderAuditNode
         (files.htmlCache.entries.all (·.key != key)) &&
         (← errors.get).any (hasSubstr · expected) do
       throw <| IO.userError "Export emitted an invalid code panel"
+  -- A required panel with no stored preview at all cannot vanish from the export.
+  let .ok withoutPreviews := Lean.fromJson? (α := TraverseState)
+    ((Lean.toJson state).setObjVal! "domains"
+      (.obj (domains.erase Informal.LeanCodePreviewKey.domainName.toString)))
+    | throw <| IO.userError "Could not restore state without Lean-code previews"
+  let errors ← IO.mkRef (#[] : Array String)
+  let _ ← PreviewManifest.buildPreviewDataFiles manualImpls (fun message => errors.modify (·.push message))
+    (PreviewManifest.PreparedPreviewState.prepare withoutPreviews)
+  unless (← errors.get).any (fun message =>
+      hasSubstr message "thm:graft.facet.code" && hasSubstr message s!"Missing Blueprint Lean-code preview '{key}'") do
+    throw <| IO.userError "Export silently dropped a required Lean-code panel"
   let (_, externalState) ← traverseManualDocBlocksAndState manualImpls manualMultiNodeGraftDoc
   let externalKey := TraversalIndex.LeanCodePreviews.lookupKey ``graftManualLeftValue
   let .ok external := RenderingResolution.codePanelByKey externalState externalKey

@@ -486,7 +486,7 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | External Lean declaration snapshots | Elaboration / declaration snapshot registration | `ExternalRef` records on semantic nodes, enriched with presence/status/source/render data | block renderers, code-summary badges, summary, graph, manifest |
 | Numbering, hrefs, anchors, preview keys, and placement folding policy | Traversal | `TraverseState` and `TraversalIndex` domains, projected into semantic preview entries where rendering needs them | page rendering, preview manifest, browser triggers |
 | Statement/proof preview source blocks | Traversal | `TraversalIndex.TraversalPreviews` | manifest/cache emission, same-document manual grafts |
-| Public graph data | Elaboration plus completed traversal | shared captured `Informal.Graph.GraphModel` plus occurrence label selection/options in `TraversalIndex.Graphs`, then topology-finalized once through `Informal.GraphApi.finishData` into private-constructor `GraphData`; manifest emission subsequently resolves preview candidates against the artifact index without reopening topology | graph command rendering, browser runtime, custom graph consumers |
+| Public graph data | Elaboration plus completed traversal | shared captured `Informal.Graph.GraphModel` plus occurrence label selection/options in `TraversalIndex.Graphs`, then finalized once through `Informal.GraphApi.finishData` into private-constructor `GraphData`, after the artifact index has resolved each node's default preview | graph command rendering, browser runtime, custom graph consumers |
 | Lean code preview fragments | Traversal | `TraversalIndex.LeanCodePreviews` | Lean links, manifest/cache emission |
 | Rendered preview bodies | Preview-data emission | `blueprint-html-cache.json` | browser runtime, Slides, custom generated consumers |
 | Semantic preview/catalog entries | Preview-data emission | `blueprint-manifest.json` | browser runtime, Slides, audit/custom UIs |
@@ -545,14 +545,13 @@ variants form one immutable materialized snapshot rather than another graph
 model. JSON decoding validates the same invariant before constructing it.
 
 Site generation waits for the preview artifact index before finishing graph
-blocks. Each label gets a default key only if the preview exists in both the
-manifest and the rendered cache. Nodes and variant lookup entries therefore
-share the same key by construction. The standalone
-`GraphData.filterPreviewReferences` operation can also prune keys on an
-already finished graph without changing topology or DOT.
+blocks, and fails if a node's default preview does not resolve
+(`PreviewArtifactIndex.resolves`). Nodes and variant lookup entries therefore
+share the same key by construction.
 
-Resource construction runs the pure `File.finalizePreviewReferences`
-projection and returns `PreviewManifest.Files`, whose private constructor makes
+Resource construction resolves every reference with
+`File.finalizePreviewReferences`, fails on any that should resolve and does
+not, and returns `PreviewManifest.Files`, whose private constructor makes
 the phase transition concrete. It also resolves retained HTML choices before
 serialization. There is no second admission path accepting arbitrary serialized
 bodies; imported artifacts stay `PersistedFiles` and are audited as such.

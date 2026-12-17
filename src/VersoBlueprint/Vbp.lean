@@ -690,7 +690,7 @@ def checkGeneratedData (data : PersistedGeneratedData) : Array String :=
               | none =>
                 errors.push s!"missing manifest entry for Lean preview key {key}"
               | some target =>
-                if target.targetKind == .leanDecl || target.targetKind == .inlineLeanCode then
+                if target.isLeanCodePreview then
                   errors
                 else
                   errors.push s!"Lean preview key on {entry.key} does not target a Lean code preview: {key}"

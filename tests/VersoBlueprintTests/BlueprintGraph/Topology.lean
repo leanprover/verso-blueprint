@@ -267,65 +267,6 @@ private def nestedGroupModel : GraphModel := {
   | .error _ => true
   | .ok _ => false
 
-/- Preview filtering cannot reopen or rewrite finalized topology. -/
-/-- info: true -/
-#guard_msgs in
-#eval
-  let retainedKey := "informal:retained_preview:statement"
-  let removedKey := "informal:removed_preview:statement"
-  let model : GraphModel := {
-    nodes := #[
-      {
-        topologyNode `preview_source with
-          previewKey := PreviewKey.ofString? retainedKey
-      },
-      {
-        topologyNode `preview_target #[topologyUse `preview_source]
-            (parent := some `preview_group) with
-          previewKey := PreviewKey.ofString? removedKey
-      }
-    ]
-    groupMetadata := #[{
-      label := `preview_group
-      title := "Preview group"
-      declared := true
-    }]
-  }
-  let finalized := model.finish "preview-filter" {}
-  let filtered := finalized.filterPreviewReferences fun key => key.value == retainedKey
-  let nodeTopologyUnchanged :=
-    (filtered.nodes.zip finalized.nodes).all fun (after, before) =>
-      after.label == before.label &&
-        after.statementUses == before.statementUses &&
-        after.proofUses == before.proofUses &&
-        after.parent == before.parent
-  let variantsUnchangedExceptPreview :=
-    (filtered.variants.zip finalized.variants).all fun (after, before) =>
-      after.key == before.key &&
-        after.label == before.label &&
-        after.dot == before.dot &&
-        after.options == before.options &&
-        after.selectOnNodeId == before.selectOnNodeId &&
-        after.hoverOnNodeId == before.hoverOnNodeId
-  filtered.nodes.size == finalized.nodes.size &&
-    filtered.variants.size == finalized.variants.size &&
-    nodeTopologyUnchanged &&
-    filtered.edges == finalized.edges &&
-    filtered.groups == finalized.groups &&
-    variantsUnchangedExceptPreview &&
-    (match filtered.nodes.find? (·.label == `preview_source) with
-      | some node => node.previewKey == PreviewKey.ofString? retainedKey
-      | none => false) &&
-    (match filtered.nodes.find? (·.label == `preview_target) with
-      | some node => node.previewKey.isNone
-      | none => false) &&
-    (match filtered.variants.find? (·.key == "full") with
-      | some variant =>
-          variant.previewKeyByNodeId == #[(graphNodeSvgId `preview_source, retainedKey)]
-      | none => false) &&
-    filtered.variants.all fun variant =>
-      variant.previewKeyByNodeId.all fun (_, key) => key == retainedKey
-
 /- Finalized decoding has no obsolete-schema or variant-less compatibility path. -/
 /-- info: true -/
 #guard_msgs in
