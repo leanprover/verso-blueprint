@@ -683,25 +683,86 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
 #guard_msgs in
 #eval
   show Bool from
-    let artifacts := persistedFiles sampleUnfinalizedReferenceManifest sampleUnfinalizedReferenceCache
-    let index := Informal.PreviewManifest.PreviewArtifactIndex.ofPersistedFiles artifacts
-    let finalized := artifacts.manifest.finalizePreviewReferences index
-    match finalized.findEntry? "informal:reference_source:statement" with
-    | some source =>
-        let expectedRelatedKeys := #[
-          ("valid_target", some "informal:valid_target:statement"),
-          ("cache_only_target", none),
-          ("missing_cache_target", none)
-        ]
-        let groupKeys :=
-          match finalized.groupForEntry? source with
-          | some group => relatedPreviewKeys group.entries
-          | none => #[]
-        source.leanCodePreviewKeys == #["lean:Valid"] &&
-          relatedPreviewKeys source.uses == expectedRelatedKeys &&
-          relatedPreviewKeys source.usedBy == expectedRelatedKeys &&
-          groupKeys == expectedRelatedKeys
-    | none => false
+    -- Strict resolution: a label outside the site and a semantic-only external-markup
+    -- node have no preview; a dangling or non-code Lean key, or a site node whose
+    -- preview has no body, is a generation error.
+    let markupKey := "externalMarkup:markup_target"
+    let markupEntry : Informal.PreviewManifest.Entry := {
+      key := markupKey
+      targetKind := .externalMarkup
+      label := label "markup_target"
+      facet := .statement
+      kind := some .definition
+      title := "Markup target"
+    }
+    let finalizeWith (cache : HtmlCacheFile) (manifest : ManifestFile) :=
+      let artifacts := persistedFiles manifest cache
+      manifest.finalizePreviewReferences
+        (Informal.PreviewManifest.PreviewArtifactIndex.ofPersistedFiles artifacts)
+    let finalize := finalizeWith sampleUnfinalizedReferenceCache
+    let fails (manifest : ManifestFile) (needle : String) :=
+      match finalize manifest with
+      | .error message => message.contains needle
+      | .ok _ => false
+    let keep (entries : Array Informal.PreviewManifest.RelatedEntry) :=
+      entries.filter (·.label != label "missing_cache_target")
+    -- The reference carries the traversal key, not the external-markup entry's key.
+    let markupRef := related "markup_target" "Markup target" "informal:markup_target:statement"
+    let source := sampleUnfinalizedReferenceManifest.previews[0]!
+    let resolvableSource := { source with
+      leanCodePreviewKeys := #["lean:Valid"]
+      uses := (keep source.uses).push markupRef, usedBy := keep source.usedBy }
+    let withSource (source : Informal.PreviewManifest.Entry) :=
+      withNodeRows { sampleUnfinalizedReferenceManifest with
+        previews := (sampleUnfinalizedReferenceManifest.previews.set! 0 source).push markupEntry
+        groups := sampleUnfinalizedReferenceManifest.groups.map fun group =>
+          { group with entries := (keep group.entries).push markupRef } }
+    let resolvedKeys (result : Except String ManifestFile) (markup : Option String) :=
+      match result with
+      | .ok finalized =>
+        match finalized.findEntry? "informal:reference_source:statement" with
+        | some source =>
+          let groupKeys :=
+            match finalized.groupForEntry? source with
+            | some group => relatedPreviewKeys group.entries
+            | none => #[]
+          relatedPreviewKeys source.uses == #[
+              ("valid_target", some "informal:valid_target:statement"),
+              ("cache_only_target", none),
+              ("markup_target", markup)] &&
+            relatedPreviewKeys source.usedBy == #[
+              ("valid_target", some "informal:valid_target:statement"),
+              ("cache_only_target", none)] &&
+            groupKeys == #[
+              ("valid_target", some "informal:valid_target:statement"),
+              ("cache_only_target", none),
+              ("markup_target", markup)]
+        | none => false
+      | .error _ => false
+    -- A bodyless node's own relations are resolved like any other.
+    let bodylessUses := #[related "missing_cache_target" "Missing-cache target"
+      "informal:missing_cache_target:statement"]
+    let bodylessMetadata : Informal.PreviewManifest.NodeOccurrenceMetadata :=
+      { label := label "bodyless_node", title := "Bodyless node", uses := bodylessUses }
+    let bodylessRow : Informal.PreviewManifest.NodeRow :=
+      { label := label "bodyless_node", assessment := none, bodyless := some bodylessMetadata }
+    let resolvableManifest := withSource resolvableSource
+    let bodylessManifest := { resolvableManifest with nodes := resolvableManifest.nodes.push bodylessRow }
+    let renderedMarkup := { sampleUnfinalizedReferenceCache with
+      entries := sampleUnfinalizedReferenceCache.entries.push
+        { key := markupKey, html? := some "<div>markup</div>" } }
+    resolvedKeys (finalize (withSource resolvableSource)) none &&
+      resolvedKeys (finalizeWith renderedMarkup (withSource resolvableSource)) (some markupKey) &&
+      fails (withSource { resolvableSource with leanCodePreviewKeys := #["lean:Valid", "lean:MissingManifest"] })
+        "lean:MissingManifest has no manifest entry" &&
+      fails (withSource { resolvableSource with leanCodePreviewKeys := #["lean:MissingCache"] })
+        "lean:MissingCache has no body" &&
+      fails (withSource { resolvableSource with leanCodePreviewKeys := #["informal:valid_target:statement"] })
+        "is not a Lean code preview" &&
+      fails (withSource { resolvableSource with uses := source.uses })
+        "refers to missing_cache_target, but informal:missing_cache_target:statement has no body" &&
+      -- A bodyless node's own relations are resolved like any other.
+      fails bodylessManifest "node bodyless_node refers to missing_cache_target"
 
 -- Serialized cache availability and audits agree with the browser's blank-body
 -- contract, including Unicode whitespace. Unreferenced invalid entries also fail.
@@ -722,11 +783,12 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
     let errors := VersoBlueprint.Vbp.checkGeneratedData artifacts
     unless errors.contains s!"empty HTML cache body for key {target}" do
       throw <| IO.userError "Audit accepted a blank cache body"
-    let finalized := artifacts.manifest.finalizePreviewReferences index
-    let some source := finalized.findEntry? "informal:reference_source:statement"
-      | throw <| IO.userError "Reference filtering removed semantic source data"
-    unless source.uses.all (fun entry => entry.previewKey.map (·.value) != some target) do
-      throw <| IO.userError "Reference filtering retained a blank body's preview key"
+    -- A site node whose only body is blank has no preview, so a reference to it fails.
+    match artifacts.manifest.finalizePreviewReferences index with
+    | .error message =>
+      unless message.contains s!"{target} has no body" do
+        throw <| IO.userError s!"Unexpected reference error for a blank body: {message}"
+    | .ok _ => throw <| IO.userError "Reference resolution accepted a blank body's preview key"
   let orphan := persistedFiles {} { entries := #[{ key := "orphan", html? := some " " }] }
   unless (VersoBlueprint.Vbp.checkGeneratedData orphan).contains
       "empty HTML cache body for key orphan" do

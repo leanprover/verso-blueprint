@@ -288,9 +288,7 @@ The private constructor makes this a materialized final value rather than a
 second mutable graph model. `edges`, group `children`, and topology-dependent
 variant data are built together exactly once from a `GraphModel`. Public callers
 can inspect them or convert back to `GraphModel`, but cannot update topology
-while retaining stale projections. Preview keys may subsequently be filtered
-against the emitted manifest/cache pair by `filterPreviewReferences`; that
-synchronized post-pass does not reopen topology or change DOT.
+while retaining stale projections.
 
 `schemaVersion` is bumped for incompatible public JSON shapes or semantic
 contracts.
@@ -1394,26 +1392,6 @@ def GraphModel.finish (model : GraphModel) (key : String) (options : GraphOption
     groups
     legends
     variants
-  }
-
-/--
-Filter preview references without reopening finalized topology.
-
-This is the only supported post-finish update: unavailable node preview keys
-and their variant lookup entries are removed together, while topology and DOT
-remain unchanged. Preview keys cannot be rewritten after finalization.
--/
-def GraphData.filterPreviewReferences
-    (data : GraphData)
-    (keep : PreviewKey → Bool) : GraphData :=
-  {
-    data with
-      nodes := data.nodes.map fun node => { node with previewKey := node.previewKey.filter keep }
-      variants := data.variants.map fun variant => {
-        variant with
-          previewKeyByNodeId := variant.previewKeyByNodeId.filterMap fun (nodeId, key) =>
-            (PreviewKey.ofString? key).filter keep |>.map fun key => (nodeId, toString key)
-      }
   }
 
 private structure GraphDataJson where

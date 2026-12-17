@@ -643,8 +643,7 @@ def RenderExternalDeclSnippets.lookupSnippet?
     Option (DenseSubVersoExport × ManualDeclSnippet) := do
   let loc ← store.lookupLocator? decl
   let emitted ← store.chunks.find? (·.chunkName == loc.chunkName)
-  let (_, snippet) ← emitted.chunk.records.find? (·.1 == loc.recordKey)
-  pure (emitted.chunk.exports, snippet)
+  pure (emitted.chunk.exports, ← emitted.chunk.record? loc.recordKey)
 
 private structure ChunkMergeState where
   tokens : Array Token := #[]

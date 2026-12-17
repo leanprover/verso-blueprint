@@ -111,7 +111,7 @@ private def loadedRows? (items : Array DeclPopupItem) (results : Array Js.Any) :
       let some result := results[next]? | return none
       let some handle ← loadedHandle? result | return none
       let chunk ← declChunkOfHandle handle
-      let some snippet := findRecord? chunk loc.recordKey | return none
+      let some snippet := chunk.record? loc.recordKey | return none
       rows := rows.push (.snippet (chunk.exports, snippet) badge origin)
       next := next + 1
   return if next == results.size then some rows else none
