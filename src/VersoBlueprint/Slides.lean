@@ -161,12 +161,7 @@ public def slidesMainWithBlueprintPreviews
   if rc == 0 then
     Informal.PreviewManifest.writeBlueprintRuntimeModules (config.outputDir / "-verso-data")
     writeBlueprintSlidesRuntimeModules config.outputDir
-    if let some previewManifest := previewManifest? then
-      copyBlueprintManifest config.outputDir previewManifest
-    if let some previewHtmlCache := htmlCachePath? then
-      copyBlueprintHtmlCache config.outputDir previewHtmlCache
-    if let some dataDir := dataDir? then
-      copyBlueprintChunkStores config.outputDir dataDir
+    copyBlueprintSiteData config.outputDir previewManifest? htmlCachePath?
   pure rc
 
 end Informal.Slides

@@ -130,9 +130,8 @@ public def writeBlueprintSlidesRuntimeModules (outputDir : System.FilePath) : IO
   writeTextFileWithDirs (dataDir / blueprintSlideRuntimeModuleFilename) slideRuntimeModuleMjs
   writeTextFileWithDirs (dataDir / blueprintSlidesModulePath) slideNodeHydrationModuleMjs
 
-private def blueprintSlidesDataPath (outputDir : System.FilePath) (filename : String) :
-    System.FilePath :=
-  outputDir / "-verso-data" / filename
+private def blueprintSlidesDataPath (outputDir relative : System.FilePath) : System.FilePath :=
+  outputDir / "-verso-data" / relative
 
 /-- Output path where slide decks expect the semantic Blueprint manifest. -/
 public def blueprintSlidesManifestPath (outputDir : System.FilePath) : System.FilePath :=
@@ -142,27 +141,22 @@ public def blueprintSlidesManifestPath (outputDir : System.FilePath) : System.Fi
 public def blueprintSlidesHtmlCachePath (outputDir : System.FilePath) : System.FilePath :=
   blueprintSlidesDataPath outputDir Informal.PreviewManifest.htmlCacheFilename
 
-/-- Copy a generated semantic Blueprint manifest into a slide deck output directory. -/
-public def copyBlueprintManifest
-    (outputDir source : System.FilePath) : IO Unit := do
-  let contents ← IO.FS.readFile source
-  writeTextFileWithDirs (blueprintSlidesManifestPath outputDir) contents
-
-/-- Copy a generated rendered-fragment cache into a slide deck output directory. -/
-public def copyBlueprintHtmlCache
-    (outputDir source : System.FilePath) : IO Unit := do
-  let contents ← IO.FS.readFile source
-  writeTextFileWithDirs (blueprintSlidesHtmlCachePath outputDir) contents
-
-/-- Copy a generated site's chunk stores into a slide deck, so its typed popups load the
-same declaration rows and prose bodies as the site. -/
-public def copyBlueprintChunkStores
-    (outputDir dataDir : System.FilePath) : IO Unit := do
-  for store in [VersoBlueprint.declSnippetStore, VersoBlueprint.previewBodyStore] do
-    let source := dataDir / store.directory
-    unless ← source.isDir do continue
-    for file in ← source.readDir do
-      writeTextFileWithDirs (outputDir / "-verso-data" / store.directory / file.fileName)
-        (← IO.FS.readFile file.path)
+/-- Copy a generated site's data into a slide deck's `-verso-data/`: the manifest with the
+chunk stores beside it, and the rendered-fragment cache, so the deck's previews load the
+same records as the site. -/
+public def copyBlueprintSiteData (outputDir : System.FilePath)
+    (manifest? htmlCache? : Option System.FilePath) : IO Unit := do
+  let copy (source relative : System.FilePath) : IO Unit := do
+    writeTextFileWithDirs (blueprintSlidesDataPath outputDir relative) (← IO.FS.readFile source)
+  if let some manifest := manifest? then
+    copy manifest Informal.PreviewManifest.manifestFilename
+    let dataDir := manifest.parent.getD "."
+    for store in [VersoBlueprint.declSnippetStore, VersoBlueprint.previewBodyStore] do
+      let source := dataDir / store.directory
+      unless ← source.isDir do continue
+      for file in ← source.readDir do
+        copy file.path (store.directory / file.fileName)
+  if let some htmlCache := htmlCache? then
+    copy htmlCache Informal.PreviewManifest.htmlCacheFilename
 
 end Informal.Slides
