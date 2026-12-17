@@ -89,10 +89,12 @@ Awaiting `VersoBlueprint.slides.hydrate(root)` waits for graph initialization.
 A failed mount rejects that promise. Startup and Reveal callbacks report
 failures to the console because the event dispatcher does not await them.
 
-The browser checks the indexes needed for preview selection. Lean owns
-assessment and realization decoding. Use `lake exe vbp check` to validate a
-generated site. A code-only group needs no parent HTML fragment. When a
-group uses the fragment renderer,
+The browser indexes previews and source documents. Lean builds the node
+and group catalogs during generation. Preview lookup skips both catalogs.
+Lean also owns assessment and realization decoding.
+
+A code-only group needs no parent HTML fragment. When a group uses the
+fragment renderer,
 `VersoBlueprint.Manifest.codeGroup` reads member keys in order and requires
 a canonical code entry and body before accepting an override. The result
 contains references to the original HTML strings. The group fails as a unit
@@ -109,7 +111,7 @@ explicitly and passes only structural markers and document IDs; Lean classifies
 the direct/nested/resolved entry and normalizes document IDs, then the host
 fetches each distinct document once while preserving original entry, reference,
 and span object identities. Direct entries without document IDs require no
-manifest fetch. Group/document loading remains ordinary host-map access, not a
+manifest fetch. Source-document loading remains ordinary host-map access, not a
 second runtime or transport layer.
 
 The fixture expectations, native reference campaign and real-browser consumer
@@ -121,7 +123,7 @@ node tests/runtime_manifest_resolver_conformance.mjs .lake/build/bin/manifest-re
 uv run --project tests/browser --extra test python -m pytest tests/browser/test_vir_manifest_resolver.py -q --browser chromium
 ```
 
-The browser gate replays the full 75-case native oracle campaign through the
+The browser gate replays the full native oracle campaign through the
 private preview stores used by generated pages and the published VIR resources.
 It checks native/browser parity, original host object identity, source
 provenance and deferred-fetch / mutation snapshotting, document fetch retries,
