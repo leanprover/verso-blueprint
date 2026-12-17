@@ -7,6 +7,7 @@ import Lean
 import VersoBlueprint.Validation.Semantic
 import VersoBlueprint.Validation.Lean
 import VersoBlueprint.Translations
+import VersoBlueprintTests.SorryImport.PrivateProvider
 
 /-! Structural Merkle fingerprint controls. These test deterministic structure,
 sharing, and checked-environment dependency traversal; fingerprints are not
@@ -503,5 +504,86 @@ run_cmd liftTermElabM do
         s!"Warm incremental digest at index {idx} differed from a fresh session"
   finally
     setEnv original
+
+-- Late dependency failure during BFS (after at least one entry and its
+-- expressions are collected in request-local deltas) must fail closed on a
+-- hidden imported dependency, leave committed warm caches unchanged, and allow
+-- a subsequent valid retry to match a fresh session.
+private unsafe def withExportedPrivateProvider (action : CoreM Unit) : CoreM Unit := do
+  liftM enableInitializersExecution
+  let output ← liftM <| IO.Process.output {
+    cmd := "./scripts/lean-low-priority"
+    args := #["lake", "-q", "query", "-J", "+VersoBlueprintTests.BlueprintSemanticFingerprint:setup"]
+  }
+  unless output.exitCode == 0 do throwError "Private provider setup failed: {output.stderr}"
+  let setup : ModuleSetup ← ofExcept <| Json.parse output.stdout >>= fromJson?
+  let env ← liftM <| importModules
+    #[{ module := `VersoBlueprintTests.SorryImport.PrivateProvider, importAll := false }]
+    {} (loadExts := true) (level := .exported) (arts := setup.importArts)
+  withEnv env action
+
+#eval withExportedPrivateProvider do
+  let project := `lateRollbackProject
+  let hiddenName := `PrivateSorryBoundary.hiddenDef
+  let env ← getEnv
+  let some hiddenInfo := env.checked.get.find? hiddenName
+    | throwError "Missing hidden imported dependency {hiddenName}"
+  match Informal.Data.ConstantInfo.blueprintBodyAccess env hiddenInfo with
+  | .unavailable => pure ()
+  | _ => throwError "Expected hidden imported dependency {hiddenName} to have unavailable body"
+  let warmBase := `LateRollbackWarmBase
+  let validHelper := `LateRollbackValidHelper
+  let failingRoot := `LateRollbackHiddenDepRoot
+  addDecl <| .defnDecl {
+    name := warmBase, levelParams := [], type := mkConst ``Nat, value := mkNatLit 7
+    hints := .abbrev, safety := .safe }
+  addDecl <| .defnDecl {
+    name := validHelper, levelParams := [], type := mkConst ``Nat
+    value := mkApp2 (mkConst ``Nat.add) (mkConst warmBase) (mkNatLit 123)
+    hints := .abbrev, safety := .safe }
+  addDecl <| .defnDecl {
+    name := failingRoot, levelParams := [], type := mkConst ``Nat
+    -- Place `validHelper` after `hiddenName` so the LIFO BFS stack visits and
+    -- encodes `validHelper` first (`collected=1`, populating request-local
+    -- deltas) before hitting the unavailable imported body of `hiddenName`.
+    value := mkApp2 (mkConst ``Nat.add) (mkConst hiddenName) (mkConst validHelper)
+    hints := .abbrev, safety := .safe }
+  let session ← Semantic.newSession
+  let .ok _ ← session.context project #[warmBase] .implementation
+    | throwError "Warm base capture failed"
+  let warmSizes ← session.sizes
+  ensure (warmSizes.1 > 0 && warmSizes.2 > 0) "Warm base did not populate semantic caches"
+  -- `failingRoot` and `validHelper` both have available bodies, so BFS collects
+  -- at least one entry and its expressions before reaching `hiddenName`.
+  let checkFailure (res : Except Informal.Realizations.Diagnostic String) : CoreM Unit := do
+    match res with
+    | .ok _ => throwError "Hidden imported dependency was unexpectedly accepted"
+    | .error diagnostic =>
+      ensure (diagnostic.code == "semantic-context-unavailable")
+        s!"Unexpected diagnostic code: {diagnostic.code}"
+      ensure (diagnostic.subject == hiddenName.toString)
+        s!"Unexpected diagnostic subject: {diagnostic.subject}"
+      ensure (diagnostic.message == "Imported semantic dependency body is unavailable")
+        s!"Unexpected diagnostic message: {diagnostic.message}"
+  checkFailure (← session.context project #[failingRoot] .implementation)
+  ensure ((← session.sizes) == warmSizes)
+    "Late dependency failure leaked partial entries into committed semantic caches"
+  let tracedResult ← withOptions (·.setBool `trace.blueprint.capture.semantic true) do
+    session.context project #[failingRoot] .implementation
+  checkFailure tracedResult
+  ensure ((← session.sizes) == warmSizes)
+    "Traced late dependency failure mutated committed semantic caches"
+  -- Retrying a valid declaration after the rolled-back late failure must
+  -- succeed and match a fresh session identically.
+  let .ok retryDigest ← session.context project #[validHelper] .implementation
+    | throwError "Valid retry after late dependency failure failed"
+  let afterRetrySizes ← session.sizes
+  ensure (afterRetrySizes.1 > warmSizes.1 && afterRetrySizes.2 > warmSizes.2)
+    "Valid retry did not commit new semantic entries"
+  let fresh ← Semantic.newSession
+  let .ok freshDigest ← fresh.context project #[validHelper] .implementation
+    | throwError "Fresh session capture for validHelper failed"
+  ensure (retryDigest == freshDigest)
+    "Retry digest after late dependency rollback diverged from fresh session"
 
 end VersoBlueprintTests.BlueprintSemanticFingerprint

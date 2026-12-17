@@ -707,6 +707,51 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
       throw <| IO.userError s!"Unexpected default key hit for {key.value}"
   unless hits == count && scaleIndex.defaultKeyValues.size == count do
     throw <| IO.userError s!"Unexpected default key count: hits={hits}, setSize={scaleIndex.defaultKeyValues.size}"
+  -- Fixed-probe lookup-only heartbeat scaling control: comparing 64 vs 2,000
+  -- defaults over the same 256 probes must stay O(1) per lookup and fail if
+  -- `isDefaultKey` rebuilds the set from `defaultKeys` on each call.
+  let buildDefaultIndex (n : Nat) : PreviewManifest.PreviewArtifactIndex := Id.run do
+    let mut entries : Array PreviewManifest.Entry := Array.mkEmpty (n + 16)
+    let mut bodies : Array PreviewManifest.HtmlCache.Entry := Array.mkEmpty (n + 16)
+    for i in [:n] do
+      let label := Name.mkSimple s!"hb_probe_node_{i}"
+      let stmtKey := PreviewCache.statementKey label
+      entries := entries.push (mkEntry label stmtKey (facet := .statement))
+      bodies := bodies.push (mkBody stmtKey)
+      if i < 16 then
+        let proofKey := PreviewCache.proofKey label
+        entries := entries.push (mkEntry label proofKey (facet := .proof))
+        bodies := bodies.push (mkBody proofKey)
+    PreviewManifest.PreviewArtifactIndex.ofPersistedFiles {
+      manifest := { previews := entries }
+      htmlCache := { entries := bodies }
+    }
+  let smallIndex := buildDefaultIndex 64
+  let largeIndex := buildDefaultIndex 2000
+  let mut probes : Array PreviewKey := Array.mkEmpty 256
+  for i in [:64] do
+    let label := Name.mkSimple s!"hb_probe_node_{i}"
+    let hitRaw := if i < 16 then PreviewCache.proofKey label else PreviewCache.statementKey label
+    let missRaw := if i < 16 then PreviewCache.statementKey label else s!"hb-absent-{i}"
+    probes := probes.push (← mustKey hitRaw)
+    probes := probes.push (← mustKey hitRaw)
+    probes := probes.push (← mustKey missRaw)
+    probes := probes.push (← mustKey s!"hb-missing-{i}")
+  let measureLookups (idx : PreviewManifest.PreviewArtifactIndex) : IO (Nat × Nat) := do
+    let hb0 ← IO.getNumHeartbeats
+    let mut found := 0
+    for key in probes do
+      if idx.isDefaultKey key then
+        found := found + 1
+    let hb1 ← IO.getNumHeartbeats
+    pure (hb1 - hb0, found)
+  let (smallHb, smallHits) ← measureLookups smallIndex
+  let (largeHb, largeHits) ← measureLookups largeIndex
+  unless smallHits == 128 && largeHits == 128 do
+    throw <| IO.userError s!"Fixed-probe lookup hit mismatch: small={smallHits}, large={largeHits}"
+  unless largeHb <= smallHb * 4 + 4096 do
+    throw <| IO.userError
+      s!"Default-key lookup heartbeats scaled with index size (64 -> {smallHb}, 2000 -> {largeHb} over {probes.size} probes)"
 
 #docs (Manual) groupEmitterDoc "Group emitter regressions" :=
 :::::::
