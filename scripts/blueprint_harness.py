@@ -96,6 +96,28 @@ PUBLIC_PR_SCOPED_TITLE_RE = re.compile(
 )
 PULL_REQUEST_TEMPLATE_BACKPORT_LINE_RE = re.compile(r"^Backport\s+[^\s:]+\s*:\s*.+$")
 PULL_REQUEST_TEMPLATE_BACKPORT_MARKER = "<!-- Backport lines are managed by the release harness. -->"
+GENERATED_DATA_FILES = frozenset({
+    "src/VersoBlueprint/DeclSnippet.lean",
+    "src/VersoBlueprint/ExternalRefSnapshot.lean",
+    "src/VersoBlueprint/Frontier.lean",
+    "src/VersoBlueprint/Graph.lean",
+    "src/VersoBlueprint/PreviewBody.lean",
+    "src/VersoBlueprint/PreviewManifest.lean",
+    "src/VersoBlueprint/RealizationDisplay.lean",
+    "src/VersoBlueprint/RealizationStatus.lean",
+    "src/VersoBlueprint/SourcePayload.lean",
+    "src/VersoBlueprint/blueprint-api-types.mjs",
+    "src/VersoBlueprintVir/Program.lean",
+})
+GENERATED_DATA_PREFIXES = (
+    "src/VersoBlueprint/PreviewManifest/",
+    "src/VersoBlueprint/Realizations/",
+    "src/VersoBlueprintRuntime/",
+)
+VIR_SIZE_CAP_TEST_PATH = "tests/browser/test_vir_client.py"
+VIR_SIZE_CAP_LINE_RE = re.compile(
+    r"""assert\s+info\[(?:"|')(memberCount|totalIrBytes|totalGzipBytes|packBytes|packGzipBytes)(?:"|')\]\s*<=\s*([0-9_]+)"""
+)
 
 
 def sync_root_worktree_lake(layout) -> None:
@@ -329,6 +351,63 @@ def source_changed_files(repo_root: Path, source_branch: str, *, base_ref: str |
         capture_output=True,
     )
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def is_generated_data_path(path: str) -> bool:
+    normalized = path.removeprefix("./")
+    return normalized in GENERATED_DATA_FILES or any(
+        normalized.startswith(prefix) for prefix in GENERATED_DATA_PREFIXES
+    )
+
+
+def raised_vir_size_caps_from_diff(diff_text: str) -> list[str]:
+    removed: dict[str, int] = {}
+    added: dict[str, int] = {}
+    for line in diff_text.splitlines():
+        if line.startswith(("---", "+++")):
+            continue
+        if line.startswith("-"):
+            match = VIR_SIZE_CAP_LINE_RE.search(line[1:])
+            if match is not None:
+                removed[match.group(1)] = int(match.group(2).replace("_", ""))
+        elif line.startswith("+"):
+            match = VIR_SIZE_CAP_LINE_RE.search(line[1:])
+            if match is not None:
+                added[match.group(1)] = int(match.group(2).replace("_", ""))
+    return sorted(
+        metric
+        for metric, new_value in added.items()
+        if metric in removed and new_value > removed[metric]
+    )
+
+
+def detect_raised_vir_size_caps(
+    repo_root: Path, source_branch: str, *, base_ref: str | None = None
+) -> list[str]:
+    if not repo_root.exists():
+        return []
+    diff_base = base_ref or preferred_release_ref(repo_root)
+    result = subprocess.run(
+        ["git", "diff", "-U0", f"{diff_base}...{source_branch}", "--", VIR_SIZE_CAP_TEST_PATH],
+        cwd=repo_root,
+        check=False,
+        text=True,
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        return []
+    return raised_vir_size_caps_from_diff(result.stdout)
+
+
+def single_source_prompt_reasons(
+    changed_files: list[str], raised_caps: list[str]
+) -> list[str]:
+    reasons: list[str] = []
+    if any(is_generated_data_path(path) for path in changed_files):
+        reasons.append("generated-data")
+    if raised_caps:
+        reasons.append("size-cap")
+    return reasons
 
 
 def load_branch_policy_at_ref(repo_root: Path, git_ref: str) -> BranchPolicy | None:
@@ -1258,7 +1337,11 @@ def print_public_pr_message_scaffold(
     backport_lines: list[str],
     summary: str | None,
     changes: list[str] | None,
+    single_source_reasons: list[str] | None = None,
+    raised_caps: list[str] | None = None,
+    single_source: str | None = None,
 ) -> None:
+    reasons = single_source_reasons or []
     paired_backports_required = any(
         ": exempt:" not in line
         and not line.endswith(f": {RELEASE_LINE_BOOTSTRAP_STATUS}")
@@ -1287,6 +1370,19 @@ def print_public_pr_message_scaffold(
     print("- Follow Lean upstream title style: `<type>: <subject>`, without type scopes such as `feat(entry): ...`.")
     print("- Do not add generator or tool prefixes such as `[codex]` to the public PR title.")
     print("- Do not add routine validation transcripts to the PR body; CI is the default validation record.")
+    if "generated-data" in reasons:
+        print(
+            "- This PR changes generated data; confirm one stored form per fact and update "
+            "Workflow Sources Of Truth in doc/DESIGN_RATIONALE.md if an owning phase, "
+            "record family, or deliberate projection changed."
+        )
+    if "size-cap" in reasons:
+        cap_list = ", ".join(raised_caps or ())
+        cap_suffix = f" ({cap_list})" if cap_list else ""
+        print(
+            f"- This PR raises VIR size cap(s){cap_suffix}; state what was checked and why "
+            "the growth is not a second copy."
+        )
     if any(": exempt:" in line for line in backport_lines):
         print("- Use backport exemptions only for documentation and repository metadata changes; CI checks the PR file list.")
     if any(line.endswith(f": {RELEASE_LINE_BOOTSTRAP_STATUS}") for line in backport_lines):
@@ -1306,6 +1402,16 @@ def print_public_pr_message_scaffold(
         print()
         for item in changes:
             print(f"- {item}")
+    if single_source is not None or reasons:
+        print()
+        print(
+            "Single source: "
+            + (
+                single_source.strip()
+                if single_source is not None and single_source.strip()
+                else "<one-line check confirming one stored form per fact and why any cap growth is not a second copy>."
+            )
+        )
     if backport_lines:
         print()
         for line in backport_lines:
@@ -1481,8 +1587,11 @@ def command_prepare_pr(args: argparse.Namespace) -> int:
     source_branch = args.source_branch or current_branch_name(layout.package_root)
     if not source_branch:
         raise SystemExit("[blueprint-harness] unable to determine a source branch; pass `--source-branch` explicitly")
+    changed_files_list: list[str] | None = None
+    diff_base: str | None = None
     if exemptions:
-        violations = backport_exemption_violations(source_changed_files(layout.package_root, source_branch))
+        changed_files_list = source_changed_files(layout.package_root, source_branch)
+        violations = backport_exemption_violations(changed_files_list)
         if violations:
             raise SystemExit(
                 "[blueprint-harness] backport exemptions are limited to documentation and repository metadata; "
@@ -1500,11 +1609,12 @@ def command_prepare_pr(args: argparse.Namespace) -> int:
                 )
             bootstrap_branches = (base_policy.default_dev_branch,)
         diff_base = bootstrap_diff_base_ref(layout.package_root, bootstrap_branches[0])
-        changed_files = set(
+        changed_files_list = (
             source_changed_files(layout.package_root, source_branch, base_ref=diff_base)
             if diff_base is not None
             else source_changed_files(layout.package_root, source_branch)
         )
+        changed_files = set(changed_files_list)
         missing = sorted({"branch-policy.json", "lean-toolchain"} - changed_files)
         if missing:
             raise SystemExit(
@@ -1514,7 +1624,8 @@ def command_prepare_pr(args: argparse.Namespace) -> int:
     else:
         bootstrap_branches = policy.required_backport_branches
     if retired_release is not None:
-        changed_files = {path.removeprefix("./") for path in source_changed_files(layout.package_root, source_branch)}
+        changed_files_list = source_changed_files(layout.package_root, source_branch)
+        changed_files = {path.removeprefix("./") for path in changed_files_list}
         if "branch-policy.json" not in changed_files:
             raise SystemExit("[blueprint-harness] release-line retirement PRs must change branch-policy.json")
         unexpected_files = sorted(changed_files - RELEASE_LINE_RETIREMENT_ALLOWED_FILES)
@@ -1524,6 +1635,19 @@ def command_prepare_pr(args: argparse.Namespace) -> int:
                 "branch-policy.json, .github/PULL_REQUEST_TEMPLATE.md, and tests/harness/projects.json; "
                 "unexpected: " + ", ".join(unexpected_files)
             )
+
+    if changed_files_list is None and layout.package_root.exists():
+        try:
+            changed_files_list = source_changed_files(layout.package_root, source_branch)
+        except (subprocess.CalledProcessError, SystemExit):
+            changed_files_list = []
+    effective_changed_files = changed_files_list or []
+    raised_caps = (
+        detect_raised_vir_size_caps(layout.package_root, source_branch, base_ref=diff_base)
+        if VIR_SIZE_CAP_TEST_PATH in {p.removeprefix("./") for p in effective_changed_files}
+        else []
+    )
+    single_source_reasons = single_source_prompt_reasons(effective_changed_files, raised_caps)
 
     title = validate_public_pr_title(args.title or current_commit_subject(layout.package_root))
     pull_request_base = (
@@ -1546,6 +1670,9 @@ def command_prepare_pr(args: argparse.Namespace) -> int:
         ),
         summary=args.summary,
         changes=args.change,
+        single_source_reasons=single_source_reasons,
+        raised_caps=raised_caps,
+        single_source=getattr(args, "single_source", None),
     )
     return 0
 
@@ -2124,6 +2251,11 @@ def add_pr_preparation_commands(subparsers) -> None:
         action="append",
         default=None,
         help="Add one Changes bullet. Repeat as needed.",
+    )
+    prepare_pr.add_argument(
+        "--single-source",
+        default=None,
+        help="Pre-fill the one-line single-source check for PRs that change generated data or VIR size caps.",
     )
     prepare_pr.add_argument(
         "--source-branch",
