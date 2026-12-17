@@ -78,17 +78,16 @@ private def publish (move : FilePath → FilePath → IO Unit)
   if outputs.isEmpty then return #[]
   let mut warnings := #[]
   for (source, live, _) in outputs do
-    let kind := (← source.symlinkMetadata).type
-    if kind == .dir then mark source
-    else unless kind == .file do throw <| IO.userError s!"Unsupported generated output at {source}"
+    unless (← source.symlinkMetadata).type == .dir do
+      throw <| IO.userError s!"Expected a generated directory at {source}. Write site files inside a format directory."
+    mark source
     if let some previous ← symlinkMetadataIfExists live then
-      unless previous.type == kind do
+      unless previous.type == .dir do
         throw <| IO.userError s!"Refusing to replace incompatible existing output at {live}"
-      if kind == .dir then
-        let added ← additions live
-        unless added.isEmpty do
-          let listed := String.intercalate "\n" (added.toList.map fun name => "  " ++ (toJson name).compress)
-          warnings := warnings.push s!"WARNING: Blueprint owns {live} and removed these added paths:\n{listed}\nDeclare files in the document or add them during deployment."
+      let added ← additions live
+      unless added.isEmpty do
+        let listed := String.intercalate "\n" (added.toList.map fun name => "  " ++ (toJson name).compress)
+        warnings := warnings.push s!"WARNING: Blueprint owns {live} and removed these added paths:\n{listed}\nDeclare files in the document or add them during deployment."
   if (← symlinkMetadataIfExists destination).isNone then
     IO.FS.createDirAll (destination.parent.getD ".")
     move fresh destination
@@ -133,6 +132,9 @@ def Internal.runWithRename (rename : FilePath → FilePath → IO Unit)
   let generate ← prepare fresh
   withBuildOutputLock (← defaultBuildLockDir) destination
       (parentHoldsLock := (← advertisedHandoff?).isSome) do
+    if let some previous ← symlinkMetadataIfExists destination then
+      unless previous.type == .dir do
+        throw <| IO.userError s!"Expected an output directory at {destination}"
     reclaim parent tag destination
     IO.FS.createDir dir
     let cleanup ← IO.mkRef true
@@ -162,7 +164,8 @@ def Internal.runWithRename (rename : FilePath → FilePath → IO Unit)
         if let .error err ← (IO.FS.removeDirAll dir).toBaseIO then
           IO.eprintln s!"Could not clean build directory {dir}: {err}"
 
-/-- Prepare imports before locking. Run the entire generator under the output lock,
+/-- Pass the resolved canonical destination used by the generator handoff.
+Prepare imports before locking. Run the entire generator under the output lock,
 including any post-render checks, then publish only on success. A failed rollback
 leaves the backup in place for recovery. Directory renames do not provide crash
 atomicity or a snapshot for readers racing the commit. -/

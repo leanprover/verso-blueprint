@@ -2281,7 +2281,9 @@ lake lean <GeneratorMain>.lean -- --run <GeneratorMain>.lean --output _out/site
 The generator owns each site format directory (`html-multi/`, `html-single/`,
 `tex/`, `pdf/`) and the entire output directory of a slide deck. A successful
 build replaces each requested directory as a unit. Other formats and sibling
-files in the site root remain in place.
+files in the site root remain in place. Put files from post-render steps
+inside the relevant format directory. The build rejects loose files at the
+site root because they have no ownership marker.
 
 **Keep edits and custom assets outside generated directories.** Each directory
 has a `.vbp-generated.json` marker listing the files and directories from the

@@ -2011,10 +2011,11 @@ open VersoBlueprint.OutputTransaction in
     let some h ← readHandoff? stage path | throw <| IO.userError "Missing output handoff"
     unless h.lockedDestination == site.toString && h.workspaceRoot == root.toString do
       throw <| IO.userError "Output handoff roundtrip mismatch"
-    IO.FS.writeFile (stage / "result") "ok"
+    IO.FS.createDir (stage / "html-single")
+    IO.FS.writeFile (stage / "html-single" / "result") "ok"
     return 0
   unless (← root.readDir).size == 1 && (← site.readDir).size == 1 &&
-      (← IO.FS.readFile (site / "result")) == "ok" do
+      (← IO.FS.readFile (site / "html-single" / "result")) == "ok" do
     throw <| IO.userError "Leaked a private output handoff"
 
 private def queryImplementation : Nat := by sorry

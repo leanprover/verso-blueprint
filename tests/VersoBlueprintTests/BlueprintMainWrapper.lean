@@ -444,12 +444,12 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
     let staged := prepared.config.destination
     seen.set (prepared.text.titleString == "PDF Smoke" && staged != output &&
       (← (staged / "html-multi" / "index.html").pathExists) && !(← output.pathExists))
-    IO.FS.writeFile (staged / "post-render.txt") "ready"
+    IO.FS.writeFile (staged / "html-multi" / "post-render.txt") "ready"
   let (_, code) ← IO.FS.withIsolatedStreams <|
     Informal.PreviewManifest.blueprintMain highlightedStartupPatchDoc.toPart (options := [])
       (config := { cfg with destination := output, emitHtmlMulti := .resumeFrom path })
       (extraSteps := [step])
-  unless code == 0 && (← seen.get) && (← IO.FS.readFile (output / "post-render.txt")) == "ready" &&
+  unless code == 0 && (← seen.get) && (← IO.FS.readFile (output / "html-multi" / "post-render.txt")) == "ready" &&
       (← (output / "html-multi" / "index.html").pathExists) &&
       (← (output / "html-multi" / "xref.json").pathExists) do
     throw <| IO.userError "Resume did not emit the checked document and xrefs"
@@ -497,6 +497,26 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
       (← IO.FS.readFile (destination / "html-single")) == "conflict" &&
       (← root.readDir).size == 1 do
     throw <| IO.userError "Failed publication changed the previous output"
+  -- Site-root files have no ownership marker, even when a post-render
+  -- step writes a file with the same name. Check before installing HTML.
+  let notes := destination / "notes"
+  IO.FS.writeFile notes "user"
+  let rejected ← try
+      discard <| VersoBlueprint.OutputTransaction.run destination fun stage => pure do
+        IO.FS.createDir (stage / "html-multi")
+        IO.FS.writeFile (stage / "notes") "generated"
+        return 0
+      pure false
+    catch error => pure (error.toString.contains "format directory")
+  unless rejected && (← IO.FS.readFile notes) == "user" &&
+      (← IO.FS.readFile (html / "index.html")) == "old" do
+    throw <| IO.userError "A loose file bypassed output ownership checks"
+  let invalidRoot ← try
+      discard <| VersoBlueprint.OutputTransaction.run notes fun _ => pure do
+        throw <| IO.userError "Ran generator on a regular file"
+      pure false
+    catch error => pure (error.toString.contains "Expected an output directory")
+  unless invalidRoot do throw <| IO.userError "Accepted a non-directory destination"
   let marker := html / VersoBlueprint.OutputTransaction.markerName
   let refused := do
     try
@@ -555,6 +575,33 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
     else
       unless (← value (site / "html-single")) == "old" && !(← stage.pathExists) do
         throw <| IO.userError s!"Incomplete rollback: {message}"
+
+-- A deck moves the destination itself to old. A failed install must
+-- restore the whole deck or leave that backup available for recovery.
+#eval show IO Unit from do
+  for failRecovery in [false, true] do
+    let root ← freshBlueprintMainWrapperRoot "deck-rollback"
+    let deck := root / "deck"
+    let write (stage : System.FilePath) : IO (IO UInt32) := pure do
+      IO.FS.writeFile (stage / "index.html") "original"
+      return 0
+    discard <| VersoBlueprint.OutputTransaction.run deck write (deck := true)
+    let backup ← IO.mkRef (none : Option System.FilePath)
+    let rename (source target : System.FilePath) := do
+      if source == deck then backup.set (some target)
+      if target == deck && ((← backup.get) != some source || failRecovery) then
+        throw <| IO.userError "injected deck failure"
+      IO.FS.rename source target
+    let message ← try
+        discard <| VersoBlueprint.OutputTransaction.Internal.runWithRename rename deck write (deck := true)
+        pure ""
+      catch error => pure error.toString
+    let some old ← backup.get | throw <| IO.userError s!"Deck backup missing: {message}"
+    let restored := if failRecovery then old else deck
+    unless message.contains "injected deck failure" && (← old.pathExists) == failRecovery &&
+        (← deck.pathExists) != failRecovery && (!failRecovery || message.contains old.toString) &&
+        (← IO.FS.readFile (restored / "index.html")) == "original" do
+      throw <| IO.userError s!"Lost deck after failed install: {message}"
 
 -- Reclaim interrupted renders only for the locked destination. Keep any backup.
 #eval show IO Unit from do

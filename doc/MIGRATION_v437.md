@@ -15,7 +15,9 @@ replacement of a directory. The old `tex-cache/` under the output root is
 also unused and can be removed.
 
 Write generator assets and run post-render checks against the supplied
-temporary destination. Run dependent slide builds after the site is published.
+temporary destination. Move any loose files written by post-render steps into
+the relevant format directory, for example `html-multi/`. Run dependent slide
+builds after the site is published.
 If you previously wrote to the root of a mounted volume, use a subdirectory
 so the staging directory and destination share a writable filesystem.
 
