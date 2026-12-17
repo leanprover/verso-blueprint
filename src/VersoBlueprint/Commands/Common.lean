@@ -251,12 +251,14 @@ def previewPanelCss : String := Informal.Stylesheet.mark Informal.Stylesheet.pan
 
 /* Previewed content keeps its own spacing, except at the body's edges. */
 .bp_preview_panel_body > :first-child,
-.bp_preview_panel_body > :first-child > :first-child {
+.bp_preview_panel_body > :first-child > :first-child,
+.bp_preview_panel_body > :first-child > .vir-verso-bare:first-child > :first-child {
   margin-top: 0;
 }
 
 .bp_preview_panel_body > :last-child,
-.bp_preview_panel_body > :last-child > :last-child {
+.bp_preview_panel_body > :last-child > :last-child,
+.bp_preview_panel_body > :last-child > .vir-verso-bare:last-child > :last-child {
   margin-bottom: 0;
 }
 
