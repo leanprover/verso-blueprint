@@ -574,4 +574,138 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
   unless (VersoBlueprint.Vbp.checkGeneratedData withoutDefault).isEmpty do
     throw <| IO.userError "An unadvertised metadata-only group was rejected"
 
+#eval show IO Unit from do
+  -- Duplicate labels where a later default replaces an earlier key, missing
+  -- cache bodies, code-only groups, and external markup fallbacks must produce
+  -- identical default membership in immediate and deferred resolution.
+  let dupLabel := `dup_default_node
+  let dupEarlier := PreviewCache.statementKey dupLabel
+  let dupLater := PreviewCache.proofKey dupLabel
+  let missingBodyLabel := `missing_body_default_node
+  let missingBodyValid := PreviewCache.statementKey missingBodyLabel
+  let missingBodyBroken := PreviewCache.proofKey missingBodyLabel
+  let codeOnlyLabel := `code_only_default_node
+  let codeOnlyKey := PreviewCache.statementKey codeOnlyLabel
+  let codeMemberKey := "lean-decl:CodeOnly.Witness"
+  let brokenCodeLabel := `broken_code_only_default_node
+  let brokenCodeKey := PreviewCache.statementKey brokenCodeLabel
+  let missingCodeMemberKey := "lean-decl:CodeOnly.MissingBody"
+  let extOnlyLabel := `external_markup_default_node
+  let extOnlyKey := PreviewSource.externalMarkupKey extOnlyLabel
+  let extSupersededLabel := `external_markup_superseded_node
+  let extSupersededKey := PreviewSource.externalMarkupKey extSupersededLabel
+  let extWinnerKey := PreviewCache.proofKey extSupersededLabel
+  let mkEntry (label : Name) (key : String) (targetKind : PreviewManifest.EntryKind := .block)
+      (facet : PreviewCache.Facet := .statement) (defaultPreview : Bool := true)
+      (codeOnlyPreview : Bool := false) (leanCodePreviewKeys : Array String := #[]) :
+      PreviewManifest.Entry := {
+    label, key, targetKind, facet, title := key, defaultPreview, codeOnlyPreview, leanCodePreviewKeys
+  }
+  let mkBody (key : String) : PreviewManifest.HtmlCache.Entry :=
+    { key, html? := some s!"<p>{key}</p>" }
+  let files : PreviewManifest.PersistedFiles := {
+    manifest := {
+      previews := #[
+        mkEntry dupLabel dupEarlier (facet := .statement),
+        mkEntry dupLabel dupLater (facet := .proof),
+        mkEntry missingBodyLabel missingBodyValid (facet := .statement),
+        mkEntry missingBodyLabel missingBodyBroken (facet := .proof),
+        mkEntry `CodeOnly.Witness codeMemberKey (targetKind := .leanDecl) (defaultPreview := false),
+        mkEntry codeOnlyLabel codeOnlyKey (codeOnlyPreview := true)
+          (leanCodePreviewKeys := #[codeMemberKey]),
+        mkEntry `CodeOnly.MissingBody missingCodeMemberKey (targetKind := .leanDecl) (defaultPreview := false),
+        mkEntry brokenCodeLabel brokenCodeKey (codeOnlyPreview := true)
+          (leanCodePreviewKeys := #[missingCodeMemberKey]),
+        mkEntry extOnlyLabel extOnlyKey (targetKind := .externalMarkup),
+        mkEntry extSupersededLabel extSupersededKey (targetKind := .externalMarkup),
+        mkEntry extSupersededLabel extWinnerKey (facet := .proof)
+      ]
+    }
+    htmlCache := {
+      entries := #[
+        mkBody dupEarlier,
+        mkBody dupLater,
+        mkBody missingBodyValid,
+        mkBody codeMemberKey,
+        mkBody extOnlyKey,
+        mkBody extSupersededKey,
+        mkBody extWinnerKey
+      ]
+    }
+  }
+  let index := PreviewManifest.PreviewArtifactIndex.ofPersistedFiles files
+  let mustKey (raw : String) : IO PreviewKey := do
+    let some key := PreviewKey.ofString? raw | throw <| IO.userError s!"Invalid test key {raw}"
+    pure key
+  let cases : Array (String × Bool × Bool) := #[
+    (dupEarlier, true, false),
+    (dupLater, true, true),
+    (missingBodyValid, true, true),
+    (missingBodyBroken, false, false),
+    (codeOnlyKey, true, true),
+    (brokenCodeKey, false, false),
+    (extOnlyKey, true, true),
+    (extSupersededKey, true, false),
+    (extWinnerKey, true, true)
+  ]
+  unless index.defaultKey? dupLabel == PreviewKey.ofString? dupLater &&
+      index.defaultKey? missingBodyLabel == PreviewKey.ofString? missingBodyValid &&
+      index.defaultKey? codeOnlyLabel == PreviewKey.ofString? codeOnlyKey &&
+      index.defaultKey? brokenCodeLabel == none &&
+      index.defaultKey? extOnlyLabel == PreviewKey.ofString? extOnlyKey &&
+      index.facetKey? extOnlyLabel .statement == PreviewKey.ofString? extOnlyKey &&
+      index.defaultKey? extSupersededLabel == PreviewKey.ofString? extWinnerKey do
+    throw <| IO.userError "Final defaultKey? map disagreed with expected collision/fallback rules"
+  let available := fun key : PreviewKey => index.resolves key.value
+  let immediate := PreviewResources.immediate available index.isDefaultKey
+  for (raw, expectResolves, expectDefault) in cases do
+    let key ← mustKey raw
+    unless index.resolves raw == expectResolves && index.isDefaultKey key == expectDefault do
+      throw <| IO.userError s!"Membership mismatch for {raw}: resolves={index.resolves raw}, isDefault={index.isDefaultKey key}"
+    for defaultOnly in #[false, true] do
+      let expectedPresent := if defaultOnly then expectDefault else expectResolves
+      let mkChoice (render : PreviewResources.Render) :=
+        PreviewResources.select render #[key] (fun k => .text s!"hit:{k.value}") (fun _ => .text "miss") defaultOnly
+      let immHtml := (mkChoice immediate).render
+      let .ok defHtml := PreviewResources.finish available (mkChoice PreviewResources.deferred) index.isDefaultKey
+        | throw <| IO.userError s!"Deferred resolution failed for {raw}"
+      let expectedText := if expectedPresent then s!"hit:{raw}" else "miss"
+      unless immHtml == expectedText && defHtml.render == expectedText do
+        throw <| IO.userError s!"Immediate/deferred mismatch for {raw} (defaultOnly={defaultOnly}): imm={immHtml}, def={defHtml.render}"
+  -- Scaling control: build the final default key set once per index across many
+  -- entries including duplicate-label overrides, and verify every lookup agrees.
+  let count := 2000
+  let mut scaleEntries : Array PreviewManifest.Entry := Array.mkEmpty (count + 200)
+  let mut scaleBodies : Array PreviewManifest.HtmlCache.Entry := Array.mkEmpty (count + 200)
+  let mut expectedTrue : Array PreviewKey := Array.mkEmpty count
+  let mut expectedFalse : Array PreviewKey := Array.mkEmpty (count + 200)
+  for i in [:count] do
+    let label := Name.mkSimple s!"scale_node_{i}"
+    let stmtKey := PreviewCache.statementKey label
+    scaleEntries := scaleEntries.push (mkEntry label stmtKey (facet := .statement))
+    scaleBodies := scaleBodies.push (mkBody stmtKey)
+    if i < 200 then
+      let proofKey := PreviewCache.proofKey label
+      scaleEntries := scaleEntries.push (mkEntry label proofKey (facet := .proof))
+      scaleBodies := scaleBodies.push (mkBody proofKey)
+      expectedTrue := expectedTrue.push (← mustKey proofKey)
+      expectedFalse := expectedFalse.push (← mustKey stmtKey)
+    else
+      expectedTrue := expectedTrue.push (← mustKey stmtKey)
+    expectedFalse := expectedFalse.push (← mustKey s!"absent-scale-{i}")
+  let scaleIndex := PreviewManifest.PreviewArtifactIndex.ofPersistedFiles {
+    manifest := { previews := scaleEntries }
+    htmlCache := { entries := scaleBodies }
+  }
+  let mut hits := 0
+  for key in expectedTrue do
+    unless scaleIndex.isDefaultKey key do
+      throw <| IO.userError s!"Expected default key hit for {key.value}"
+    hits := hits + 1
+  for key in expectedFalse do
+    if scaleIndex.isDefaultKey key then
+      throw <| IO.userError s!"Unexpected default key hit for {key.value}"
+  unless hits == count && scaleIndex.defaultKeyValues.size == count do
+    throw <| IO.userError s!"Unexpected default key count: hits={hits}, setSize={scaleIndex.defaultKeyValues.size}"
+
 end Verso.VersoBlueprintTests.BlueprintPreviewResources

@@ -1432,14 +1432,20 @@ Indexes over the generated preview data used to decide whether a serialized
 preview reference can render.
 -/
 structure PreviewArtifactIndex where
+  private mk ::
   manifestKeys : Std.HashSet String := {}
   /-- Keys with a body: typed prose or a nonblank rendered fragment. -/
   bodyKeys : Std.HashSet String := {}
   previewKeys : Std.HashSet String := {}
   defaultKeys : Lean.NameMap PreviewKey := {}
+  defaultKeyValues : Std.HashSet String := {}
+
+private def defaultKeyValueSet (defaultKeys : Lean.NameMap PreviewKey) : Std.HashSet String :=
+  defaultKeys.foldl (fun (keys : Std.HashSet String) _ key => keys.insert key.value) {}
 
 private def PreviewArtifactIndex.ofKeys
-    (manifest : File) (bodyKeys : Array String) :
+    (manifest : File) (bodyKeys : Array String)
+    (defaultKeysOverride? : Option (Lean.NameMap PreviewKey) := none) :
     PreviewArtifactIndex := Id.run do
   let manifestKeys := manifest.previews.foldl
     (fun (keys : Std.HashSet String) entry => keys.insert entry.key) {}
@@ -1458,10 +1464,12 @@ private def PreviewArtifactIndex.ofKeys
           !entry.leanCodePreviewKeys.all (fun k => k != entry.key && hasCodePair k) then continue
     else unless bodyKeys.contains entry.key do continue
     previewKeys := previewKeys.insert entry.key
-    if entry.defaultPreview then
+    if defaultKeysOverride?.isNone && entry.defaultPreview then
       if let some key := PreviewKey.ofString? entry.key then
         defaultKeys := defaultKeys.insert entry.label key
-  return { manifestKeys, bodyKeys, previewKeys, defaultKeys }
+  let finalDefaultKeys := defaultKeysOverride?.getD defaultKeys
+  let defaultKeyValues := defaultKeyValueSet finalDefaultKeys
+  return { manifestKeys, bodyKeys, previewKeys, defaultKeys := finalDefaultKeys, defaultKeyValues }
 
 /-- A preview's body is its typed prose or its rendered fragment. -/
 private def PreviewArtifactIndex.ofArtifacts
@@ -1503,10 +1511,9 @@ def PreviewArtifactIndex.facetKey? (index : PreviewArtifactIndex)
     if index.resolves markupKey then PreviewKey.ofString? markupKey else none
   else none
 
-private def PreviewArtifactIndex.defaultMembership (index : PreviewArtifactIndex) : PreviewKey → Bool :=
-  let keys := index.defaultKeys.foldl
-    (fun (keys : Std.HashSet String) _ key => keys.insert key.value) {}
-  fun key => keys.contains key.value
+def PreviewArtifactIndex.isDefaultKey
+    (index : PreviewArtifactIndex) (key : PreviewKey) : Bool :=
+  index.defaultKeyValues.contains key.value
 
 /-- Install the standard page consumers of this output's prepared resources.
 The same availability index feeds relations and authored references; graph pages
@@ -1515,7 +1522,7 @@ these same presentation decisions until the completed resource set is available.
 def Files.withPageExtensions (files : Files) (impls : ExtensionImpls) : ExtensionImpls :=
   let index := PreviewArtifactIndex.ofFiles files
   let available := fun key : PreviewKey => index.resolves key.value
-  let renderPreview := PreviewResources.immediate available index.defaultMembership
+  let renderPreview := PreviewResources.immediate available index.isDefaultKey
   Informal.Commands.withPreparedGraphs impls files.graphs
     |> (Informal.Commands.withSummaryPreviewRendering · renderPreview (some index.defaultKey?))
     |> (Inline.withPreviewRendering · renderPreview)
@@ -2904,7 +2911,7 @@ def buildPreviewDataFiles
   let bodyKeys := htmlEntries.filterMap fun resource => do
     guard (resource.html.isSome || !resource.proseBlocks.isEmpty)
     return resource.key
-  let index := { PreviewArtifactIndex.ofKeys manifest bodyKeys with defaultKeys }
+  let index := PreviewArtifactIndex.ofKeys manifest bodyKeys (defaultKeysOverride? := some defaultKeys)
   let graphKey? := fun label => index.previewKey? (index.defaultKey? label)
   let mut graphEntries := #[]
   for decoded in Informal.GraphApi.cachedEntries state (some graphKey?) do
@@ -2912,7 +2919,7 @@ def buildPreviewDataFiles
     | .error err => logError s!"Blueprint manifest: malformed graph entry {err.canonicalName}: {err.message}"
     | .ok stored => graphEntries := graphEntries.push stored.data
   let graphs := graphEntries.qsort (fun a b => a.key < b.key)
-  let defaultAvailable := index.defaultMembership
+  let defaultAvailable := index.isDefaultKey
   let resolveGraph := Informal.Commands.resolveDeferredGraphs state graphs
   let resolve := fun html => PreviewResources.finish (fun key => index.resolves key.value) html defaultAvailable resolveGraph
   let serializeStart ← if verbose then IO.monoMsNow else pure 0
