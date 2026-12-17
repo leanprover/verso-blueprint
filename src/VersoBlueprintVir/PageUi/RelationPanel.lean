@@ -63,8 +63,10 @@ private def createStatusMark (doc : @& Document) (statusVal : Js.Any) : DomM Ele
   return mark
 
 /-- Build one relation list `<li>` matching `RelatedPanel.panelEntryDataHtml`:
-`[title, previewKey?, label, href?, badgeCodes, active, status?, current]`. -/
-private def createRelationRow (doc : @& Document) (idx : Nat) (entry : Js.Any) :
+`[title, previewKey?, label, href?, badgeCodes, active, status?, current]`.
+Shared page-local tables supply per-occurrence `current` and `active` overrides. -/
+private def createRelationRow (doc : @& Document) (idx : Nat) (entry : Js.Any)
+    (overrideCurrent? : Option Bool := none) (overrideInitialActive? : Option Bool := none) :
     DomM (Option RelationRow) := do
   let some arr ← jsAsArray? entry | return none
   let items ← arr.toLeanArray
@@ -77,9 +79,13 @@ private def createRelationRow (doc : @& Document) (idx : Nat) (entry : Js.Any) :
   let label ← jsAsString (← itemAt 2)
   let href ← jsAsString (← itemAt 3)
   let badgesVal ← itemAt 4
-  let initialActive ← jsAsBool (← itemAt 5)
+  let initialActive ← match overrideInitialActive? with
+    | some value => pure value
+    | none => jsAsBool (← itemAt 5)
   let statusVal ← itemAt 6
-  let current ← jsAsBool (← itemAt 7)
+  let current ← match overrideCurrent? with
+    | some value => pure value
+    | none => jsAsBool (← itemAt 7)
 
   let item ← createEl doc "li" "bp_relation_item"
   if current then addClass item "bp_relation_item_current"
@@ -106,17 +112,62 @@ private def createRelationRow (doc : @& Document) (idx : Nat) (entry : Js.Any) :
   let _ ← item.appendChild target
   return some { index := idx, title, previewKey, label, href, initialActive, current, element := item }
 
-private def readRelationEntries (wrap : @& Element) :
-    DomM (Array RelationRow) := do
-  let some script ← querySel wrap ":scope > script.bp-relation-entries"
-    | return #[]
+private def parseRelationScriptArray (script : @& Element) : DomM (Array Js.Any) := do
   -- The descriptor outlives the panel and supplies its rows again on remount.
   let raw ← getTextTrimmed script
   if raw.isEmpty then return #[]
   let parsed ← try Js.JSON.parse (← jsStr raw) catch _ => return #[]
   let some arr ← jsAsArray? parsed | return #[]
-  let items ← arr.toLeanArray
+  arr.toLeanArray
+
+private def readSharedRelationTable
+    (tablesRef : RuntimeRef (Array (String × Array Js.Any)))
+    (wrap : @& Element) (tableId : String) : DomM (Array Js.Any) := do
+  for (cachedId, cachedRows) in ← tablesRef.get do
+    if cachedId == tableId then
+      return cachedRows
+  let mut script? : Option Element := none
+  if let some ownScript ← querySel wrap ":scope > script.bp-relation-table" then
+    if (← getAttr ownScript "data-bp-relation-table") == tableId then
+      script? := some ownScript
+  if script?.isNone then
+    let doc ← Document.current
+    for candidate in ← docQuerySelAllArray doc "script.bp-relation-table" do
+      if (← getAttr candidate "data-bp-relation-table") == tableId then
+        script? := some candidate
+        break
+  let some script := script? | return #[]
+  let items ← parseRelationScriptArray script
+  tablesRef.modify (·.push (tableId, items))
+  return items
+
+private def readRelationEntries
+    (tablesRef : RuntimeRef (Array (String × Array Js.Any)))
+    (wrap : @& Element) :
+    DomM (Array RelationRow) := do
   let doc ← Document.current
+  let tableId ← getAttr wrap "data-bp-relation-table"
+  if !tableId.isEmpty then
+    let items ← readSharedRelationTable tablesRef wrap tableId
+    if items.isEmpty then return #[]
+    let currentIndex? := (← getAttr wrap "data-bp-relation-current-index").toNat?
+    let firstOtherIndex? : Option Nat :=
+      if currentIndex? == some 0 then
+        if 1 < items.size then some 1 else none
+      else
+        some 0
+    let mut rows := Array.mkEmpty items.size
+    for h : i in [:items.size] do
+      let isCurrent := currentIndex? == some i
+      let isInitialActive := firstOtherIndex? == some i
+      if let some row ← createRelationRow doc i items[i]
+          (overrideCurrent? := some isCurrent)
+          (overrideInitialActive? := some isInitialActive) then
+        rows := rows.push row
+    return rows
+  let some script ← querySel wrap ":scope > script.bp-relation-entries"
+    | return #[]
+  let items ← parseRelationScriptArray script
   let mut rows := Array.mkEmpty items.size
   for h : i in [:items.size] do
     if let some row ← createRelationRow doc i items[i] then
@@ -135,6 +186,7 @@ private structure RelationCtx where
   tracker : PlacementTracker
   registry : DismissRegistry
   panelCounterRef : RuntimeRef Nat
+  tablesRef : RuntimeRef (Array (String × Array Js.Any))
   wrap : Element
   chip : Element
   configuredMode : String
@@ -266,7 +318,7 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
     fun content title => v.surface.replace (if title.isEmpty then row.title else title) content
 
 private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationView) := do
-  let rows ← readRelationEntries ctx.wrap
+  let rows ← readRelationEntries ctx.tablesRef ctx.wrap
   let single := rows.size == 1
   let eyebrow ← getAttr ctx.wrap "data-bp-relation-eyebrow"
   let ownerTitle ← getAttr ctx.wrap "data-bp-relation-title"
@@ -401,7 +453,9 @@ private def RelationCtx.handleClick (ctx : RelationCtx) (detail : Float) : DomM 
 
 private def createRelationInstance
     (typed : TypedPreviews) (tracker : PlacementTracker) (registry : DismissRegistry)
-    (panelCounterRef : RuntimeRef Nat) (wrap chip : Element) : DomM RelationCtx := do
+    (panelCounterRef : RuntimeRef Nat)
+    (tablesRef : RuntimeRef (Array (String × Array Js.Any)))
+    (wrap chip : Element) : DomM RelationCtx := do
   let rawMode ← getAttr wrap "data-bp-preview-mode"
   let configuredMode := if rawMode == "hover" then "hover" else "pinned"
   let inSlide := (← closestEl wrap ".bp_slide_node").isSome
@@ -412,7 +466,7 @@ private def createRelationInstance
   let viewScope ← DomScope.create
   let openScope ← DomScope.create
   return {
-    typed, tracker, registry, panelCounterRef, wrap, chip
+    typed, tracker, registry, panelCounterRef, tablesRef, wrap, chip
     configuredMode, inSlide, loadingHtml
     stateRef, viewRef, hideTimerRef, viewScope, openScope
   }
@@ -425,6 +479,7 @@ def mountRelationPanels
     DomM RelationPanelController := do
   let doc ← Document.current
   let panelCounterRef ← RuntimeRef.new (0 : Nat)
+  let tablesRef ← RuntimeRef.new (#[] : Array (String × Array Js.Any))
   let instancesRef ← RuntimeRef.new (#[] : Array RelationCtx)
 
   let getOrCreateInstance (wrap chip : Element) : DomM RelationCtx := do
@@ -432,7 +487,7 @@ def mountRelationPanels
       if ← Js.strictEqual inst.wrap wrap then
         return inst
     setAttr wrap "data-bp-bound" "1"
-    let inst ← createRelationInstance typed tracker registry panelCounterRef wrap chip
+    let inst ← createRelationInstance typed tracker registry panelCounterRef tablesRef wrap chip
     instancesRef.modify (·.push inst)
     return inst
 

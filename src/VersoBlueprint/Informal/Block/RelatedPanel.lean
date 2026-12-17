@@ -531,6 +531,131 @@ def renderUsesExtra (state : TraverseState) (data : BlockData)
   renderPanel ((usesPanelConfigForBlock data).forBlock data) (blockOwner state data)
     (usesEntries state data (some (if data.isProof then .proof else .statement))) renderPreview
 
+private partial def isPureRawHtml : Output.Html → Bool
+  | .raw _ => true
+  | .seq xs => xs.all isPureRawHtml
+  | _ => false
+
+/-- Pre-rendered base rows for one group, reusable across every chip in the site.
+Per-occurrence `current` and `active` flags are reconstructed from the chip's
+index into `members` rather than re-resolving or re-serializing every row. -/
+private structure PreparedGroupTable where
+  tableId : String
+  members : Array Data.Label
+  indexByLabel : Data.LabelMap Nat
+  rowsHtml : Output.Html
+
+private structure GroupTableSessionState where
+  tables : Data.LabelMap PreparedGroupTable := Std.TreeMap.empty
+  emittedOnPage : Std.HashSet (Array String × String) := {}
+
+/-- Per-emission session that builds each group's row table once and emits it
+at most once per HTML page. -/
+structure GroupTableSession where
+  private mk ::
+  private ref : IO.Ref GroupTableSessionState
+
+/-- Create a fresh group-table cache and page emission tracker for one HTML emit. -/
+def newGroupTableSession : IO GroupTableSession :=
+  return ⟨← IO.mkRef {}⟩
+
+private def prepareGroupTable (state : TraverseState) (group : GroupRenderInfo)
+    (renderPreview : PreviewResources.Render) : PreparedGroupTable := Id.run do
+  let members := collectGroupEntries state group
+  let cfg := groupPanelConfig group.label group.title group.declared
+  let mut labels : Array Data.Label := Array.mkEmpty members.size
+  let mut indexByLabel : Data.LabelMap Nat := Std.TreeMap.empty
+  let mut rows : Array Output.Html := Array.mkEmpty members.size
+  for source in members do
+    if (indexByLabel.find? source.label).isSome then
+      continue
+    let idx := labels.size
+    labels := labels.push source.label
+    indexByLabel := indexByLabel.insert source.label idx
+    let entry := mkBlockEntry state source (groupPreviewId group.label source.label)
+    rows := rows.push (panelEntryDataHtml cfg renderPreview none entry)
+  let rawRows := jsonArrayHtml rows
+  let rowsHtml := if isPureRawHtml rawRows then .raw rawRows.render else rawRows
+  return {
+    tableId := Data.Label.publicString group.label
+    members := labels
+    indexByLabel
+    rowsHtml
+  }
+
+private def renderGroupPanel
+    (cfg : PanelConfig) (owner : PanelOwner) (table : PreparedGroupTable)
+    (currentIndex? : Option Nat) (emitTable : Bool) : Output.Html :=
+  let listed := table.members.size - (if currentIndex?.isSome then 1 else 0)
+  if listed == 0 then
+    html%{<span class={cfg.emptyChipClass} title={cfg.chipTitle 0}>{.text (cfg.chipText 0)}</span>}
+  else
+    let wrapAttrs := #[
+      ("class", cfg.wrapClass),
+      ("data-bp-preview-mode", cfg.openMode.dataValue),
+      ("data-bp-relation-eyebrow", cfg.eyebrow table.members.size),
+      ("data-bp-relation-title", owner.title),
+      ("data-bp-relation-label", Data.Label.publicString owner.label),
+      ("data-bp-relation-table", table.tableId)
+    ] ++ (currentIndex?.map (fun idx => ("data-bp-relation-current-index", toString idx))).toArray
+      ++ (cfg.note?.map (("data-bp-relation-note", ·))).toArray
+    let tableScript : Output.Html :=
+      if emitTable then
+        .element "script" #[
+          ("type", "application/json"),
+          ("class", "bp-relation-table"),
+          ("data-bp-relation-table", table.tableId)
+        ] table.rowsHtml
+      else
+        .empty
+    .element "div" wrapAttrs html%{
+      <button type="button" class={cfg.chipClass} title={cfg.chipTitle listed}
+          aria-haspopup="dialog" aria-expanded="false">
+        {.text (cfg.chipText listed)}
+      </button>
+      {tableScript}
+    }
+
+/-- Render the group-membership header extra, sharing a prepared row table and
+emitting its JSON payload at most once per page when `session?` and `pagePath?`
+are supplied. -/
+def renderGroupExtraWithSession
+    (state : TraverseState)
+    (data : BlockData)
+    (pagePath? : Option (Array String))
+    (session? : Option GroupTableSession := none)
+    (renderPreview : PreviewResources.Render := PreviewResources.immediate) :
+    IO (Option Output.Html) := do
+  match data.isProof, groupRenderInfo? state data with
+  | true, _ => return none
+  | false, none => return none
+  | false, some group =>
+    let table ← match session? with
+      | none => pure (prepareGroupTable state group renderPreview)
+      | some session => do
+        let st ← session.ref.get
+        match st.tables.find? group.label with
+        | some cached => pure cached
+        | none =>
+          let built := prepareGroupTable state group renderPreview
+          session.ref.modify fun s => { s with tables := s.tables.insert group.label built }
+          pure built
+    if group.declared && table.members.all (· == data.label) then
+      return none
+    let currentIndex? := table.indexByLabel.find? data.label
+    let listed := table.members.size - (if currentIndex?.isSome then 1 else 0)
+    let emitTable ←
+      if listed == 0 then pure false
+      else match session?, pagePath? with
+        | some session, some pagePath =>
+          session.ref.modifyGet fun s =>
+            let key := (pagePath, group.label.toString)
+            if s.emittedOnPage.contains key then (false, s)
+            else (true, { s with emittedOnPage := s.emittedOnPage.insert key })
+        | _, _ => pure true
+    let cfg := (groupPanelConfig group.label group.title group.declared).forBlock data
+    return some (renderGroupPanel cfg { title := group.title, label := group.label } table currentIndex? emitTable)
+
 /-- Render the group-membership header extra, if the block belongs to a group. -/
 def renderGroupExtra
     (state : TraverseState)
@@ -541,14 +666,12 @@ def renderGroupExtra
   | true, _ => return none
   | false, none => return none
   | false, some group =>
-    let members := collectGroupEntries state group
-    if group.declared && members.all (·.label == data.label) then
+    let table := prepareGroupTable state group renderPreview
+    if group.declared && table.members.all (· == data.label) then
       return none
-    let panelEntries := members.map fun source =>
-      { mkBlockEntry state source (groupPreviewId data.label source.label) with
-        current := source.label == data.label }
+    let currentIndex? := table.indexByLabel.find? data.label
     let cfg := (groupPanelConfig group.label group.title group.declared).forBlock data
-    return some (renderPanel cfg { title := group.title, label := group.label } panelEntries renderPreview)
+    return some (renderGroupPanel cfg { title := group.title, label := group.label } table currentIndex? true)
 
 end RelatedPanel
 end Informal

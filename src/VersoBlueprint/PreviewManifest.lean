@@ -1519,14 +1519,15 @@ def PreviewArtifactIndex.isDefaultKey
 The same availability index feeds relations and authored references; graph pages
 reuse the already-finalized graph objects. Resource-body construction defers
 these same presentation decisions until the completed resource set is available. -/
-def Files.withPageExtensions (files : Files) (impls : ExtensionImpls) : ExtensionImpls :=
+def Files.withPageExtensions (files : Files) (impls : ExtensionImpls)
+    (groupTables? : Option Informal.RelatedPanel.GroupTableSession := none) : ExtensionImpls :=
   let index := PreviewArtifactIndex.ofFiles files
   let available := fun key : PreviewKey => index.resolves key.value
   let renderPreview := PreviewResources.immediate available index.isDefaultKey
   Informal.Commands.withPreparedGraphs impls files.graphs
     |> (Informal.Commands.withSummaryPreviewRendering · renderPreview (some index.defaultKey?))
     |> (Inline.withPreviewRendering · renderPreview)
-    |> (Block.withPreviewRendering · renderPreview)
+    |> (Block.withPreviewRendering · renderPreview groupTables?)
 
 private def PreviewArtifactIndex.previewKey?
     (index : PreviewArtifactIndex) (key? : Option Informal.PreviewKey) :
@@ -3200,9 +3201,10 @@ private def emitBlueprintHtml
   withTimedBuildProgress cfg.verbose s!"writing {modeDescription} xrefs" <|
     emitXrefsJson htmlRoot prepared.state
   let impls ← read
+  let groupTables ← Informal.RelatedPanel.newGroupTableSession
   let pageImpls := match prepared.previewFiles? with
-    | none => impls
-    | some files => files.withPageExtensions impls
+    | none => Block.withPreviewRendering impls PreviewResources.immediate (some groupTables)
+    | some files => files.withPageExtensions impls (some groupTables)
   withReader (fun _ => pageImpls) <|
     withTimedBuildProgress cfg.verbose s!"emitting {modeDescription} HTML" prepared.emit
   if prepared.previewFiles?.isSome then

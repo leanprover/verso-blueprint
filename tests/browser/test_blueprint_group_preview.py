@@ -92,3 +92,162 @@ class TestBlueprintGroupPreview:
 
         expect(wrapper.locator(".bp_extra_slot_group")).to_have_count(0)
         assert_no_runtime_errors(errors)
+
+    def test_group_page_local_table_shared_across_chips_and_repeated_opens(
+        self, server: str, page: Page
+    ):
+        errors = record_runtime_errors(page)
+        page.goto(f"{server}/Group-Previews/")
+
+        # Exactly one page-local table script exists for preview_group across all three chips.
+        shared_tables = page.locator(
+            'script.bp-relation-table[data-bp-relation-table="preview_group"]'
+        )
+        expect(shared_tables).to_have_count(1)
+
+        target_wrap = page.locator(
+            '.bp_wrapper[title="group_target"] .bp_extra_slot_group .bp_relation_wrap'
+        ).first
+        peer1_wrap = page.locator(
+            '.bp_wrapper[title="group_peer_one"] .bp_extra_slot_group .bp_relation_wrap'
+        ).first
+        peer2_wrap = page.locator(
+            '.bp_wrapper[title="group_peer_two"] .bp_extra_slot_group .bp_relation_wrap'
+        ).first
+
+        expect(target_wrap).to_have_attribute("data-bp-relation-table", "preview_group")
+        expect(target_wrap).to_have_attribute("data-bp-relation-current-index", "0")
+        expect(target_wrap.locator(":scope > script.bp-relation-table")).to_have_count(1)
+
+        expect(peer1_wrap).to_have_attribute("data-bp-relation-table", "preview_group")
+        expect(peer1_wrap).to_have_attribute("data-bp-relation-current-index", "1")
+        expect(peer1_wrap.locator(":scope > script.bp-relation-table")).to_have_count(0)
+
+        expect(peer2_wrap).to_have_attribute("data-bp-relation-table", "preview_group")
+        expect(peer2_wrap).to_have_attribute("data-bp-relation-current-index", "2")
+        expect(peer2_wrap.locator(":scope > script.bp-relation-table")).to_have_count(0)
+
+        # Direct uses / used-by panels remain independent inline scripts.
+        used_by_wrap = page.locator(
+            '.bp_wrapper[title="group_target"] .bp_extra_slot_used_by .bp_relation_wrap'
+        ).first
+        expect(used_by_wrap.locator(":scope > script.bp-relation-entries")).to_have_count(1)
+
+        # Open group_target (index 0): target is current (span, not link), peer_one is active.
+        panel0 = open_relation_popup(page, target_wrap.locator(".bp_relation_chip").first)
+        expect(shared_tables).to_have_count(1)
+        expect(panel0.locator(".bp_relation_item")).to_have_count(3)
+        expect(panel0.locator(".bp_relation_item").nth(0)).to_have_class(
+            re.compile(r"bp_relation_item_current")
+        )
+        expect(panel0.locator(".bp_relation_item").nth(0).locator("a.bp_relation_target")).to_have_count(0)
+        expect(panel0.locator(".bp_relation_item").nth(1)).to_have_class(
+            re.compile(r"bp_relation_item_active")
+        )
+        expect(panel0.locator(".bp_relation_item").nth(1).locator("a.bp_relation_target")).to_have_attribute(
+            "href", re.compile(r"#")
+        )
+        expect(panel0.locator(".bp_relation_preview_body")).to_contain_text(
+            "First peer in the same group."
+        )
+        page.keyboard.press("Escape")
+        expect(panel0).to_have_count(0)
+
+        # Open group_peer_one (index 1, no child <script>): peer_one is current, group_target is active.
+        panel1 = open_relation_popup(page, peer1_wrap.locator(".bp_relation_chip").first)
+        expect(shared_tables).to_have_count(1)
+        expect(panel1.locator(".bp_relation_item")).to_have_count(3)
+        expect(panel1.locator(".bp_relation_item").nth(1)).to_have_class(
+            re.compile(r"bp_relation_item_current")
+        )
+        expect(panel1.locator(".bp_relation_item").nth(1).locator("a.bp_relation_target")).to_have_count(0)
+        expect(panel1.locator(".bp_relation_item").nth(0)).to_have_class(
+            re.compile(r"bp_relation_item_active")
+        )
+        expect(panel1.locator(".bp_relation_item").nth(0).locator("a.bp_relation_target")).to_have_attribute(
+            "href", re.compile(r"#")
+        )
+        expect(panel1.locator(".bp_relation_preview_body")).to_contain_text(
+            "Target statement in a declared group."
+        )
+        # Hovering group_peer_two switches the preview using the shared table's row metadata.
+        panel1.locator(".bp_relation_item").nth(2).hover()
+        expect(panel1.locator(".bp_relation_preview_body")).to_contain_text(
+            "Second peer in the same group."
+        )
+        page.keyboard.press("Escape")
+        expect(panel1).to_have_count(0)
+
+        # Open group_peer_two (index 2): peer_two is current, group_target is active.
+        panel2 = open_relation_popup(page, peer2_wrap.locator(".bp_relation_chip").first)
+        expect(panel2.locator(".bp_relation_item").nth(2)).to_have_class(
+            re.compile(r"bp_relation_item_current")
+        )
+        expect(panel2.locator(".bp_relation_item").nth(0)).to_have_class(
+            re.compile(r"bp_relation_item_active")
+        )
+        expect(panel2.locator(".bp_relation_preview_body")).to_contain_text(
+            "Target statement in a declared group."
+        )
+        page.keyboard.press("Escape")
+        expect(panel2).to_have_count(0)
+
+        # Repeated open of group_target still finds the shared table and restores its own state.
+        panel0_again = open_relation_popup(page, target_wrap.locator(".bp_relation_chip").first)
+        expect(shared_tables).to_have_count(1)
+        expect(panel0_again.locator(".bp_relation_item").nth(0)).to_have_class(
+            re.compile(r"bp_relation_item_current")
+        )
+        expect(panel0_again.locator(".bp_relation_item").nth(1)).to_have_class(
+            re.compile(r"bp_relation_item_active")
+        )
+        expect(panel0_again.locator(".bp_relation_preview_body")).to_contain_text(
+            "First peer in the same group."
+        )
+        page.keyboard.press("Escape")
+        expect(panel0_again).to_have_count(0)
+        assert_no_runtime_errors(errors)
+
+    def test_group_shared_table_preserves_unavailable_preview_and_links(
+        self, server: str, page: Page
+    ):
+        errors = record_runtime_errors(page)
+        page.goto(f"{server}/Group-Previews/")
+
+        # Clear previewKey for group_peer_two in the shared table before first open
+        # to verify the browser runtime handles null preview keys in shared tables
+        # while keeping links and sibling previews working across chips.
+        page.evaluate(
+            """
+            () => {
+              const script = document.querySelector(
+                'script.bp-relation-table[data-bp-relation-table="preview_group"]'
+              );
+              const rows = JSON.parse(script.textContent);
+              rows[2][1] = null;
+              script.textContent = JSON.stringify(rows);
+            }
+            """
+        )
+
+        peer1_chip = page.locator(
+            '.bp_wrapper[title="group_peer_one"] .bp_extra_slot_group .bp_relation_chip'
+        ).first
+        panel1 = open_relation_popup(page, peer1_chip)
+        expect(panel1.locator(".bp_relation_preview_body")).to_contain_text(
+            "Target statement in a declared group."
+        )
+        peer2_item = panel1.locator(".bp_relation_item").nth(2)
+        expect(peer2_item.locator("a.bp_relation_target")).to_have_attribute(
+            "href", re.compile(r"#")
+        )
+        peer2_item.hover()
+        expect(panel1.locator(".bp_relation_preview_body")).to_contain_text(
+            "Preview unavailable"
+        )
+        expect(panel1.locator(".bp_relation_preview_body")).to_contain_text(
+            "This block has no rendered preview."
+        )
+        page.keyboard.press("Escape")
+        expect(panel1).to_have_count(0)
+        assert_no_runtime_errors(errors)
