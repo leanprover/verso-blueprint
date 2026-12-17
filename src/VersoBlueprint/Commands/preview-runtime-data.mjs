@@ -346,158 +346,6 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     });
   }
 
-  export function decodeBlueprintGroups(data) {
-    if (!data || typeof data !== "object" || Array.isArray(data)) {
-      throw new Error("Blueprint manifest must be an object with a groups array");
-    }
-    const groups = data.groups;
-    if (!Array.isArray(groups)) {
-      throw new Error("Blueprint manifest is missing groups array");
-    }
-    const groupsByLabel = new Map();
-    const memberGroupsByLabel = new Map();
-    groups.forEach(function (group, index) {
-      if (!group || typeof group !== "object" || Array.isArray(group)) {
-        throw new Error("Blueprint manifest group " + index + " must be an object");
-      }
-      const label = typeof group.label === "string" ? group.label.trim() : "";
-      if (!label) {
-        throw new Error("Blueprint manifest group " + index + " is missing label");
-      }
-      if (!Array.isArray(group.entries)) {
-        throw new Error("Blueprint manifest group " + label + " is missing entries array");
-      }
-      if (groupsByLabel.has(label)) {
-        throw new Error("Blueprint manifest contains duplicate group " + label);
-      }
-      const title = typeof group.title === "string" ? group.title.trim() : "";
-      if (!title) {
-        throw new Error("Blueprint manifest group " + label + " is missing title");
-      }
-      const memberLabels = new Set();
-      group.entries.forEach(function (member, memberIndex) {
-        if (!member || typeof member !== "object" || Array.isArray(member)) {
-          throw new Error(
-            "Blueprint manifest group " + label + " member " + memberIndex + " must be an object"
-          );
-        }
-        const memberLabel = typeof member.label === "string" ? member.label.trim() : "";
-        if (!memberLabel) {
-          throw new Error(
-            "Blueprint manifest group " + label + " member " + memberIndex + " is missing label"
-          );
-        }
-        if (memberLabels.has(memberLabel)) {
-          throw new Error(
-            "Blueprint manifest contains duplicate member " + memberLabel + " in group " + label
-          );
-        }
-        memberLabels.add(memberLabel);
-        if (memberGroupsByLabel.has(memberLabel)) {
-          throw new Error(
-            "Blueprint manifest member " + memberLabel + " belongs to multiple groups: " +
-              memberGroupsByLabel.get(memberLabel) + " and " + label
-          );
-        }
-        memberGroupsByLabel.set(memberLabel, label);
-      });
-      groupsByLabel.set(label, group);
-    });
-    return {
-      groups: groups,
-      groupsByLabel: groupsByLabel,
-      memberGroupsByLabel: memberGroupsByLabel
-    };
-  }
-
-  function validateBlueprintGroupJoins(previews, groupData, nodes) {
-    const matchedMembers = new Set();
-    function checkJoin(context, rawLabel, rawParent, rawParentTitle) {
-      const label = typeof rawLabel === "string" ? rawLabel.trim() : "";
-      if (!label) {
-        throw new Error("Blueprint manifest " + context + " is missing label");
-      }
-      const hasParent = rawParent !== null && typeof rawParent !== "undefined";
-      const parent = typeof rawParent === "string" ? rawParent.trim() : "";
-      if (hasParent && !parent) {
-        throw new Error("Blueprint manifest " + context + " has invalid parent");
-      }
-      if (!hasParent) {
-        if (rawParentTitle !== null && typeof rawParentTitle !== "undefined") {
-          throw new Error(
-            "Blueprint manifest " + context + " has parentTitle without parent"
-          );
-        }
-        if (groupData.memberGroupsByLabel.has(label)) {
-          throw new Error(
-            "Blueprint manifest " + context +
-              " has no parent but is listed in group " + groupData.memberGroupsByLabel.get(label)
-          );
-        }
-        return;
-      }
-      const group = groupData.groupsByLabel.get(parent);
-      if (!group) {
-        throw new Error(
-          "Blueprint manifest " + context + " references missing group " + parent
-        );
-      }
-      if (rawParentTitle !== group.title) {
-        throw new Error(
-          "Blueprint manifest " + context +
-            " has inconsistent parentTitle for group " + parent
-        );
-      }
-      const memberGroup = groupData.memberGroupsByLabel.get(label);
-      if (!memberGroup) {
-        throw new Error(
-          "Blueprint manifest " + context + " is missing from group " + parent
-        );
-      }
-      if (memberGroup !== parent) {
-        throw new Error(
-          "Blueprint manifest " + context + " belongs to group " + memberGroup +
-            " but references " + parent
-        );
-      }
-      matchedMembers.add(label);
-    }
-    if (!Array.isArray(nodes)) {
-      throw new Error("Blueprint manifest is missing nodes array");
-    }
-    const nodeLabels = new Set();
-    nodes.forEach(function (row) {
-      if (!row || typeof row !== "object") return;
-      const label = typeof row.label === "string" ? row.label.trim() : "";
-      if (label) nodeLabels.add(label);
-      if (row.bodyless !== null && typeof row.bodyless !== "undefined") {
-        if (typeof row.bodyless !== "object" || Array.isArray(row.bodyless)) {
-          throw new Error("Blueprint manifest node " + label + " has invalid bodyless metadata");
-        }
-        checkJoin("bodyless node " + label, row.label, row.bodyless.parent, row.bodyless.parentTitle);
-      }
-    });
-    previews.forEach(function (entry) {
-      if (!entry || (entry.targetKind !== "block" && entry.targetKind !== "externalMarkup")) {
-        return;
-      }
-      checkJoin("entry " + entry.key, entry.label, entry.parent, entry.parentTitle);
-    });
-    // Every group member joins to a preview facet or to the metadata of its bodyless node,
-    // and must have an included node row.
-    groupData.groups.forEach(function (group) {
-      group.entries.forEach(function (member) {
-        const memberLabel = member.label.trim();
-        if (!matchedMembers.has(memberLabel) || !nodeLabels.has(memberLabel)) {
-          throw new Error(
-            "Blueprint manifest group " + group.label.trim() + " member " + memberLabel +
-              " has no matching manifest entry"
-          );
-        }
-      });
-    });
-  }
-
   export function decodeBlueprintSourceDocuments(data) {
     if (!data || typeof data !== "object" || Array.isArray(data)) {
       throw new Error("Blueprint manifest must be an object with a sourceDocuments array");
@@ -531,8 +379,6 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
 
   export function decodeBlueprintManifestFile(data, previews) {
     const previewMap = previews instanceof Map ? previews : decodeBlueprintManifest(data);
-    const groupData = decodeBlueprintGroups(data);
-    validateBlueprintGroupJoins(previewMap, groupData, data.nodes);
     const sourceData = decodeBlueprintSourceDocuments(data);
     const canonicalDefaults = new Set();
     const defaultByLabel = Object.create(null);
@@ -575,8 +421,6 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     return {
       previews: previewMap,
       virIndex: { defaultByLabel, entriesByLabel, declsByLabel },
-      groups: groupData.groups,
-      groupsByLabel: groupData.groupsByLabel,
       sourceDocuments: sourceData.sourceDocuments,
       sourceDocumentsById: sourceData.sourceDocumentsById,
       texPrelude:

@@ -56,17 +56,6 @@ async function resolveRequest(data, request, manifest = fixture.manifest) {
       // These policies now have one Lean authority. Static fixture expectations
       // guard semantics; Chromium compares the actual browser API to this oracle.
       return nativeLookup(manifest, request);
-    case "group": {
-      const group = decodeBlueprintManifestFile(manifest).groupsByLabel.get(value) ?? null;
-      return {
-        ok: !!group,
-        key: value,
-        reason: value ? (group ? "" : "group-entry-missing") : "missing-group",
-        label: value,
-        value: group,
-        href: ""
-      };
-    }
     case "sourceDocument": {
       const document = value ? await data.loadSourceDocument(value) : null;
       return {
@@ -93,8 +82,6 @@ function valueIdentity(kind, result) {
     case "declaration":
     case "sourceMetadata":
       return result.manifestEntry?.key || "";
-    case "group":
-      return result.value?.label || "";
     case "sourceDocument":
       return result.value?.id || "";
     default:
@@ -103,7 +90,7 @@ function valueIdentity(kind, result) {
 }
 
 function snapshot(request, result) {
-  const hasSourceLocation = request.kind !== "group" && request.kind !== "sourceDocument";
+  const hasSourceLocation = request.kind !== "sourceDocument";
   const sourceLocation = result.sourceLocation || result.manifestEntry?.sourceLocation || null;
   return {
     id: request.id,
