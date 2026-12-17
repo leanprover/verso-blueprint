@@ -58,6 +58,17 @@ Elaboration, traversal, and rendering are standard, using {ref VersoManual} help
 
 -/
 
+private def hasEnclosingCustomBlock
+    (id : Verso.Multi.InternalId) (blockContext : Array Manual.BlockContext) : Bool :=
+  let ancestors :=
+    match blockContext.back? with
+    | some (.other container) =>
+      if container.id == some id then blockContext.pop else blockContext
+    | _ => blockContext
+  ancestors.any fun
+    | .other _ => true
+    | _ => false
+
 open Verso.Doc.Html in
 /-- Render this occurrence with relation previews restricted to the resources
 prepared for its output. Semantic resolution and numbering remain occurrence-owned. -/
@@ -134,7 +145,13 @@ private def informalBlockToHtml
           | none => blocks.mapM goB
         let codeEntry := (headingParts?.map (·.codeEntry)).getD .empty
         let usesEntry := RelatedPanel.renderUsesExtra s data renderPreview
-        let pagePath? := (s.externalTags[id]?.map (·.path))
+        -- Only top-level (or built-in container) blocks can reliably claim a page's
+        -- shared group-table slot; a custom enclosing block extension may discard
+        -- this child's rendered HTML, so nested occurrences stay self-contained
+        -- while still reusing the cached prepared table.
+        let pagePath? :=
+          if hasEnclosingCustomBlock id ctxt.blockContext then none
+          else s.externalTags[id]?.map (·.path)
         let groupExtra? ← RelatedPanel.renderGroupExtraWithSession s data pagePath? groupTables? renderPreview
         let headerExtras := HeaderExtras.forFacet data.isProof (HeaderExtra.uses usesEntry) fun _ => {
           group? := groupExtra?.map HeaderExtra.group

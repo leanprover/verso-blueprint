@@ -3201,10 +3201,11 @@ private def emitBlueprintHtml
   withTimedBuildProgress cfg.verbose s!"writing {modeDescription} xrefs" <|
     emitXrefsJson htmlRoot prepared.state
   let impls ← read
-  let groupTables ← Informal.RelatedPanel.newGroupTableSession
-  let pageImpls := match prepared.previewFiles? with
-    | none => Block.withPreviewRendering impls PreviewResources.immediate (some groupTables)
-    | some files => files.withPageExtensions impls (some groupTables)
+  let pageImpls ← match prepared.previewFiles? with
+    | none => pure impls
+    | some files => do
+      let groupTables ← Informal.RelatedPanel.newGroupTableSession
+      pure (files.withPageExtensions impls (some groupTables))
   withReader (fun _ => pageImpls) <|
     withTimedBuildProgress cfg.verbose s!"emitting {modeDescription} HTML" prepared.emit
   if prepared.previewFiles?.isSome then

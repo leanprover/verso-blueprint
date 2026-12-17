@@ -708,4 +708,93 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
   unless hits == count && scaleIndex.defaultKeyValues.size == count do
     throw <| IO.userError s!"Unexpected default key count: hits={hits}, setSize={scaleIndex.defaultKeyValues.size}"
 
+#docs (Manual) groupEmitterDoc "Group emitter regressions" :=
+:::::::
+:::group "emitter_shared_group"
+Shared emitter group
+:::
+
+:::theorem "emitter_group_one" (parent := "emitter_shared_group")
+First emitter group member.
+:::
+
+:::theorem "emitter_group_two" (parent := "emitter_shared_group")
+Second emitter group member.
+:::
+
+:::theorem "emitter_group_three" (parent := "emitter_shared_group")
+Third emitter group member.
+:::
+:::::::
+
+#eval IO.FS.withTempDir fun root => do
+  let impls : ExtensionImpls := extension_impls%
+  let model : RenderModel := blueprint_render_model%
+  let part := groupEmitterDoc.toPart
+  -- Plain generation must preserve an explicitly supplied Block.informal.toHtml hook.
+  let some descriptor := impls.getBlock? ``Informal.Block.informal
+    | throw <| IO.userError "Missing Block.informal descriptor"
+  let customImpls := impls.insertBlock ``Informal.Block.informal {
+    descriptor with toHtml := some fun _ _ _ _ _ => pure (.raw "CUSTOM_PLAIN_BLOCK_MARKER") }
+  let plainCfg : RenderConfig := {
+    features := {}, destination := root / "plain-custom"
+    emitHtmlSingle := .immediately, emitHtmlMulti := .immediately }
+  let (_, plainCode) ← IO.FS.withIsolatedStreams <|
+    PreviewManifest.blueprintMain part (extensionImpls := customImpls)
+      (options := []) (config := plainCfg) (model := model)
+  unless plainCode == 0 do
+    throw <| IO.userError s!"Plain custom-hook generation failed with exit code {plainCode}"
+  for rel in #["html-single/index.html", "html-multi/index.html"] do
+    let page ← IO.FS.readFile (plainCfg.destination / rel)
+    unless countSubstr page "CUSTOM_PLAIN_BLOCK_MARKER" == 3 &&
+        countSubstr page "class=\"bp-relation-table\"" == 0 do
+      throw <| IO.userError s!"Plain generation dropped custom Block.informal hook in {rel}"
+  -- Prepared generation with ordinary top-level members emits 3 chips and 1 shared table per page.
+  let ordinaryCfg : RenderConfig := {
+    features := {}, destination := root / "prepared-ordinary"
+    emitHtmlSingle := .immediately, emitHtmlMulti := .immediately }
+  let (_, ordCode) ← IO.FS.withIsolatedStreams <|
+    PreviewManifest.blueprintMainWithPreviewData part [] impls (config := ordinaryCfg) (model := model)
+  unless ordCode == 0 do
+    throw <| IO.userError s!"Prepared ordinary group generation failed with exit code {ordCode}"
+  for rel in #["html-single/index.html", "html-multi/index.html"] do
+    let page ← IO.FS.readFile (ordinaryCfg.destination / rel)
+    unless countSubstr page "data-bp-relation-current-index=" == 3 &&
+        countSubstr page "class=\"bp-relation-table\"" == 1 do
+      throw <| IO.userError s!"Prepared ordinary group output had wrong chip/table count in {rel}"
+  -- A discarding custom wrapper around the first group member must not consume
+  -- the page's shared table emission claim for surviving top-level members.
+  let hideOnceImpls := impls.insertBlock `hideOnceGroupMember {
+    traverse := fun _ _ _ => pure none
+    toHtml := some fun _ goB _ _ contents => do
+      let _ ← contents.mapM goB
+      pure .empty
+    toTeX := none }
+  let wrappedPart := { part with
+    content := part.content.map fun (block : Doc.Block Manual) => block.rewriteOther
+      (fun go container contents => .other container (contents.map go))
+      (fun _ go container contents =>
+        let wrapped := Doc.Block.other container (contents.map go)
+        if container.name == ``Informal.Block.informal then
+          match fromJson? (α := BlockOccurrence) container.data with
+          | .ok occurrence =>
+            if occurrence.label == `emitter_group_one then
+              .other { name := `hideOnceGroupMember } #[wrapped]
+            else wrapped
+          | _ => wrapped
+        else wrapped) }
+  let wrappedCfg : RenderConfig := {
+    features := {}, destination := root / "prepared-discarded-first"
+    emitHtmlSingle := .immediately, emitHtmlMulti := .immediately }
+  let (_, wrappedCode) ← IO.FS.withIsolatedStreams <|
+    PreviewManifest.blueprintMainWithPreviewData wrappedPart [] hideOnceImpls
+      (config := wrappedCfg) (model := model)
+  unless wrappedCode == 0 do
+    throw <| IO.userError s!"Prepared wrapped group generation failed with exit code {wrappedCode}"
+  for rel in #["html-single/index.html", "html-multi/index.html"] do
+    let page ← IO.FS.readFile (wrappedCfg.destination / rel)
+    unless countSubstr page "data-bp-relation-current-index=" == 2 &&
+        countSubstr page "class=\"bp-relation-table\"" == 1 do
+      throw <| IO.userError s!"Discarded first nested block dropped shared group table in {rel}: chips={countSubstr page "data-bp-relation-current-index="}, tables={countSubstr page "class=\"bp-relation-table\""}"
+
 end Verso.VersoBlueprintTests.BlueprintPreviewResources
