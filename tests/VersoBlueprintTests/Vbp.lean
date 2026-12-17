@@ -3549,6 +3549,20 @@ run_cmd liftTermElabM do
         let manifest : ManifestFile := { nodes, frontier }
         let decoded ← IO.ofExcept (fromJson? (α := ManifestFile) (toJson manifest))
         IO.ofExcept (executeQuery decoded ["frontier", "frontier-demand-parent"])
+      -- An exact query must follow captured citations through policy targets even
+      -- when the helper has no rendered row.
+      let queryGoals := VersoBlueprint.Vbp.Navigation.prepare { nodes := #[row parent], frontier }
+      unless (queryGoals.directUses? source).any (fun uses =>
+          uses.size == 1 && (uses[0]?.map (·.citationChecks)) == some edge.citationChecks) do
+        throwError "Direct uses lost the captured citation checks"
+      let some paths := queryGoals.reachableActions? source | throwError "Missing the authored parent"
+      unless paths.any (fun route => route.action == .finishNative proofCheck &&
+          route.path.any (·.edgePurpose == .policy)) do
+        throwError "Exact navigation lost the helper proof through the policy"
+      if expected == .statement then
+        let some targets := queryGoals.reachableActions? parentStatement | throwError "Missing the requested statement"
+        unless targets.any (fun route => route.action == .createTarget parentStatement && route.path.isEmpty) do
+          throwError "A direct creation target must have an empty navigation path"
       let offsite ← query #[row parent]
       let onsite ← query #[row parent, row helper]
       let proofAction (reply : Json) := (jsonArrayField? reply "nextActions").bind fun actions =>
@@ -3557,6 +3571,65 @@ run_cmd liftTermElabM do
       unless proofAction onsite == some action &&
           (jsonArrayField? action "path").any (·.any (jsonStringField? · "edgePurpose" == some "policy")) do
         throwError "Rendering the helper changed its exact frontier action or path"
+  finally
+    setEnv before
+
+-- A review outside the selected obligations stays discoverable even when
+-- every selected request has been met.
+#eval show IO Unit from do
+  let input ← withMockEvidence fixture `nativeProof proofKey mockProof
+  let input ← withMockEvidence input `claimReview reviewKey mockReview
+  let snapshot : Assessment.Snapshot := { registry := ← registry input, uses := #[] }
+  let query := VersoBlueprint.Vbp.Navigation.prepare { frontier := snapshot.frontier }
+  let some routes := query.reachableActions? leanKey | throw (IO.userError "Missing the Lean endpoint")
+  expect "An optional review remains reachable on a complete blueprint"
+    (snapshot.completionIndex.progress.blueprint.complete && snapshot.registry.actionable.isEmpty &&
+      routes.map (·.action) == #[.reviewCorrespondence translationKey relationReviewKey])
+
+-- An unwritten proof can already be a prerequisite of a correspondence.
+-- Reaching its requirement must expose creation without inventing a realization.
+private def requestedProposition : Prop := True
+
+open Lean Elab Command in
+set_option verso.blueprint.policies "[]" in
+run_cmd liftTermElabM do
+  let before ← getEnv
+  try
+    let a : RealizationKey := ⟨label "frontier-demand-parent", `blueprintFixtures, `verso, `statement⟩
+    let b : RealizationKey := { a with node := label "frontier-demand-helper" }
+    let proof := { a with format := `lean, role := `proof }
+    let demand : RequirementKey := ⟨.realization proof, `expectedProof⟩
+    let link : TranslationKey := ⟨`blueprintFixtures, `dependentReview⟩
+    let review : RequirementKey := ⟨.translation link, `faithful⟩
+    Authoring.configureProject `blueprintFixtures
+    Authoring.expectNative `requestedProof a.node ``requestedProposition
+    let .ok baseline ← Assessment.run | throwError "Could not assess the proof request"
+    Authoring.stage `dependentReview {
+      translations := #[{ key := link, kind := .correspondence, source := #[a], target := #[b], required := #[review] }]
+      requirements := #[{ key := review, expected := .review `fidelity `Alice, prerequisites := #[demand] }] }
+    let .ok snapshot ← Assessment.run | throwError "Could not assess the dependent review"
+    let some counts := baseline.completionIndex.byNode[b.node]? | throwError "Missing helper obligations"
+    unless snapshot.completionIndex.byNode[b.node]? == some counts do
+      throwError "The correspondence changed the helper's own obligations"
+    unless snapshot.registry.reviewStandingFor review == .awaitingReview &&
+        snapshot.frontier.requirements.any (fun row =>
+          row.key == review && row.status == .blocked && row.prerequisites == #[demand]) do
+      throwError "The review awaits evidence locally but depends on the missing proof"
+    let manifest := frontierFixture b.node snapshot.frontier (some (snapshot.assessmentFor b.node))
+      ((Informal.RealizationDisplay.Index.build snapshot.registry).node b.node)
+    let some routes := (VersoBlueprint.Vbp.Navigation.prepare manifest).reachableActions? b
+      | throwError "Missing the review endpoint"
+    let cli ← IO.ofExcept (executeQuery manifest ["frontier", "frontier-demand-helper"])
+    let actions ← typedActions cli
+    let reviewAction := Action.reviewCorrespondence link review
+    unless routes.any (fun r => r.action == reviewAction && r.reviewAnchor? == some b) &&
+        actions.contains reviewAction do
+      throwError "A blocked review must remain reachable from its endpoint"
+    unless (snapshot.registry.realization? proof).isNone &&
+        routes.any (fun r => r.action == .createTarget proof &&
+          r.path.map (·.target) == #[.requirement review, .requirement demand]) &&
+        actions.contains (.createTarget proof) do
+      throwError "Navigation lost a proof requested through a review prerequisite"
   finally
     setEnv before
 
@@ -4900,6 +4973,50 @@ end TypedFrontier
       ]
     }
   }
+  -- Two roles of one node reach the same review. Filtering a single node-wide
+  -- witness by its first step would lose one role. Only the proof cites ambigA.
+  let proofRoot := { revRoot with role := `proof }
+  let cite (source target : Informal.Realizations.RealizationKey) : Informal.Frontier.UseEdge :=
+    { source, authoredSelector := .exact target, selectedTargets := #[target],
+      edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular,
+      defaultVisible := true }
+  let splitGoals : ManifestFile := { multiAnchorManifest with
+    frontier := { multiAnchorManifest.frontier with
+      uses := #[cite revRoot offA, cite proofRoot offB, cite proofRoot ambigA]
+      requirements := multiAnchorManifest.frontier.requirements.push
+        { key := reqA, prerequisites := #[], status := .pending, ordinaryNative := true }
+      actions := multiAnchorManifest.frontier.actions.push
+        { action := .finishNative reqA, anchors := #[ambigA] } } }
+  let queryGoals := VersoBlueprint.Vbp.Navigation.prepare splitGoals
+  let unknown := { revRoot with role := `unknown }
+  unless (queryGoals.directUses? revRoot).any (fun uses => uses.flatMap (·.selectedTargets) == #[offA]) &&
+      (queryGoals.directUses? proofRoot).any (fun uses => uses.flatMap (·.selectedTargets) == #[offB, ambigA]) &&
+      (queryGoals.directUses? offA).any Array.isEmpty && (queryGoals.directUses? unknown).isNone &&
+      (queryGoals.reachableActions? unknown).isNone do
+    throw <| IO.userError "Direct uses must respect the exact root, including its role"
+  let review := Informal.Frontier.Action.reviewCorrespondence offLink offLinkReq
+  for (root, endpoint) in #[(revRoot, offA), (proofRoot, offB)] do
+    let some routes := queryGoals.reachableActions? root | throw <| IO.userError "Missing root"
+    let #[route] := routes.filter (·.action == review) | throw <| IO.userError "Expected one shared review"
+    unless route.reviewAnchor? == some endpoint &&
+        route.path.map (·.source) == #[.realization root, .realization endpoint] &&
+        route.path.map (·.edgePurpose) == #[.citation, .relation] &&
+        route.path.back?.any (·.target == .requirement offLinkReq) &&
+        routes.any (·.action == .finishNative reqA) == (root == proofRoot) do
+      throw <| IO.userError "A shared review must retain each route and exclude sibling-only work"
+  let combined ← IO.ofExcept (executeQuery splitGoals ["frontier", "multi_anchor_root"])
+  let union ← typedActions combined
+  unless union.size == 2 && union.contains review && union.contains (.finishNative reqA) do
+    throw <| IO.userError "Node navigation must emit each shared action once"
+  let endpointResult ← IO.ofExcept (executeQuery
+    { multiAnchorManifest with nodes := #[mkRow "offsite_anchor_b" (some .theorem) none] }
+    ["frontier", "offsite_anchor_b", "--full"])
+  let some #[endpointReview] := jsonArrayField? endpointResult "nextActions"
+    | throw <| IO.userError "Expected one endpoint review"
+  unless jsonStringField? endpointReview "label" == some "offsite_anchor_b" &&
+      (jsonArrayField? endpointReview "path").any (fun steps => steps.size == 1 &&
+        (steps[0]?.bind (jsonStringField? · "edgePurpose")) == some "relation") do
+    throw <| IO.userError "Endpoint navigation must explain why a review is reachable"
   let .ok multiRes := executeQuery multiAnchorManifest ["frontier", "multi_anchor_root"]
     | throw <| IO.userError "Failed to query frontier for multi-anchor review test"
   unless (jsonArrayField? multiRes "nextActions").any (·.size == 1) &&
@@ -4913,6 +5030,8 @@ end TypedFrontier
     multiAnchorManifest with
     frontier := { multiAnchorManifest.frontier with actions := #[] }
   }
+  let some #[] := (VersoBlueprint.Vbp.Navigation.prepare offCheckManifest).reachableActions? revRoot
+    | throw <| IO.userError "A known root with pending checks but no action must yield an empty result"
   let .ok offCheckRes := executeQuery offCheckManifest ["frontier", "multi_anchor_root"]
     | throw <| IO.userError "Failed to query frontier for off-site pending relation check test"
   unless (jsonArrayField? offCheckRes "dependencies").any (fun rows =>
@@ -5020,10 +5139,19 @@ end TypedFrontier
       ]
     }
   }
+  let direct := VersoBlueprint.Vbp.Navigation.prepare prereqOffReviewManifest
+  let some #[viaCheck] := direct.reachableActions? revRoot | throw <| IO.userError "Missing prerequisite review"
+  unless viaCheck.action == review && viaCheck.reviewAnchor?.isNone &&
+      viaCheck.path.map (·.edgePurpose) == #[.validation, .validation] &&
+      viaCheck.path.back?.any (·.target == .requirement offLinkReq) do
+    throw <| IO.userError "A direct prerequisite must not invent a relation endpoint"
   let .ok prereqCompact := executeQuery prereqOffReviewManifest ["frontier", "multi_anchor_root"]
     | throw <| IO.userError "Failed to query compact frontier for uncited off-site review prerequisite"
   let .ok prereqFull := executeQuery prereqOffReviewManifest ["frontier", "multi_anchor_root", "--full"]
     | throw <| IO.userError "Failed to query full frontier for uncited off-site review prerequisite"
+  for result in #[prereqCompact, prereqFull] do
+    unless (jsonArrayField? result "nextActions" >>= (·[0]?) >>= (jsonField? · "label")) == some Json.null do
+      throw <| IO.userError "A prerequisite review without an endpoint must not acquire an arbitrary label"
   unless (jsonArrayField? prereqCompact "relations").any (fun rows =>
         rows.size == 1 && (rows[0]?.bind (jsonStringField? · "name")) == some "offsite_corr") &&
       (jsonArrayField? prereqCompact "nextActions").any (fun rows =>

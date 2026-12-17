@@ -718,15 +718,22 @@ off-site nodes. From each reached target it also follows the pending, visible
 citation checks owned by that exact target, so a chain of prose citations reaches
 its last link. A citation from a prose source outside the walk that holds a
 reached target is reported among `unresolvedPrerequisites`, without opening the
-source's other policy targets. The walk answers what is reachable: an authored
-route is navigation, not proof that an action unblocks the root. A row with open
-citation checks carries `blocksRoot`, true when one of the targets it holds is
-among the root's own targets or the destinations their pending checks wait on,
-transitively. Rows without citation checks carry no `blocksRoot`, because the
-snapshot does not record which work a failed or off-site selection holds. An
-action's `path` ends where the walk found it: one of the action's recorded
-anchors or, for `create-target`, its exact target; an empty path means a root
-realization holds it. By default, it returns the **open frontier**: the walk traverses
+source's other policy targets. `nextActions` shows reachable work, including
+[optional reviews and reviews waiting on prerequisites](#navigating-from-one-realization).
+A row with open citation checks carries `blocksRoot`. It is true when a target
+held by the row is one of the root's own targets or a destination their pending
+checks wait on, transitively. Rows without citation checks carry no `blocksRoot`,
+because the snapshot does not record which work a failed or off-site selection holds.
+
+The `path` for `finish-native` or `review-correspondence` ends at the exact
+requirement. A review's `label` names the source of the final `relation`
+step, or is null if a prerequisite led directly to the check. A
+`create-target` path reaches a recorded anchor or the target itself, either
+directly or through a requirement on that realization. An empty path means
+the root already holds the creation action. Identify work by its typed
+`action` independently of the order in which the walk discovered it.
+
+By default, the query returns the **open frontier**. The walk traverses
 all reachable prerequisites internally so `nextActions`, `unresolvedPrerequisites`,
 and `cycles` stay exact, while settled/completed ancestor realizations and
 completed relations are omitted from `dependencies` and `relations` and summarized
@@ -784,6 +791,55 @@ def workQueueNextSteps
     let stage ← stageMap.get? row.label
     return (Informal.PreviewManifest.labelString row.label, stage)
 ```
+
+#### Navigating from one realization
+
+Prepare one index per loaded site. Pass full realization keys to distinguish
+a statement from its proof, a definition from its implementation, or different
+projects and formats attached to the same node.
+
+```lean
+import VersoBlueprint.Vbp.Frontier
+
+open VersoBlueprint.Vbp.Navigation
+
+def inspectGoals (site : Informal.PreviewManifest.File)
+    (goals : Array Informal.Realizations.RealizationKey) :=
+  let query := prepare site
+  goals.map fun goal => (goal, query.directUses? goal, query.reachableActions? goal)
+```
+
+- `directUses?` returns the exact source's default-visible `UseEdge` rows in
+  captured order, including unresolved references. Inspect their selectors,
+  selected targets, diagnostics and citation checks. This lookup skips the walk.
+- `reachableActions?` gives one shortest navigation path per captured action.
+  A creation request at the root may have an empty path. A path to an
+  unwritten proof can end at the requirement requesting it, even before a
+  proof realization exists. Native and review paths end at the exact
+  requirement. For a review reached through a semantic endpoint, read
+  the endpoint key from the final `relation` step with `ActionPath.reviewAnchor?`.
+  A review reached directly as a prerequisite ends in a `validation` step and
+  has no such anchor.
+- Both methods return `none` for keys absent from the site's navigation index.
+  A known key can yield `some #[]` even with a failed check.
+
+The node-wide `vbp query frontier` starts from all the node's keys and keeps
+one path to shared work. Filtering that path by role can lose other routes.
+Group shared work by the typed `Action` and retain each goal's path.
+
+Both `reachableActions?` and `nextActions` follow incidental citations and
+blueprint-wide relations.
+Check separately whether the goal requires it and whether it can start.
+An optional review can appear even when the blueprint is complete.
+A correspondence between A and B can await review locally while a missing
+proof of A blocks the check. Starting at B can reveal both actions even
+when B has met all its own obligations.
+
+Use the assessment's selected requests for completion. For a review, look up
+its `requirement` key in `manifest.frontier.requirements` and inspect the
+row's `status` and `prerequisites`. Apply project holds separately.
+
+#### Rendering source-backed previews
 
 Generator-side Lean callers can configure source-backed external-markup cache
 fragments with `Informal.ExternalMarkupRender.Config`. The

@@ -144,6 +144,12 @@ After upgrading, `lake exe vbp query work-queue` can shrink even when the same t
 The current internal manifest schema is **39** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
 Saved `--delay-html` and `--delay-html-multi` checkpoints now use version 4 and bind the manifest and graph schema versions. Regenerate older checkpoints before resuming.
 
+`vbp query frontier` review paths now reach the review requirement itself.
+Use the action's typed translation and requirement keys for identity. The
+review's `label` names the endpoint traversed by a final `relation` step.
+It is null when a prerequisite reaches the check directly. The label does
+not assign responsibility for completion. Use `--full` for exact sources.
+
 Status consumers should read `validation.standing` with nullable
 `statement`, `implementation`, and `proof` roles, plus `validation.axiomLike`.
 On manifest rows, the roles and `axiomLike` are directly under `assessment`.
