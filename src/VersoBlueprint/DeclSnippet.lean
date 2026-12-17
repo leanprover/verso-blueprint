@@ -844,7 +844,7 @@ def packDeclPayloads (payloads : Array (Name × ManualDeclPayload)) (maxDeclsPer
     let chunk ← mergeDeclPayloads slice
     let json := encodeDeclChunk chunk
     let revision := contentRevisionHex json
-    let chunkName := s!"decls-{chunkIdx}-{revision}.json"
+    let chunkName := VersoBlueprint.declSnippetStore.chunkName chunkIdx revision
     chunks := chunks.push { chunkName, revision, json, chunk }
     for (decl, _) in slice do
       let key := decl.toString
@@ -890,7 +890,7 @@ def packDeclChunks (decls : Array (Name × ConstantInfo)) (maxDeclsPerChunk : Na
     | .ok chunk =>
       let json := encodeDeclChunk chunk
       let revision := contentRevisionHex json
-      let chunkName := s!"decls-{chunkIdx}-{revision}.json"
+      let chunkName := VersoBlueprint.declSnippetStore.chunkName chunkIdx revision
       chunks := chunks.push { chunkName, revision, json, chunk }
       for (key, _) in chunk.records do
         locators := locators.push (key, { chunkName, revision, recordKey := key })

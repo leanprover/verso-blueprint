@@ -192,6 +192,10 @@ printf '%s\n' "$@" > "$outdir/fake-engine-args.txt"
   printf '%s\n' "${TEXMFCACHE:-}"
   printf '%s\n' "${TEXMFCONFIG:-}"
 } > "$outdir/fake-engine-env.txt"
+if [ -e "$TEXMFCACHE/warmed" ]; then
+  printf 'reused' > "$outdir/fake-cache.txt"
+fi
+touch "$TEXMFCACHE/warmed"
 {
   for name in main.pdf main.aux main.toc main.out main.log; do
     if [ -e "$outdir/$name" ]; then
@@ -238,14 +242,20 @@ private def writeFakePdfEngine (root : System.FilePath) : IO System.FilePath := 
     IO.FS.writeFile (pdfDir / "main.toc") "stale toc"
     IO.FS.writeFile (pdfDir / "main.out") "stale out"
     IO.FS.writeFile (pdfDir / "main.log") "stale log"
-    let code2 ← runPdfBuild
+    IO.FS.writeFile (outDir / "tex" / "manual.sty") "hand-added"
+    let (warnings, code2) ← IO.FS.withIsolatedStreams runPdfBuild
     let argsLog ← IO.FS.readFile (pdfDir / "fake-engine-args.txt")
     let envLog ← IO.FS.readFile (pdfDir / "fake-engine-env.txt")
+    let key ← VersoBlueprint.OutputTransaction.canonicalOutputPathKey outDir
+    let cache := (← IO.currentDir) / ".lake" / "build" / "verso-blueprint" / "tex-cache" / key
     let staleBeforeLog ← IO.FS.readFile (pdfDir / "fake-stale-before.txt")
     let tex ← IO.FS.readFile (outDir / "tex" / "main.tex")
     pure <|
       code1 == 0 &&
-        code2 == 0 &&
+        code2 == 0 && warnings.contains "manual.sty" && warnings.contains "main.aux" &&
+        !(← (outDir / "tex" / "manual.sty").pathExists) &&
+        (← (outDir / "tex" / VersoBlueprint.OutputTransaction.markerName).pathExists) &&
+        (← (pdfDir / VersoBlueprint.OutputTransaction.markerName).pathExists) &&
         (← (pdfDir / "main.pdf").pathExists) &&
         !(← (pdfDir / "main.aux").pathExists) &&
         !(← (pdfDir / "main.toc").pathExists) &&
@@ -254,11 +264,13 @@ private def writeFakePdfEngine (root : System.FilePath) : IO System.FilePath := 
         hasSubstr tex "upstream statement marker" &&
         hasSubstr argsLog "-shell-escape" &&
         hasSubstr argsLog "-halt-on-error" &&
-        hasSubstr argsLog s!"-output-directory={pdfDir}" &&
+        hasSubstr argsLog "-output-directory=" && !hasSubstr argsLog pdfDir.toString &&
+        (← IO.FS.readFile (pdfDir / "fake-cache.txt")) == "reused" &&
+        !(← (outDir / "tex-cache").pathExists) &&
         hasSubstr argsLog "main.tex" &&
-        hasSubstr envLog (outDir / "tex-cache" / "var").toString &&
-        hasSubstr envLog (outDir / "tex-cache" / "cache").toString &&
-        hasSubstr envLog (outDir / "tex-cache" / "config").toString &&
+        hasSubstr envLog (cache / "var").toString &&
+        hasSubstr envLog (cache / "cache").toString &&
+        hasSubstr envLog (cache / "config").toString &&
         staleBeforeLog.trimAscii.isEmpty
 
 private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
@@ -429,12 +441,16 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
   let output := root / "resumed"
   let seen ← IO.mkRef false
   let step : Informal.PreviewManifest.BlueprintExtraStep := fun prepared => do
-    seen.set (prepared.text.titleString == "PDF Smoke" && prepared.config.destination == output)
+    let staged := prepared.config.destination
+    seen.set (prepared.text.titleString == "PDF Smoke" && staged != output &&
+      (← (staged / "html-multi" / "index.html").pathExists) && !(← output.pathExists))
+    IO.FS.writeFile (staged / "html-multi" / "post-render.txt") "ready"
   let (_, code) ← IO.FS.withIsolatedStreams <|
     Informal.PreviewManifest.blueprintMain highlightedStartupPatchDoc.toPart (options := [])
       (config := { cfg with destination := output, emitHtmlMulti := .resumeFrom path })
       (extraSteps := [step])
-  unless code == 0 && (← seen.get) && (← (output / "html-multi" / "index.html").pathExists) &&
+  unless code == 0 && (← seen.get) && (← IO.FS.readFile (output / "html-multi" / "post-render.txt")) == "ready" &&
+      (← (output / "html-multi" / "index.html").pathExists) &&
       (← (output / "html-multi" / "xref.json").pathExists) do
     throw <| IO.userError "Resume did not emit the checked document and xrefs"
   for (name, config) in #[
@@ -446,6 +462,167 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
         (config := { config with destination })
     unless code != 0 && !(← destination.pathExists) do
       throw <| IO.userError "Rejected HTML inputs still emitted files"
+
+-- Errors after the renderer has written its output still abort the build.
+#eval show IO Unit from do
+  let root ← freshBlueprintMainWrapperRoot "transaction"
+  let destination := root / "site"
+  let html := destination / "html-multi"
+  let build (modes : List String) (value : String) :=
+    VersoBlueprint.OutputTransaction.run destination fun stage => pure do
+      for mode in modes do
+        IO.FS.createDir (stage / mode)
+        IO.FS.writeFile (stage / mode / "index.html") value
+      return 0
+  discard <| build ["html-multi"] "old"
+  let cfg : RenderConfig := { features := {}, destination, emitHtmlSingle := .no }
+  let fail : Informal.PreviewManifest.BlueprintExtraStep := fun prepared => do
+    IO.FS.writeFile (prepared.config.destination / "extra") "unfinished"
+    Verso.reportError "failed after rendering"
+  let (messages, code) ← IO.FS.withIsolatedStreams <|
+    Informal.PreviewManifest.blueprintMain pdfSmokeDoc.toPart (options := []) (config := cfg)
+      (extraSteps := [fail])
+  unless code != 0 && hasSubstr messages "failed after rendering" &&
+      (← IO.FS.readFile (html / "index.html")) == "old" && !(← (destination / "extra").pathExists) do
+    throw <| IO.userError "failed post-render step published a partial site"
+  -- A conflict in a later format must not publish an earlier one.
+  IO.FS.writeFile (html / "notes") "user"
+  IO.FS.writeFile (destination / "html-single") "conflict"
+  let failed ← try
+      discard <| build ["html-multi", "html-single"] "new"
+      pure false
+    catch error => pure (hasSubstr error.toString "incompatible existing output")
+  unless failed && (← IO.FS.readFile (html / "index.html")) == "old" &&
+      (← IO.FS.readFile (html / "notes")) == "user" &&
+      (← IO.FS.readFile (destination / "html-single")) == "conflict" &&
+      (← root.readDir).size == 1 do
+    throw <| IO.userError "Failed publication changed the previous output"
+  -- Site-root files have no ownership marker, even when a post-render
+  -- step writes a file with the same name. Check before installing HTML.
+  let notes := destination / "notes"
+  IO.FS.writeFile notes "user"
+  let rejected ← try
+      discard <| VersoBlueprint.OutputTransaction.run destination fun stage => pure do
+        IO.FS.createDir (stage / "html-multi")
+        IO.FS.writeFile (stage / "notes") "generated"
+        return 0
+      pure false
+    catch error => pure (error.toString.contains "format directory")
+  unless rejected && (← IO.FS.readFile notes) == "user" &&
+      (← IO.FS.readFile (html / "index.html")) == "old" do
+    throw <| IO.userError "A loose file bypassed output ownership checks"
+  let invalidRoot ← try
+      discard <| VersoBlueprint.OutputTransaction.run notes fun _ => pure do
+        throw <| IO.userError "Ran generator on a regular file"
+      pure false
+    catch error => pure (error.toString.contains "Expected an output directory")
+  unless invalidRoot do throw <| IO.userError "Accepted a non-directory destination"
+  let marker := html / VersoBlueprint.OutputTransaction.markerName
+  let refused := do
+    try
+      discard <| build ["html-multi"] "new"
+      pure false
+    catch error => pure (error.toString.contains html.toString)
+  for invalid in ["broken", "[]"] do
+    IO.FS.writeFile marker invalid
+    unless ← refused do throw <| IO.userError "Accepted malformed ownership marker"
+  let outside := root / "outside"
+  IO.FS.rename marker outside
+  discard <| IO.Process.run { cmd := "ln", args := #["-s", outside.toString, marker.toString] }
+  unless (← refused) && (← IO.FS.readFile outside) == "[]" &&
+      (← IO.FS.readFile (html / "notes")) == "user" do
+    throw <| IO.userError "Linked marker allowed replacement"
+
+-- Fail the last installation after two replacements. With a second fault
+-- during recovery, preserve that backup and still restore the first format.
+#eval show IO Unit from do
+  for failRecovery in [false, true] do
+    let root ← freshBlueprintMainWrapperRoot "publication-rollback"
+    let site := root / "site"
+    let write (value : String) (stage : System.FilePath) : IO (IO UInt32) := pure do
+      for name in ["html-multi", "html-single", "pdf"] do
+        IO.FS.createDir (stage / name)
+        IO.FS.writeFile (stage / name / "value") value
+      return 0
+    discard <| VersoBlueprint.OutputTransaction.run site (write "old")
+    let value (dir : System.FilePath) := IO.FS.readFile (dir / "value")
+    let recovery ← IO.mkRef (none : Option System.FilePath)
+    let rename (source target : System.FilePath) := do
+      if target == site / "pdf" && (← value source) == "new" then
+        unless (← value (site / "html-multi")) == "new" &&
+            (← value (site / "html-single")) == "new" && !(← target.pathExists) do
+          throw <| IO.userError "Expected two completed installs and a vacant PDF destination"
+        let some stage := source.parent.bind (·.parent) | throw <| IO.userError "Missing stage"
+        recovery.set (some stage)
+        -- Force the real filesystem rename below to fail.
+        IO.FS.rename source (stage / "withdrawn")
+      if failRecovery && source == site / "html-single" && (← recovery.get).isSome then
+        throw <| IO.userError "injected recovery failure"
+      IO.FS.rename source target
+    let message ← try
+        discard <| VersoBlueprint.OutputTransaction.Internal.runWithRename rename site (write "new")
+        pure ""
+      catch error => pure error.toString
+    let some stage ← recovery.get | throw <| IO.userError s!"Did not reach final installation: {message}"
+    unless message.contains "pdf" && (← value (site / "html-multi")) == "old" &&
+        (← value (site / "pdf")) == "old" do
+      throw <| IO.userError s!"Independent formats were not restored: {message}"
+    if failRecovery then
+      unless message.contains "injected recovery failure" && message.contains stage.toString &&
+          message.contains "occupied" && (← value (site / "html-single")) == "new" &&
+          (← value (stage / "old" / "html-single")) == "old" do
+        throw <| IO.userError s!"Failed recovery lost diagnostics or the backup: {message}"
+    else
+      unless (← value (site / "html-single")) == "old" && !(← stage.pathExists) do
+        throw <| IO.userError s!"Incomplete rollback: {message}"
+
+-- A deck moves the destination itself to old. A failed install must
+-- restore the whole deck or leave that backup available for recovery.
+#eval show IO Unit from do
+  for failRecovery in [false, true] do
+    let root ← freshBlueprintMainWrapperRoot "deck-rollback"
+    let deck := root / "deck"
+    let write (stage : System.FilePath) : IO (IO UInt32) := pure do
+      IO.FS.writeFile (stage / "index.html") "original"
+      return 0
+    discard <| VersoBlueprint.OutputTransaction.run deck write (deck := true)
+    let backup ← IO.mkRef (none : Option System.FilePath)
+    let rename (source target : System.FilePath) := do
+      if source == deck then backup.set (some target)
+      if target == deck && ((← backup.get) != some source || failRecovery) then
+        throw <| IO.userError "injected deck failure"
+      IO.FS.rename source target
+    let message ← try
+        discard <| VersoBlueprint.OutputTransaction.Internal.runWithRename rename deck write (deck := true)
+        pure ""
+      catch error => pure error.toString
+    let some old ← backup.get | throw <| IO.userError s!"Deck backup missing: {message}"
+    let restored := if failRecovery then old else deck
+    unless message.contains "injected deck failure" && (← old.pathExists) == failRecovery &&
+        (← deck.pathExists) != failRecovery && (!failRecovery || message.contains old.toString) &&
+        (← IO.FS.readFile (restored / "index.html")) == "original" do
+      throw <| IO.userError s!"Lost deck after failed install: {message}"
+
+-- Reclaim interrupted renders only for the locked destination. Keep any backup.
+#eval show IO Unit from do
+  let root ← freshBlueprintMainWrapperRoot "abandoned"
+  let destination := root / "site"
+  let tag := s!".vbp-build-{← VersoBlueprint.OutputTransaction.canonicalOutputPathKey destination}-"
+  let stage (name owner : String) := do
+    let dir := root / (tag ++ name)
+    IO.FS.createDirAll (dir / "new")
+    IO.FS.writeFile (dir / ".vbp-stage") owner
+    return dir
+  let abandoned ← stage "abandoned" destination.toString
+  let recovery ← stage "recovery" destination.toString
+  IO.FS.createDir (recovery / "old")
+  let unrelated ← stage "other" "another destination"
+  let lookalike := root / (tag ++ "unknown")
+  IO.FS.createDir lookalike
+  discard <| VersoBlueprint.OutputTransaction.run destination fun _ => pure (pure 0)
+  unless !(← abandoned.pathExists) && (← (recovery / "old").pathExists) &&
+      (← unrelated.pathExists) && (← lookalike.pathExists) && !(← destination.pathExists) do
+    throw <| IO.userError "Abandoned stage cleanup crossed the ownership boundary"
 
 -- CLI dumps must cross the same completion boundary, rather than exporting a
 -- plausible partial manifest after traversal exhaustion.

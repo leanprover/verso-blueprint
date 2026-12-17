@@ -162,8 +162,8 @@ def main() -> int:
 
         # End-to-end post-render failure handoff: if a generator renders a revised
         # manual with `blueprintMainWithPreviewData` and then fails in a post-render
-        # step (exit 17), `vbp build` must NOT prune retired routes or replace the
-        # committed receipt until a subsequent full build exits 0. Also verify
+        # step (exit 17), `vbp build` must keep the published tree byte-for-byte
+        # until a subsequent full build exits 0. Also verify
         # canonical `new-parent/../site` resolution and `TMPDIR`/shadowed-`id` lock
         # stability.
         if (PACKAGE_ROOT / ".lake" / "packages").is_dir():
@@ -232,38 +232,67 @@ def main() -> int:
             r1 = run_vbp_build("v1", "site")
             if r1.returncode != 0:
                 raise SystemExit(f"post-render fixture build 1 failed: {r1.stdout}\n{r1.stderr}")
-            receipt_file = post_fail / "site" / ".vbp-owned-html-routes.json"
-            r1_routes = [item["route"] for item in json.loads(receipt_file.read_text(encoding="utf-8"))]
-            if r1_routes != ["/Old-Chapter/"] or not (post_fail / "site/html-multi/Old-Chapter/index.html").exists():
-                raise SystemExit(f"unexpected build 1 state: routes={r1_routes}")
+            html = post_fail / "site/html-multi"
+            marker = html / ".vbp-generated.json"
 
+            def check_inventory() -> None:
+                expected = sorted(
+                    path.relative_to(html).as_posix() + ("/" if path.is_dir() else "")
+                    for path in html.rglob("*")
+                )
+                if json.loads(marker.read_text(encoding="utf-8")) != expected:
+                    raise SystemExit("ownership marker does not match generated paths")
+
+            check_inventory()
+            if not (html / "Old-Chapter/index.html").is_file():
+                raise SystemExit("initial chapter missing")
+            (html / "custom").mkdir()
+            (html / "custom/added.txt").write_text("user file", encoding="utf-8")
+            (html / "note.txt").write_text("another file", encoding="utf-8")
+            (post_fail / "site/sibling").write_text("outside", encoding="utf-8")
+
+            def published_files() -> dict[Path, bytes]:
+                return {
+                    path.relative_to(post_fail / "site"): path.read_bytes()
+                    for path in (post_fail / "site").rglob("*") if path.is_file()
+                }
+
+            previous = published_files()
             r2 = run_vbp_build("v2-fail-post", "site")
             if r2.returncode != 17:
                 raise SystemExit(f"expected exit 17 from post-render failure, got {r2.returncode}: {r2.stderr}")
-            r2_routes = [item["route"] for item in json.loads(receipt_file.read_text(encoding="utf-8"))]
-            if r2_routes != ["/Old-Chapter/"] or not (post_fail / "site/html-multi/Old-Chapter/index.html").exists():
-                raise SystemExit(
-                    f"post-render failure prematurely pruned or updated receipt: routes={r2_routes}"
-                )
+            if published_files() != previous or list(post_fail.glob(".vbp-build-*")):
+                raise SystemExit("post-render failure changed the published tree or leaked staging files")
+            if "custom/added.txt" in r2.stderr:
+                raise SystemExit("reported a removal on a failed build")
 
             r3 = run_vbp_build("v2-ok", "new-parent/../site", shadow_env=True)
             if r3.returncode != 0:
                 raise SystemExit(f"post-render fixture build 3 failed: {r3.stdout}\n{r3.stderr}")
-            r3_routes = [item["route"] for item in json.loads(receipt_file.read_text(encoding="utf-8"))]
+            check_inventory()
             if (post_fail / "new-parent").exists():
                 raise SystemExit("vbp build created missing 'new-parent' for new-parent/../site")
-            if (post_fail / "site/html-multi/Old-Chapter").exists():
-                raise SystemExit("successful retry did not prune retired /Old-Chapter/")
-            if r3_routes != ["/New-Chapter/"] or not (post_fail / "site/html-multi/New-Chapter/index.html").exists():
-                raise SystemExit(f"unexpected build 3 state: routes={r3_routes}")
+            if (html / "Old-Chapter").exists() or not (html / "New-Chapter/index.html").is_file():
+                raise SystemExit("successful retry failed to replace the old chapter")
+            if (html / "custom").exists() or (html / "note.txt").exists():
+                raise SystemExit("successful retry retained hand-added files")
+            if not all(text in r3.stderr for text in
+                       ("WARNING", "custom/added.txt", "note.txt", "removed", "deployment")):
+                raise SystemExit(f"missing ownership warning on stderr: {r3.stderr}")
+            if (post_fail / "site/sibling").read_text(encoding="utf-8") != "outside":
+                raise SystemExit("build changed a file outside the generated tree")
+            previous = published_files()
 
-            # Single-page-only builds must not read or fail on a malformed multi-page receipt.
+            # A single-page build leaves unrequested, unmarked multi-page output alone.
             single_site = post_fail / "single-site"
-            single_site.mkdir()
-            (single_site / ".vbp-owned-html-routes.json").write_text("invalid receipt", encoding="utf-8")
+            foreign = single_site / "html-multi"
+            foreign.mkdir(parents=True)
+            (foreign / "keep").write_text("keep", encoding="utf-8")
             r4 = run_vbp_build("single", "single-site")
-            if r4.returncode != 0 or not (single_site / "html-single/index.html").exists():
-                raise SystemExit(f"single-page build failed with malformed receipt: {r4.stdout}\n{r4.stderr}")
+            if r4.returncode != 0 or not (single_site / "html-single/index.html").is_file():
+                raise SystemExit(f"single-page build failed: {r4.stdout}\n{r4.stderr}")
+            if (foreign / "keep").read_text(encoding="utf-8") != "keep":
+                raise SystemExit("unrequested output changed")
 
             # A generator that renders to a different destination (`other-site`, unconditionally,
             # and `Site` on case-sensitive filesystems) while `vbp build --output site` locks `site`
@@ -280,9 +309,8 @@ def main() -> int:
                     )
                 if (post_fail / target_name).exists():
                     raise SystemExit(f"destination mismatch build unexpectedly created {target_name!r}")
-                r_mismatch_routes = [item["route"] for item in json.loads(receipt_file.read_text(encoding="utf-8"))]
-                if r_mismatch_routes != ["/New-Chapter/"] or not (post_fail / "site/html-multi/New-Chapter/index.html").exists():
-                    raise SystemExit(f"destination mismatch build altered site receipt or HTML: {r_mismatch_routes}")
+                if published_files() != previous:
+                    raise SystemExit("destination mismatch changed the published site")
 
             # Cold compilation of generator imports must happen before acquiring the output lock,
             # so a freshly compiled import that acquires a build lock for an unrelated ASCII
@@ -304,25 +332,65 @@ def main() -> int:
                 encoding="utf-8",
             )
             (cold_lock_project / "ColdLockHelper.lean").write_text(
-                "import VersoBlueprint.HtmlRoutes\n"
+                "import VersoBlueprint.OutputTransaction.Lock\n"
                 f"def coldLockRunTag : String := {json.dumps(cold_lock_tag)}\n"
                 "#eval show IO Unit from do\n"
-                "  let lockDir ← VersoBlueprint.HtmlRoutes.defaultBuildLockDir\n"
-                "  let got ← VersoBlueprint.HtmlRoutes.tryWithBuildOutputLock lockDir \"ascii-unrelated\" (pure ())\n"
+                "  let lockDir ← VersoBlueprint.OutputTransaction.defaultBuildLockDir\n"
+                "  let got ← VersoBlueprint.OutputTransaction.tryWithBuildOutputLock lockDir \"ascii-unrelated\" (pure ())\n"
                 "  unless got.isSome do\n"
                 "    throw <| IO.userError \"output lock was unexpectedly held during import compilation\"\n"
                 f"  IO.FS.writeFile {json.dumps(str(cold_lock_marker), ensure_ascii=False)} coldLockRunTag\n",
                 encoding="utf-8",
             )
+            # Both a direct renderer and a vbp child can start a second
+            # build while the outer writer holds the exclusive Unicode barrier.
             (cold_lock_project / "ColdLockMain.lean").write_text(
-                "import ColdLockHelper\n"
-                "import VersoBlueprint\n"
-                "open Verso Genre Manual in\n"
-                "#docs (Manual) doc \"Cold Lock Doc\" :=\n"
-                ":::::::\n# Chapter\nBody.\n:::::::\n"
-                "def main (args : List String) : IO UInt32 :=\n"
-                "  Informal.PreviewManifest.blueprintMainWithPreviewData doc.toPart args\n"
-                "    (by exact extension_impls%) (config := { htmlDepth := 2, emitHtmlSingle := .no, features := {} })\n",
+                """import ColdLockHelper
+import VersoBlueprint
+import VersoBlueprint.Slides
+open Verso VersoSlides
+
+#docs (Genre.Manual) doc "Cold Lock Doc" :=
+:::::::
+# Chapter
+Body.
+:::::::
+
+#docs (Slides) deck "Deck" :=
+:::::::
+# Slide
+Body.
+:::::::
+
+def buildDeck : IO UInt32 :=
+  Informal.Slides.slidesMainWithBlueprintPreviews
+    { outputDir := "deck" } (doc := deck.toPart) (quiet := true)
+
+def expectConflict : IO Unit := do
+  try
+    discard buildDeck
+  catch e =>
+    if e.toString.contains "Another build holds a conflicting output lock" then return
+    throw e
+  throw <| IO.userError "Nested deck bypassed the site lock"
+
+def main (args : List String) : IO UInt32 := do
+  if args == ["--direct"] then
+    let site ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath "École"
+    discard <| VersoBlueprint.OutputTransaction.run site fun _ => pure do
+      expectConflict
+      return 0
+    -- Independent ASCII outputs can still nest under the shared barrier.
+    let ascii ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath "site"
+    if ascii.toString.toList.all (·.val < 128) then
+      let rc ← VersoBlueprint.OutputTransaction.run ascii fun _ => pure buildDeck
+      if rc != 0 then return rc
+    -- A standalone deck still succeeds after the outer lock is released.
+    return ← buildDeck
+  expectConflict
+  Informal.PreviewManifest.blueprintMainWithPreviewData doc.toPart args
+    (by exact extension_impls%) (config := { htmlDepth := 2, emitHtmlSingle := .no, features := {} })
+""",
                 encoding="utf-8",
             )
             r_cold_lock = subprocess.run(
@@ -337,6 +405,7 @@ def main() -> int:
                 r_cold_lock.returncode != 0
                 or not cold_lock_marker.exists()
                 or cold_lock_marker.read_text(encoding="utf-8") != cold_lock_tag
+                or (cold_lock_project / "deck").exists()
                 or not (cold_lock_project / "École/html-multi/Chapter/index.html").exists()
             ):
                 raise SystemExit(
@@ -344,6 +413,17 @@ def main() -> int:
                     f"marker_exists={cold_lock_marker.exists()}):\n"
                     f"stdout:\n{r_cold_lock.stdout}\nstderr:\n{r_cold_lock.stderr}"
                 )
+
+            direct = subprocess.run(
+                [str(LEAN_LOW_PRIORITY), "lake", "lean", "ColdLockMain.lean",
+                 "--", "--run", "ColdLockMain.lean", "--direct"],
+                cwd=cold_lock_project,
+                text=True,
+                capture_output=True,
+                timeout=90,
+            )
+            if direct.returncode or not (cold_lock_project / "deck/index.html").is_file():
+                raise SystemExit(f"nested deck lock regression: {direct.stdout}\n{direct.stderr}")
 
             # An unreadable, missing, or malformed advertised VBP_ROUTE_HANDOFF_FILE must
             # fail promptly with a diagnostic instead of falling back to standalone locking

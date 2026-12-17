@@ -34,6 +34,7 @@ SLIDES_RUNTIME_REQUIRED_FILES = (
     "-verso-data/blueprint-manifest.json",
     "-verso-data/blueprint-html-cache.json",
     "-verso-docs.json",
+    "project-template-blueprint/html-multi/index.html",
 )
 
 COLLATZ_STEP_HREF = "Collatz/Source-Entries/#--informal-preview-collatz_step--statement"
@@ -107,6 +108,7 @@ def slides_server(tmp_path_factory):
         ):
             staging_dir = Path(tempfile.mkdtemp(prefix=".staging-slides-runtime-", dir=session_root))
             try:
+                deck = staging_dir / "deck"
                 manifest_path, html_cache_path = generate_project_template_preview_data(
                     staging_dir / "project-template-blueprint"
                 )
@@ -124,16 +126,19 @@ def slides_server(tmp_path_factory):
                         "--",
                         "--run",
                         "tests/browser/BlueprintSlidesRuntime.lean",
-                        str(staging_dir),
+                        str(deck),
                         str(manifest_path),
                         str(html_cache_path),
                     ],
                     cwd=PACKAGE_ROOT,
                     check=True,
                 )
-                if not all((staging_dir / rel).is_file() for rel in SLIDES_RUNTIME_REQUIRED_FILES):
+                # Deploy the comparison site alongside the finished deck. The
+                # renderer must start with a missing or previously marked folder.
+                os.replace(staging_dir / "project-template-blueprint", deck / "project-template-blueprint")
+                if not all((deck / rel).is_file() for rel in SLIDES_RUNTIME_REQUIRED_FILES):
                     raise RuntimeError(f"Incomplete staged slides runtime output at {staging_dir}")
-                os.replace(staging_dir, output_dir)
+                os.replace(deck, output_dir)
             finally:
                 if staging_dir.exists():
                     shutil.rmtree(staging_dir, ignore_errors=True)

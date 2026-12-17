@@ -1,6 +1,6 @@
 # Blueprint Roadmap Cards
 
-Last reviewed: 2026-12-10
+Last reviewed: 2026-12-17
 
 This directory tracks maintainer planning cards for scoped implementation and
 upstream follow-up work. Cards are not end-user setup docs, option references,
@@ -97,6 +97,7 @@ one exists.
 | Declaration rendering | [`UPC-0029 Standalone Declaration and Docstring Rendering APIs`](./cards/UPC-0029-standalone-declaration-and-docstring-rendering/README.md) | Verso | high |
 | InlineLean blocks | [`UPC-0030 Composable InlineLean Block Elaboration and Highlight Serialization`](./cards/UPC-0030-composable-inline-lean-elaboration/README.md) | Verso | high |
 | Lake build graph | [`UPC-0019 Module-Level Lake Input Dependencies`](./cards/UPC-0019-module-level-lake-input-dependencies/README.md) | Lake | medium |
+| Lake build graph | [`UPC-0043 Transactional Generated Directory Targets`](./cards/UPC-0043-transactional-generated-directory-targets/README.md) | Lake | medium |
 | Directive parsing | [`UPC-0011 List-Valued Directive Arguments`](./cards/UPC-0011-list-valued-directive-arguments/README.md) | Verso | medium |
 | Docstring metadata | [`UPC-0022 Expose Inherited Docstring Target Query`](./cards/UPC-0022-expose-inherited-docstring-target/README.md) | Lean | medium |
 | Docstring spans | [`UPC-0023 Record Own Doc-Comment Source Ranges`](./cards/UPC-0023-record-declaration-docstring-ranges/README.md) | Lean | medium |
