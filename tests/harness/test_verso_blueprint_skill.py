@@ -21,13 +21,11 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn("JSON shapes as unstable", text)
         self.assertNotIn("TODO", text)
 
-    def test_quick_start_does_not_present_check_as_a_routine_build_step(self) -> None:
+    def test_quick_start_builds_and_queries(self) -> None:
         text = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
         quick_start = text.split("## Quick Start", 1)[1].split("Read `references/vbp.md`", 1)[0]
         self.assertIn("lake exe vbp build", quick_start)
         self.assertIn("lake exe vbp query labels", quick_start)
-        self.assertNotIn("lake exe vbp check", quick_start)
-        self.assertIn("Use `lake exe vbp check` when auditing", text)
 
     def test_vbp_reference_documents_public_surface(self) -> None:
         text = (SKILL_ROOT / "references" / "vbp.md").read_text(encoding="utf-8")
@@ -38,7 +36,6 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn("Pass `--pdf` to build `_out/site/pdf/main.pdf` from the generated TeX.", text)
         self.assertIn("`build --verbose` passes `--verbose` through to the generator run", text)
         self.assertIn("lake exe vbp query [--site <dir>] <selector>", text)
-        self.assertIn("lake exe vbp check [--site <dir>]", text)
         self.assertIn("lake lean <GeneratorMain>.lean -- --run <GeneratorMain>.lean --output <output>", text)
         self.assertIn("selectors`: query selector forms", text)
         self.assertIn("does not require generated Blueprint data", text)
@@ -78,12 +75,13 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn("addDeclarationRangesFromSyntax", authoring)
         self.assertIn("verso.blueprint.policies", authoring)
 
-    def test_vbp_reference_documents_build_check_boundary(self) -> None:
-        text = (SKILL_ROOT / "references" / "vbp.md").read_text(encoding="utf-8")
-        self.assertIn("audits an already-generated artifact boundary", text)
-        self.assertIn("not a repair phase or a required second step", text)
-        self.assertIn("constructs and finalizes the manifest/cache pair together", text)
-        self.assertIn("Lean/Lake compilation", text)
+    def test_skill_has_no_separate_audit_command(self) -> None:
+        for path in (
+            SKILL_ROOT / "SKILL.md",
+            SKILL_ROOT / "references" / "vbp.md",
+            SKILL_ROOT / "references" / "authoring-patterns.md",
+        ):
+            self.assertNotIn("vbp check", path.read_text(encoding="utf-8"), path.name)
 
     def test_vbp_reference_documents_realization_status_and_frontier_contract(self) -> None:
         skill = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")

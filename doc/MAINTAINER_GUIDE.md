@@ -104,15 +104,11 @@ queries. End-user docs should present `lake exe vbp build` as the normal
 rendering workflow; it discovers the project generator entry point and invokes
 it internally.
 
-`lake exe vbp check` is an audit of an already-generated artifact boundary, not
-a repair phase or a required second half of normal generation. Production
-generation constructs the manifest and rendered-fragment cache together and
-finalizes their preview references before emission. Use `check` when validating
-persisted, copied, or externally supplied output; it deliberately performs
-stricter cross-artifact and graph-projection checks than ordinary semantic
-queries. It also reports generated Verso chapter pages outside the current
-section routes in the site's `xref.json`, which can remain after a chapter
-rename or removal. The `work-queue` selector reads the manifest's semantic node catalog and skips graph reconstruction. Query
+Generated output is trusted. Generation builds the manifest and the
+rendered-fragment cache together and fails instead of writing a preview
+reference that does not resolve, and each build replaces its output folders
+whole, so no stale page survives a rebuild. There is no separate audit command;
+editing or mixing generated files by hand is unsupported. The `work-queue` selector reads the manifest's semantic node catalog and skips graph reconstruction. Query
 arguments are parsed into a validated plan before any generated file is read,
 so unknown or malformed selectors fail without paying manifest-decoding cost.
 
@@ -431,9 +427,9 @@ python3 -m scripts.blueprint_reference_harness compose /path/to/source-checkout 
 ```
 
 The command builds the editable source against the current `VersoBlueprint`
-checkout, writes `_out/.../reference-blueprints/local-blueprint/`, and runs
-`vbp check`. Each run replaces that generated output so removed pages cannot
-survive from an older composition. A custom output root must remain disjoint
+checkout and writes `_out/.../reference-blueprints/local-blueprint/`. Each run
+replaces that generated output so removed pages cannot survive from an older
+composition. A custom output root must remain disjoint
 from the source checkout; `compose` rejects output directories that contain or
 sit inside that checkout. The command temporarily overrides either an official
 Git dependency or a relative `verso-blueprint` path and restores the source

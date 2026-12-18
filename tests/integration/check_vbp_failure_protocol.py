@@ -105,12 +105,9 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="verso-blueprint-vbp-failure-") as tmp:
         root = Path(tmp)
         # Argument errors must precede workspace discovery and artifact reads.
-        # In particular, check must not silently audit the default site when a
-        # caller misspells an option. This directory has neither Lake nor a site.
+        # This directory has neither Lake nor a site.
         cases = [
-            (["check", "--typo"], "unexpected check argument '--typo'"),
-            (["check", "--site", "missing", "extra"], "unexpected check argument 'extra'"),
-            (["check", "--site", "--typo"], "expected a path after --site"),
+            (["query", "--site", "--typo", "labels"], "expected a path after --site"),
             (["query", "--site", "", "labels"], "empty path after --site"),
             (["build", "--output", "--serve"], "expected a path after --output"),
             (["build", "--output", "  "], "empty path after --output"),

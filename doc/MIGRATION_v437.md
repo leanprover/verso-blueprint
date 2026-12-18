@@ -76,7 +76,6 @@ lake exe vbp query status thm:main --site _out/site-v436 > _out/status-main-v436
 # 2. Switch pins (lean-toolchain, lakefile.lean, lake-manifest.json,
 #    formalization submodule if any) and build into a separate directory
 lake exe vbp build --output _out/site-v437
-lake exe vbp check --site _out/site-v437
 lake exe vbp query work-queue --site _out/site-v437 > _out/work-queue-v437.json
 lake exe vbp query status thm:main --site _out/site-v437 > _out/status-main-v437.json
 ```
@@ -158,7 +157,7 @@ Note the difference between **source** and **target** roles for proposition defi
 ## 5. Common Migration Diagnostics
 
 - **Unknown target (`missing-node`):** Fix typos (for example `def: h` vs `def:h`) or references pointing at a `:::group` container rather than a statement node.
-- **Prose-only prerequisite (`missing-realization`, `planned-realization`, or `unavailable-native-contract`):** A Lean-backed node depending on a prose-only node still renders and passes `vbp check`, but its native assessment remains incomplete until the prerequisite gets a Lean declaration (or the edge is moved to `{bpref}` if it is purely expository). Intentional prose-only nodes remain supported.
+- **Prose-only prerequisite (`missing-realization`, `planned-realization`, or `unavailable-native-contract`):** A Lean-backed node depending on a prose-only node still renders, but its native assessment remains incomplete until the prerequisite gets a Lean declaration (or the edge is moved to `{bpref}` if it is purely expository). Intentional prose-only nodes remain supported.
 - **Statement-only `proofUses` / proof `(lean := ...)`:** Proposition definitions (`def P : Prop := ...`) and `Prop` axioms have only a statement role in `v4.37`; move their dependencies to statement `uses` and attach them on the statement block.
 - **Adopted docstrings (`leanDocstring`) and `@[inherit_doc]`:** In `v4.37`, `(leanDocstring := "Pkg.Decl")` tracks the compiled docstring of a present imported declaration listed in `(lean := ...)` under the `docstring` realization (and displays it as the statement when the directive body is empty; when a Verso body is also present, both `verso` and `docstring` realizations coexist). Bound prose requires the declaration's own direct docstring rather than `@[inherit_doc]`.
 
@@ -186,7 +185,7 @@ A locally complete cycle or retired prerequisite reports `waiting`.
 A failed authored `expectedProof` on the selected ordinary proof realization
 reports `unfinished` and appears in `why-not-complete` with its exact diagnostic.
 
-For actionable nodes, `lake exe vbp query work-queue --site _out/site-v437` exposes `entries[].nextStep`. Update clients to accept `"implementation"` alongside `"statement"` and `"proof"`. When a node has several ready checks, the queue prefers `statement`, then `implementation`, then `proof`. To inspect why any specific node (including one omitted from the work queue) is complete or blocked, run `lake exe vbp query status <label> --site _out/site-v437` alongside `lake exe vbp query why-not-complete <label> --site _out/site-v437`, `lake exe vbp query frontier <label> --site _out/site-v437`, and `lake exe vbp query diagnostics --site _out/site-v437`. `vbp check` continues to check artifact integrity (`ok`/`errors`) independently of formalization completeness.
+For actionable nodes, `lake exe vbp query work-queue --site _out/site-v437` exposes `entries[].nextStep`. Update clients to accept `"implementation"` alongside `"statement"` and `"proof"`. When a node has several ready checks, the queue prefers `statement`, then `implementation`, then `proof`. To inspect why any specific node (including one omitted from the work queue) is complete or blocked, run `lake exe vbp query status <label> --site _out/site-v437` alongside `lake exe vbp query why-not-complete <label> --site _out/site-v437`, `lake exe vbp query frontier <label> --site _out/site-v437`, and `lake exe vbp query diagnostics --site _out/site-v437`.
 
 
 ## 7. Custom Clients, Stylesheets, and Popup Scripts
@@ -196,7 +195,7 @@ The standalone JavaScript entry points `-verso-data/api/data.mjs` and
 modules are private to each build. Replace client imports with the appropriate
 [Lean API](API.md) or CLI command.
 
-- For inspection and validation, use `lake exe vbp query` and `lake exe vbp check`.
+- For inspection, use `lake exe vbp query`.
 - For embedding in a Manual or slide deck, use [Lean grafts](API.md#lean-graft-and-render-apis).
 - For interactive previews, use the bundled [Lean/VIR runtime](VIR.md).
   Rebuild with `lake exe vbp build` and deploy the complete site together.
@@ -514,9 +513,15 @@ popups do. Custom native readers should get a prose body from
 typed bodies before `logError`; pass `logError` by name. `HtmlCache.Entry.html`
 is now `html? : Option String`. Write generated data with
 `PreviewManifest.Files.writeTo`, which also writes the chunk stores.
-`PreviewArtifactIndex.hasCacheKey` is now `hasBody`, true for typed prose too.
-`vbp check` reports `missing preview body` instead of `missing HTML cache entry`,
-and rejects a typed preview that also has a cache body.
+`PreviewArtifactIndex.hasCacheKey` has been removed; use `resolves`.
+`PreviewManifest.PersistedFiles` and `PreviewArtifactIndex.ofPersistedFiles`
+have been replaced by `PreviewArtifactIndex.ofArtifacts manifest htmlCache`.
+
+`lake exe vbp check` has been removed. Generation now fails instead of writing
+a preview reference that does not resolve, and each build replaces its output
+folders, so there is nothing left for a separate audit to find. Drop `vbp check`
+from scripts and CI; a successful `lake exe vbp build` is the check. Do not edit
+generated files by hand: rebuild instead.
 
 Slide decks copy `-verso-data/snippets/` and `-verso-data/bodies/` with the
 manifest and HTML cache, so their popups find typed bodies and declaration rows.

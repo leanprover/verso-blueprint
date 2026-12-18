@@ -2006,8 +2006,7 @@ rendering through KaTeX.
 
 ## Metadata Export and Preview Data
 
-Use `lake exe vbp query` to inspect the site and `lake exe vbp check` to
-validate it. The generator currently writes a private manifest and rendered
+Use `lake exe vbp query` to inspect the site. The generator currently writes a private manifest and rendered
 fragments for previews, grafts and slides. Regenerate them together when
 changing VBP revisions. See [Generated Data Files](./API.md#generated-data-files)
 for implementation details.

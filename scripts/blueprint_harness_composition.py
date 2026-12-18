@@ -175,16 +175,3 @@ def compose_blueprint(package_root: Path, project: ComposedBlueprint, *, verbose
                 cwd=project.project_dir,
                 label=f"{project.project_id}: compose Blueprint",
             )
-            run_with_heartbeat(
-                lean_low_priority_command(
-                    package_root,
-                    "lake",
-                    "exe",
-                    "vbp",
-                    "check",
-                    "--site",
-                    str(project.output_dir),
-                ),
-                cwd=project.project_dir,
-                label=f"{project.project_id}: check composed Blueprint",
-            )

@@ -187,7 +187,11 @@ private def readGraphHtml (site : System.FilePath) (mode : Mode) : IO String :=
     | .single => "index.html"
     | .multi => "Dependency-Graph/index.html"))
 
-private def readFiles (root : System.FilePath) : IO PreviewManifest.PersistedFiles := do
+private structure EmittedFiles where
+  manifest : PreviewManifest.File
+  htmlCache : PreviewManifest.HtmlCache.File
+
+private def readFiles (root : System.FilePath) : IO EmittedFiles := do
   pure {
     manifest := ← PreviewManifest.readFile (root / "-verso-data" / PreviewManifest.manifestFilename)
     htmlCache := ← PreviewManifest.HtmlCache.readFile (root / "-verso-data" / PreviewManifest.htmlCacheFilename)
@@ -245,9 +249,6 @@ private def readFiles (root : System.FilePath) : IO PreviewManifest.PersistedFil
         | throw <| IO.userError "Post-render step did not receive prepared resources"
       let path := siteDirectory prepared.config.toConfig prepared.mode
       let emitted ← readFiles path
-      let validationErrors := VersoBlueprint.Vbp.checkGeneratedData emitted
-      unless validationErrors.isEmpty do
-        throw <| IO.userError s!"Prepared output failed data validation: {validationErrors}"
       let some sourceNode := model.nodes.find? (·.label == `resource_statement)
         | throw <| IO.userError "Render model lost the resource node"
       let some sourceAssessment := sourceNode.assessment
@@ -439,7 +440,7 @@ private def readFiles (root : System.FilePath) : IO PreviewManifest.PersistedFil
     let rawGraph := (afterTag.splitOn "</script>").head!
     let .ok candidate := Json.parse rawGraph >>= fromJson? (α := Graph.GraphData)
       | throw <| IO.userError "Could not decode the plain generator's graph"
-    let index := PreviewManifest.PreviewArtifactIndex.ofPersistedFiles files
+    let index := PreviewManifest.PreviewArtifactIndex.ofArtifacts files.manifest files.htmlCache
     -- Resource selection only assigns each node its resolved default preview: rebuilding
     -- the plain graph with those keys must give the prepared graph exactly.
     let some variant := candidate.variants[0]?
@@ -570,15 +571,20 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
   let entry : PreviewManifest.Entry := {
     label := `code_without_fragment, key, targetKind := .block, facet := .statement
     title := "Empty code group", codeOnlyPreview := true, defaultPreview := true }
-  let files : PreviewManifest.PersistedFiles := {
-    manifest := { previews := #[entry] }
-    htmlCache := {} }
-  let index := PreviewManifest.PreviewArtifactIndex.ofPersistedFiles files
-  unless !index.hasBody key && !index.resolves key &&
-      (VersoBlueprint.Vbp.checkGeneratedData files).any (fun error => hasSubstr error "complete Lean code group") do
-    throw <| IO.userError "A code-only default preview without members passed validation"
-  let withoutDefault := { files with manifest := { previews := #[{ entry with defaultPreview := false }] } }
-  unless (VersoBlueprint.Vbp.checkGeneratedData withoutDefault).isEmpty do
-    throw <| IO.userError "An unadvertised metadata-only group was rejected"
+  let manifest : PreviewManifest.File := { previews := #[entry] }
+  let index := PreviewManifest.PreviewArtifactIndex.ofArtifacts manifest {}
+  unless !index.resolves key do
+    throw <| IO.userError "A code-only preview without members resolved"
+  -- Generation selects default previews itself; one that does not resolve fails it.
+  let some defaultKey := PreviewKey.ofString? key | throw <| IO.userError "Invalid preview key"
+  let advertised := { index with defaultKeys := ({} : Lean.NameMap PreviewKey).insert entry.label defaultKey }
+  match manifest.finalizePreviewReferences advertised with
+  | .error message =>
+    unless hasSubstr message "the default preview of code_without_fragment does not resolve" &&
+        hasSubstr message "is a code-only preview without its Lean code" do
+      throw <| IO.userError s!"Unexpected default-preview error: {message}"
+  | .ok _ => throw <| IO.userError "A code-only default preview without members passed generation"
+  unless (manifest.finalizePreviewReferences index).isOk do
+    throw <| IO.userError "An unadvertised code-only preview without members was rejected"
 
 end Verso.VersoBlueprintTests.BlueprintPreviewResources

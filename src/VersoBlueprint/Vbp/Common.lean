@@ -14,12 +14,9 @@ open Lean
 open System
 
 abbrev ManifestFile := Informal.PreviewManifest.File
-abbrev HtmlCacheFile := Informal.PreviewManifest.HtmlCache.File
 abbrev Entry := Informal.PreviewManifest.Entry
 abbrev RelatedEntry := Informal.PreviewManifest.RelatedEntry
 abbrev GroupRelation := Informal.PreviewManifest.GroupRelation
-abbrev PreviewArtifactIndex := Informal.PreviewManifest.PreviewArtifactIndex
-abbrev PersistedGeneratedData := Informal.PreviewManifest.PersistedFiles
 abbrev NodeRow := Informal.PreviewManifest.NodeRow
 abbrev NodeOccurrenceMetadata := Informal.PreviewManifest.NodeOccurrenceMetadata
 abbrev ManifestIndex := Informal.PreviewManifest.Index

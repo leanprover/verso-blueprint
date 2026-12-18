@@ -227,7 +227,7 @@ private def openingTag (attrs : Array (String × String)) : String :=
   for entry in files.manifest.previews.filter (·.typedBody.isSome) do
     if (files.htmlCache.findHtml? entry.key).isSome then
       throw <| IO.userError s!"{entry.key} has both a typed body and a rendered fragment"
-    unless resources.hasBody entry.key && resources.resolves entry.key do
+    unless resources.resolves entry.key do
       throw <| IO.userError s!"{entry.key} is typed but unresolvable"
   let target := statementKey "lem:typed.target"
   let some entry := files.manifest.findEntry? target | throw <| IO.userError "Missing target"

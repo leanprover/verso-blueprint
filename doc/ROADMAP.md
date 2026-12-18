@@ -122,7 +122,7 @@ Work:
    Live and manifest-backed relation views share facet-bound dependency facts,
    badge projection, and header visibility. Facet selection precedes construction
    of statement-only controls. Resource construction owns the sole admission path
-   to emission-ready files; serialized imports remain auditable artifacts. Plain/direct renderers
+   to emission-ready files, and generated files are trusted once written. Plain/direct renderers
    and custom renderers outside the resource hook can retain traversal candidates.
    Keep runtime `semantic-preview-body-missing` diagnostics distinct from stale
    or broken cache loads. Future consumers should share this presentation hook
@@ -160,9 +160,9 @@ Work through these changes independently, starting with keyboard access.
 - [ ] **Measure typed popups.** Compare cold and warm hover latency and output
   size against rendered fragments on a reference site before optimizing React
   host and chunk loading.
-- [ ] **Verify chunks offline.** Have `vbp check` read written chunks and
-  confirm every locator names its own nonempty record. The native body reader
-  `PreviewBody.readChunk` can decode them; see `UPC-0042` for its upstream home.
+- [x] **Verify chunk locators.** Generation checks that every declaration
+  popup locator names a record of a produced chunk at its revision before
+  writing, so no offline audit of written chunks is needed.
 - [x] **Manifest and row resolution.** Schema 34 uses ordered
   `declPopupItems` as the sole source of display locators. Static HTML and
   the manifest share `ExternalCode.resolveDeclRow`. VIR resolves the locator

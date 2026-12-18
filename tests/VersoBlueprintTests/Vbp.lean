@@ -13,7 +13,6 @@ open Informal.Graph
 
 abbrev ManifestFile := Informal.PreviewManifest.File
 abbrev HtmlCacheFile := Informal.PreviewManifest.HtmlCache.File
-abbrev PersistedFiles := Informal.PreviewManifest.PersistedFiles
 abbrev RelatedEntry := Informal.PreviewManifest.RelatedEntry
 
 private def executeQuery (manifest : ManifestFile) (args : List String) : Except String Json :=
@@ -21,10 +20,6 @@ private def executeQuery (manifest : ManifestFile) (args : List String) : Except
   | .ok none => .ok VersoBlueprint.Vbp.querySelectorsJson
   | .ok (some plan) => .ok (plan.run manifest)
   | .error err => .error err
-
-private def persistedFiles (manifest : ManifestFile) (htmlCache : HtmlCacheFile) :
-    PersistedFiles :=
-  { manifest, htmlCache }
 
 private def label (value : String) : Name :=
   Name.mkSimple value
@@ -150,110 +145,6 @@ private def sampleEmptyRelationManifest : ManifestFile := withNodeRows {
   ]
 }
 
-private def sampleEmptyRelationCache : HtmlCacheFile := {
-  entries := #[
-    { key := "informal:relation_source:statement", html? := some "<div>relation source</div>" }
-  ]
-}
-
-private def sampleGroupManifest : ManifestFile := withNodeRows {
-  previews := #[
-    {
-      key := "informal:group_member:statement"
-      targetKind := .block
-      label := label "group_member"
-      facet := .statement
-      kind := some .theorem
-      title := "Group member"
-      parent := some (label "sample_group")
-      parentTitle := some "Sample group"
-    },
-    {
-      key := "informal:group_peer:statement"
-      targetKind := .block
-      label := label "group_peer"
-      facet := .statement
-      kind := some .theorem
-      title := "Group peer"
-      parent := some (label "sample_group")
-      parentTitle := some "Sample group"
-    }
-  ]
-  groups := #[{
-    label := label "sample_group"
-    title := "Sample group"
-    declared := true
-    entries := #[
-      relatedWithoutPreview "group_member" "Group member",
-      relatedWithoutPreview "group_peer" "Group peer"
-    ]
-  }]
-}
-
-private def sampleGroupCache : HtmlCacheFile := {
-  entries := #[
-    { key := "informal:group_member:statement", html? := some "<div>group member</div>" },
-    { key := "informal:group_peer:statement", html? := some "<div>group peer</div>" }
-  ]
-}
-
-private def sampleExternalGroupManifest : ManifestFile := withNodeRows {
-  sampleGroupManifest with
-    previews := sampleGroupManifest.previews.map fun entry =>
-      if entry.label == label "group_member" then
-        {
-          entry with
-            key := Informal.PreviewManifest.externalMarkupEntryKey entry.label
-            targetKind := .externalMarkup
-        }
-      else
-        entry
-}
-
-private def sampleExternalGroupCache : HtmlCacheFile := {
-  entries := #[
-    { key := "informal:group_peer:statement", html? := some "<div>group peer</div>" }
-  ]
-}
-
-private def sampleSemanticOnlyExternalManifest : ManifestFile := withNodeRows {
-  previews := #[
-    {
-      key := Informal.PreviewManifest.externalMarkupEntryKey (label "semantic_only_external")
-      targetKind := .externalMarkup
-      label := label "semantic_only_external"
-      facet := .statement
-      kind := some .theorem
-      title := "Semantic-only external theorem"
-    }
-  ]
-}
-
-private def sampleSemanticOnlyExternalCache : HtmlCacheFile := {
-  entries := #[]
-}
-
-private def sampleCacheOnlyRelationManifest : ManifestFile := withNodeRows {
-  previews := #[
-    {
-      key := "informal:relation_source:statement"
-      targetKind := .block
-      label := label "relation_source"
-      facet := .statement
-      kind := some .theorem
-      title := "Theorem 1"
-      uses := #[related "cache_only_relation" "Cache-only relation" "informal:cache_only_relation:statement"]
-    }
-  ]
-}
-
-private def sampleCacheOnlyRelationCache : HtmlCacheFile := {
-  entries := #[
-    { key := "informal:relation_source:statement", html? := some "<div>relation source</div>" },
-    { key := "informal:cache_only_relation:statement", html? := some "<div>cache only</div>" }
-  ]
-}
-
 private def sampleUnfinalizedReferenceManifest : ManifestFile := withNodeRows {
   previews := #[
     {
@@ -330,14 +221,6 @@ private def sampleUnfinalizedReferenceCache : HtmlCacheFile := {
     { key := "informal:valid_target:statement", html? := some "<div>valid target</div>" },
     { key := "informal:cache_only_target:statement", html? := some "<div>cache only target</div>" },
     { key := "lean:Valid", html? := some "<pre>Valid</pre>" }
-  ]
-}
-
-private def sampleCache : HtmlCacheFile := {
-  entries := #[
-    { key := "informal:addition_spec:statement", html? := some "<div>addition spec</div>" },
-    { key := "informal:addition_assoc:statement", html? := some "<div>addition assoc</div>" },
-    { key := "lean:Nat.add_assoc", html? := some "<pre>Nat.add_assoc</pre>" }
   ]
 }
 
@@ -639,9 +522,7 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
             some "informal:addition_assoc:statement" &&
           externalEntry.key ==
             Informal.PreviewManifest.externalMarkupEntryKey (label "external_bodyless") &&
-          externalEntry.isQueryableStatement &&
-          !externalEntry.requiresRenderedBody &&
-          blockEntry.requiresRenderedBody &&
+          externalEntry.isQueryableStatement && blockEntry.isQueryableStatement &&
           sampleMetadataManifest.ownerValues == #["Alpha", "Zed"] &&
           sampleMetadataManifest.tagValues == #["alpha", "beta", "zeta"] &&
           ((sampleMetadataManifest.nodes.filterMap sampleMetadataManifest.index.nodeMetadata?).filter
@@ -696,9 +577,8 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
       title := "Markup target"
     }
     let finalizeWith (cache : HtmlCacheFile) (manifest : ManifestFile) :=
-      let artifacts := persistedFiles manifest cache
       manifest.finalizePreviewReferences
-        (Informal.PreviewManifest.PreviewArtifactIndex.ofPersistedFiles artifacts)
+        (Informal.PreviewManifest.PreviewArtifactIndex.ofArtifacts manifest cache)
     let finalize := finalizeWith sampleUnfinalizedReferenceCache
     let fails (manifest : ManifestFile) (needle : String) :=
       match finalize manifest with
@@ -764,8 +644,8 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
       -- A bodyless node's own relations are resolved like any other.
       fails bodylessManifest "node bodyless_node refers to missing_cache_target"
 
--- Serialized cache availability and audits agree with the browser's blank-body
--- contract, including Unicode whitespace. Unreferenced invalid entries also fail.
+-- Serialized cache availability agrees with the browser's blank-body contract,
+-- including Unicode whitespace.
 #eval show IO Unit from do
   let target := "informal:valid_target:statement"
   let whitespace := #[0x0009, 0x000A, 0x000B, 0x000C, 0x000D, 0x0020, 0x00A0,
@@ -776,27 +656,19 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
     let cache : HtmlCacheFile := { sampleUnfinalizedReferenceCache with
       entries := sampleUnfinalizedReferenceCache.entries.map fun entry =>
         if entry.key == target then { entry with html? := some body } else entry }
-    let artifacts := persistedFiles sampleUnfinalizedReferenceManifest cache
-    let index := Informal.PreviewManifest.PreviewArtifactIndex.ofPersistedFiles artifacts
+    let manifest := sampleUnfinalizedReferenceManifest
+    let index := Informal.PreviewManifest.PreviewArtifactIndex.ofArtifacts manifest cache
     unless !index.resolves target do
       throw <| IO.userError "Blank cache body remained available"
-    let errors := VersoBlueprint.Vbp.checkGeneratedData artifacts
-    unless errors.contains s!"empty HTML cache body for key {target}" do
-      throw <| IO.userError "Audit accepted a blank cache body"
     -- A site node whose only body is blank has no preview, so a reference to it fails.
-    match artifacts.manifest.finalizePreviewReferences index with
+    match manifest.finalizePreviewReferences index with
     | .error message =>
       unless message.contains s!"{target} has no body" do
         throw <| IO.userError s!"Unexpected reference error for a blank body: {message}"
     | .ok _ => throw <| IO.userError "Reference resolution accepted a blank body's preview key"
-  let orphan := persistedFiles {} { entries := #[{ key := "orphan", html? := some " " }] }
-  unless (VersoBlueprint.Vbp.checkGeneratedData orphan).contains
-      "empty HTML cache body for key orphan" do
-    throw <| IO.userError "Audit ignored an unreferenced blank cache body"
   for body in #["<span></span>", " body ", String.singleton (Char.ofNat 0x200B)] do
-    let artifacts := persistedFiles sampleUnfinalizedReferenceManifest
-      { entries := #[{ key := target, html? := some body }] }
-    unless (Informal.PreviewManifest.PreviewArtifactIndex.ofPersistedFiles artifacts).resolves target do
+    unless (Informal.PreviewManifest.PreviewArtifactIndex.ofArtifacts sampleUnfinalizedReferenceManifest
+        { entries := #[{ key := target, html? := some body }] }).resolves target do
       throw <| IO.userError "Blank-body check rejected a nonblank fragment"
 
 private partial def freshVbpFixtureRoot : IO System.FilePath := do
@@ -1217,200 +1089,8 @@ private def queryExamples : List (String × List String) := [
           jsonStringField? json "label" == some "missing_label"
     | .error _ => false
 
-/-- info: true -/
-#guard_msgs in
-#eval
-  show Bool from
-    VersoBlueprint.Vbp.checkGeneratedData (persistedFiles sampleManifest sampleCache) |>.isEmpty
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  show Bool from
-    VersoBlueprint.Vbp.checkGeneratedData
-      (persistedFiles sampleGroupManifest sampleGroupCache) |>.isEmpty
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  show Bool from
-    VersoBlueprint.Vbp.checkGeneratedData
-      (persistedFiles sampleExternalGroupManifest sampleExternalGroupCache) |>.isEmpty
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  show Bool from
-    let orphanedManifest := { sampleGroupManifest with groups := #[] }
-    let group := sampleGroupManifest.groups[0]!
-    let duplicateGroupManifest := {
-      sampleGroupManifest with groups := sampleGroupManifest.groups.push group
-    }
-    let firstMember := group.entries[0]!
-    let duplicateMemberManifest := {
-      sampleGroupManifest with
-        groups := #[{ group with entries := group.entries.push firstMember }]
-    }
-    let secondGroup := {
-      group with
-        label := label "second_group"
-        title := "Second group"
-        entries := #[firstMember]
-    }
-    let crossGroupMemberManifest := {
-      sampleGroupManifest with groups := sampleGroupManifest.groups.push secondGroup
-    }
-    let missingMemberManifest := {
-      sampleGroupManifest with
-        groups := #[{
-          group with entries := group.entries.filter (·.label != label "group_member")
-        }]
-    }
-    let omittedPeerManifest := {
-      sampleGroupManifest with
-        previews := sampleGroupManifest.previews.filter (·.label != label "group_peer")
-        nodes := sampleGroupManifest.nodes.filter (·.label != label "group_peer")
-    }
-    let orphanMemberManifest := { omittedPeerManifest with
-      groups := #[{ group with entries := group.entries.map fun member =>
-        if member.label == label "group_peer" then
-          { member with previewKey := Informal.PreviewKey.ofString? "informal:group_peer:statement" }
-        else member }] }
-    let mismatchedParentManifest := {
-      sampleGroupManifest with
-        previews := sampleGroupManifest.previews.map fun entry =>
-          if entry.label == label "group_member" then
-            { entry with parent := some (label "second_group"), parentTitle := some "Second group" }
-          else
-            entry
-        groups := sampleGroupManifest.groups.push { secondGroup with entries := #[] }
-    }
-    let mismatchedTitleManifest := {
-      sampleGroupManifest with
-        previews := sampleGroupManifest.previews.map fun entry =>
-          if entry.label == label "group_member" then
-            { entry with parentTitle := some "Stale group title" }
-          else
-            entry
-    }
-    let unparentedMemberManifest := {
-      sampleGroupManifest with
-        previews := sampleGroupManifest.previews.map fun entry =>
-          if entry.label == label "group_member" then
-            { entry with parent := none, parentTitle := none }
-          else
-            entry
-    }
-    let emptyGroupLabelManifest := {
-      sampleGroupManifest with groups := #[{ group with label := .anonymous }]
-    }
-    let emptyGroupTitleManifest := {
-      sampleGroupManifest with groups := #[{ group with title := "  " }]
-    }
-    let emptyMemberLabelManifest := {
-      sampleGroupManifest with
-        groups := #[{
-          group with
-            entries := group.entries.map fun member =>
-              if member.label == firstMember.label then
-                { member with label := .anonymous }
-              else
-                member
-        }]
-    }
-    let emptyEntryLabelManifest := {
-      sampleGroupManifest with
-        previews := sampleGroupManifest.previews.map fun entry =>
-          if entry.label == label "group_member" then
-            { entry with label := .anonymous }
-          else
-            entry
-    }
-    let invalidParentManifest := {
-      sampleGroupManifest with
-        previews := sampleGroupManifest.previews.map fun entry =>
-          if entry.label == label "group_member" then
-            { entry with parent := some .anonymous }
-          else
-            entry
-    }
-    let checkGroups manifest :=
-      VersoBlueprint.Vbp.checkGeneratedData (persistedFiles manifest sampleGroupCache)
-    let orphanErrors := checkGroups orphanedManifest
-    let duplicateGroupErrors := checkGroups duplicateGroupManifest
-    let duplicateMemberErrors := checkGroups duplicateMemberManifest
-    let crossGroupMemberErrors := checkGroups crossGroupMemberManifest
-    let missingMemberErrors := checkGroups missingMemberManifest
-    let bodylessCache : HtmlCacheFile := { sampleGroupCache with
-      entries := sampleGroupCache.entries.filter (·.key != "informal:group_peer:statement") }
-    let omittedPeerErrors := VersoBlueprint.Vbp.checkGeneratedData
-      (persistedFiles omittedPeerManifest bodylessCache)
-    let orphanMemberErrors := checkGroups orphanMemberManifest
-    let mismatchedParentErrors := checkGroups mismatchedParentManifest
-    let mismatchedTitleErrors := checkGroups mismatchedTitleManifest
-    let unparentedMemberErrors := checkGroups unparentedMemberManifest
-    let emptyGroupLabelErrors := checkGroups emptyGroupLabelManifest
-    let emptyGroupTitleErrors := checkGroups emptyGroupTitleManifest
-    let emptyMemberLabelErrors := checkGroups emptyMemberLabelManifest
-    let emptyEntryLabelErrors := checkGroups emptyEntryLabelManifest
-    let invalidParentErrors := checkGroups invalidParentManifest
-    omittedPeerErrors.contains "manifest group sample_group member group_peer has no matching manifest entry" &&
-      orphanErrors.any (fun err =>
-      err == "entry informal:group_member:statement references missing manifest group: sample_group") &&
-      duplicateGroupErrors.any (fun err =>
-        err == "duplicate manifest group label: sample_group") &&
-      duplicateMemberErrors.any (fun err =>
-        err == "duplicate member group_member in manifest group sample_group") &&
-      crossGroupMemberErrors.any (fun err =>
-        err ==
-          "manifest member group_member belongs to multiple groups: sample_group and second_group") &&
-      missingMemberErrors.any (fun err =>
-        err == "entry informal:group_member:statement is missing from manifest group: sample_group") &&
-      orphanMemberErrors.any (fun err =>
-        err == "manifest group sample_group member group_peer has no matching manifest entry") &&
-      mismatchedParentErrors.any (fun err =>
-        err ==
-          "entry informal:group_member:statement belongs to manifest group sample_group but references second_group") &&
-      mismatchedTitleErrors.any (fun err =>
-        err ==
-          "entry informal:group_member:statement has inconsistent parentTitle for manifest group: sample_group") &&
-      unparentedMemberErrors.any (fun err =>
-        err ==
-          "entry informal:group_member:statement has no parent but is listed in manifest group: sample_group") &&
-      emptyGroupLabelErrors.any (· == "manifest group has empty label") &&
-      emptyGroupTitleErrors.any (· == "manifest group sample_group has empty title") &&
-      emptyMemberLabelErrors.any (· == "manifest group sample_group has member with empty label") &&
-      emptyEntryLabelErrors.any (· == "entry informal:group_member:statement is missing label") &&
-      invalidParentErrors.any (· == "entry informal:group_member:statement has invalid parent")
-
-/- Bodyless rows have the same parent and group membership checks as facets. -/
-/-- info: true -/
-#guard_msgs in
-#eval show Bool from Id.run do
-  let some peer := sampleGroupManifest.previews.find? (·.label == label "group_peer") | return false
-  let some group := sampleGroupManifest.groups[0]? | return false
-  let bodyless := peer.toNodeOccurrenceMetadata
-  let manifest := { sampleGroupManifest with
-    previews := sampleGroupManifest.previews.filter (·.key != peer.key) }
-  let cache := { sampleGroupCache with entries := sampleGroupCache.entries.filter (·.key != peer.key) }
-  let check (manifest : ManifestFile) (node : Informal.PreviewManifest.NodeOccurrenceMetadata) :=
-    let manifest := { manifest with nodes := manifest.nodes.map fun row =>
-      if row.label == node.label then { row with primaryKey := none, bodyless := some node } else row }
-    VersoBlueprint.Vbp.checkGeneratedData (persistedFiles manifest cache)
-  let missingMember := { manifest with
-    groups := #[{ group with entries := group.entries.filter (·.label != peer.label) }] }
-  return (check manifest bodyless).isEmpty &&
-    (check manifest { bodyless with parent := none }).contains
-      "bodyless node group_peer has parentTitle without parent" &&
-    (check manifest { bodyless with parent := none }).contains
-      "bodyless node group_peer has no parent but is listed in manifest group: sample_group" &&
-    (check manifest { bodyless with parentTitle := some "Stale group" }).contains
-      "bodyless node group_peer has inconsistent parentTitle for manifest group: sample_group" &&
-    (check { manifest with groups := #[] } bodyless).contains
-      "bodyless node group_peer references missing manifest group: sample_group" &&
-    (check missingMember bodyless).contains "bodyless node group_peer is missing from manifest group: sample_group"
-
-/- A code-only group needs a panel for publication, but never a parent fragment. -/
+/- A code-only preview resolves when every Lean code panel it lists has a body,
+and never through itself. -/
 /-- info: true -/
 #guard_msgs in
 #eval
@@ -1420,104 +1100,11 @@ private def queryExamples : List (String × List String) := [
     title := "Code shell", codeOnlyPreview := true }
   let member := { entry with key := "member", targetKind := .leanDecl, codeOnlyPreview := false }
   let panel : Informal.PreviewManifest.HtmlCache.Entry := { key := member.key, html? := some "<pre>x</pre>" }
-  let check (keys : Array String) (extra : Array Informal.PreviewManifest.HtmlCache.Entry := #[]) :=
-    VersoBlueprint.Vbp.checkGeneratedData <| persistedFiles
-      (withNodeRows { previews := #[{ entry with leanCodePreviewKeys := keys }, member] })
-      { entries := #[panel] ++ extra }
-  (check #[]).isEmpty &&
-    check #[key] == #[s!"self-referential Lean preview key on {key}"] &&
-    (check #[member.key]).isEmpty &&
-    (check #[member.key] #[{ key, codeOverrides? := some #[(member.key, "override")] }]).isEmpty &&
-    (check #[member.key] #[{ key, html? := some "<span></span>" }]).contains
-      s!"code-only preview {key} also has an HTML cache body"
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  show Bool from
-    VersoBlueprint.Vbp.checkGeneratedData
-      (persistedFiles sampleEmptyRelationManifest sampleEmptyRelationCache) |>.isEmpty
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  show Bool from
-    VersoBlueprint.Vbp.checkGeneratedData
-      (persistedFiles sampleSemanticOnlyExternalManifest sampleSemanticOnlyExternalCache) |>.isEmpty
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  show Bool from
-    let errors := VersoBlueprint.Vbp.checkGeneratedData <|
-      persistedFiles sampleCacheOnlyRelationManifest sampleCacheOnlyRelationCache
-    errors.any (fun err =>
-      err.contains "missing manifest entry for uses of informal:relation_source:statement relation cache_only_relation" &&
-        err.contains "informal:cache_only_relation:statement") &&
-      !errors.any (fun err =>
-        err.contains "missing preview body" &&
-          err.contains "informal:cache_only_relation:statement")
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  show Bool from
-    let entry := sampleManifest.previews[0]!
-    let cacheEntry := sampleCache.entries[0]!
-    -- Even byte-identical duplicates violate the unique-key artifact contract.
-    let manifestCopies := #[entry, { entry with title := "conflicting title" }]
-    let cacheCopies := #[cacheEntry, { cacheEntry with html? := some "<p>conflicting body</p>" }]
-    manifestCopies.all (fun copy =>
-      VersoBlueprint.Vbp.checkGeneratedData (persistedFiles
-        { sampleManifest with previews := sampleManifest.previews.push copy } sampleCache) ==
-          #[s!"duplicate manifest preview key: {entry.key}"]) &&
-    cacheCopies.all (fun copy =>
-      VersoBlueprint.Vbp.checkGeneratedData (persistedFiles sampleManifest
-        { sampleCache with entries := sampleCache.entries.push copy }) ==
-          #[s!"duplicate HTML cache key: {cacheEntry.key}"])
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  show Bool from
-    let entry := sampleManifest.previews[0]!
-    let cacheEntry := sampleCache.entries[0]!
-    let errors := VersoBlueprint.Vbp.checkGeneratedData (persistedFiles
-      { sampleManifest with previews := sampleManifest.previews.push entry }
-      { sampleCache with entries := sampleCache.entries.push { cacheEntry with html? := some " " } })
-    errors.contains s!"duplicate manifest preview key: {entry.key}" &&
-      errors.contains s!"duplicate HTML cache key: {cacheEntry.key}" &&
-      errors.contains s!"empty HTML cache body for key {cacheEntry.key}"
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  show Bool from
-    let json := VersoBlueprint.Vbp.checkJson (persistedFiles sampleManifest sampleCache)
-    jsonHasApiStability json &&
-      jsonBoolField? json "ok" == some true &&
-      jsonNatField? json "manifestEntries" == some 3 &&
-      jsonNatField? json "htmlCacheEntries" == some 3
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  show Bool from
-    let json := VersoBlueprint.Vbp.checkJsonFromErrors
-      (persistedFiles sampleManifest sampleCache) #["forced diagnostic"]
-    let errors := jsonArrayField? json "errors" |>.getD #[]
-    jsonBoolField? json "ok" == some false &&
-      jsonArrayContainsString errors "forced diagnostic"
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  show Bool from
-    let brokenCache : HtmlCacheFile := {
-      entries := sampleCache.entries.filter (fun entry => entry.key != "lean:Nat.add_assoc")
-    }
-    VersoBlueprint.Vbp.checkGeneratedData (persistedFiles sampleManifest brokenCache)
-      |>.any (·.contains "lean:Nat.add_assoc")
+  let resolves (keys : Array String) (cache : Array Informal.PreviewManifest.HtmlCache.Entry) :=
+    (Informal.PreviewManifest.PreviewArtifactIndex.ofArtifacts
+      { previews := #[{ entry with leanCodePreviewKeys := keys }, member] } { entries := cache }).resolves key
+  resolves #[member.key] #[panel] && !resolves #[] #[panel] && !resolves #[member.key] #[] &&
+    !resolves #[key, member.key] #[panel, { key, html? := some "<p>self</p>" }]
 
 /-- info: true -/
 #guard_msgs in
@@ -1525,21 +1112,11 @@ private def queryExamples : List (String × List String) := [
   let site ← freshVbpFixtureRoot
   writeManifestOnlySite site
   let manifest ← VersoBlueprint.Vbp.readManifestForSite site
-  let queryOk :=
-    match executeQuery manifest ["labels"] with
+  pure <| match executeQuery manifest ["labels"] with
     | .ok json =>
         let labels := jsonArrayField? json "labels" |>.getD #[]
         jsonArrayHasStringField labels "label" "addition_assoc"
     | .error _ => false
-  let cacheMissing ←
-    try
-      let _ ← VersoBlueprint.Vbp.readHtmlCacheForSite site
-      pure false
-    catch err =>
-      let message := IO.Error.toString err
-      pure <| message.contains "run `lake exe vbp build` first" &&
-        !message.contains "vbp check"
-  pure (queryOk && cacheMissing)
 
 /-- info: true -/
 #guard_msgs in
@@ -1789,18 +1366,8 @@ info: true -/
           build.output.toString == path && query.site.toString == path && query.rest == ["labels"]
       | _, _ => false)
 
-/-- info: unexpected check argument '--typo'; check accepts only --site <dir>
----
-info: true -/
-#guard_msgs in
-#eval do
-  -- No generated site is needed to reject malformed arguments.
-  let site ← freshVbpFixtureRoot
-  let code ← VersoBlueprint.Vbp.Main.main ["check", "--site", site.toString, "--typo"]
-  pure (code == 2)
-
 open Verso Genre Manual in
-#docs (Manual) originalRouteDoc "Route audit" :=
+#docs (Manual) originalRouteDoc "Clean rebuild" :=
 :::::::
 # Old Chapter
 
@@ -1816,15 +1383,16 @@ A chapter that is removed on rebuild.
 :::::::
 
 open Verso Genre Manual in
-#docs (Manual) rebuiltRouteDoc "Route audit" :=
+#docs (Manual) rebuiltRouteDoc "Clean rebuild" :=
 :::::::
 # Renamed Chapter
 
 The current chapter.
 :::::::
 
--- Generate two revisions into the same output, then exercise the CLI on the
--- actual xrefs and pages. These chapters carry no Blueprint previews.
+-- Rebuilding into the same output replaces the generated HTML: removed routes
+-- disappear, and files added by hand are removed with a warning. These chapters
+-- carry no Blueprint previews.
 open Verso Genre Manual in
 #eval show IO Unit from do
   let site ← freshVbpFixtureRoot
@@ -1838,46 +1406,11 @@ open Verso Genre Manual in
   unless code == 0 do throw <| IO.userError "Initial route fixture failed to render"
   let custom := html / "custom" / "index.html"
   IO.FS.createDirAll (html / "custom")
-  let userHtml := "<!DOCTYPE html><html><title>Unmanaged page</title></html>"
-  IO.FS.writeFile custom userHtml
+  IO.FS.writeFile custom "<!DOCTYPE html><html><title>Unmanaged page</title></html>"
   let embedded := html / "embedded" / "chapter" / "index.html"
   let embeddedHtml ← IO.FS.readFile (html / "Old-Chapter" / "index.html")
   IO.FS.createDirAll (html / "embedded" / "chapter")
   IO.FS.writeFile embedded embeddedHtml
-  -- Cross-version rebuild controls: stock v4.35 (indented) and v4.36 (compact)
-  -- manual pages at depth 1 must be reported stale, while copies at depth 2 must not.
-  let legacyV435Html :=
-    "<!DOCTYPE html>\n<html>\n  <head>\n    <script>\n      (function(){\n" ++
-    "  const {protocol:proto, host:hostName, pathname:path, search:srch, hash:hsh} = window.location;\n" ++
-    "})();\n    </script>\n    <base href=\"./../\">\n    <title>Legacy v4.35</title>\n  </head>\n</html>\n"
-  let legacyV435 := html / "Legacy-V435" / "index.html"
-  IO.FS.createDirAll (html / "Legacy-V435")
-  IO.FS.writeFile legacyV435 legacyV435Html
-  let embeddedLegacyV435 := html / "embedded" / "legacy-v435" / "index.html"
-  IO.FS.createDirAll (html / "embedded" / "legacy-v435")
-  IO.FS.writeFile embeddedLegacyV435 legacyV435Html
-  let legacyV436Html :=
-    "<!DOCTYPE html>\n<html><head><script>(function(){\n" ++
-    "  const {protocol:proto, host:hostName, pathname:path, search:srch, hash:hsh} = window.location;\n" ++
-    "})()</script><base href=\"./../\"/><title>Legacy v4.36</title></head></html>\n"
-  let legacyV436 := html / "Legacy-V436" / "index.html"
-  IO.FS.createDirAll (html / "Legacy-V436")
-  IO.FS.writeFile legacyV436 legacyV436Html
-  let embeddedLegacyV436 := html / "embedded" / "legacy-v436" / "index.html"
-  IO.FS.createDirAll (html / "embedded" / "legacy-v436")
-  IO.FS.writeFile embeddedLegacyV436 legacyV436Html
-  let check := fun path => IO.FS.withIsolatedStreams <|
-    VersoBlueprint.Vbp.Main.main ["check", "--site", path.toString]
-  let (initial, code) ← check site
-  let initialReports := Json.parse initial >>= (·.getObjValAs? (Array String) "errors")
-  unless code == 1 && initialReports.toOption == some #[
-      "stale generated HTML route: /Legacy-V435/",
-      "stale generated HTML route: /Legacy-V436/"] do
-    throw <| IO.userError s!"Initial cross-version route audit failed: {initial}"
-  unless (← IO.FS.readFile custom) == userHtml && (← IO.FS.readFile embedded) == embeddedHtml &&
-      (← IO.FS.readFile legacyV435) == legacyV435Html &&
-      (← IO.FS.readFile legacyV436) == legacyV436Html do
-    throw <| IO.userError "Route audit modified site content"
   let (warnings, code) ← IO.FS.withIsolatedStreams <| generate rebuiltRouteDoc.toPart
   unless code == 0 && warnings.contains "custom/index.html" &&
       warnings.contains "embedded/chapter/index.html" && !warnings.contains "Old-Chapter/index.html" &&
@@ -1885,9 +1418,6 @@ open Verso Genre Manual in
       !(← (html / "Old-Chapter").pathExists) && !(← (html / "Removed-Chapter").pathExists) &&
       (← (html / "Renamed-Chapter" / "index.html").pathExists) do
     throw <| IO.userError s!"Expected a clean replacement with warnings for added files: {warnings}"
-  for path in #[site, html] do
-    let (result, code) ← check path
-    unless code == 0 do throw <| IO.userError s!"Stale output after replacement: {result}"
 
 -- Shared locks and canonical paths, including aliases of missing destinations.
 #eval show IO Unit from do
@@ -2139,12 +1669,10 @@ open Verso Genre Manual in
       Informal.PreviewManifest.blueprintMainWithPreviewData doc [] (by exact extension_impls%) (config := config)
     unless code == 0 do throw <| IO.userError s!"Could not generate included node fixture: {output}"
     let manifest ← VersoBlueprint.Vbp.readManifestForSite site
-    let cache ← VersoBlueprint.Vbp.readHtmlCacheForSite site
     let some row := manifest.findNodeRow? "query-bodyless"
       | throw <| IO.userError "Missing included occurrence without a preview resource"
     unless row.primaryKey.isNone && row.bodyless.any (fun node => !node.title.isEmpty && node.href.isSome) &&
-        row.assessment.isSome && (manifest.findQueryableEntriesByLabel "query-bodyless").isEmpty &&
-        (VersoBlueprint.Vbp.checkGeneratedData (persistedFiles manifest cache)).isEmpty do
+        row.assessment.isSome && (manifest.findQueryableEntriesByLabel "query-bodyless").isEmpty do
       throw <| IO.userError "A resource-free occurrence lost its semantic row or acquired a preview"
     let query (args : List String) :=
       match executeQuery manifest args with
@@ -2215,13 +1743,12 @@ open Verso Genre Manual in
       IO.FS.withIsolatedStreams (command (["--site", site.toString] ++ args))
     let offsite := retarget (label "query-offsite-helper")
     writeRawManifestOnlySite site (toJson (withFrontier (withAction offsite)))
-    let (checkOut, checkCode) ← cli VersoBlueprint.Vbp.Main.check []
     let (queueOut, queueCode) ← cli VersoBlueprint.Vbp.Main.query ["work-queue"]
     let (statusOut, statusCode) ← cli VersoBlueprint.Vbp.Main.query ["status", "query-actionable"]
-    unless checkCode == 0 && queueCode == 0 && statusCode == 0 &&
+    unless queueCode == 0 && statusCode == 0 &&
         (Json.parse queueOut).toOption == some queue &&
         (Json.parse statusOut).toOption == some actionableStatus do
-      throw <| IO.userError s!"An off-site pending action changed the CLI results: {checkOut} {queueOut} {statusOut}"
+      throw <| IO.userError s!"An off-site pending action changed the CLI results: {queueOut} {statusOut}"
     for (invalid, diagnostic) in #[
         (withFrontier { frontier with requirements := frontier.requirements.map fun req =>
           if req.key == nativeAction then { req with status := .complete } else req },
@@ -2234,12 +1761,10 @@ open Verso Genre Manual in
         (withAssessment (fun a => { a with implementation := some .waiting }),
           "finishNative implementation action disagrees with the native assessment")] do
       writeRawManifestOnlySite site (toJson invalid)
-      let (checkOut, checkCode) ← cli VersoBlueprint.Vbp.Main.check []
       let (queueOut, queueCode) ← cli VersoBlueprint.Vbp.Main.query ["work-queue"]
       let (statusOut, statusCode) ← cli VersoBlueprint.Vbp.Main.query ["status", "query-actionable"]
-      unless checkCode == 1 && queueCode == 1 && statusCode == 1 &&
-          [checkOut, queueOut, statusOut].all (·.contains diagnostic) do
-        throw <| IO.userError s!"CLI accepted inconsistent persisted work: {checkOut} {queueOut} {statusOut}"
+      unless queueCode == 1 && statusCode == 1 && [queueOut, statusOut].all (·.contains diagnostic) do
+        throw <| IO.userError s!"CLI accepted inconsistent persisted work: {queueOut} {statusOut}"
     let reviewA : Informal.Realizations.RealizationKey := ⟨label "query-review", `ReviewA, `lean, `proof⟩
     let reviewB := { reviewA with origin := `ReviewB }
     let waiting := { reviewA with node := label "query-waiting" }
@@ -2589,15 +2114,14 @@ open Verso Genre Manual in
     throw <| IO.userError "Expected a pending ordinary proof with its completed statement prerequisite"
   let cli (command : List String → IO UInt32) (args : List String) :=
     IO.FS.withIsolatedStreams (command (["--site", site.toString] ++ args))
-  let (out, code) ← cli VersoBlueprint.Vbp.Main.check []
-  unless code == 0 do throw <| IO.userError s!"The unmodified proof fixture failed vbp check: {out}"
+  let (out, code) ← cli VersoBlueprint.Vbp.Main.query ["work-queue"]
+  unless code == 0 do throw <| IO.userError s!"The unmodified proof fixture failed its work queue: {out}"
   let actions := frontier.actions.filter (·.action != .finishNative proof)
   writeRawManifestOnlySite site (toJson { manifest with frontier := { frontier with actions } })
-  let (checkOut, checkCode) ← cli VersoBlueprint.Vbp.Main.check []
   let (queryOut, queryCode) ← cli VersoBlueprint.Vbp.Main.query ["work-queue"]
   let diagnostic := "missing finishNative action for pending ordinary requirement"
-  unless checkCode == 1 && queryCode == 1 && checkOut.contains diagnostic && queryOut.contains diagnostic do
-    throw <| IO.userError s!"CLI accepted missing persisted proof work: {checkOut} {queryOut}"
+  unless queryCode == 1 && queryOut.contains diagnostic do
+    throw <| IO.userError s!"CLI accepted missing persisted proof work: {queryOut}"
 
 -- Exercise real capture and report JSON through the compact CLI, while keeping
 -- the external translation's completed verdict fixed across document formats.
@@ -4066,7 +3590,6 @@ end TypedFrontier
   let discoverHelp := VersoBlueprint.Vbp.Main.discoverHelpText
   let serveHelp := VersoBlueprint.Vbp.Main.serveHelpText
   let queryHelp := VersoBlueprint.Vbp.Main.queryHelpText
-  let checkHelp := VersoBlueprint.Vbp.Main.checkHelpText
   unless mainHelp.contains "lake exe vbp serve [--site <dir>] [--port <n>]" &&
       mainHelp.contains "labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]" &&
       discoverHelp.contains "lake exe vbp discover" &&
@@ -4075,9 +3598,7 @@ end TypedFrontier
       serveHelp.contains "--port <n>" &&
       queryHelp.contains "lake exe vbp query [--site <dir>] <selector>" &&
       queryHelp.contains "Query selectors:" &&
-      queryHelp.contains "labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]" &&
-      checkHelp.contains "lake exe vbp check [--site <dir>]" &&
-      checkHelp.contains "--site <dir>" do
+      queryHelp.contains "labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]" do
     throw <| IO.userError "Subcommand help texts missing expected usage lines"
   for (argv, expected) in [
     (["discover", "--help"], "lake exe vbp discover"),
@@ -4090,14 +3611,10 @@ end TypedFrontier
     (["query", "--help"], "Query selectors:"),
     (["query", "-h"], "Query selectors:"),
     (["query", "help"], "Query selectors:"),
-    (["check", "--help"], "lake exe vbp check [--site <dir>]"),
-    (["check", "-h"], "lake exe vbp check [--site <dir>]"),
-    (["check", "help"], "lake exe vbp check [--site <dir>]"),
     (["help", "discover"], "lake exe vbp discover"),
     (["help", "build"], "lake exe vbp build"),
     (["help", "serve"], "lake exe vbp serve [--site <dir>] [--port <n>]"),
-    (["help", "query"], "Query selectors:"),
-    (["help", "check"], "lake exe vbp check [--site <dir>]")
+    (["help", "query"], "Query selectors:")
   ] do
     let (out, code) ← IO.FS.withIsolatedStreams (VersoBlueprint.Vbp.Main.main argv)
     unless code == 0 && out.contains expected do
@@ -4306,7 +3823,7 @@ end TypedFrontier
   let expectedRelManifest := missingRelSite / "-verso-data" / Informal.PreviewManifest.manifestFilename
   let doubledHtmlMulti := (System.FilePath.mk "html-multi" / "html-multi").toString
   let (missingCheckOut, missingCheckCode) ← IO.FS.withIsolatedStreams
-    (VersoBlueprint.Vbp.Main.main ["check", "--site", missingRelSite.toString])
+    (VersoBlueprint.Vbp.Main.main ["query", "--site", missingRelSite.toString, "labels"])
   unless missingCheckCode == 1 &&
       missingCheckOut.contains s!"missing Blueprint manifest at {expectedRelManifest}" &&
       !missingCheckOut.contains doubledHtmlMulti &&
@@ -4316,7 +3833,7 @@ end TypedFrontier
     let absMissingSite := tmpDir / "does-not-exist-vbp-abs-site"
     let expectedAbsManifest := absMissingSite / "html-multi" / "-verso-data" / Informal.PreviewManifest.manifestFilename
     let (absMissingOut, absMissingCode) ← IO.FS.withIsolatedStreams
-      (VersoBlueprint.Vbp.Main.main ["check", "--site", absMissingSite.toString])
+      (VersoBlueprint.Vbp.Main.main ["query", "--site", absMissingSite.toString, "labels"])
     unless absMissingCode == 1 &&
         absMissingOut.contains s!"missing Blueprint manifest at {expectedAbsManifest};" &&
         !absMissingOut.contains "(resolved: " do
@@ -5078,8 +4595,6 @@ open Verso Genre Manual Informal VersoBlueprintTests.Blueprint.Support in
       throw <| IO.userError "Native evidence fixture lost the missing declarations or failed expectation"
     let cli (command : List String → IO UInt32) (args : List String) :=
       IO.FS.withIsolatedStreams (command (["--site", site.toString] ++ args))
-    let (control, controlCode) ← cli VersoBlueprint.Vbp.Main.check []
-    unless controlCode == 0 do throw <| IO.userError s!"CLI rejected valid native evidence: {control}"
     let (whyOut, whyCode) ← cli VersoBlueprint.Vbp.Main.query ["why-not-complete", "query-reviews"]
     let why ← IO.ofExcept (Json.parse whyOut)
     unless whyCode == 0 && (jsonArrayField? why "explanations").any (·.any (fun explanation =>

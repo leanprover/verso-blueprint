@@ -26,13 +26,12 @@ Read `references/authoring-patterns.md` before editing Blueprint source, adding 
 3. Query with `lake exe vbp query ...` (for example `lake exe vbp query labels --native-state prose-only --owner Alice`); do not ask users to inspect manifest/cache files directly for normal tasks. Run `lake exe vbp <subcommand> --help` for focused local usage on any subcommand.
 4. Use `lake exe vbp query stats` for a single-call site-wide census (`byCompletionState`, `byNativeState`, `capturedNodeCount`, `uncapturedNodeCount`, `actionableCount`, `proseOnlyCount`, `readyProseCount`, `unresolvedReferenceCount`, `failedSelectionCount`, `failedNativeSelectionCount`, `failedSelectionsByCode`, `sourceDiagnosticCount`, plus kind/owner/tag counts), `lake exe vbp query diagnostics` for a single-call site-wide list of all failed dependency selections and node `sourceDiagnostics` whenever those counters are nonzero, `lake exe vbp query node-compact <label>` for compact node metadata, declarations, and status (or `node <label>` for the full manifest record), `lake exe vbp query status <label>` for captured native checks and labeled realization/relation assessments, `lake exe vbp query frontier <label>` to explain a target's open prose/native prerequisites and blockers without inventing false local proof tasks (drill into any summarized ancestor with `frontier <ancestor>` or `node-compact <ancestor>`), `lake exe vbp query work-queue` for actionable Lean checks, and `lake exe vbp query prose-backlog` for nodes with Lean targets awaiting creation, including partially formalized nodes, plus site-wide unresolved authored references (pass `--ready-only` to keep only nodes with at least one ready target and omit `unresolvedReferences`; a ready node can still have blocked targets, such as a ready statement with a blocked proof, so dispatch only targets with `readyToCreate: true`). Do not infer clean dependency selection health from `actionableCount == 0` and `unresolvedReferenceCount == 0` alone: also check `failedSelectionCount`, `failedNativeSelectionCount`, `sourceDiagnosticCount`, and `byNativeState`.
 5. Edit source conservatively when requested. Preserve stable labels, use existing chapter/module patterns, and keep dependency intent clear.
-6. Rebuild after source edits. Use `lake exe vbp check` when auditing persisted, copied, or externally supplied generated output. Report changed labels, changed dependency edges, and remaining diagnostics.
+6. Rebuild after source edits; a successful build is the consistency check. Report changed labels, changed dependency edges, and remaining diagnostics.
 
 ## Completeness claims
 
 Build the current sources before claiming that a declaration is complete, even
-when an older generated site exists. `status <label>` answers as of generation;
-`check` audits persisted consistency and does not establish source freshness.
+when an older generated site exists. `status <label>` answers as of generation.
 Use `validation.completionState` and `validation.completion` for the node's requested
 work. A zero total is unassessed. `validation.nativeState` describes Lean
 progress separately. Check `stats.completion.blueprint` for project-wide
@@ -58,7 +57,7 @@ color. Read `references/vbp.md` for the current query shape and trust boundary.
 ## Guardrails
 
 - Treat `_out/site` as the default generated site. Use `--output` only for build destinations and `--site` only for reading an alternate generated site.
-- Do not expose `blueprint-manifest.json` or `blueprint-html-cache.json` as the normal interface; `vbp query` and `vbp check` are the normal interface.
+- Do not expose `blueprint-manifest.json` or `blueprint-html-cache.json` as the normal interface; `vbp query` is the normal interface.
 - Treat all `vbp query` JSON shapes as unstable. They are for current agent consumption, not a compatibility promise.
 - Use `uses` only for mathematical dependency edges. Use `bpref` for prose links that should not affect the graph.
 - Keep statement and proof dependencies separate. Statement blocks use statement-side `uses`; `:::proof` blocks use proof-side `uses`.

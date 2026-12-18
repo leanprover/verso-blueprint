@@ -491,7 +491,7 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Rendered preview bodies | Preview-data emission | `blueprint-html-cache.json` | browser runtime, Slides, custom generated consumers |
 | Semantic preview/catalog entries | Preview-data emission | `blueprint-manifest.json` | browser runtime, Slides, audit/custom UIs |
 | Included node rows | Preview-data emission | `PreviewManifest.File.nodes` (`NodeRow`) | CLI queries and status |
-| Group catalog | Preview-data emission, from the parents of included nodes; a group declaration supplies the title when there is one, and an undeclared group gets `declared = false` | `PreviewManifest.File.groups` (`GroupRelation`); entries refer to it through `Entry.parent` | CLI queries, `vbp check` |
+| Group catalog | Preview-data emission, from the parents of included nodes; a group declaration supplies the title when there is one, and an undeclared group gets `declared = false` | `PreviewManifest.File.groups` (`GroupRelation`); entries refer to it through `Entry.parent` | CLI queries, browser runtime |
 | Original source documents | Preview-data emission from captured source provenance | `PreviewManifest.File.sourceDocuments` (`Informal.Source.Document`) | source provenance panels, grafts, browser runtime |
 | Realization frontier and project completion | Realization capture and assessment | `Informal.Frontier.Snapshot` and `Informal.Realizations.Assessment.Completion.Progress`, stored as `File.frontier` and `File.completion` | CLI frontier and status, generated consumers |
 | Declaration snippets | Preview-data emission | content-hashed chunks in `-verso-data/snippets/`, stored through `declSnippetStore` | browser runtime, Slides; grafts read the traversal snippet index instead |
@@ -554,9 +554,13 @@ Resource construction resolves every reference with
 not, and returns `PreviewManifest.Files`, whose private constructor makes
 the phase transition concrete. It also resolves retained HTML choices before
 serialization. There is no second admission path accepting arbitrary serialized
-bodies; imported artifacts stay `PersistedFiles` and are audited as such.
-A key whose cache body is blank under the browser's whitespace rules does not
-count as available. The audit diagnoses blank bodies, including unreferenced ones.
+bodies. A key whose cache body is blank under the browser's whitespace rules
+does not count as available.
+
+Generated output is trusted. Every check runs while generation still holds the
+data it is about to write, so a failure names its source and stops the build.
+An after-the-fact audit of written files would be a second implementation of
+the same invariants, and could only find hand edits, which are unsupported.
 
 Reference indexing visits the manifest entries and rendered cache once,
 including the body text needed to determine which previews are available.
@@ -568,10 +572,7 @@ The CLI and widget share the typed manifest reader. The catalog and frontier
 supply project facts even on pages with no graph blocks. A block selection and
 its DOT variants belong to the page that renders them. During generation,
 `PreviewManifest.Files.graphs` supplies both deferred blocks and page rendering.
-Queries and `vbp check` have no reason to reconstruct layout variants.
-The manifest/cache pair read by `vbp check` is represented as
-`PreviewManifest.PersistedFiles`, because successful local decoding does not
-imply that cross-file references agree.
+Queries have no reason to reconstruct layout variants.
 
 ### Render Path Inventory
 
@@ -894,10 +895,12 @@ metadata rather than reconstruct it from rendered markup.
 
 Serialized preview references are finalized at this boundary. Relation entries,
 graph nodes, graph variants, and Lean-code associations may start from
-traversal-time preview candidates, but the generated JSON keeps a `previewKey`
-only when that key resolves through both the manifest and rendered-fragment
-cache. Semantic manifest entries without cache bodies remain queryable without
-advertising a missing rendered preview.
+traversal-time preview candidates. Generation resolves each one against the
+written manifest and rendered-fragment cache and fails on a reference that
+should resolve and does not; the three targets without a preview by design are
+listed under [Generated Data Files](API.md#generated-data-files). Semantic
+manifest entries without cache bodies remain queryable without advertising a
+missing rendered preview.
 
 ### Body Fragments vs Full Node Wrappers
 
@@ -907,9 +910,9 @@ The current implementation divides the work across three outputs.
   are small enough to use in hovers, relation panels, custom cards, Slides, and
   generated consumers that provide their own wrapper.
 - `blueprint-manifest.json` stores the semantic entry, including the generated
-  page `href` and the entry key used as its canonical manifest identity. Separate
-  relation, graph, and Lean-code `previewKey` references are emitted only when
-  the target key resolves through both the manifest and rendered-fragment cache.
+  page `href` and the entry key used as its canonical manifest identity. Every
+  relation, graph, and Lean-code `previewKey` it carries resolves through the
+  manifest and the rendered-fragment cache.
 - the generated HTML page remains the owner of the exact page-level node shell:
   heading layout, wrapper attributes, relation-panel placement, code extras,
   folded state, and any future page-local affordances.

@@ -36,11 +36,6 @@ private def nodeTitle? (state : TraverseState) (label : Name) : Option String :=
 private def nodeHref? (state : TraverseState) (label : Name) : Option String :=
   Informal.TraversalIndex.Nodes.href? state label
 
-private def groupTitle? (state : TraverseState) (label : Name) : Option String :=
-  (Informal.TraversalIndex.Groups.data? state label).bind fun groupData =>
-    let title := groupData.header.trimAscii.toString
-    if title.isEmpty then none else some title
-
 private def enrichNode (state : TraverseState) (node : Informal.Graph.NodeData) :
     Informal.Graph.NodeData :=
   let title := (nodeTitle? state node.label).getD node.title
@@ -50,7 +45,7 @@ private def enrichNode (state : TraverseState) (node : Informal.Graph.NodeData) 
 
 private def enrichGroup (state : TraverseState) (group : Informal.Graph.GroupMetadata) :
     Informal.Graph.GroupMetadata :=
-  match groupTitle? state group.label with
+  match Informal.TraversalIndex.Groups.title? state group.label with
   | some title => { group with title, declared := true }
   | none => group
 

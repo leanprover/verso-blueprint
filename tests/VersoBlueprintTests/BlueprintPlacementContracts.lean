@@ -342,27 +342,22 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
   unless code == 0 do
     throw <| IO.userError s!"Site node generation failed: {messages}"
   let path := output / "html-single" / "-verso-data"
-  let files : PreviewManifest.PersistedFiles := {
-    manifest := ← PreviewManifest.readFile (path / PreviewManifest.manifestFilename)
-    htmlCache := ← PreviewManifest.HtmlCache.readFile (path / PreviewManifest.htmlCacheFilename) }
-  let errors := VersoBlueprint.Vbp.checkGeneratedData files
-  unless errors.isEmpty do
-    throw <| IO.userError s!"Generated site node joins failed vbp check: {errors}"
+  let manifest ← PreviewManifest.readFile (path / PreviewManifest.manifestFilename)
+  let htmlCache ← PreviewManifest.HtmlCache.readFile (path / PreviewManifest.htmlCacheFilename)
 
   let inlineKey := PreviewCache.statementKey `site_node_inline
   let proofKey := PreviewCache.proofKey `site_node_proof_only
   let priorityKey := PreviewCache.proofKey `site_node_prose_priority
   let attachedKey := PreviewCache.statementKey `site_node_prose_priority
   let standaloneKey := PreviewSource.externalMarkupKey `site_node_standalone
-  let index := files.manifest.index
-  let resources := PreviewManifest.PreviewArtifactIndex.ofPersistedFiles files
+  let index := manifest.index
+  let resources := PreviewManifest.PreviewArtifactIndex.ofArtifacts manifest htmlCache
   let some inlineEntry := index.findEntry? inlineKey
     | throw <| IO.userError "Bodyless theorem lost its inline Lean statement preview"
   let #[codeEntry] := index.codeEntries inlineEntry
     | throw <| IO.userError "Bodyless theorem did not export exactly one included code fragment"
   unless inlineEntry.codeOnlyPreview && inlineEntry.defaultPreview &&
-      !resources.hasBody inlineKey && resources.resolves inlineKey &&
-      (files.htmlCache.index.findEntry? inlineKey).isNone &&
+      resources.resolves inlineKey && (htmlCache.index.findEntry? inlineKey).isNone &&
       inlineEntry.declPopupItems.isEmpty && codeEntry.declPopupItems.isEmpty &&
       codeEntry.targetKind == .inlineLeanCode && codeEntry.matchesCode "siteNodeInlineWitness" &&
       resources.resolves codeEntry.key do
@@ -372,7 +367,7 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
     | throw <| IO.userError "Missing mixed inline and external declaration preview"
   let fragments := index.codeEntries mixed
   unless mixed.codeOnlyPreview && mixed.declPopupItems.isEmpty &&
-      !resources.hasBody mixed.key && resources.resolves mixed.key &&
+      (htmlCache.findHtml? mixed.key).isNone && resources.resolves mixed.key &&
       fragments.any (·.targetKind == .inlineLeanCode) &&
       fragments.any (fun e => e.targetKind == .leanDecl && e.declPopupItems.size == 1) &&
       fragments.all (fun e => resources.resolves e.key) do
@@ -383,7 +378,7 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
   let referencesKey := PreviewCache.statementKey `site_node_references
   let some referencesEntry := index.findEntry? referencesKey
     | throw <| IO.userError "Missing references preview"
-  unless referencesEntry.typedBody.isSome && (files.htmlCache.findHtml? referencesKey).isNone do
+  unless referencesEntry.typedBody.isSome && (htmlCache.findHtml? referencesKey).isNone do
     throw <| IO.userError "Typed prose must not also carry a rendered fragment"
   let some references ← (← Graft.RenderContext.ofDataDirectory path).bodyHtml? referencesEntry
     | throw <| IO.userError "Missing cached references"
@@ -401,7 +396,7 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
   unless group.entries.map (·.label) == expected.map (·.1) do
     throw <| IO.userError "Group must retain each occurrence once in traversal order"
   for (label, primary, defaultKey) in expected do
-    let some row := files.manifest.findNodeRow? label.toString
+    let some row := manifest.findNodeRow? label.toString
       | throw <| IO.userError s!"Missing site node row for {label}"
     let some metadata := index.nodeMetadata? row
       | throw <| IO.userError s!"Missing occurrence metadata for {label}"
@@ -425,7 +420,7 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
   unless resources.defaultKey? label == PreviewKey.ofString? codeProofKey &&
       resources.facetKey? label .statement == PreviewKey.ofString? statementKey &&
       statement.sourceBackedPreview && !statement.codeOnlyPreview &&
-      (files.htmlCache.findHtml? statementKey).any (hasSubstr · "Statement witness with code.") &&
+      (htmlCache.findHtml? statementKey).any (hasSubstr · "Statement witness with code.") &&
       (index.codeEntries statement).map (·.label) == #[``siteNodeStatement] &&
       (index.findEntry? codeProofKey).any (fun proof =>
         proof.codeOnlyPreview && (index.codeEntries proof).map (·.label) == #[``siteNodeProof]) do
@@ -439,10 +434,10 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
       attached.sourceBackedPreview &&
       (index.findEntry? priorityKey).any (·.defaultPreview) &&
       (index.findEntry? (PreviewSource.externalMarkupKey `site_node_prose_priority)).isNone &&
-      (files.htmlCache.findHtml? attachedKey).any (hasSubstr · "Attached statement witness.") &&
+      (htmlCache.findHtml? attachedKey).any (hasSubstr · "Attached statement witness.") &&
       standalone.targetKind == .externalMarkup && standalone.defaultPreview && standalone.sourceBackedPreview &&
       (index.findEntry? (PreviewCache.statementKey `site_node_standalone)).isNone &&
-      (files.htmlCache.findHtml? standaloneKey).any (hasSubstr · "Standalone statement witness.") &&
+      (htmlCache.findHtml? standaloneKey).any (hasSubstr · "Standalone statement witness.") &&
       resources.facetKey? `site_node_standalone .statement == PreviewKey.ofString? standaloneKey do
     throw <| IO.userError "Witness fallback displaced prose or published duplicate statements"
 

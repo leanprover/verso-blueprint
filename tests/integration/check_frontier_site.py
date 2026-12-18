@@ -24,7 +24,6 @@ def site_cli(output: Path):
         assert "error" not in value, value
         return value
 
-    assert cli("check")["ok"]
     return cli
 
 

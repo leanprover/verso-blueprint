@@ -4,12 +4,12 @@ Status: open
 Kind: upstream-api
 Priority: medium
 Origin: upstream-verso
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-18
 Owner: none
 Issue: none linked
 PR: none linked
 Upstream timing: next supported-toolchain bump
-Removal target: HTML-specific ownership and stale route detection in `src/VersoBlueprint/HtmlRoutes.lean` once Verso guarantees clean emission
+Removal target: Blueprint's staged replacement of `html-multi/` in `OutputTransaction` once Verso guarantees clean emission
 Related cards: UPC-0015, UPC-0039, UPC-0043
 
 ## Summary
@@ -24,15 +24,15 @@ leave a stale section page that still looks like part of the current manual.
 
 ## Roadmap Decision
 
-Track clean HTML emission in Verso. Blueprint can retire its separate route
-audit once Verso guarantees the same behavior. A whole project can still fail
+Track clean HTML emission in Verso. Blueprint can drop its own directory
+replacement for `html-multi/` once Verso guarantees the same behavior. A whole project can still fail
 after rendering, so the outer publication step remains independent.
 
 ## Reproduction Status
 
 The tests render `originalRouteDoc`, add unmanaged pages, then rebuild as
-`rebuiltRouteDoc`. They check that the old routes disappear, additions
-produce warnings and `vbp check` accepts the replacement.
+`rebuiltRouteDoc`. They check that the old routes disappear and that additions
+produce warnings.
 
 ## Preliminary Analysis
 
@@ -54,14 +54,14 @@ avoids inferring ownership from HTML headers, file sizes or timestamps.
 ## Evidence
 
 - `leanprover/verso-blueprint#577` (`fede4a46`: `fix: prune stale generated HTML routes on vbp build`)
-- `src/VersoBlueprint/HtmlRoutes.lean`
 - `src/VersoBlueprint/PreviewManifest.lean` (`emitBlueprintHtml`, `blueprintMainCore`)
 - `src/VersoBlueprint/VbpMain.lean` (`build`)
-- `tests/VersoBlueprintTests/Vbp.lean` and `tests/integration/check_vbp_failure_protocol.py`
+- `tests/VersoBlueprintTests/Vbp.lean`
 
 ## Current Workaround
 
 [Blueprint PR #643](https://github.com/leanprover/verso-blueprint/pull/643)
 stages fresh HTML and replaces marked directories under the writer lock.
-The marker lists relative paths so added files can be reported. The
-read-only `vbp check` audit still detects stale manual pages.
+The marker lists relative paths so added files can be reported. Because
+each build replaces the folder whole, no stale manual page survives, and the
+former `HtmlRoutes` route audit has been removed.

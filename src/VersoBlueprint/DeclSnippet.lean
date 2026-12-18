@@ -633,17 +633,11 @@ structure RenderExternalDeclSnippets where
   chunks : Array EmittedDeclChunk := #[]
 deriving Repr, Inhabited, BEq, ToJson, FromJson
 
-def RenderExternalDeclSnippets.lookupLocator?
-    (store : RenderExternalDeclSnippets) (decl : Name) : Option ChunkLocator :=
-  let key := decl.eraseMacroScopes
-  (store.locators.find? (·.1 == key)).map (·.2)
-
-def RenderExternalDeclSnippets.lookupSnippet?
-    (store : RenderExternalDeclSnippets) (decl : Name) :
-    Option (DenseSubVersoExport × ManualDeclSnippet) := do
-  let loc ← store.lookupLocator? decl
-  let emitted ← store.chunks.find? (·.chunkName == loc.chunkName)
-  pure (emitted.chunk.exports, ← emitted.chunk.record? loc.recordKey)
+/-- The record `loc` names in this chunk, when `loc` names this chunk at this revision. -/
+def EmittedDeclChunk.locate? (emitted : EmittedDeclChunk) (loc : ChunkLocator) :
+    Option ManualDeclSnippet := do
+  guard (emitted.chunkName == loc.chunkName && emitted.revision == loc.revision)
+  emitted.chunk.record? loc.recordKey
 
 private structure ChunkMergeState where
   tokens : Array Token := #[]

@@ -116,7 +116,6 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
     assert MARKER not in (project / baseline_site / "index.html").read_text()
     assert MARKER in (project / replay_site / "index.html").read_text()
     assert MARKER in (project / replay / "tex/main.tex").read_text()
-    assert json.loads(lake(project, "exe", "vbp", "check", "--site", replay_site))["ok"]
     for selector in ("labels", "work-queue", "stats"):
         before = lake(project, "exe", "vbp", "query", "--site", baseline_site, selector)
         after = lake(project, "exe", "vbp", "query", "--site", replay_site, selector)
@@ -127,7 +126,6 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
     grafted = "grafted"
     replay_exe(project, "grafted", "--output", grafted, "--rosetta-bundle", bundle_path)
     grafted_site = f"{grafted}/html-multi"
-    assert json.loads(lake(project, "exe", "vbp", "check", "--site", grafted_site))["ok"]
     audit = GraftHtmlAudit()
     audit.feed((project / grafted_site / "index.html").read_text())
     id_counts = Counter(audit.ids)
@@ -175,7 +173,6 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
     assert 'data-bp-owner="«lsp.foreign.panel»"' in panels_replay_html
     assert MARKER in panels_replay_html
     assert MARKER in (project / panels_replay / "tex/main.tex").read_text()
-    assert json.loads(lake(project, "exe", "vbp", "check", "--site", f"{panels_replay}/html-multi"))["ok"]
     for selector in ("labels", "work-queue", "stats"):
         before = lake(project, "exe", "vbp", "query", "--site", f"{panels_base}/html-multi", selector)
         after = lake(project, "exe", "vbp", "query", "--site", f"{panels_replay}/html-multi", selector)

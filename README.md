@@ -368,8 +368,8 @@ passed to the generator entry point, such as
 Pages and slides ship with a private runtime. Lean code running through VIR
 handles preview selection and interactions. The files under `-verso-data/`
 belong to the generator and its matching runtime. Rebuild them together with
-`lake exe vbp build`. Use `lake exe vbp query` to inspect a site and
-`lake exe vbp check` to validate it.
+`lake exe vbp build`, which fails instead of writing inconsistent data. Use
+`lake exe vbp query` to inspect a site.
 
 For development, run `npm ci`, `npm run typecheck`, `npm run check:react-host`
 and `npm run check:widget-host` to check the browser modules and host bundles.

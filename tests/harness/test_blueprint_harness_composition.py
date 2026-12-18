@@ -186,7 +186,7 @@ class BlueprintHarnessCompositionTests(unittest.TestCase):
 
             def fake_run(command: list[str], **_kwargs) -> None:
                 commands.append(command)
-                events.append("build" if "build" in command else "check")
+                events.append("build")
 
             with patch.multiple(
                 composition,
@@ -200,7 +200,7 @@ class BlueprintHarnessCompositionTests(unittest.TestCase):
             self.assertEqual(lakefile.read_text(encoding="utf-8"), lakefile_text)
             self.assertEqual(manifest.read_text(encoding="utf-8"), manifest_text)
             self.assertFalse(stale_output.exists())
-            self.assertEqual(events, ["update", "cache", "build", "check"])
+            self.assertEqual(events, ["update", "cache", "build"])
             self.assertEqual(
                 commands,
                 [
@@ -213,15 +213,6 @@ class BlueprintHarnessCompositionTests(unittest.TestCase):
                         "--output",
                         str(project.output_dir),
                         "--verbose",
-                    ],
-                    [
-                        str(package_root / "scripts/lean-low-priority"),
-                        "lake",
-                        "exe",
-                        "vbp",
-                        "check",
-                        "--site",
-                        str(project.output_dir),
                     ],
                 ],
             )

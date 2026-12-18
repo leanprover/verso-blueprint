@@ -27,15 +27,11 @@ private def serveUsageLine : String :=
 private def queryUsageLine : String :=
   "lake exe vbp query [--site <dir>] <selector>"
 
-private def checkUsageLine : String :=
-  "lake exe vbp check [--site <dir>]"
-
 private def mainCommandLines : List String := [
   discoverUsageLine,
   buildUsageLine,
   serveUsageLine,
-  queryUsageLine,
-  checkUsageLine
+  queryUsageLine
 ]
 
 private def defaultHelpLines : List String := [
@@ -43,7 +39,7 @@ private def defaultHelpLines : List String := [
   "--pdf builds _out/site/pdf/main.pdf from the generated TeX",
   "--verbose shows Blueprint generation phase progress during build",
   "serve serves _out/site/html-multi without rebuilding",
-  "query and check read _out/site",
+  "query reads _out/site",
   "--serve serves the generated html-multi directory after a successful build",
   "--serve --port <n> serves on a fixed port"
 ]
@@ -127,22 +123,11 @@ def queryHelpText : String := String.intercalate "\n" <|
     "Query selectors:"
   ] ++ VersoBlueprint.Vbp.querySelectorLines.map indentHelpLine
 
-def checkHelpText : String := String.intercalate "\n" <|
-  [
-  "vbp check - audit persisted Verso Blueprint generated output",
-  "",
-  "Usage:",
-  indentHelpLine checkUsageLine,
-  "",
-  "Options:"
-  ] ++ siteOptionLines.map indentHelpLine
-
 def subcommandHelpText? : String → Option String
   | "discover" => some discoverHelpText
   | "build" => some buildHelpText
   | "serve" => some serveHelpText
   | "query" => some queryHelpText
-  | "check" => some checkHelpText
   | _ => none
 
 private def printJson (json : Json) : IO Unit :=
@@ -616,29 +601,6 @@ def query (args : List String) : IO UInt32 := do
               IO.eprintln err.toString
               pure 1
 
-def check (args : List String) : IO UInt32 := do
-  if isHelpArgs args then
-    IO.println checkHelpText
-    pure 0
-  else
-    match parseSiteOptions args {} with
-    | .error err =>
-        IO.eprintln err
-        pure 2
-    | .ok opts =>
-        unless opts.rest.isEmpty do
-          IO.eprintln s!"unexpected check argument '{opts.rest.head!}'; check accepts only --site <dir>"
-          return 2
-        try
-          let data ← VersoBlueprint.Vbp.readPersistedGeneratedData opts.site
-          let errors := VersoBlueprint.Vbp.checkGeneratedData data ++
-            (← VersoBlueprint.Vbp.checkHtmlRoutes opts.site)
-          printJson (VersoBlueprint.Vbp.checkJsonFromErrors data errors)
-          if errors.isEmpty then pure 0 else pure 1
-        catch err =>
-          IO.eprintln err.toString
-          pure 1
-
 def main (args : List String) : IO UInt32 := do
   match args with
   | [] =>
@@ -680,7 +642,6 @@ def main (args : List String) : IO UInt32 := do
   | "build" :: rest => build rest
   | "serve" :: rest => serveSite rest
   | "query" :: rest => query rest
-  | "check" :: rest => check rest
   | cmd :: _ =>
       if VersoBlueprint.Vbp.hasQuerySelector cmd then
         IO.eprintln s!"unknown command '{cmd}' (did you mean 'lake exe vbp query {cmd}'?)"
