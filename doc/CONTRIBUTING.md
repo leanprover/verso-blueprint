@@ -145,7 +145,9 @@ Do those upstream write actions only when they are explicitly requested.
 - The expected workflow is:
   - keep the default-development PR in draft while the change is still converging
   - run `python3 -m scripts.blueprint_harness prepare-pr` and use the emitted
-    public title/body scaffold
+    public title/body scaffold (for PRs changing generated data or raising a VIR
+    size cap, fill in the prompted `Single source:` line, or pass
+    `--single-source`)
   - for a new release-line branch-start PR, add
     `--release-line-bootstrap`; do not open paired PRs that apply the new Lean
     toolchain to older release branches
