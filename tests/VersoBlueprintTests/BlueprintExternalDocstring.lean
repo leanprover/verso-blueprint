@@ -36,7 +36,7 @@ private def unsupportedAdoptions : Array (Name × Name × String) := #[
     "<strong>snippet binder marker</strong>")]
 
 private def adoptedReview (label : Name) : RequirementKey :=
-  ⟨.realization ((⟨label, project, `versodocstring, `statement⟩ : RealizationKey)), `adoptedReview⟩
+  .named (.realization ((⟨label, project, `versodocstring, `statement⟩ : RealizationKey))) `adoptedReview
 
 private def ensure (condition : Bool) (failure : String) : TermElabM Unit :=
   unless condition do throwError failure

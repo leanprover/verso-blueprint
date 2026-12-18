@@ -79,11 +79,9 @@ theorem Evidence.mismatch?_eq_none_iff (evidence : Evidence) (requirement : Requ
         cases observed.outcome <;> cases observed.coverage <;>
           simp [and_assoc]
       · rename_i validator observed
-        cases rkey with
-        | mk subject name =>
-          cases subject <;> cases observed.outcome <;> cases observed.coverage <;>
-            simp [if_some_eq_none, if_else_some_eq_none, and_assoc] <;>
-            split <;> simp_all [if_else_some_eq_none]
+        cases rkey.subject <;> cases observed.outcome <;> cases observed.coverage <;>
+          simp [if_some_eq_none, if_else_some_eq_none, and_assoc] <;>
+          split <;> simp_all [if_else_some_eq_none]
 
 
 /-- Accepted evidence has a current, nonblank binding. -/

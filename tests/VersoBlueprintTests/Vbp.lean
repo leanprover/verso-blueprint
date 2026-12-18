@@ -351,7 +351,7 @@ private def sampleCache : HtmlCacheFile := {
 private def finishNative (node role : Name) : Informal.Frontier.ActionRow :=
   let realization : Informal.Realizations.RealizationKey := ⟨node, `blueprintFixtures, `lean, role⟩
   let object : Informal.Realizations.ObjectKey := ⟨⟨some `lean, `blueprintFixtures⟩, "testDeclaration"⟩
-  { action := .finishNative ⟨.declaration realization object, role⟩, anchors := #[realization] }
+  { action := .finishNative (.named (.declaration realization object) role), anchors := #[realization] }
 
 private def sampleMetadataManifest : ManifestFile := withNodeRows {
   previews := #[
@@ -499,7 +499,7 @@ open Informal.RealizationDisplay
 /-- A Lean proof whose own check passes but waits on another node's unfinished proof. -/
 private def waitingDisplay : Node :=
   let ref (node declaration : String) : RequirementRef :=
-    { key := ⟨.declaration ⟨node.toName, `P, `lean, `proof⟩ ⟨.forSystem `lean `P, declaration⟩, `proof⟩
+    { key := .named (.declaration ⟨node.toName, `P, `lean, `proof⟩ ⟨.forSystem `lean `P, declaration⟩) `proof
       node, kind := "declaration", subject := "lean.proof", declaration, name := "proof" }
   let proofRef := ref "addition_assoc" "assoc"
   let specRef := ref "addition_spec" "spec"
@@ -2216,10 +2216,10 @@ open Verso Genre Manual in
       requirements := frontier.requirements.push {
         key, prerequisites := #[], status := .pending, ordinaryNative := true }
       actions := frontier.actions.push { action := .finishNative key, anchors := key.subject.realization?.toArray } }
-    let .declaration key object := nativeAction.subject
+    let .named (.declaration key object) stage := nativeAction
       | throw <| IO.userError "Expected a native declaration action"
     let retarget (node : Lean.Name) : Informal.Realizations.RequirementKey :=
-      { nativeAction with subject := .declaration { key with node } object }
+      .named (.declaration { key with node } object) stage
     let cli (command : List String → IO UInt32) (args : List String) :=
       IO.FS.withIsolatedStreams (command (["--site", site.toString] ++ args))
     let offsite := retarget (label "query-offsite-helper")
@@ -2494,7 +2494,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
   let unresolvedRealKey : Informal.Realizations.RealizationKey :=
     ⟨Name.mkSimple "live-audit-unresolved-plus-authored-proof", `authoredProofAlt, `lean, `proof⟩
   let unresolvedReqKey : Informal.Realizations.RequirementKey :=
-    ⟨.declaration unresolvedRealKey unresolvedObj, `proof⟩
+    .named (.declaration unresolvedRealKey unresolvedObj) `proof
   Informal.Realizations.Authoring.stage `liveAuditAuthoredProofAlt {
     realizations := #[
       {
@@ -2585,13 +2585,13 @@ open Verso Genre Manual in
   let some proof := frontier.actions.findSome? (fun row =>
     match row.action with
     | .finishNative key =>
-      if key.name == `proof && key.subject.realization?.any (·.node == label "live-audit-gap") then some key else none
+      if (key matches .named _ `proof) && key.subject.realization?.any (·.node == label "live-audit-gap") then some key else none
     | _ => none)
     | throw <| IO.userError "Missing the proof action for the persisted validation control"
   let .declaration realization object := proof.subject
     | throw <| IO.userError "Expected a declaration proof requirement"
   let statement : Informal.Realizations.RequirementKey :=
-    ⟨.declaration { realization with role := `statement } object, `statement⟩
+    .named (.declaration { realization with role := `statement } object) `statement
   unless frontier.requirements.any (fun row =>
       row.key == proof && row.ordinaryNative && row.status == .pending && row.prerequisites.contains statement) &&
       frontier.requirements.any (fun row => row.key == statement && row.status == .complete) do
@@ -2650,7 +2650,7 @@ open Verso Genre Manual in
     selections := selections.push (key, selected.documents)
     let display := (Informal.RealizationDisplay.Index.build snapshot.registry).node node
     let links : Array Informal.RealizationDisplay.Link := #[{
-      key := ⟨`P, `correspondence⟩, name := "correspondence", kind := "correspondence", standing := .complete
+      key := .authored `P `correspondence, name := "correspondence", kind := "correspondence", standing := .complete
       source := #[{ key, node := node.toString, slug := "prose.statement" }]
       target := #[{ key := leanKey, system := some `lean, node := node.toString, slug := "lean.proof" }]
       hasCorrespondenceContract := true, correspondenceResult := some .complete }]
@@ -2706,7 +2706,7 @@ open Verso Genre Manual in
   let context : Informal.Realizations.Context := ⟨some `lean, `P⟩
   let object : Informal.Realizations.ObjectKey := ⟨context, "Pkg.alternative"⟩
   let req : Informal.Validation.Requirement := {
-    key := ⟨.declaration key object, `proof⟩
+    key := .named (.declaration key object) `proof
     expected := .check Informal.Validation.NativeLean.bodyValidator }
   let model : Informal.Realizations.Realization := {
     key, context
@@ -2786,9 +2786,9 @@ open Informal.Realizations Informal.Translations
   let prose : RealizationKey := ⟨node, `P, `verso, `statement⟩
   let leanSource : RealizationKey := ⟨node, `P, `lean, `statement⟩
   let leanTarget : RealizationKey := ⟨node, `P, `lean, `proof⟩
-  let relation : TranslationKey := ⟨`P, `formalize⟩
-  let check : RequirementKey := ⟨.realization leanTarget, `checked⟩
-  let review : RequirementKey := ⟨.translation relation, `review⟩
+  let relation : TranslationKey := .authored `P `formalize
+  let check : RequirementKey := .named (.realization leanTarget) `checked
+  let review : RequirementKey := .named (.translation relation) `review
   let proseDoc : DocumentKey := ⟨Context.prose `P, "statement.verso"⟩
   let leanDoc : DocumentKey := ⟨Context.forSystem `lean `P, "proof.lean"⟩
   let definition : Translation := {
@@ -2816,17 +2816,17 @@ open Informal.Realizations Informal.Translations
     `contextualReview review mockReview
   let reviewed ← withMockEvidence (withReview #[prose]) `correspondenceReview review mockReview
   let claim : ClaimKey := ⟨relation, `alignment⟩
-  let claimReview : RequirementKey := ⟨.claim claim, `review⟩
+  let claimReview : RequirementKey := .named (.claim claim) `review
   let claimed ← withMockEvidence { checked with
     claims := #[contribution `claim { key := claim, interpretation := "Alignment of statements", required := #[claimReview] }]
     requirements := checked.requirements.push (contribution `claimReview {
       key := claimReview, expected := .review `statement_correspondence `MockReviewer }) }
     `claimApproval claimReview mockReview
-  let coverageKey : TranslationKey := { relation with name := Name.mkSimple "foo.bar»" }
-  let contextKey : TranslationKey := { relation with name := Name.str (.mkSimple "foo") "bar»" }
+  let coverageKey : TranslationKey := .authored relation.project (Name.mkSimple "foo.bar»")
+  let contextKey : TranslationKey := .authored relation.project (Name.str (.mkSimple "foo") "bar»")
   expect "The typed translation keys collide only after public serialization"
     (coverageKey != contextKey && toJson coverageKey == toJson contextKey)
-  let contextReview : RequirementKey := ⟨.translation contextKey, `review⟩
+  let contextReview : RequirementKey := .named (.translation contextKey) `review
   let colliding := { checked with translations := #[
     contribution `coverageOnly { definition with key := coverageKey },
     contribution `reviewedContext {
@@ -2835,7 +2835,7 @@ open Informal.Realizations Informal.Translations
   expect "Colliding display names cannot redirect a frontier identity"
     ((Informal.Frontier.publicKeyIssues (← registry colliding)).any
       (·.code == DiagnosticCode.unsupportedPublicFrontierKey))
-  let targetReview : RequirementKey := ⟨.realization leanTarget, `targetReview⟩
+  let targetReview : RequirementKey := .named (.realization leanTarget) `targetReview
   let targetReviewedInput := { addReview checked targetReview with
     translations := #[contribution `relation { definition with required := #[targetReview] }] }
   let targetReviewed ← withMockEvidence targetReviewedInput `targetReviewApproval targetReview mockReview
@@ -2908,10 +2908,10 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
   let helper₁ := native helper `iris_v1
   let helper₂ := native helper `iris_v2
   let target (key : RealizationKey) : Contribution Translation :=
-    contribution key.origin { key := ⟨key.origin, `policy⟩, kind := .formalization, source := #[prose], target := #[key] }
+    contribution key.origin { key := .authored key.origin `policy, kind := .formalization, source := #[prose], target := #[key] }
   let addChecked (input : Input) (key : RealizationKey) : IO Input := do
     let (doc, model) := capturedDocument key (some `lean)
-    let req : RequirementKey := ⟨.realization key, `complete⟩
+    let req : RequirementKey := .named (.realization key) `complete
     withMockEvidence { input with
       documents := input.documents.push doc
       realizations := input.realizations.push { model with value.required := #[req] }
@@ -2932,7 +2932,7 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
       message := "No prose edition" } } }
   let owners : Std.HashMap TranslationKey Policies.Obligation :=
     .ofArray (#[target₁, target₂].map fun key =>
-      (⟨key.origin, `policy⟩, ⟨.formalization, prose, key.base, .statement⟩))
+      (.authored key.origin `policy, ⟨.formalization, prose, key.base, .statement⟩))
   let check (input : Input) (expected : Array Action) (edges : Array UseEdge := #[unresolvedCitation])
       (owners : Std.HashMap TranslationKey Policies.Obligation := owners) : IO Snapshot := do
     let r ← registry input
@@ -3004,7 +3004,7 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
   let proof : RealizationKey := { prose with role := `proof }
   let (proofDoc, proofModel) := capturedDocument proof none
   let targetProof : RealizationKey := { target₁ with role := `proof }
-  let proofOwner : TranslationKey := ⟨target₁.origin, `proofPolicy⟩
+  let proofOwner : TranslationKey := .authored target₁.origin `proofPolicy
   let proofRelation : Contribution Translation := contribution `proofPolicy {
     key := proofOwner, kind := .formalization, source := #[proof], target := #[targetProof] }
   let proofInput := { input with
@@ -3031,7 +3031,7 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
       ["frontier", informalKey.node.toString]
     return (r.coverageResult translationKey).any (·.status == .pending) &&
       (r.localResult reviewKey).diagnostics.any (·.code == code) &&
-      (← typedActions result).contains (.reviewCorrespondence translationKey reviewKey)
+      (← typedActions result).contains (.reviewCorrespondence reviewKey)
   expect "Missing review is actionable while formalization coverage is still pending"
     (← containsReview relationInput DiagnosticCode.noCurrentReview)
   let select (id : Name) := contribution id { requirement := reviewKey, judgment := some id : ReviewSelection }
@@ -3068,7 +3068,7 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
     let snapshot := Frontier.capture r #[] {} {} {}
     expect "Unavailable exact review inputs suppress the action"
       ((r.requirementAvailabilityFor reviewKey).any (! ·.isEmpty) &&
-        !snapshot.actions.any (·.action == .reviewCorrespondence translationKey reviewKey))
+        !snapshot.actions.any (·.action == .reviewCorrespondence reviewKey))
 
 #eval show IO Unit from do
   let root := `mixed
@@ -3083,7 +3083,7 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
   let a : ObjectKey := ⟨context, "a"⟩
   let b : ObjectKey := ⟨context, "b"⟩
   let c : ObjectKey := ⟨context, "c"⟩
-  let check (key : RealizationKey) (object : ObjectKey) : RequirementKey := ⟨.declaration key object, key.role⟩
+  let check (key : RealizationKey) (object : ObjectKey) : RequirementKey := .named (.declaration key object) key.role
   let aProof := check proof a
   let bProof := check proof b
   let aType := check statement a
@@ -3095,13 +3095,13 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
         object, projection := if key.role == `statement then .statement else .implementation
         required := #[check key object] }) #[] }
   let contract (key : RequirementKey) (deps : Array RequirementKey) : Contribution Requirement :=
-    let validator := if key.name == `statement then NativeLean.statementValidator else NativeLean.bodyValidator
+    let validator := if key matches .named _ `statement then NativeLean.statementValidator else NativeLean.bodyValidator
     contribution (.mkSimple (toJson key).compress) {
       key, expected := .check validator, coverage := .dependencyClosure, prerequisites := deps }
   let formal : Contribution Translation := contribution `formal {
-    key := ⟨`P, `formal⟩, kind := .formalization, source := #[prose], target := #[proof] }
+    key := .authored `P `formal, kind := .formalization, source := #[prose], target := #[proof] }
   let informal : Contribution Translation := contribution `informal {
-    key := ⟨`P, `informal⟩, kind := .informalization, source := #[proof], target := #[prose] }
+    key := .authored `P `informal, kind := .informalization, source := #[proof], target := #[prose] }
   let input : Input := {
     nodes := #[contribution root { label := root, title := "Mixed bucket" }]
     documents := #[doc]
@@ -3199,7 +3199,7 @@ run_cmd liftTermElabM do
   let helperStatement := { parentStatement with node := helper }
   let helperProof := { helperStatement with role := `proof }
   let object := ⟨Context.forSystem `lean `blueprintFixtures, (``frontierDemandHelper).toString⟩
-  let proofCheck : RequirementKey := ⟨.declaration helperProof object, `proof⟩
+  let proofCheck : RequirementKey := .named (.declaration helperProof object) `proof
   try
     for demands in #[#[UseDemand.statement], #[.complete], #[.statement, .complete], #[.complete, .statement]] do
       setEnv before
@@ -3257,7 +3257,7 @@ run_cmd liftTermElabM do
   let some routes := query.reachableActions? leanKey | throw (IO.userError "Missing the Lean endpoint")
   expect "An optional review remains reachable on a complete blueprint"
     (snapshot.completionIndex.progress.blueprint.complete && snapshot.registry.actionable.isEmpty &&
-      routes.map (·.action) == #[.reviewCorrespondence translationKey relationReviewKey])
+      routes.map (·.action) == #[.reviewCorrespondence relationReviewKey])
 
 -- An unwritten proof can already be a prerequisite of a correspondence.
 -- Reaching its requirement must expose creation without inventing a realization.
@@ -3271,9 +3271,9 @@ run_cmd liftTermElabM do
     let a : RealizationKey := ⟨label "frontier-demand-parent", `blueprintFixtures, `verso, `statement⟩
     let b : RealizationKey := { a with node := label "frontier-demand-helper" }
     let proof := { a with format := `lean, role := `proof }
-    let demand : RequirementKey := ⟨.realization proof, `expectedProof⟩
-    let link : TranslationKey := ⟨`blueprintFixtures, `dependentReview⟩
-    let review : RequirementKey := ⟨.translation link, `faithful⟩
+    let demand : RequirementKey := .named (.realization proof) `expectedProof
+    let link : TranslationKey := .authored `blueprintFixtures `dependentReview
+    let review : RequirementKey := .named (.translation link) `faithful
     Authoring.configureProject `blueprintFixtures
     Authoring.expectNative `requestedProof a.node ``requestedProposition
     let .ok baseline ← Assessment.run | throwError "Could not assess the proof request"
@@ -3294,7 +3294,7 @@ run_cmd liftTermElabM do
       | throwError "Missing the review endpoint"
     let cli ← IO.ofExcept (executeQuery manifest ["frontier", "frontier-demand-helper"])
     let actions ← typedActions cli
-    let reviewAction := Action.reviewCorrespondence link review
+    let reviewAction := Action.reviewCorrespondence review
     unless routes.any (fun r => r.action == reviewAction && r.reviewAnchor? == some b) &&
         actions.contains reviewAction do
       throwError "A blocked review must remain reachable from its endpoint"
@@ -3339,7 +3339,7 @@ run_cmd liftTermElabM do
       let helperStatement := { parentStatement with node := helper }
       let helperBody := { helperStatement with role }
       let object : ObjectKey := ⟨Context.forSystem `lean `blueprintFixtures, declaration.toString⟩
-      let requirement : RequirementKey := ⟨.declaration helperBody object, role⟩
+      let requirement : RequirementKey := .named (.declaration helperBody object) role
       let some _ ← Environment.contribute parent { uses := #[{ source, target := .bare helper demand }] }
         | throwError "Could not register the native-only citation"
       let .ok snapshot ← Assessment.run | throwError "Could not capture the native-only citation"
@@ -3381,7 +3381,7 @@ run_cmd liftTermElabM do
                 Json.arr #[toJson helperBody.node, toJson helperBody.origin,
                   toJson helperBody.format, toJson helperBody.role],
                 Json.arr #[toJson object.context.system, toJson object.context.project, Json.str object.native],
-                toJson requirement.name]) do
+                toJson role]) do
             throwError "The compact native-only action lost its policy or validation path"
           let action := (jsonArrayField? replyFull "nextActions").bind fun rows =>
             rows.find? (fun row => (row.getObjValAs? Action "action").toOption == some (.finishNative requirement))
@@ -3429,7 +3429,7 @@ run_cmd liftTermElabM do
     let node := label "frontier-complete-parent"
     let statement : RealizationKey := ⟨node, `blueprintFixtures, `lean, `statement⟩
     let object := ⟨Context.forSystem `lean `blueprintFixtures, (``frontierCompleteParent).toString⟩
-    let optionalAudit : RequirementKey := ⟨.declaration statement object, `optionalAudit⟩
+    let optionalAudit : RequirementKey := .named (.declaration statement object) `optionalAudit
     Authoring.stage `frontierOptionalAudit {
       requirements := #[{ key := optionalAudit, expected := .check NativeLean.statementValidator
                           coverage := .dependencyClosure }] }
@@ -3450,14 +3450,14 @@ run_cmd liftTermElabM do
   let (targetDocument, targetModel) := capturedDocument target none
   let context := Context.forSystem `lean `P
   let object : ObjectKey := ⟨context, "reviewHelper"⟩
-  let native : RequirementKey := ⟨.declaration helper object, `statement⟩
-  let link : TranslationKey := ⟨`P, `reviewBridge⟩
+  let native : RequirementKey := .named (.declaration helper object) `statement
+  let link : TranslationKey := .authored `P `reviewBridge
   let claim : ClaimKey := ⟨link, `alignment⟩
   let helperModel : Contribution Realization := contribution `bridgeHelper {
     key := helper, context
     body := .materialized #[{ object, projection := .statement, required := #[native] }] #[] }
   for subject in #[Subject.translation link, .claim claim] do
-    let review : RequirementKey := ⟨subject, `review⟩
+    let review : RequirementKey := .named subject `review
     let input : Input := {
       nodes := #[source.node, target.node, helper.node].map (fun label => contribution label { label, title := label.toString })
       documents := #[sourceDocument, targetDocument]
@@ -3724,7 +3724,7 @@ run_cmd liftTermElabM do
   let puLean : RealizationKey := ⟨proseUser, `P, `lean, `statement⟩
   let ldLean : RealizationKey := ⟨leanDep, `P, `lean, `statement⟩
   let ldObj : ObjectKey := ⟨Context.forSystem `lean `P, "Mixed.dep"⟩
-  let ldReq : RequirementKey := ⟨.declaration ldLean ldObj, `statement⟩
+  let ldReq : RequirementKey := .named (.declaration ldLean ldObj) `statement
   let (puDoc, puModel) := capturedDocument puProse none
   let ldModel : Contribution Realization := contribution `mixedLeanDepModel {
     key := ldLean, context := ldObj.context
@@ -3777,7 +3777,7 @@ run_cmd liftTermElabM do
   let (cbProofDoc, cbProofModel) := capturedDocument crossBProseProof none
   let (ccDoc, ccModel) := capturedDocument crossCProse none
   let (cbLeanDoc, cbLeanModel) := capturedDocument crossBLeanStmt (some `lean)
-  let cbLeanReq : RequirementKey := ⟨.realization crossBLeanStmt, `complete⟩
+  let cbLeanReq : RequirementKey := .named (.realization crossBLeanStmt) `complete
   let crossInput ← withMockEvidence {
     nodes := #[
       contribution crossA { label := crossA, title := "Cross A", kind := .definition },
@@ -4443,8 +4443,8 @@ end TypedFrontier
   let ambigB : Informal.Realizations.RealizationKey := ⟨label "injective_dep", `P, `custom, `lang.proof⟩
   let objA : Informal.Realizations.ObjectKey := ⟨Informal.Realizations.Context.forSystem `lean `PkgA, "Shared.decl"⟩
   let objB : Informal.Realizations.ObjectKey := ⟨Informal.Realizations.Context.forSystem `lean `PkgB, "Shared.decl"⟩
-  let reqA : Informal.Realizations.RequirementKey := ⟨.declaration ambigA objA, `proof⟩
-  let reqB : Informal.Realizations.RequirementKey := ⟨.declaration ambigA objB, `proof⟩
+  let reqA : Informal.Realizations.RequirementKey := .named (.declaration ambigA objA) `proof
+  let reqB : Informal.Realizations.RequirementKey := .named (.declaration ambigA objB) `proof
   let injManifest : ManifestFile := {
     nodes := #[
       mkRow "injective_root" (some .theorem) none,
@@ -4486,9 +4486,9 @@ end TypedFrontier
   let doneLean : Informal.Realizations.RealizationKey := ⟨label "done_anc", `P, `lean, `proof⟩
   let openLean : Informal.Realizations.RealizationKey := ⟨label "open_anc", `P, `lean, `proof⟩
   let openObj : Informal.Realizations.ObjectKey := ⟨Informal.Realizations.Context.forSystem `lean `P, "Open.thm"⟩
-  let openReq : Informal.Realizations.RequirementKey := ⟨.declaration openLean openObj, `proof⟩
-  let doneLinkKey : Informal.Realizations.TranslationKey := ⟨`P, `done_formal⟩
-  let openLinkKey : Informal.Realizations.TranslationKey := ⟨`P, `open_review⟩
+  let openReq : Informal.Realizations.RequirementKey := .named (.declaration openLean openObj) `proof
+  let doneLinkKey : Informal.Realizations.TranslationKey := .authored `P `done_formal
+  let openLinkKey : Informal.Realizations.TranslationKey := .authored `P `open_review
   let mkAddr (k : Informal.Realizations.RealizationKey) : Informal.RealizationDisplay.Address :=
     { key := k, node := Informal.PreviewManifest.labelString k.node, slug := k.role.toString }
   let doneLink : Informal.RealizationDisplay.Link := {
@@ -4563,7 +4563,7 @@ end TypedFrontier
   -- Regression 1: a completed native assessment must NOT hide an unfinished prose requirement or diagnostic.
   let proseReqRoot : Informal.Realizations.RealizationKey := ⟨label "prose_req_root", `P, `verso, `statement⟩
   let proseReqAnc : Informal.Realizations.RealizationKey := ⟨label "prose_req_anc", `P, `verso, `statement⟩
-  let proseReviewReq : Informal.Realizations.RequirementKey := ⟨.realization proseReqAnc, `proseReview⟩
+  let proseReviewReq : Informal.Realizations.RequirementKey := .named (.realization proseReqAnc) `proseReview
   let proseReqManifest : ManifestFile := {
     nodes := #[
       { mkRow "prose_req_root" (some .theorem) none with
@@ -4617,10 +4617,10 @@ end TypedFrontier
   let revRoot : Informal.Realizations.RealizationKey := ⟨label "multi_anchor_root", `P, `verso, `statement⟩
   let offA : Informal.Realizations.RealizationKey := ⟨label "offsite_anchor_a", `P, `lean, `statement⟩
   let offB : Informal.Realizations.RealizationKey := ⟨label "offsite_anchor_b", `P, `lean, `statement⟩
-  let offReqA : Informal.Realizations.RequirementKey := ⟨.realization offA, `checked⟩
-  let offReqB : Informal.Realizations.RequirementKey := ⟨.realization offB, `checked⟩
-  let offLink : Informal.Realizations.TranslationKey := ⟨`P, `offsite_corr⟩
-  let offLinkReq : Informal.Realizations.RequirementKey := ⟨.translation offLink, `review⟩
+  let offReqA : Informal.Realizations.RequirementKey := .named (.realization offA) `checked
+  let offReqB : Informal.Realizations.RequirementKey := .named (.realization offB) `checked
+  let offLink : Informal.Realizations.TranslationKey := .authored `P `offsite_corr
+  let offLinkReq : Informal.Realizations.RequirementKey := .named (.translation offLink) `review
   let multiAnchorManifest : ManifestFile := {
     nodes := #[
       { mkRow "multi_anchor_root" (some .theorem) none with
@@ -4642,7 +4642,7 @@ end TypedFrontier
         { key := offLinkReq, prerequisites := #[], status := .pending, ordinaryNative := false }
       ]
       actions := #[
-        { action := .reviewCorrespondence offLink offLinkReq, anchors := #[offA, offB] }
+        { action := .reviewCorrespondence offLinkReq, anchors := #[offA, offB] }
       ]
     }
   }
@@ -4667,7 +4667,7 @@ end TypedFrontier
       (queryGoals.directUses? offA).any Array.isEmpty && (queryGoals.directUses? unknown).isNone &&
       (queryGoals.reachableActions? unknown).isNone do
     throw <| IO.userError "Direct uses must respect the exact root, including its role"
-  let review := Informal.Frontier.Action.reviewCorrespondence offLink offLinkReq
+  let review := Informal.Frontier.Action.reviewCorrespondence offLinkReq
   for (root, endpoint) in #[(revRoot, offA), (proofRoot, offB)] do
     let some routes := queryGoals.reachableActions? root | throw <| IO.userError "Missing root"
     let #[route] := routes.filter (·.action == review) | throw <| IO.userError "Expected one shared review"
@@ -4760,9 +4760,11 @@ end TypedFrontier
           rows.any (jsonStringField? · "label" == some "offsite_anchor_a") &&
           rows.any (jsonStringField? · "label" == some "offsite_anchor_b")) &&
         (jsonArrayField? res "relations").any (fun rows =>
-          rows.size == 1 && (rows[0]?.bind (jsonStringField? · "name")) == some "offsite_corr") &&
+          rows.size == 1 && (if layoutName == "both-offsite" then
+            (rows[0]?.bind (jsonField? · "key")) == some (toJson offLink)
+          else (rows[0]?.bind (jsonStringField? · "name")) == some "offsite_corr")) &&
         (jsonArrayField? resFull "relations").any (fun rows =>
-          rows.size == 1 && (rows[0]?.bind (jsonField? · "key") >>= (jsonStringField? · "name")) == some "offsite_corr") &&
+          rows.size == 1 && (rows[0]?.bind (jsonField? · "key")) == some (toJson offLink)) &&
         (jsonField? res "counts" >>= (jsonNatField? · "omittedCompletedAncestors")) == some 0 &&
         (jsonField? res "counts" >>= (jsonNatField? · "omittedCompletedRelations")) == some 0 do
       throw <| IO.userError s!"Unassessed correspondence ({layoutName}) lost endpoints or relation: compact={res.compress}\nfull={resFull.compress}"
@@ -4787,13 +4789,13 @@ end TypedFrontier
       (jsonField? completeOffCompact "counts" >>= (jsonNatField? · "omittedCompletedRelations")) == some 1 &&
       (jsonArrayField? completeOffFull "relations").any (fun rows =>
         rows.size == 1 &&
-        (rows[0]?.bind (jsonField? · "key") >>= (jsonStringField? · "name")) == some "offsite_corr" &&
+        (rows[0]?.bind (jsonField? · "key")) == some (toJson offLink) &&
         (rows[0]?.bind (jsonStringField? · "standing")) == some "complete") &&
       (jsonField? completeOffFull "counts" >>= (jsonNatField? · "omittedCompletedRelations")) == some 0 do
     throw <| IO.userError s!"Completed off-site correspondence compact/--full mismatch: compact={completeOffCompact.compress}\nfull={completeOffFull.compress}"
   -- Regression 2c: a root requirement whose prerequisite is a pending review of an off-site
   -- correspondence (with NO endpoint citation) still emits both the relation and `reviewCorrespondence` action once.
-  let prereqRootReq : Informal.Realizations.RequirementKey := ⟨.realization revRoot, `rootCheck⟩
+  let prereqRootReq : Informal.Realizations.RequirementKey := .named (.realization revRoot) `rootCheck
   let prereqOffReviewManifest : ManifestFile := {
     nodes := #[
       { mkRow "multi_anchor_root" (some .theorem) none with
@@ -4808,7 +4810,7 @@ end TypedFrontier
         { key := offLinkReq, prerequisites := #[], status := .pending, ordinaryNative := false }
       ]
       actions := #[
-        { action := .reviewCorrespondence offLink offLinkReq, anchors := #[offA, offB] }
+        { action := .reviewCorrespondence offLinkReq, anchors := #[offA, offB] }
       ]
     }
   }
@@ -4826,11 +4828,11 @@ end TypedFrontier
     unless (jsonArrayField? result "nextActions" >>= (·[0]?) >>= (jsonField? · "label")) == some Json.null do
       throw <| IO.userError "A prerequisite review without an endpoint must not acquire an arbitrary label"
   unless (jsonArrayField? prereqCompact "relations").any (fun rows =>
-        rows.size == 1 && (rows[0]?.bind (jsonStringField? · "name")) == some "offsite_corr") &&
+        rows.size == 1 && (rows[0]?.bind (jsonField? · "key")) == some (toJson offLink)) &&
       (jsonArrayField? prereqCompact "nextActions").any (fun rows =>
         rows.size == 1 && (rows[0]?.bind (jsonStringField? · "kind")) == some "review-correspondence") &&
       (jsonArrayField? prereqFull "relations").any (fun rows =>
-        rows.size == 1 && (rows[0]?.bind (jsonField? · "key") >>= (jsonStringField? · "name")) == some "offsite_corr") &&
+        rows.size == 1 && (rows[0]?.bind (jsonField? · "key")) == some (toJson offLink)) &&
       (jsonArrayField? prereqFull "nextActions").any (fun rows =>
         rows.size == 1 && (rows[0]?.bind (jsonStringField? · "kind")) == some "review-correspondence") do
     throw <| IO.userError s!"Uncited off-site review prerequisite lost relation or action: compact={prereqCompact.compress}\nfull={prereqFull.compress}"
@@ -4839,7 +4841,7 @@ end TypedFrontier
     let rootL := label "chain_root"
     let rootK : Informal.Realizations.RealizationKey := ⟨rootL, `P, `lean, `statement⟩
     let rootProse : Informal.Realizations.RealizationKey := ⟨rootL, `P, `verso, `statement⟩
-    let rootCorrKey : Informal.Realizations.TranslationKey := ⟨`P, `root_corr⟩
+    let rootCorrKey : Informal.Realizations.TranslationKey := .authored `P `root_corr
     let rootCorrLink : Informal.RealizationDisplay.Link := {
       key := rootCorrKey, name := "root-corr", kind := "correspondence",
       source := #[{ key := rootProse, node := "chain_root", slug := "verso" }],
@@ -4875,7 +4877,7 @@ end TypedFrontier
       prevKey := k
     let openLeafK : Informal.Realizations.RealizationKey := ⟨label "chain_open_leaf", `P, `lean, `proof⟩
     let openLeafObj : Informal.Realizations.ObjectKey := ⟨Informal.Realizations.Context.forSystem `lean `P, "Chain.openLeaf"⟩
-    let openLeafReq : Informal.Realizations.RequirementKey := ⟨.declaration openLeafK openLeafObj, `proof⟩
+    let openLeafReq : Informal.Realizations.RequirementKey := .named (.declaration openLeafK openLeafObj) `proof
     nodes := nodes.push {
       mkRow "chain_open_leaf" (some .theorem) (some { statement := some .complete, proof := some .unfinished }) with
       realizations := {
@@ -4959,7 +4961,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
   let proof : Informal.Realizations.RealizationKey := ⟨label "query-complete-proof", `blueprintFixtures, `lean, `proof⟩
   Informal.Realizations.Authoring.stage `queryEditorial {
     requirements := #[{
-      key := ⟨.realization proof, `editorialReview⟩
+      key := .named (.realization proof) `editorialReview
       expected := .review `editorial `reviewer }] }
   Verso.VersoBlueprintTests.Blueprint.Support.stageSameSpelledProofReviews (label "query-reviews")
   Verso.VersoBlueprintTests.Blueprint.Support.stageProofCoverageReview (label "query-quarantined")
@@ -5051,7 +5053,7 @@ open Verso Genre Manual Informal VersoBlueprintTests.Blueprint.Support in
     let hop ← readCard "query-hop-root" `proof .waiting
     unless (manifest.findNodeRow? "query-hop-middle").isNone do
       throw <| IO.userError "The middle proof must be off-site"
-    let some twoCauseReq := waiting.requirements.find? (·.ref.key.name == `proof)
+    let some twoCauseReq := waiting.requirements.find? (fun row => row.ref.key matches .named _ `proof)
       | throw <| IO.userError "Missing the proof with two waiting causes"
     let causeLabels := #["query-evidence-gap", "query-offsite-gap"]
     unless twoCauseReq.waitsOn.size == 2 &&
@@ -5071,7 +5073,7 @@ open Verso Genre Manual Informal VersoBlueprintTests.Blueprint.Support in
           reviewedCard.requirements.any (fun req => req.ref.key == key && req.name == "editorial.review")) do
       throw <| IO.userError "CLI fixture lost a lossless project or review identity"
     let frontier := manifest.frontier
-    unless frontier.requirements.any (fun row => row.key == ⟨.realization complete.key, `editorialReview⟩ &&
+    unless frontier.requirements.any (fun row => row.key == .named (.realization complete.key) `editorialReview &&
         row.status == .pending) &&
         frontier.requirements.any (fun row =>
           row.ordinaryNative && row.key.subject.realization? == some holey.key && row.status == .blocked) &&

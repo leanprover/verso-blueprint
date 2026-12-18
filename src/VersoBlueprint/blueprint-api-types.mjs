@@ -482,7 +482,7 @@
  */
 
 /**
- * @typedef {{project: string, name: string}} BlueprintFrontierTranslationKey
+ * @typedef {{authored: {project: string, name: string}} | {policy: {obligation: {kind: "formalization" | "informalization", source: BlueprintFrontierKey, target: {node: string, origin: string, format: string}, slot: "proof" | "proofCoverage" | "statement"}}}} BlueprintFrontierTranslationKey
  */
 
 /**
@@ -494,7 +494,11 @@
  */
 
 /**
- * @typedef {{subject: BlueprintFrontierSubject, name: string}} BlueprintFrontierRequirementKey
+ * @typedef {Array.<string | {num: string}>} BlueprintReviewName
+ */
+
+/**
+ * @typedef {{subject: BlueprintFrontierSubject, name: string} | {policyReview: {owner: BlueprintFrontierTranslationKey, criterion: BlueprintReviewName, reviewer: BlueprintReviewName}}} BlueprintFrontierRequirementKey
  */
 
 /**
@@ -502,7 +506,7 @@
  */
 
 /**
- * @typedef {{createTarget: {target: BlueprintFrontierKey}} | {finishNative: {requirement: BlueprintFrontierRequirementKey}} | {reviewCorrespondence: {translation: BlueprintFrontierTranslationKey, requirement: BlueprintFrontierRequirementKey}}} BlueprintFrontierAction
+ * @typedef {{createTarget: {target: BlueprintFrontierKey}} | {finishNative: {requirement: BlueprintFrontierRequirementKey}} | {reviewCorrespondence: {requirement: BlueprintFrontierRequirementKey}}} BlueprintFrontierAction
  */
 
 /**
@@ -543,7 +547,7 @@
  *
  * @typedef {Object} BlueprintManifestFile
  * @property {BlueprintProgress | null} completion Progress across the entire blueprint.
- * @property {39} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {40} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.

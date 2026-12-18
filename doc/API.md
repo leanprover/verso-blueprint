@@ -661,7 +661,7 @@ When neither facet has a resource, `primaryKey` is null and `bodyless` supplies
 the occurrence metadata and canonical link. The node still participates in
 status, counts and the work queue.
 
-The internal manifest schema is version 39. Lean/VBP manifest readers check the
+The internal manifest schema is version 40. Lean/VBP manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 
@@ -746,6 +746,15 @@ directly or through a requirement on that realization. An empty path means
 the root already holds the creation action. Identify work by its typed
 `action` independently of the order in which the walk discovered it.
 
+A `reviewCorrespondence` action carries one `requirement`. In Lean,
+`requirement.subject.translation?` identifies the active relation. On the
+wire, `policyReview.owner` is the relation for a generated review. A named
+review refers to `subject.translation.key` or `subject.claim.key.translation`.
+The relation may be an authored override in either case. Generated review
+criteria and reviewers use arrays of name components. Strings keep their
+exact spelling and `{"num":"9007199254740993"}` represents a numeric component.
+Join on the structural key even when two display names coincide.
+
 By default, the query returns the **open frontier**. The walk traverses
 all reachable prerequisites internally so `nextActions`, `unresolvedPrerequisites`,
 and `cycles` stay exact, while settled/completed ancestor realizations and
@@ -757,7 +766,9 @@ with `depth`, `via` vertex tuples, and `edgePurpose`; `nextActions` and `cycles`
 runs of `>= 2` settled intermediate hops into `{skippedCompleted, to, edgePurpose}`;
 `target.assessment.proseCorrespondence` summarizes completed root links in
 `omittedCompletedTranslations` / `omittedCompletedOtherTranslations`; `relations`
-and `unresolvedPrerequisites` emit compact summaries. Pass `--full` to include the
+and `unresolvedPrerequisites` emit compact summaries. A compact off-site relation
+carries its structural `key`. A translation or claim requirement in a compact path
+uses `["req", requirementKey]`. Pass `--full` to include the
 complete transitive cone (including settled ancestors and completed relations)
 with full typed `PathStep` records (identifying both `source` and `target` by
 realization or requirement key, including hops through translation and claim

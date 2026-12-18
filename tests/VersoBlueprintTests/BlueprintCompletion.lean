@@ -36,8 +36,8 @@ open Informal.Realizations Informal.Translations Informal.Validation
 
 private def contextKey : RealizationKey := ⟨`C, `Probe, `verso, `statement⟩
 private def stmt (label : Name) : RealizationKey := ⟨label, `Probe, `lean, `statement⟩
-private def link : TranslationKey := ⟨`Probe, `port⟩
-private def review : RequirementKey := ⟨.translation link, `faithful⟩
+private def link : TranslationKey := .authored `Probe `port
+private def review : RequirementKey := .named (.translation link) `faithful
 
 run_cmd liftCoreM do
   Authoring.configureProject `Probe
@@ -86,7 +86,7 @@ run_cmd liftTermElabM do
   let some item := snapshot.completionItems.find? (·.request == request) | throwError "Lost the shared review"
   ensure (item.result.status == .pending && item.policy.isNone && item.node?.isNone &&
       registry.bindingFor review == some binding &&
-      (snapshot.frontier.actions.filter (·.action == .reviewCorrespondence link review)).size == 1)
+      (snapshot.frontier.actions.filter (·.action == .reviewCorrespondence review)).size == 1)
     "The blueprint must count a project-wide promise once, with one action and binding"
 
   -- An explicitly MOCK approval completes the shared result. No human review
@@ -119,7 +119,7 @@ run_cmd liftTermElabM do
     "Optional links and unassessed nodes must not veto requested work"
 
   -- A prerequisite on a detached contract must not promote the subject.
-  let retired := { review with name := `retired }
+  let retired := RequirementKey.named review.subject `retired
   let .ok unused := admit { input with
       translations := optional.contributions.translations
       retiredBlockers := #[⟨.requirement review, retired, DiagnosticCode.retiredObligation⟩] }
@@ -157,7 +157,7 @@ run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
         shown.target.map (·.key) == #[stmt `B] do
       throw <| IO.userError "A port card lost its review or changed the ordered endpoints"
     let some routes := query.reachableActions? root | throw <| IO.userError "Missing port endpoint"
-    let expected := if root == contextKey then #[] else #[Frontier.Action.reviewCorrespondence link review]
+    let expected := if root == contextKey then #[] else #[Frontier.Action.reviewCorrespondence review]
     unless routes.map (·.action) == expected && routes.all (·.reviewAnchor? == some root) do
       throw <| IO.userError s!"Wrong actions from {root.node} after reading the site"
   let proof := { stmt `A with role := `proof }
@@ -172,7 +172,7 @@ run_cmd liftTermElabM do
   ensure ((snapshot.assessmentFor `A).isComplete && (snapshot.registry.realization? proof).isNone &&
       index.byNode[`A]? == some ⟨1, 2⟩ && index.byNode[`B]? == some ⟨1, 1⟩ &&
       index.progress.blueprint == ⟨2, 4⟩ && index.progress.nodes == ⟨1, 2⟩ &&
-      snapshot.completionItems.any (fun i => i.request == .requirement ⟨.realization proof, `expectedProof⟩ &&
+      snapshot.completionItems.any (fun i => i.request == .requirement (.named (.realization proof) `expectedProof) &&
         i.result.status == .pending))
     "A checked statement must neither erase an explicit proof request nor create one on another node"
 

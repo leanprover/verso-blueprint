@@ -1965,6 +1965,13 @@ private partial def popupWireSchema (model : Vir.Interface.InterfaceType) :
     return Json.mkObj [("oneOf", Json.arr variants)]
   | _ => throwError "Unsupported declaration popup wire type: {model.label}"
 
+/-- The component array used by policy review names in `RequirementKey`. -/
+private def reviewNameSchema : Json :=
+  let numeral := requiredObjectSchema #[("num", Json.mkObj
+    [("type", Json.str "string"), ("pattern", Json.str "^(0|[1-9][0-9]*)$")])]
+  let component := Json.mkObj [("oneOf", Json.arr #[Json.mkObj [("type", Json.str "string")], numeral])]
+  Json.mkObj [("type", Json.str "array"), ("items", component)]
+
 private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json := do
   let ty ← Meta.whnf ty
   let args := Expr.getAppArgs ty
@@ -2085,15 +2092,21 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
               ("type", Json.str "string"),
               ("enum", Json.arr enumVals)
             ]
-            let payloadSchema ← if #[``Informal.Frontier.Action, ``Realizations.AuthoredTarget, ``Realizations.Subject].contains name then do
+            let payloadSchema ← if #[``Informal.Frontier.Action, ``Realizations.AuthoredTarget,
+                ``Realizations.Subject, ``Realizations.TranslationKey, ``Realizations.RequirementKey].contains name then do
               let variants ← info.ctors.toArray.mapM fun ctorName => do
                 let ctor ← getConstInfoCtor ctorName
                 let fields ← Meta.forallTelescopeReducing ctor.type fun binders _ =>
                   binders.mapM fun binder => do
                     let decl ← binder.fvarId!.getDecl
                     pure (decl.userName.getString!, decl.type)
-                let properties ← fields.mapM fun (key, ty) => return (key, ← schemaForType ty)
-                return requiredObjectSchema #[(ctorName.getString!, requiredObjectSchema properties)]
+                let properties ← fields.mapM fun (key, ty) => do
+                  if ctorName == ``Realizations.RequirementKey.policyReview && ty.isConstOf ``Name then
+                    return (key, reviewNameSchema)
+                  return (key, ← schemaForType ty)
+                let payload := requiredObjectSchema properties
+                if ctorName == ``Realizations.RequirementKey.named then return payload
+                return requiredObjectSchema #[(ctorName.getString!, payload)]
               pure <| Json.mkObj [("oneOf", Json.arr variants)]
             else if name == ``Data.ProvedStatus then do
               -- Match the actual one-field constructor serializer and recursively

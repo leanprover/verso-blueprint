@@ -46,7 +46,7 @@ structure UseEdge where
 inductive Action where
   | createTarget (target : RealizationKey)
   | finishNative (requirement : RequirementKey)
-  | reviewCorrespondence (translation : TranslationKey) (requirement : RequirementKey)
+  | reviewCorrespondence (requirement : RequirementKey)
   deriving Inhabited, Repr, BEq, Ord, DecidableEq, Hashable, ToJson, FromJson
 
 /-- Exact anchors keep actions reachable even for helpers without rendered rows. -/
@@ -132,8 +132,8 @@ def Snapshot.actionableStageMap (snapshot : Snapshot) : NameMap String := Id.run
   let mut stages : NameMap String := {}
   for row in snapshot.actions do
     let .finishNative key := row.action | continue
-    let .declaration realization _ := key.subject | continue
-    let rank := match key.name with
+    let .named (.declaration realization _) name := key | continue
+    let rank := match name with
       | `statement => 0
       | `implementation => 1
       | `proof => 2
@@ -150,9 +150,9 @@ including off-site rows. The registry has already evaluated prerequisite closure
 when assigning each status. -/
 def Snapshot.validateNativeActions (snapshot : Snapshot) : Except String Unit := do
   let nativeRealization (key : RequirementKey) : Except String RealizationKey := do
-    let .declaration realization _ := key.subject
+    let .named (.declaration realization _) name := key
       | throw s!"finishNative action must name a declaration requirement: {(toJson key).compress}"
-    unless realization.role == key.name && actionableStages.contains key.name.toString do
+    unless realization.role == name && actionableStages.contains name.toString do
       throw s!"finishNative action must match its declaration's native role: {(toJson key).compress}"
     return realization
   let mut requirements : Std.HashMap RequirementKey RequirementRow := {}
@@ -278,7 +278,7 @@ def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet Requir
         if [Standing.awaitingReview, .reviewOutOfDate].contains (r.reviewStandingFor req.key) then
           let anchors := (relation.source ++ relation.target).filterMap fun endpoint =>
             if endpoint.role == .semantic then some endpoint.realization else none
-          actions := actions.push { action := .reviewCorrespondence owner req.key, anchors }
+          actions := actions.push { action := .reviewCorrespondence req.key, anchors }
   let demands := r.proofTargets.filterMap fun request => do
     guard ((r.resultForRequirement request).status == .pending)
     request.subject.realization?

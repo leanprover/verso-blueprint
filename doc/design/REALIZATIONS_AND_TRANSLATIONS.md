@@ -204,6 +204,17 @@ agree on intent for the same axis, target and origin. Authored uses can be
 shared across realizations and gain
 a proof owner later during collection. An ownerless use retains an edge diagnostic.
 
+Policy expansion identifies a delivery by its direction, source, target
+base and slot. Adding an implementation to the target keeps that identity
+while changing the selected content. A policy review is keyed by its active
+relation, criterion and reviewer. An authored override can own such a review.
+
+Only `Validation.BindingEncoding` reconstructs the historical v6 names. It
+orders prerequisite sets in that domain, including retired prerequisites.
+This preserves saved judgments when only the key representation changes.
+Newly legal authored names under the former prefixes receive a disjoint
+encoding so they cannot reuse a generated judgment.
+
 Prerequisite identities are part of the authored requirement; their content and
 outcomes are not implicitly selected. The record of which target each declared use
 selected binds only the dependency-selection check that produced it. A dependency
