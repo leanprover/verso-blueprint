@@ -4400,7 +4400,10 @@ end TypedFrontier
       relations := completeCorrOffsite.frontier.relations
       requirements := #[
         { key := prereqRootReq, prerequisites := #[offReqA], status := .complete, ordinaryNative := false },
-        { key := offReqA, prerequisites := #[], status := .complete, ordinaryNative := false }
+        { key := offReqA, prerequisites := #[], status := .complete, ordinaryNative := false },
+        -- Same subject, outside the selected contract. Its status must not
+        -- override the captured standing just because the link has no card.
+        { key := .named (.translation offLink) `optionalAudit, prerequisites := #[], status := .pending }
       ]
     }
   }

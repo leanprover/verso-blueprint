@@ -328,7 +328,7 @@ private def documentJson (bodies : Informal.RealizationDocuments.Index) (full : 
   let result := result.setObjVal! "byteCount" (toJson text.utf8ByteSize)
   return if full then result.setObjVal! "text" (.str text) else result
 
-/-- The only query-specific enrichment is at the document leaves. -/
+/-- Add language choices and expand the selected documents for this query. -/
 private def realizationsJson (manifest : ManifestFile) (node : Informal.RealizationDisplay.Node)
     (full : Bool) : Json :=
   let bodies := manifest.realizationDocumentIndex
