@@ -354,7 +354,7 @@ run_cmd liftTermElabM do
   ensure (leanProof.requirements.any fun r => r.evidence.any fun e => e.kind == "check" && e.outcome == "passed")
     s!"Native checks record their evidence: {repr leanProof.requirements}"
 
--- Unmet generated policy obligations do not leak as display links; met ones get readable names.
+-- Missing or planned policy targets need a selected check or a claim to appear on a card.
 run_cmd liftTermElabM do
   let c {α : Type} (name : Name) (value : α) : Realizations.Contribution α :=
     { value, provenance := { id := name, moduleName := `policyDisplayTest } }
@@ -366,32 +366,51 @@ run_cmd liftTermElabM do
   let leanObj : Realizations.ObjectKey := ⟨leanCtx, "P.pol"⟩
   let polKey : Realizations.TranslationKey :=
     .policy ⟨.formalization, versoKey, leanKey.base, .statement⟩
+  let policy : Realizations.TranslationPolicy := {
+    kind := .formalization, sourceOrigin := `P, sourceFormat := `verso
+    targetOrigin := `P, targetFormat := `lean }
+  let expand (input : Translations.Input) (rule := policy) : TermElabM Translations.Registry := do
+    let .ok expanded := Realizations.Policies.expand input #[rule] {}
+      | throwError "Policy expansion failed"
+    ensure expanded.diagnostics.isEmpty s!"Unexpected quarantine: {repr expanded.diagnostics}"
+    let .ok registry := Translations.admit expanded.input | throwError "Policy fixture rejected"
+    ensure (registry.translation? polKey).isSome "Expected a generated statement obligation"
+    return registry
+  let links (registry : Translations.Registry) :=
+    ((RealizationDisplay.Index.build registry).node `pol_node).links
   let baseInput : Translations.Input := {
-    nodes := #[c `n { label := `pol_node, title := "Policy display node" }]
+    nodes := #[c `n { label := `pol_node, title := "Policy display node", kind := .definition }]
     documents := #[c `d { key := versoDoc, format := `verso, text := "Prose" }]
-    realizations := #[c `rv { key := versoKey, context := proseCtx, body := .materialized #[] #[versoDoc] }]
-    translations := #[{
-      value := {
-        key := polKey, kind := .formalization
-        source := #[⟨versoKey, .semantic⟩], target := #[⟨leanKey, .semantic⟩] }
-      provenance := { id := `tr, moduleName := `policyDisplayTest, generated := true } }]
-    vocab := ⟨#[⟨`P, `lean, #[`statement]⟩]⟩ }
-  let .ok unmetReg := Translations.admit baseInput
-    | throwError "Unmet policy fixture rejected: {repr (Translations.admit baseInput |>.map fun _ => ())}"
-  let unmetDisplay := (RealizationDisplay.Index.build unmetReg).node `pol_node
-  ensure unmetDisplay.links.isEmpty
-    s!"Unmet generated policy obligation must not emit a display link: {repr unmetDisplay.links}"
+    realizations := #[c `rv { key := versoKey, context := proseCtx, body := .materialized #[] #[versoDoc] }] }
+  ensure (links (← expand baseInput)).isEmpty "A missing target alone must not create a card link"
+  let planned ← expand { baseInput with
+    realizations := baseInput.realizations.push (c `plan { key := leanKey, context := leanCtx, body := .planned }) }
+  ensure (links planned).isEmpty "A planned target alone must not create a card link"
+  -- A claim belongs to the relation even when it selects no checks.
+  let claimed ← expand { baseInput with
+    claims := #[c `claim { key := ⟨polKey, `faithful⟩, interpretation := "Same statement" }] }
+  let #[link] := links claimed | throwError "A requirement-free claim must keep its link"
+  ensure (link.key == polKey && link.claims.map (·.name) == #["faithful"] &&
+      link.requirements.isEmpty && link.claims.all (·.requirements.isEmpty))
+    "The claim must survive without adding a requirement"
+  -- Mentioning a subject does not make a check part of its selected contract.
+  let audit : Realizations.RequirementKey := .named (.translation polKey) `audit
+  let audited ← expand { baseInput with
+    requirements := #[c `audit { key := audit, expected := .review `faithful `Alice }] }
+  ensure ((audited.requirement? audit).isSome && (links audited).isEmpty)
+    "An optional check must remain available without creating a card link"
+  let selected ← expand baseInput { policy with requireReview := some (`faithful, `Alice) }
+  let #[review] := links selected | throwError "A selected review must keep its link"
+  ensure (review.requirements.map (·.ref.key) == #[Realizations.Policies.reviewKey polKey `faithful `Alice])
+    "The policy link must carry its selected review"
   let metInput : Translations.Input := { baseInput with
     objects := #[c `o { key := leanObj, resolution := .resolved }]
     realizations := baseInput.realizations.push (c `rl {
       key := leanKey, context := leanCtx
       body := .materialized #[{ object := leanObj, projection := .statement }] #[] }) }
-  let .ok metReg := Translations.admit metInput | throwError "Met policy fixture rejected"
-  let metDisplay := (RealizationDisplay.Index.build metReg).node `pol_node
-  ensure (metDisplay.links.size == 1 &&
-      metDisplay.links[0]!.key == polKey &&
-      metDisplay.links[0]!.name == "formalization (statement)")
-    s!"Met generated policy obligation must emit a readable link preserving key: {repr metDisplay.links}"
+  let #[met] := links (← expand metInput) | throwError "Missing materialized policy link"
+  ensure (met.key == polKey && met.name == "formalization (statement)")
+    "A materialized policy link must retain its key and readable name"
 
 namespace DocumentSelections
 
