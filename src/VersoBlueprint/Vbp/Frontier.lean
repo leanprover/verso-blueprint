@@ -119,7 +119,7 @@ private def FrontierIndex.build (manifest : ManifestFile) : FrontierIndex := Id.
     actionsAt := groupBy (data.actions.flatMap fun row => match row.action with
       | .createTarget target =>
         (canonical (row.anchors.push target)).map fun key => (Vertex.realization key, row.action)
-      | .finishNative req | .reviewCorrespondence _ req => #[(Vertex.requirement req, row.action)])
+      | .finishNative req | .reviewCorrespondence req => #[(Vertex.requirement req, row.action)])
     nodesWithDiagnostics := data.sourceDiagnostics.foldl (init := {}) fun out entry =>
       if entry.node.isAnonymous then out else out.insert entry.node }
 
@@ -303,16 +303,12 @@ private def compactVertexRef : Vertex → Json
   | .realization key =>
     Json.arr #[Json.str "r", toJson key.node, toJson key.origin, toJson key.format, toJson key.role]
   | .requirement key =>
-    match key.subject with
-    | .realization r =>
-      Json.arr #[Json.str "req", Json.str "r", compactRealizationRef r, toJson key.name]
-    | .declaration r obj =>
-      Json.arr #[Json.str "req", Json.str "d", compactRealizationRef r, compactObjectRef obj, toJson key.name]
-    | .translation tr =>
-      Json.arr #[Json.str "req", Json.str "t", toJson tr.project, toJson tr.name, toJson key.name]
-    | .claim cl =>
-      Json.arr #[Json.str "req", Json.str "c", toJson cl.translation.project, toJson cl.translation.name,
-        toJson cl.name, toJson key.name]
+    match key with
+    | .named (.realization r) name =>
+      Json.arr #[Json.str "req", Json.str "r", compactRealizationRef r, toJson name]
+    | .named (.declaration r obj) name =>
+      Json.arr #[Json.str "req", Json.str "d", compactRealizationRef r, compactObjectRef obj, toJson name]
+    | _ => Json.arr #[Json.str "req", toJson key]
 
 private def compactPathStepJson (step : PathStep) : Json :=
   Json.mkObj [
@@ -425,8 +421,7 @@ private def offSiteRelationJson (topo : RelationIncidence) (full : Bool) : Json 
   else
     Json.mkObj [
       ("kind", toJson topo.kind),
-      ("name", toJson topo.key.name),
-      ("project", toJson topo.key.project),
+      ("key", toJson topo.key),
       ("standing", toJson topo.standing),
       ("rendered", Json.bool false),
       ("source", Json.arr (topo.source.map compactRealizationRef)),
@@ -706,8 +701,8 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
     | .createTarget target => openModels := openModels.insert target
     | .finishNative req =>
       if let some r := req.subject.realization? then openModels := openModels.insert r
-    | .reviewCorrespondence tr _ =>
-      if let some topo := index.topology[tr]? then
+    | .reviewCorrespondence req =>
+      if let some topo := req.subject.translation?.bind (index.topology[·]?) then
         for ep in topo.source ++ topo.target do
           openModels := openModels.insert ep
   let mut relations : Array Json := #[]

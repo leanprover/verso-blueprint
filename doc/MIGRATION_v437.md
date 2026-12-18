@@ -169,11 +169,11 @@ After upgrading, `lake exe vbp query work-queue` can shrink even when the same t
 - **Blocked native nodes** whose prerequisites lack complete native contracts (for example, a prose-only prerequisite or an unfinished proof-axis dependency) are omitted from `query work-queue` when no sibling native check is ready. The blocker remains visible on the node's own status report.
 - **Missing or unusable external declarations** appear in `frontier.sourceDiagnostics` and no longer create a ready queue step. Summary group health and coverage count these unfinished checks as blocked when the node has no other ready native work.
 
-The current internal manifest schema is **39** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
+The current internal manifest schema is **40** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
 Saved `--delay-html` and `--delay-html-multi` checkpoints now use version 4 and bind the manifest and graph schema versions. Regenerate older checkpoints before resuming.
 
 `vbp query frontier` review paths now reach the review requirement itself.
-Use the action's typed translation and requirement keys for identity. The
+Use the action's requirement key for identity. Its subject supplies the relation. The
 review's `label` names the endpoint traversed by a final `relation` step.
 It is null when a prerequisite reaches the check directly. The label does
 not assign responsibility for completion. Use `--full` for exact sources.
@@ -646,3 +646,19 @@ Use `PreviewArtifactIndex.resolves` to decide whether a preview can open.
 A code-only group requires its ordered Lean panels and has no body of its own.
 If a panel needs an occurrence-specific badge, source link or docstring policy,
 the parent cache record carries just `codeOverrides`. Otherwise the record is absent.
+
+## Policy identities and manifest schema 40
+
+Rebuild the site and update Lean clients. For authored relations use
+`TranslationKey.authored project name`. For named checks use
+`RequirementKey.named subject name`. Generated identities are
+`TranslationKey.policy obligation` and
+`RequirementKey.policyReview owner criterion reviewer`. You can reference these
+keys from evidence, selections and prerequisites. Only policy expansion can
+define them. A name beginning with `blueprint.policy` has no special meaning.
+
+Match `.reviewCorrespondence requirement` and read
+`requirement.subject.translation?` for its owner. Consumers of generated sites
+should follow the [CLI key contract](API.md#keyed-source-and-realization-data) and replace any joins
+on names with joins on the typed keys. Preserve existing v6 review fingerprints.
+Changing the content covered by the review still requires reassessment.

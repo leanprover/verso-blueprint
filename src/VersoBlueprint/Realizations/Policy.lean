@@ -8,12 +8,6 @@ import VersoBlueprint.Translations
 namespace Informal.Realizations
 open Lean Data Translations Validation
 
-inductive ObligationSlot where
-  | statement
-  | proof
-  | proofCoverage
-  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, Hashable, DecidableEq, ToJson, FromJson
-
 local instance : Ord (Name × Name) := ⟨fun a b => (compare a.1 b.1).then (compare a.2 b.2)⟩
 
 structure TranslationPolicy where
@@ -88,39 +82,14 @@ def effective (option : Option (Array TranslationPolicy)) (imported : Array Tran
   | projects => throw (issue DiagnosticCode.invalidTranslationPolicy projects
       "Multiple configured projects require an explicit translation policy")
 
--- The structural key uses hex/decimal components separated by slashes.
--- Underscores preserve those boundaries inside one public Lean name atom.
-private def atom (key : Name) : String := "k" ++ (Vir.nameKey key).replace "/" "_"
-
-private def namespaced (namespaceName : Name) (fields : Array Name) : Name :=
-  fields.foldl (fun name field => .str name (atom field)) namespaceName
-
 private def translationKind : PolicyKind → TranslationKind
   | .formalization => .formalization
   | .informalization => .informalization
 
-structure Obligation where
-  kind : PolicyKind
-  source : RealizationKey
-  target : RealizationBase
-  slot : ObligationSlot
-  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq
-
-/-- Each typed field occupies one injective name atom. Endpoint expansion does
-not participate in the identity. -/
-def Obligation.key (obligation : Obligation) : TranslationKey :=
-  let source := obligation.source
-  let target := obligation.target
-  let slot := match obligation.slot with
-    | .statement => `statement
-    | .proof => `proof
-    | .proofCoverage => `proofCoverage
-  ⟨target.origin, namespaced policyObligationNamespace
-    #[.mkSimple (translationKind obligation.kind).wireName, source.node, source.origin, source.format, source.role,
-      target.node, target.origin, target.format, slot]⟩
+def Obligation.key (obligation : Obligation) : TranslationKey := .policy obligation
 
 def reviewKey (owner : TranslationKey) (criterion reviewer : Name) : RequirementKey :=
-  ⟨.translation owner, namespaced policyReviewNamespace #[criterion, reviewer]⟩
+  .policyReview owner criterion reviewer
 
 private def overrideOf (relation : Translation) : Option Obligation := do
   let kind ← match relation.kind with
@@ -250,7 +219,7 @@ structure Expanded where
 private def quarantine (input : Input) (live : Std.HashSet TranslationKey)
     (coverageOnly : Std.HashSet TranslationKey) (reviews : Std.HashSet RequirementKey) : Expanded := Id.run do
   let relationCode (key : TranslationKey) : Option String :=
-    if policyObligationNamespace.isPrefixOf key.name && !live.contains key then
+    if key.isPolicy && !live.contains key then
       some DiagnosticCode.retiredObligation else none
   let subjectCode (subject : Subject) : Option String := do
     let key ← subject.translation?
@@ -266,7 +235,7 @@ private def quarantine (input : Input) (live : Std.HashSet TranslationKey)
       out.insert record.value.key else out
   let requirementCode (key : RequirementKey) : Option String :=
     subjectCode key.subject <|> (if disallowed.contains key then some DiagnosticCode.proofCoverageCorrespondenceDisallowed
-      else if policyReviewNamespace.isPrefixOf key.name && !reviews.contains key then some DiagnosticCode.retiredObligation
+      else if key.isPolicyReview && !reviews.contains key then some DiagnosticCode.retiredObligation
       else none)
   let diagnostic {α : Type} [ToJson α] (key : α) (code : String) (source : Provenance) : Diagnostic :=
     issue code key "Policy quarantined an inactive correspondence record" #[source]

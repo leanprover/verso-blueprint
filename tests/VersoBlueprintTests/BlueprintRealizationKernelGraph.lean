@@ -28,7 +28,7 @@ private def document : DocumentKey := ⟨context, "MOCK.lean"⟩
 private def realizationKey (n : Nat) : RealizationKey :=
   { key with origin := .num `realization n, role := .num `mockRole n }
 private def requirement (n : Nat) : RequirementKey :=
-  ⟨.realization (realizationKey n), `check⟩
+  .named (.realization (realizationKey n)) `check
 
 private def input (edges : Array (Array Nat)) : Input := {
   nodes := #[contribution `node { label := key.node, title := "MOCK graph" }]
@@ -194,8 +194,8 @@ private instance : ToJson CollidingJson where
   let b : ObjectKey := ⟨context, "MOCK.b"⟩
   let statementOwner := key.base.keyFor `statement
   let proofOwner := key.base.keyFor `proof
-  let qa : RequirementKey := ⟨.declaration statementOwner a, `proof⟩
-  let qb : RequirementKey := ⟨.declaration proofOwner b, `proof⟩
+  let qa : RequirementKey := .named (.declaration statementOwner a) `proof
+  let qb : RequirementKey := .named (.declaration proofOwner b) `proof
   let raw : Input := {
     nodes := #[contribution `node { label := key.node, title := "Explicit requirements" }]
     documents := #[contribution `document { key := document, format := `plain, text := "MOCK source" }]

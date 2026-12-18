@@ -37,8 +37,48 @@ def documentKey (value : DocumentKey) : Json :=
 def realizationKey (value : RealizationKey) : Json :=
   tagged "realization-key" #[name value.node, name value.origin, name value.format, name value.role]
 
+/- v6 approved the old structural names, including their order in prerequisite
+sets. Reconstruct them only at the hash boundary. Authored names under either
+formerly reserved prefix are new inputs. A numeric suffix separates them from
+every generated value (which always ends in a string component). -/
+private def v6Authored (domain value : Name) : Name :=
+  if domain.isPrefixOf value then .num value 0 else value
+
+private def v6Generated (domain : Name) (fields : Array Name) : Name :=
+  fields.foldl (fun n field => .str n ("k" ++ (Vir.nameKey field).replace "/" "_")) domain
+
+private def v6TranslationName : TranslationKey → Name
+  | .authored _ id => v6Authored `blueprint.policy.obligation id
+  | .policy o =>
+    let kind := match o.kind with
+      | .formalization => `formalization
+      | .informalization => `informalization
+    let slot := match o.slot with
+      | .statement => `statement
+      | .proof => `proof
+      | .proofCoverage => `proofCoverage
+    v6Generated `blueprint.policy.obligation #[kind, o.source.node, o.source.origin, o.source.format,
+      o.source.role, o.target.node, o.target.origin, o.target.format, slot]
+
+private def v6RequirementName : RequirementKey → Name
+  | .named _ id => v6Authored `blueprint.policy.review id
+  | .policyReview _ criterion reviewer => v6Generated `blueprint.policy.review #[criterion, reviewer]
+
+private def v6OrderKey (key : RequirementKey) : RequirementKey :=
+  let relation (t : TranslationKey) := TranslationKey.authored t.project (v6TranslationName t)
+  let projected := match key.subject with
+    | .translation t => Subject.translation (relation t)
+    | .claim c => .claim { c with translation := relation c.translation }
+    | other => other
+  .named projected (v6RequirementName key)
+
+private def v6Prerequisites (keys : Array RequirementKey) : Array RequirementKey :=
+  let order := fun a b => compare (v6OrderKey a) (v6OrderKey b)
+  letI : Ord RequirementKey := ⟨order⟩
+  canonical keys
+
 def translationKey (value : TranslationKey) : Json :=
-  tagged "translation-key" #[name value.project, name value.name]
+  tagged "translation-key" #[name value.project, name (v6TranslationName value)]
 
 def claimKey (value : ClaimKey) : Json :=
   tagged "claim-key" #[translationKey value.translation, name value.name]
@@ -51,7 +91,7 @@ def subject : Subject → Json
   | .claim key => tagged "claim-subject" #[claimKey key]
 
 def requirementKey (value : RequirementKey) : Json :=
-  tagged "requirement-key" #[subject value.subject, name value.name]
+  tagged "requirement-key" #[subject value.subject, name (v6RequirementName value)]
 
 /-- Encode producer provenance separately from realization origin. -/
 def provenance (value : Provenance) : Json :=
@@ -118,7 +158,7 @@ private def coverage : Coverage → Json
 
 def requirement (value : Requirement) : Json :=
   tagged "requirement" #[requirementKey value.key, expectation value.expected,
-    coverage value.coverage, Json.arr ((canonical value.prerequisites).map requirementKey)]
+    coverage value.coverage, Json.arr ((v6Prerequisites value.prerequisites).map requirementKey)]
 
 def contentScope : ContentScope → Json
   | .statement => tagged "content-scope" #[Json.str "statement"]

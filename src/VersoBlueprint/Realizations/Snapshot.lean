@@ -112,7 +112,7 @@ native realizations of a label. -/
 def Snapshot.nativeCheckContracts (snapshot : Snapshot) (models : Array Realization) :
     Array NativeCheckContract :=
   models.flatMap fun model => model.declarations.map fun declaration =>
-    let key : RequirementKey := ⟨.declaration model.key declaration.object, model.key.role⟩
+    let key : RequirementKey := .named (.declaration model.key declaration.object) model.key.role
     let required := do
       let role ← NativeLean.NativeRole.ofName? model.key.role
       let requirement ← snapshot.registry.requirement? key

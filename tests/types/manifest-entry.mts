@@ -111,7 +111,7 @@ const realizedRow: BlueprintManifestNode = {
       requirements: [], reasons: [], checkedThrough: ["readerCorrespondence"],
     }],
     links: [{
-      key: { project: "P", name: "readerCorrespondence" },
+      key: { authored: { project: "P", name: "readerCorrespondence" } },
       coverageResult: null, correspondenceResult: "complete",
       name: "readerCorrespondence", kind: "correspondence",
       source: [{ key: proseKey, system: null, node: "thm", slug: "verso.statement", role: "target" }],
@@ -139,7 +139,7 @@ if (realizedLink) {
   void [invalidRole, invalidStanding];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 39, completion: null,
+  vbpInternalSchemaVersion: 40, completion: null,
   nodes: [row], previews: [], groups: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{
@@ -156,7 +156,7 @@ const manifestFile: BlueprintManifestFile = {
       key: { subject: { realization: { key: leanKey } }, name: "coverage" },
       prerequisites: [], status: "pending", ordinaryNative: false,
     }],
-    relations: [{ key: { project: "P", name: "formalize" }, kind: "formalization", source: [proseKey], target: [leanKey], standing: "complete" }],
+    relations: [{ key: { policy: { obligation: { kind: "formalization", source: proseKey, target: { node: leanKey.node, origin: leanKey.origin, format: leanKey.format }, slot: "statement" } } }, kind: "formalization", source: [proseKey], target: [leanKey], standing: "complete" }],
     actions: [{ anchors: [proseKey], action: { createTarget: {
       target: { node: "test", origin: "LeanPort", format: "lean", role: "statement" },
     } } }],

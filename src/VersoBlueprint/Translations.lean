@@ -541,7 +541,10 @@ def Registry.requirementReferenceIssues (r : Registry) : Array Diagnostic := Id.
           (r.realization? key).all (fun model => model.isPlanned && model.context == goal.context)
       | .proofTarget _, _ => false
       | _, subject => r.hasSubject subject
-    if !validSubject || requirement.key.name.isAnonymous || !requirement.expected.valid then
+    let validKey := match requirement.key with
+      | .named _ name => !name.isAnonymous
+      | .policyReview _ criterion reviewer => requirement.expected == .review criterion reviewer
+    if !validSubject || !validKey || !requirement.expected.valid then
       diagnostics := diagnostics.push <| issue DiagnosticCode.invalidRequirement requirement.key "Invalid subject/name/expectation"
     if let .proves witness := requirement.expected then
       let valid : Bool := match requirement.key.subject with
@@ -622,13 +625,13 @@ private def Registry.retiredReferenceIssues (r : Registry) : Array Diagnostic :=
 
 def Input.policyIdentityIssues (input : Input) : Array Diagnostic :=
   (input.translations.filterMap fun record =>
-    if !record.provenance.generated && policyObligationNamespace.isPrefixOf record.value.key.name then
-      some (issue DiagnosticCode.reservedPolicyIdentity record.value.key "Authored translation uses the reserved obligation namespace"
+    if !record.provenance.generated && record.value.key.isPolicy then
+      some (issue DiagnosticCode.reservedPolicyIdentity record.value.key "Authored translation cannot define a policy obligation"
         #[record.provenance])
     else none) ++
   (input.requirements.filterMap fun record =>
-    if !record.provenance.generated && policyReviewNamespace.isPrefixOf record.value.key.name then
-      some (issue DiagnosticCode.reservedPolicyIdentity record.value.key "Authored requirement uses the reserved review namespace"
+    if !record.provenance.generated && record.value.key.isPolicyReview then
+      some (issue DiagnosticCode.reservedPolicyIdentity record.value.key "Authored requirement cannot define a policy review"
         #[record.provenance])
     else none)
 
@@ -852,7 +855,7 @@ private def Registry.selectRequirementContent (r : Registry)
   -- Retirement removes the live dependency edge, but the contract still names the same obligation.
   let retired := (r.retiredByHolder.getD (.requirement key) #[]).map (·.retired)
   let bindingContract := if retired.isEmpty then requirement else
-    { requirement with prerequisites := canonical (requirement.prerequisites ++ retired) }
+    { requirement with prerequisites := requirement.prerequisites ++ retired }
   let parts := #[(BindingEncoding.requirement bindingContract).compress] ++ selected.parts ++
     contractInputs.map bindingInputPart
   let .proof goal witness := requirement.expected
@@ -1555,7 +1558,7 @@ def Registry.selectRequirement (r : Registry) (selection : Selection) : Except D
     | some key => key.node == selection.node &&
         selection.origin.all (· == key.origin) && selection.format.all (· == key.format) &&
         selection.context.all (fun context => (r.realization? key).any (·.context == context)) &&
-        req.key.name == selection.requirement &&
+        req.key == .named req.key.subject selection.requirement &&
         selection.role.all (· == key.role)
   match candidates.toList with
   | [req] => .ok req.key

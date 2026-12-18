@@ -130,8 +130,8 @@ run_cmd liftTermElabM do
   let wrongExpected := snapshot.assessmentFor (Name.mkSimple "capture.wrongExpected")
   ensure (wrongExpected.statement == some .complete && wrongExpected.proof == some .unfinished)
     "An expected proposition mismatch must be reflected in the proof standing"
-  let expectedKey : RequirementKey := ⟨.realization
-    ⟨Name.mkSimple "capture.wrongExpected", `blueprintFixtures, `lean, `proof⟩, `expectedProof⟩
+  let expectedKey : RequirementKey := .named (.realization
+    ⟨Name.mkSimple "capture.wrongExpected", `blueprintFixtures, `lean, `proof⟩) `expectedProof
   ensure ((snapshot.registry.requirement? expectedKey).isSome &&
     !(snapshot.registry.resultForRequirement expectedKey).complete)
     "The exact independent expectation must remain present and unfinished"
@@ -249,7 +249,7 @@ run_cmd liftTermElabM do
   let some completeDecl := proofModel.declarations[0]?
     | throwError "Missing declaration on capture.complete proof realization"
   let authoredCheck : Validation.Requirement := {
-    key := ⟨.declaration proofModel.key completeDecl.object, `extraCompleteness⟩
+    key := .named (.declaration proofModel.key completeDecl.object) `extraCompleteness
     expected := .check Validation.NativeLean.bodyValidator
     coverage := .dependencyClosure }
   let authoredRecord : Environment.AuthoringRecord := {

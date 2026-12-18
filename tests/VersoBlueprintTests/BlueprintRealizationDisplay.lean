@@ -114,10 +114,10 @@ run_cmd liftTermElabM do
   let leanKey : Realizations.RealizationKey := ⟨`co_node, `proj, `lean, `statement⟩
   let versoKey : Realizations.RealizationKey := ⟨`co_node, `proj, `verso, `statement⟩
   let rocqKey : Realizations.RealizationKey := ⟨`co_node, `proj, `rocq, `statement⟩
-  let leanReq : Realizations.RequirementKey := ⟨.realization leanKey, `check1⟩
-  let relKey : Realizations.TranslationKey := ⟨`proj, `co_corr⟩
+  let leanReq : Realizations.RequirementKey := .named (.realization leanKey) `check1
+  let relKey : Realizations.TranslationKey := .authored `proj `co_corr
   let claimKey : Realizations.ClaimKey := ⟨relKey, `corr⟩
-  let revReq : Realizations.RequirementKey := ⟨.claim claimKey, `rev1⟩
+  let revReq : Realizations.RequirementKey := .named (.claim claimKey) `rev1
   let contrib {α : Type} (name : Name) (value : α) : Realizations.Contribution α :=
     { provenance := { id := name, moduleName := `BlueprintRealizationDisplay }, value }
   let baseCo : Translations.Input := {
@@ -175,8 +175,8 @@ run_cmd liftTermElabM do
         reg.standingFor (.realization versoKey) == .unassessed)
       "Registry standing must agree with display projection on co-source vs opposite target"
 
-  let extraKey := { relKey with name := `another_corr }
-  let extraReview : Realizations.RequirementKey := ⟨.translation extraKey, `rev1⟩
+  let extraKey := Realizations.TranslationKey.authored relKey.project `another_corr
+  let extraReview : Realizations.RequirementKey := .named (.translation extraKey) `rev1
   let twoLinks : Translations.Input := { fullCo with
     translations := fullCo.translations.push (contrib `extraLink {
       key := extraKey, source := #[leanKey], target := #[rocqKey], required := #[extraReview] })
@@ -195,7 +195,7 @@ run_cmd liftTermElabM do
       (twoDisplay.realizations.find? (·.key == rocqKey)).any (·.checkedThrough == #["another_corr", "co_corr"]))
     "Witness keys and display names both retain canonical order after reversed insertion"
 
-  let rocqReq : Realizations.RequirementKey := ⟨.realization rocqKey, `pendingTarget⟩
+  let rocqReq : Realizations.RequirementKey := .named (.realization rocqKey) `pendingTarget
   let mixed : Translations.Input := { baseCo with
     realizations := baseCo.realizations.map fun record =>
       if record.value.key == rocqKey then { record with value.required := #[rocqReq] } else record
@@ -231,10 +231,10 @@ run_cmd liftTermElabM do
   let primeKey : Realizations.RealizationKey := ⟨`slug_node, `informal, `verso, `statement'2⟩
   let slugLeanKey : Realizations.RealizationKey := ⟨`slug_node, `proj, `lean, `proof⟩
   let slugLeanDoc : Realizations.DocumentKey := { context := leanCtx, path := "Slug.lean" }
-  let slugLeanReq : Realizations.RequirementKey := ⟨.realization slugLeanKey, `check1⟩
-  let slugRelKey : Realizations.TranslationKey := ⟨`proj, `slug_corr⟩
+  let slugLeanReq : Realizations.RequirementKey := .named (.realization slugLeanKey) `check1
+  let slugRelKey : Realizations.TranslationKey := .authored `proj `slug_corr
   let slugClaimKey : Realizations.ClaimKey := ⟨slugRelKey, `corr⟩
-  let slugRevReq : Realizations.RequirementKey := ⟨.claim slugClaimKey, `rev1⟩
+  let slugRevReq : Realizations.RequirementKey := .named (.claim slugClaimKey) `rev1
   let baseSlug : Translations.Input := {
     nodes := #[contrib `sn { label := `slug_node, title := "Slug Node" }]
     documents := #[
@@ -294,7 +294,7 @@ run_cmd liftTermElabM do
 /-- Own failing evidence comes first; a cycle is marked on each member; chains are
 followed through prerequisites to where they end. -/
 private def ref (subject name : String) (node := "n") : RealizationDisplay.RequirementRef :=
-  { key := ⟨.realization ⟨node.toName, `P, `lean, `proof⟩, name.toName⟩,
+  { key := .named (.realization ⟨node.toName, `P, `lean, `proof⟩) name.toName,
     node, kind := "realization", subject, name }
 
 private def requirement (r : RealizationDisplay.RequirementRef) (status localStatus : Validation.Status)
@@ -362,7 +362,7 @@ run_cmd liftTermElabM do
   let versoDoc : Realizations.DocumentKey := ⟨proseCtx, "pol.verso"⟩
   let leanObj : Realizations.ObjectKey := ⟨leanCtx, "P.pol"⟩
   let polKey : Realizations.TranslationKey :=
-    ⟨`P, Realizations.policyObligationNamespace ++ `kformalization_pol⟩
+    .policy ⟨.formalization, versoKey, leanKey.base, .statement⟩
   let baseInput : Translations.Input := {
     nodes := #[c `n { label := `pol_node, title := "Policy display node" }]
     documents := #[c `d { key := versoDoc, format := `verso, text := "Prose" }]

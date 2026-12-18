@@ -28,7 +28,7 @@ inductive Request where
 @[inline] private def Request.destination? (request : Request) (delivery : Option Name) :
     Option Name :=
   match request with
-  | .subject (.realization key) | .requirement ⟨.realization key, _⟩ => some key.node
+  | .subject (.realization key) | .requirement (.named (.realization key) _) => some key.node
   | _ => delivery
 
 /-- One selected request and its admitted result. A policy delivery keeps

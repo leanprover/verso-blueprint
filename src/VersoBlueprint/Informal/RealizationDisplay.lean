@@ -292,22 +292,19 @@ private def realizationLanguage (registry : Translations.Registry) (value : Real
   (value.context.system.orElse fun _ => value.documents.findSome? fun key =>
     (registry.document? key).map (·.format)).getD `prose
 
-private def isPolicyObligationKey (key : Realizations.TranslationKey) : Bool :=
-  Realizations.policyObligationNamespace.isPrefixOf key.name
-
 /-- An unmet generated policy obligation with no authored claims or requirements
 represents planned work surfaced by frontier actions. -/
 private def isUnmetPolicyObligation (registry : Translations.Registry) (tr : Translations.Translation) : Bool :=
-  isPolicyObligationKey tr.key && tr.required.isEmpty && (registry.claimsForTranslation tr.key).isEmpty &&
+  tr.key.isPolicy && tr.required.isEmpty && (registry.claimsForTranslation tr.key).isEmpty &&
     tr.target.any fun ep => !(registry.realization? ep.realization).any (! ·.isPlanned)
 
 private def displayLinkName (tr : Translations.Translation) : String :=
-  if isPolicyObligationKey tr.key then
+  match tr.key with
+  | .authored _ name => name.toString (escape := false)
+  | .policy _ =>
     let roles := Realizations.canonical (tr.target.map (·.realization.role))
     if roles.isEmpty then tr.kind.wireName
     else s!"{tr.kind.wireName} ({String.intercalate ", " (roles.toList.map (·.toString (escape := false)))})"
-  else
-    tr.key.name.toString (escape := false)
 
 private def outcomeText : Validation.Outcome → String
   | .passed => "passed"
@@ -410,18 +407,25 @@ private def Index.document (index : Index) (key : Realizations.DocumentKey) : Do
 private def Index.ref (index : Index) (key : Realizations.RequirementKey) : RequirementRef :=
   let name (n : Name) := n.toString (escape := false)
   let linkNode (link : Realizations.TranslationKey) := (index.linkNodes[link]?.map name).getD ""
+  let linkName (link : Realizations.TranslationKey) :=
+    match link with
+    | .authored _ id => name id
+    | .policy o => (index.registry.translation? link).map displayLinkName |>.getD (name o.source.node)
+  let title := match key with
+    | .named _ id => name id
+    | .policyReview _ criterion reviewer => s!"{name criterion} ({name reviewer})"
   match key.subject with
   | .realization realization =>
     { key, node := name realization.node, kind := "realization", subject := index.slugs.getD realization realization.address,
-      name := name key.name }
+      name := title }
   | .declaration realization object =>
     { key, node := name realization.node, kind := "declaration", subject := index.slugs.getD realization "",
-      declaration := object.native, name := name key.name }
+      declaration := object.native, name := title }
   | .translation link =>
-    { key, node := linkNode link, kind := "link", subject := name link.name, name := name key.name }
+    { key, node := linkNode link, kind := "link", subject := linkName link, name := title }
   | .claim claim =>
-    { key, node := linkNode claim.translation, kind := "claim", subject := name claim.translation.name,
-      claim := name claim.name, name := name key.name }
+    { key, node := linkNode claim.translation, kind := "claim", subject := linkName claim.translation,
+      claim := name claim.name, name := title }
 
 /-- The registry's prefix for evidence that does not discharge its requirement. -/
 private def undischargedPrefix : String := "Evidence does not discharge requirement. "
@@ -487,12 +491,12 @@ private def Index.requirement (index : Index) (key : Realizations.RequirementKey
   let declaration := ref.declaration
   match index.registry.requirement? key with
   | none =>
-    { ref, name := name key.name, kind := "", declaration, status := .unassessed, localStatus := .unassessed }
+    { ref, name := ref.name, kind := "", declaration, status := .unassessed, localStatus := .unassessed }
   | some requirement =>
     let result := index.registry.resultForRequirement key
     let localResult := index.registry.localResult key
     let base : Requirement := {
-      ref, name := name key.name, kind := "", declaration
+      ref, name := ref.name, kind := "", declaration
       status := result.status
       localStatus := localResult.status
       reviewOutOfDate := index.staleReviews.contains key

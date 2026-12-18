@@ -122,6 +122,11 @@ def main() -> int:
     invalid["frontier"]["requirements"][0]["status"] = "finished"
     reject("non-wire requirement status", invalid)
 
+    invalid = deepcopy(with_frontier)
+    review = invalid["frontier"]["actions"][-1]["action"]["reviewCorrespondence"]
+    review["requirement"]["policyReview"]["reviewer"][-1]["num"] = 9007199254740993
+    reject("lossy numeric reviewer component", invalid)
+
     def status_payload(data):
         target = data["previews"][primary_index]["codeData"]["externalDecls"][0]
         target["provedStatus"] = deepcopy(fixture["statusCases"][1])

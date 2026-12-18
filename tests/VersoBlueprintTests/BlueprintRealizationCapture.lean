@@ -70,15 +70,15 @@ private def obtain [Repr ε] (value : Except ε α) : TermElabM α :=
   match value with | .ok value => pure value | .error issues => throwError "{repr issues}"
 
 private def key (label : String) (declaration : Name) (name : Name := `proof) : RequirementKey :=
-  ⟨.declaration ((⟨Name.mkSimple label, `blueprintFixtures, `lean, `proof⟩ : RealizationKey))
-    ⟨⟨some `lean, `blueprintFixtures⟩, declaration.toString⟩, name⟩
+  .named (.declaration ((⟨Name.mkSimple label, `blueprintFixtures, `lean, `proof⟩ : RealizationKey))
+    ⟨⟨some `lean, `blueprintFixtures⟩, declaration.toString⟩) name
 
 private def goalKey (label : String) : RequirementKey :=
-  ⟨.realization ⟨Name.mkSimple label, `blueprintFixtures, `lean, `proof⟩, `expectedProof⟩
+  .named (.realization ⟨Name.mkSimple label, `blueprintFixtures, `lean, `proof⟩) `expectedProof
 
 private def implementationKey (label : String) (declaration : Name) : RequirementKey :=
-  ⟨.declaration ((⟨Name.mkSimple label, `blueprintFixtures, `lean, `implementation⟩ : RealizationKey))
-    ⟨⟨some `lean, `blueprintFixtures⟩, declaration.toString⟩, `implementation⟩
+  .named (.declaration ((⟨Name.mkSimple label, `blueprintFixtures, `lean, `implementation⟩ : RealizationKey))
+    ⟨⟨some `lean, `blueprintFixtures⟩, declaration.toString⟩) `implementation
 
 private def resolvedRaw : CoreM Capture.Raw := do
   return Capture.Raw.ofState (← Environment.resolvedState)
@@ -435,7 +435,7 @@ run_cmd liftTermElabM do
       authored := {
         sources
         translations := #[{
-          key := ⟨docSource.document.context.project, `pendingFormatRelation⟩
+          key := .authored docSource.document.context.project `pendingFormatRelation
           source := #[sourceKey], target := missingEndpoints.map (fun key => ⟨key, .semantic⟩) }] } }] }
   let pendingPlan := Capture.plan pendingRaw
   let answers ← obtain (← Capture.observe pendingPlan (fun _ => pure "External format witness"))
@@ -480,7 +480,7 @@ run_cmd liftTermElabM do
     ensure (document.text == expectedText) "Selected document differs from the compiled content"
   for evidence in registry.evidence do
     ensure (registry.bindingFor evidence.requirement == some evidence.binding) "Observation belongs to another candidate"
-  ensure ((registry.requirements.filter (·.key.name == `expectedProof)).isEmpty)
+  ensure ((registry.requirements.filter (fun req => req.key matches .named _ `expectedProof)).isEmpty)
     "Capture invented independent expected propositions"
   let after := Environment.informalExt.getState (← getEnv)
   ensure (reprStr rawBefore == reprStr after) "Capture mutated persistent Blueprint state"
@@ -525,7 +525,7 @@ run_cmd liftTermElabM do
   let some rust := sources.find? (·.context.system == some `rust) | throwError "Missing Rust fence"
   ensure (firstTex.document == secondTex.document && firstTex.selectedDocumentKey != secondTex.selectedDocumentKey)
     "Two TeX fences in a shared source file must own distinct documents"
-  let review (source : SourceData.SourceSelection) : RequirementKey := ⟨(.realization (source.destination.keyFor (source.destination.role.getD .anonymous))), `review⟩
+  let review (source : SourceData.SourceSelection) : RequirementKey := .named (.realization (source.destination.keyFor (source.destination.role.getD .anonymous))) `review
   let raw : Capture.Raw := {
     nodes := #[(label, { registered with sources, uses := #[], nativeAssociations := #[] })]
     registered := ({} : NameSet).insert label, facts := [], initialIssues := #[]
@@ -602,7 +602,7 @@ run_cmd liftTermElabM do
   let build1 := rebase indentedNode
   let build2 := rebase colZeroNode
   let review (source : SourceData.SourceSelection) : RequirementKey :=
-    ⟨(.realization (source.destination.keyFor (source.destination.role.getD .anonymous))), `review⟩
+    .named (.realization (source.destination.keyFor (source.destination.role.getD .anonymous))) `review
   let captureBuild (node : Data.NodeInventory)
       (reviews : Array Validation.ReviewJudgment := #[])
       (reviewSelections : Array Validation.ReviewSelection := #[]) : TermElabM Assessment.Snapshot := do
@@ -816,7 +816,7 @@ run_cmd liftTermElabM do
   let some prose := proseSources[0]? | throwError "Missing directive prose source"
   let some role := prose.destination.role | throwError "Directive prose needs a role"
   let model := prose.destination.realization.keyFor role
-  let review : RequirementKey := ⟨.realization model, `correspondence⟩
+  let review : RequirementKey := .named (.realization model) `correspondence
   let raw : Capture.Raw := {
     nodes := #[(label, { registered with sources := proseSources, uses := #[], nativeAssociations := #[] })]
     registered := ({} : NameSet).insert label, facts := [], initialIssues := #[]
@@ -851,7 +851,7 @@ run_cmd liftTermElabM do
   let label := Name.mkSimple "capture.complete"
   let .some registered := state.inventory.get? label | throwError "Missing plain native fixture"
   let proofModel := (⟨label, `blueprintFixtures, `lean, `proof⟩ : RealizationKey)
-  let review : RequirementKey := ⟨.realization proofModel, `proofReview⟩
+  let review : RequirementKey := .named (.realization proofModel) `proofReview
   let raw : Capture.Raw := {
     nodes := #[(label, { registered with sources := #[], uses := #[] })]
     registered := ({} : NameSet).insert label, facts := [], initialIssues := #[]
@@ -1003,7 +1003,7 @@ run_cmd liftTermElabM do
   let .proofTarget requested := request.expected | throwError "Expected an independent proof target"
   -- A proof request names a realization. Any other subject is rejected, never dropped.
   let elsewhere := { r.contributions with requirements := r.contributions.requirements.map fun c =>
-    if c.value.key == goal then { c with value.key := { goal with subject := .translation ⟨target.origin, `elsewhere⟩ } }
+    if c.value.key == goal then { c with value.key := .named (.translation (.authored target.origin `elsewhere)) `expectedProof }
     else c }
   match Translations.admit elsewhere with
   | .error issues =>
@@ -1287,7 +1287,7 @@ run_cmd liftTermElabM do
   let env ← getEnv
   try
     let nativeProof := key "capture.dependent" ``dependent
-    let selection := { nativeProof with name := `proof.dependencySelection }
+    let selection := RequirementKey.named nativeProof.subject `proof.dependencySelection
     let baseline ← obtain (← Assessment.run)
     let some contract := baseline.registry.requirement? selection
       | throwError "Missing generated dependency-selection gate"
@@ -1571,7 +1571,7 @@ run_cmd liftTermElabM do
   let mixedLabel := Name.mkSimple "capture.statementWithMissingProof"
   let context : Realizations.Context := ⟨some `lean, `blueprintFixtures⟩
   let statement := (⟨mixedLabel, `blueprintFixtures, `lean, `statement⟩ : RealizationKey)
-  let propositionKey : RequirementKey := ⟨.declaration statement ⟨context, toString ``propositionOnly⟩, `statement⟩
+  let propositionKey : RequirementKey := .named (.declaration statement ⟨context, toString ``propositionOnly⟩) `statement
   let absentProof := key "capture.statementWithMissingProof" `RealizationCaptureFixture.absentProof
   let missingProof := snapshot.registry.resultFor absentProof.subject
   let mixed := snapshot.assessmentFor mixedLabel
@@ -1590,8 +1590,8 @@ run_cmd liftTermElabM do
     !(snapshot.registry.resultForRequirement prerequisite).complete &&
     !(snapshot.registry.localResult implementation).complete)
     "The missing implementation must select the unfinished proof-axis prerequisite"
-  let typeOnly : RequirementKey := ⟨.declaration ⟨implementationLabel, `blueprintFixtures, `lean, `statement⟩
-    ⟨context, toString ``implementationWithProofUse⟩, `statement⟩
+  let typeOnly : RequirementKey := .named (.declaration ⟨implementationLabel, `blueprintFixtures, `lean, `statement⟩
+    ⟨context, toString ``implementationWithProofUse⟩) `statement
   ensure ((snapshot.registry.localResult typeOnly).complete &&
     implementationView.implementation == some .unfinished &&
     (Graph.statusesForAssessment implementationView (stageMap.get? implementationLabel)).1 == .blocked &&
@@ -1599,8 +1599,8 @@ run_cmd liftTermElabM do
     "The graph must keep an implementation with an unfinished proof-axis prerequisite blocked"
 
   let localTypeLabel := Name.mkSimple "capture.localType"
-  let localType : RequirementKey := ⟨.declaration ⟨localTypeLabel, `blueprintFixtures, `lean, `statement⟩
-    ⟨context, toString ``badType⟩, `statement⟩
+  let localType : RequirementKey := .named (.declaration ⟨localTypeLabel, `blueprintFixtures, `lean, `statement⟩
+    ⟨context, toString ``badType⟩) `statement
   let localImplementation := implementationKey "capture.localType" ``badType
   let localTypeView := snapshot.assessmentFor localTypeLabel
   ensure (!(snapshot.registry.localResult localType).complete &&
@@ -1722,8 +1722,8 @@ run_cmd liftTermElabM do
   let snapshot ← obtain (Assessment.evaluate plan changed)
   let name := original.reference.canonical
   let object : ObjectKey := ⟨original.context, name.toString⟩
-  let accepted : RequirementKey := ⟨.declaration (original.realization.keyFor `implementation) object, `implementation⟩
-  let rejected : RequirementKey := ⟨.declaration (alternate.realization.keyFor `statement) object, `statement⟩
+  let accepted : RequirementKey := .named (.declaration (original.realization.keyFor `implementation) object) `implementation
+  let rejected : RequirementKey := .named (.declaration (alternate.realization.keyFor `statement) object) `statement
   ensure ((snapshot.registry.localResult accepted).complete && (snapshot.registry.requirement? rejected).isSome &&
     !(snapshot.registry.localResult rejected).complete &&
     snapshot.sourceDiagnostics.nodes.any (fun (owner, issue) =>
@@ -1742,7 +1742,7 @@ run_cmd liftTermElabM do
     use := { source := ⟨`using, `blueprintFixtures, `lean, `proof⟩, target := .bare `target .complete }
     sourceContext := Context.forSystem `lean `blueprintFixtures }
   let withKey (name : Name) : Assessment.SelectedUse :=
-    { edge with requirements := #[⟨.realization ⟨`target, `blueprintFixtures, `lean, `proof⟩, name⟩] }
+    { edge with requirements := #[.named (.realization ⟨`target, `blueprintFixtures, `lean, `proof⟩) name] }
   ensure (toJson flat == toJson nested && flat != nested) "Control requires colliding display names"
   ensure ((withKey flat).bindingData != (withKey nested).bindingData)
     "Selected requirement identities must preserve typed names"
@@ -1854,9 +1854,9 @@ run_cmd liftTermElabM do
   let context : Realizations.Context := ⟨some `lean, `blueprintFixtures⟩
   let object : ObjectKey := ⟨context, "RealizationCaptureFixture.wrongProjectionDef"⟩
   let realization := (⟨target, `blueprintFixtures, `lean, `implementation⟩ : RealizationKey)
-  let implKey : RequirementKey := ⟨.declaration realization object, `implementation⟩
+  let implKey : RequirementKey := .named (.declaration realization object) `implementation
   let statement := realization.base.keyFor `statement
-  let statementKey : RequirementKey := ⟨.declaration statement object, `statement⟩
+  let statementKey : RequirementKey := .named (.declaration statement object) `statement
   let generated : Realizations.Provenance := {
     id := `wrongProjectionGenerated, moduleName := `VersoBlueprint.Realizations.Capture
     source := "ordinary Blueprint source collection", generated := true }
@@ -2021,7 +2021,7 @@ run_cmd liftTermElabM do
       else
         let snapshot ← obtain (← Assessment.run)
         let proof : RealizationKey := ⟨node, `blueprintFixtures, `lean, `proof⟩
-        let live : RequirementKey := ⟨.realization proof, `selectedReview⟩
+        let live : RequirementKey := .named (.realization proof) `selectedReview
         let result := snapshot.registry.resultForRequirement live
         ensure (result.status == .blocked && result.blockedBy.size == 1 &&
             result.diagnostics.any (·.code == DiagnosticCode.proofCoverageCorrespondenceDisallowed) &&

@@ -6,7 +6,7 @@ import { join } from "node:path";
 const label = "n";
 const prose = { node: label, origin: "P", format: "verso", role: "statement" };
 const lean = { ...prose, format: "lean" };
-const translation = { project: "P", name: "alignment" };
+const translation = { authored: { project: "P", name: "alignment" } };
 const refKey = { subject: { realization: { key: prose } }, name: "review" };
 const requirement = {
   ref: { key: refKey, node: label, kind: "realization", subject: "verso.statement", declaration: "", claim: "", name: "review" },
@@ -27,13 +27,13 @@ const display = {
     target: [{ key: lean, system: "lean", node: label, slug: "lean.statement", role: "target" }],
     reviewers: [], requirements: [{
       ...requirement,
-      ref: { ...requirement.ref, kind: "link", subject: translation.name,
+      ref: { ...requirement.ref, kind: "link", subject: translation.authored.name,
         key: { ...refKey, subject: { translation: { key: translation } } } },
     }], reasons: [],
     claims: [{ name: "claim", interpretation: "The statements agree", assumptions: [],
       standing: "awaiting-review", reviewers: [], requirements: [{
         ...requirement,
-        ref: { ...requirement.ref, kind: "claim", subject: translation.name, claim: "claim",
+        ref: { ...requirement.ref, kind: "claim", subject: translation.authored.name, claim: "claim",
           key: { ...refKey, subject: { claim: { key: { translation, name: "claim" } } } } },
       }] }],
   }],
@@ -53,7 +53,7 @@ const display = {
 };
 const missing = { status: "pending", codes: ["witness-unavailable"], blockedBy: [] };
 const manifest = {
-  vbpInternalSchemaVersion: 39,
+  vbpInternalSchemaVersion: 40,
   completion: { blueprint: { satisfied: 1, total: 3 }, nodes: { satisfied: 0, total: 1 }, unassessedNodes: 0 },
   groups: [], previews: [], sourceDocuments: [], texPrelude: "",
   frontier: {
