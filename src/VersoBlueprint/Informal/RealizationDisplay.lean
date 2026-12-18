@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Translations
+import VersoBlueprint.Informal.RealizationDocuments
 
 /-!
 A node's realizations and the links between them, shaped for display: cards,
@@ -26,17 +26,6 @@ structure Address where
   /-- A link endpoint's role: `target` for a semantic endpoint, `context` for one
   that only contributes content to the link's review. -/
   role : Translations.EndpointRole := .semantic
-deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
-
-/-- A document a realization selects. -/
-structure Document where
-  format : Name := .anonymous
-  /-- The file name, such as `Insertion.v`. The full path is left out: it can hold
-  build directories. -/
-  name : String
-  /-- The captured text, for languages Blueprint has no rendered preview of: not
-  Lean, whose code renders from its code blocks, nor prose, which is the block. -/
-  text : String := ""
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
 /-- A requirement's address in readers' terms: the subject it constrains and its
@@ -132,7 +121,7 @@ structure Realization where
   role : String
   /-- Native names of the selected declarations. -/
   declarations : Array String := #[]
-  documents : Array Document := #[]
+  documents : Array RealizationDocuments.Selection := #[]
   /-- The registry's standing for this realization. -/
   standing : Validation.Standing
   requirements : Array Requirement := #[]
@@ -221,6 +210,12 @@ structure Node where
   prerequisites : Array Requirement := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
+def Node.collectDocumentDigests (node : Node) (used : Std.HashSet String) : Std.HashSet String :=
+  node.realizations.foldl (fun acc r => r.documents.foldl (fun out doc =>
+    match doc.digest with
+    | none => out
+    | some digest => out.insert digest) acc) used
+
 /-- Informal text: the block's prose, or TeX or Markdown it was imported from. The
 block already shows it, so it is a view only when a link touches it. -/
 def informalLanguage (language : String) : Bool :=
@@ -276,6 +271,7 @@ private def slugPart (text : String) : String := Id.run do
 /-- The admitted registry with display-specific indexes built once per capture. -/
 structure Index where
   registry : Translations.Registry
+  documents : RealizationDocuments.Capture := {}
   slugs : Std.HashMap Realizations.RealizationKey String := {}
   /-- Requirements whose selected review was made for different content. -/
   staleReviews : Std.HashSet Realizations.RequirementKey := {}
@@ -369,7 +365,7 @@ def Index.build (registry : Translations.Registry)
       match request.subject.realization? with
       | some key => out.alter key.node fun found => some ((found.getD #[]).push request)
       | none => out
-  return { registry, slugs, staleReviews, linkNodes, evidence, realizationsByNode, linksByNode, proofTargets, specificationNames }
+  return { registry, documents := RealizationDocuments.capture registry, slugs, staleReviews, linkNodes, evidence, realizationsByNode, linksByNode, proofTargets, specificationNames }
 
 private def Index.address (index : Index) (endpoint : Translations.Endpoint) : Address :=
   { key := endpoint.realization
@@ -387,22 +383,6 @@ private def Index.reviewers (index : Index) (required : Array Realizations.Requi
     match requirement.expected with
     | .review _ reviewer => some (reviewer.toString (escape := false))
     | _ => none
-
-/-- The file name in a document path, before any `#` selection suffix. -/
-private def documentName (path : String) : String :=
-  let file := (path.splitOn "#").headD path
-  (file.splitOn "/").getLastD file
-
-/-- Content Blueprint renders itself, so its text is not copied: Lean code and Verso
-prose. -/
-private def rendersOwnContent (system format : Option Name) : Bool :=
-  system == some `lean || format == some `verso
-
-private def Index.document (index : Index) (key : Realizations.DocumentKey) : Document :=
-  let document? := index.registry.document? key
-  let text := if rendersOwnContent key.context.system (document?.map (·.format)) then "" else
-    (document?.map (·.text)).getD ""
-  { name := documentName key.path, format := (document?.map (·.format)).getD .anonymous, text }
 
 private def Index.ref (index : Index) (key : Realizations.RequirementKey) : RequirementRef :=
   let name (n : Name) := n.toString (escape := false)
@@ -530,7 +510,7 @@ private def Index.realization (index : Index) (value : Realizations.Realization)
     project := value.context.project.toString (escape := false)
     role := value.key.role.toString (escape := false)
     declarations := value.declarations.map (·.object.native)
-    documents := value.documents.map index.document
+    documents := value.documents.map (index.documents.selections[·]!)
     standing
     requirements := value.requirements.map index.requirement
     reasons := index.subjectReasons (index.registry.resultFor subject) value.requirements

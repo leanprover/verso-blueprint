@@ -390,4 +390,55 @@ run_cmd liftTermElabM do
       metDisplay.links[0]!.name == "formalization (statement)")
     s!"Met generated policy obligation must emit a readable link preserving key: {repr metDisplay.links}"
 
+namespace DocumentSelections
+
+open Realizations Translations Validation
+private def add (id : Name) (value : α) : Contribution α := ⟨{ id, moduleName := `Probe }, value⟩
+private def ctx := Context.prose `Library
+private def key : RealizationKey := ⟨`X, `Edition, `markdown, `statement⟩
+private def review : RequirementKey := .named (.realization key) `audit
+private def first : DocumentKey := ⟨ctx, "private-root/left/notes.md#first"⟩
+private def second : DocumentKey := ⟨ctx, "private-root/left/notes.md#second"⟩
+private def third : DocumentKey := ⟨ctx, "private-root/right/notes.md#first"⟩
+
+private def input (keys : Array DocumentKey) (other : String) : Input := {
+  nodes := #[add `node { label := key.node, title := "X" }]
+  documents := #[add `a { key := first, format := `markdown, text := "∀ A, α\n" },
+    add `b { key := second, format := `markdown, text := "∀ A, α\n" },
+    add `c { key := third, format := `markdown, text := other }]
+  realizations := #[add `account { key, context := ctx, body := .materialized #[] keys, required := #[review] }]
+  requirements := #[add `rule { key := review, expected := .review `faithful `Alice }] }
+
+private def project (keys : Array DocumentKey) (text := "other\n") :
+    TermElabM (Option ContentBinding × Array RealizationDocuments.Selection × Array RealizationDocuments.Payload) := do
+  let .ok registry := admit (input keys text) | throwError "Document fixture rejected"
+  let index := RealizationDisplay.Index.build registry
+  let node := index.node `X
+  let #[row] := node.realizations | throwError "Missing realization"
+  let payloads := index.documents.payloads
+  let used := node.collectDocumentDigests {}
+  ensure (RealizationDocuments.validate payloads used).isOk "Invalid document table"
+  ensure (RealizationDocuments.validate #[] used).toOption.isNone "Accepted a missing payload"
+  ensure (RealizationDocuments.validate (payloads.modify 0 fun p => { p with text := "wrong" }) used).toOption.isNone
+    "Accepted a mismatched digest"
+  let bodies := RealizationDocuments.index payloads
+  ensure (!((toJson node).compress.contains "private-root")) "Leaked a private document path"
+  ensure (row.documents.map (fun d => d.digest.bind (bodies[·]?)) ==
+    keys.map (fun k => (registry.document? k).map (·.text))) "Selection order or contents changed"
+  ensure (row.documents.all (·.name == "notes.md")) "Expected only the basename"
+  return (registry.bindingFor review, row.documents, payloads)
+
+run_cmd liftTermElabM do
+  let (a, ordered, payloads) ← project #[first, second, third]
+  let (b, reversed, _) ← project #[second, first, third]
+  let (c, empty, _) ← project #[first, second, third] ""
+  ensure (a.isSome && a != b && a != c) "Order and changed content must affect the review"
+  ensure (payloads.size == 2 && ordered.size == 3 && ordered[0]!.digest == ordered[1]!.digest &&
+    ordered[0]!.selection != ordered[1]!.selection && ordered[1]!.digest != ordered[2]!.digest)
+    "Equal bytes share storage, distinct selections retain their identity"
+  ensure (reversed == ordered.swapIfInBounds 0 1 && empty.map (·.selection) == ordered.map (·.selection) &&
+    empty[2]!.digest != ordered[2]!.digest) "Selection identity depends on position or content"
+
+end DocumentSelections
+
 end BlueprintRealizationDisplay

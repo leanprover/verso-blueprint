@@ -26,6 +26,7 @@ structure RenderModel where
   graph : Graph.GraphModel := {}
   summary : Commands.Summary := {}
   frontier : Frontier.Snapshot := {}
+  realizationDocuments : Array RealizationDocuments.Payload := #[]
   docstringBlocks : Realizations.Capture.RenderDocstrings := {}
   externalDeclSnippets : Informal.DeclSnippet.RenderExternalDeclSnippets := {}
   projectTexPreludeChunks : Array String := #[]
@@ -91,6 +92,7 @@ elab "blueprint_render_model%" : term => do
   let model : RenderModel := {
     nodes, graph, summary
     frontier
+    realizationDocuments := realizations.documents.payloads
     docstringBlocks := snapshot.renderDocstringBlocks
     externalDeclSnippets
     projectTexPreludeChunks }
@@ -109,7 +111,8 @@ def RenderModel.install (model : RenderModel) (state : TraverseState) : Traverse
   let state := TraversalIndex.RenderOverviews.saveData state `graph model.graph
   let state := TraversalIndex.RenderOverviews.saveData state `summary model.summary
   let state := TraversalIndex.RenderOverviews.saveData state `completion model.summary.completion
-  TraversalIndex.RenderOverviews.saveData state `frontier model.frontier
+  let state := TraversalIndex.RenderOverviews.saveData state `frontier model.frontier
+  TraversalIndex.RenderOverviews.saveData state `realizationDocuments model.realizationDocuments
 
 /-- Use Verso's initialization boundary for HTML, TeX, previews, and saved traversal states. -/
 def RenderModel.withExtensions (model : RenderModel) (impls : ExtensionImpls) : ExtensionImpls :=
