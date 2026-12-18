@@ -2,6 +2,35 @@
 
 This guide covers upgrading an existing Verso Blueprint project from the `v4.36.0` line to the `v4.37` realization model.
 
+## Generated output directories
+
+On your first rebuild after adopting generated directory markers, use a new
+destination such as `lake exe vbp build --output _out/site-new`. Alternatively,
+back up and move aside the existing `html-multi/`, `html-single/`, `tex/` and
+`pdf/` folders you want to rebuild. For slides, move the entire old deck aside
+and let the generator create its output directory. Remove any code that
+pre-creates the deck folder. You can delete the old
+`.vbp-owned-html-routes.json` receipt from the site root. It cannot authorize
+replacement of a directory. The old `tex-cache/` under the output root is
+also unused and can be removed.
+
+Write generator assets and run post-render checks against the supplied
+temporary destination. Move any loose files written by post-render steps into
+the relevant format directory, for example `html-multi/`. Run dependent slide
+builds after the site is published.
+If you previously wrote to the root of a mounted volume, use a subdirectory
+so the staging directory and destination share a writable filesystem.
+
+Each new directory contains a `.vbp-generated.json` file listing generated
+paths. Keep the marker in the build directory. Future successful builds
+replace that directory, warning on standard error about any added paths
+they removed. Edits to generated files are overwritten silently. Move custom
+files into your document inputs or a separate deployment step before rebuilding.
+For example, instead of placing `swatch.png` directly in `tex/`, set
+`extraFilesTeX := [("assets/swatch.png", "swatch.png")]` in the renderer
+configuration. Verso copies the image into the fresh TeX directory before PDF
+compilation. Use `extraFilesHtml` for HTML-only assets.
+
 ## 1. Preflight on `v4.36.0`
 
 Before changing your `lean-toolchain` or `verso-blueprint` pins, update to the latest `v4.36.0` revision and run a normal build and check:

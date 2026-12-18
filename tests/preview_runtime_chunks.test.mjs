@@ -312,3 +312,15 @@ test("a cache record without a fragment exists only for its code overrides", () 
   assert.equal(decode({ key: "typed", html: null }),
     "Blueprint HTML cache entry 0 (typed) has empty html");
 });
+
+test("a preview lookup leaves the node and group catalogs untouched", async () => {
+  const entry = { key: "alpha--statement", label: "alpha", targetKind: "block", sourceLocation: { ok: false } };
+  const { dataApi } = createPagePreview({
+    fetchJson: async () => ({
+      previews: [entry],
+      get groups() { assert.fail("unexpected group catalog read"); },
+      get nodes() { assert.fail("unexpected node catalog read"); },
+    }),
+  });
+  assert.equal(await dataApi.loadManifestEntry(entry.key), entry);
+});

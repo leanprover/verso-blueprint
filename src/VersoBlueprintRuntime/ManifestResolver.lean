@@ -41,7 +41,6 @@ inductive RequestKind where
   | preview
   | label
   | declaration
-  | group
   | sourceDocument
   | sourceMetadata
 deriving Inhabited, Repr, BEq, ToJson, FromJson
@@ -164,11 +163,6 @@ private structure Entry where
   sourceLocation : Json
 deriving Inhabited
 
-private structure Group where
-  raw : Json
-  title : String
-deriving Inhabited
-
 private structure SourceDocument where
   raw : Json
 deriving Inhabited
@@ -177,9 +171,6 @@ private structure Index where
   entries : Array Entry := #[]
   entriesByKey : Std.HashMap String Entry := {}
   defaultPreviewsByLabel : Std.HashMap String Entry := {}
-  groupsByLabel : Std.HashMap String Group := {}
-  memberGroupsByLabel : Std.HashMap String String := {}
-  groupMembers : Array (String × String) := #[]
   sourceDocumentsById : Std.HashMap String SourceDocument := {}
 deriving Inhabited
 
@@ -235,49 +226,6 @@ private def decodeEntries (manifest : Json) : Except String (Array Entry × Std.
     entriesByKey := entriesByKey.insert entry.key entry
   pure (entries, entriesByKey)
 
-private def decodeGroups (manifest : Json) :
-    Except String
-      (Std.HashMap String Group × Std.HashMap String String × Array (String × String)) := do
-  let rawGroups ← requiredArrayField manifest "groups"
-    "Blueprint manifest must be an object with a groups array"
-    "Blueprint manifest is missing groups array"
-  let mut groupsByLabel : Std.HashMap String Group := {}
-  let mut memberGroupsByLabel : Std.HashMap String String := {}
-  let mut groupMembers := #[]
-  for index in [:rawGroups.size] do
-    let raw := rawGroups[index]!
-    if !isObject raw then
-      throw s!"Blueprint manifest group {index} must be an object"
-    let label := trim (stringField raw "label")
-    if label.isEmpty then
-      throw s!"Blueprint manifest group {index} is missing label"
-    let rawMembers ←
-      match field? raw "entries" with
-      | some (.arr values) => pure values
-      | _ => throw s!"Blueprint manifest group {label} is missing entries array"
-    if groupsByLabel.contains label then
-      throw s!"Blueprint manifest contains duplicate group {label}"
-    let title := trim (stringField raw "title")
-    if title.isEmpty then
-      throw s!"Blueprint manifest group {label} is missing title"
-    let mut members : Std.HashSet String := {}
-    for memberIndex in [:rawMembers.size] do
-      let member := rawMembers[memberIndex]!
-      if !isObject member then
-        throw s!"Blueprint manifest group {label} member {memberIndex} must be an object"
-      let memberLabel := trim (stringField member "label")
-      if memberLabel.isEmpty then
-        throw s!"Blueprint manifest group {label} member {memberIndex} is missing label"
-      if members.contains memberLabel then
-        throw s!"Blueprint manifest contains duplicate member {memberLabel} in group {label}"
-      if let some previousGroup := memberGroupsByLabel.get? memberLabel then
-        throw s!"Blueprint manifest member {memberLabel} belongs to multiple groups: {previousGroup} and {label}"
-      members := members.insert memberLabel
-      memberGroupsByLabel := memberGroupsByLabel.insert memberLabel label
-      groupMembers := groupMembers.push (memberLabel, label)
-    groupsByLabel := groupsByLabel.insert label { raw, title := stringField raw "title" }
-  pure (groupsByLabel, memberGroupsByLabel, groupMembers)
-
 private def decodeSourceDocuments (manifest : Json) :
     Except String (Std.HashMap String SourceDocument) := do
   let rawDocuments ←
@@ -297,63 +245,6 @@ private def decodeSourceDocuments (manifest : Json) :
       throw s!"Blueprint manifest contains duplicate source document {id}"
     sourceDocumentsById := sourceDocumentsById.insert id { raw }
   pure sourceDocumentsById
-
-private def validateGroupJoins (manifest : Json) (index : Index) : Except String Unit := do
-  let rawNodes ←
-    match field? manifest "nodes" with
-    | some (.arr values) => pure values
-    | _ => throw "Blueprint manifest is missing nodes array"
-  let mut matchedMembers : Std.HashSet String := {}
-  let checkJoin (context rawLabel : String) (parent? parentTitle? : Option Json)
-      (matched : Std.HashSet String) : Except String (Std.HashSet String) := do
-    let label := trim rawLabel
-    if label.isEmpty then
-      throw s!"Blueprint manifest {context} is missing label"
-    match parent? with
-    | none | some .null =>
-        if parentTitle?.any (· != .null) then
-          throw s!"Blueprint manifest {context} has parentTitle without parent"
-        if let some group := index.memberGroupsByLabel.get? label then
-          throw s!"Blueprint manifest {context} has no parent but is listed in group {group}"
-        pure matched
-    | some parentJson =>
-        let parent := match parentJson with
-          | .str value => trim value
-          | _ => ""
-        if parent.isEmpty then
-          throw s!"Blueprint manifest {context} has invalid parent"
-        let some group := index.groupsByLabel.get? parent
-          | throw s!"Blueprint manifest {context} references missing group {parent}"
-        if parentTitle? != some (.str group.title) then
-          throw s!"Blueprint manifest {context} has inconsistent parentTitle for group {parent}"
-        let some memberGroup := index.memberGroupsByLabel.get? label
-          | throw s!"Blueprint manifest {context} is missing from group {parent}"
-        if memberGroup != parent then
-          throw s!"Blueprint manifest {context} belongs to group {memberGroup} but references {parent}"
-        pure (matched.insert label)
-  let mut nodeLabels : Std.HashSet String := {}
-  for row in rawNodes do
-    if !isObject row then continue
-    let rawLabel := stringField row "label"
-    let label := trim rawLabel
-    if !label.isEmpty then
-      nodeLabels := nodeLabels.insert label
-    match field? row "bodyless" with
-    | none | some .null => pure ()
-    | some bodyless =>
-        if !isObject bodyless then
-          throw s!"Blueprint manifest node {label} has invalid bodyless metadata"
-        matchedMembers ← checkJoin s!"bodyless node {label}" rawLabel
-          (field? bodyless "parent") (field? bodyless "parentTitle") matchedMembers
-  for entry in index.entries do
-    if entry.targetKind == "block" || entry.targetKind == "externalMarkup" then
-      matchedMembers ← checkJoin s!"entry {stringField entry.raw "key"}" entry.label
-        (field? entry.raw "parent") (field? entry.raw "parentTitle") matchedMembers
-  -- Every group member joins to a preview facet or to the metadata of its bodyless node,
-  -- and must have an included node row.
-  for (member, group) in index.groupMembers do
-    if !matchedMembers.contains member || !nodeLabels.contains member then
-      throw s!"Blueprint manifest group {group} member {member} has no matching manifest entry"
 
 private def decodeDefaultPreviews (entries : Array Entry) :
     Except String (Std.HashMap String Entry) := do
@@ -375,14 +266,9 @@ private def decodeDefaultPreviews (entries : Array Entry) :
 
 private def Index.decode (manifest : Json) : Except String Index := do
   let (entries, entriesByKey) ← decodeEntries manifest
-  let (groupsByLabel, memberGroupsByLabel, groupMembers) ← decodeGroups manifest
   let sourceDocumentsById ← decodeSourceDocuments manifest
-  let index : Index := {
-    entries, entriesByKey, groupsByLabel, memberGroupsByLabel, groupMembers, sourceDocumentsById
-  }
-  validateGroupJoins manifest index
   let defaultPreviewsByLabel ← decodeDefaultPreviews entries
-  pure { index with defaultPreviewsByLabel }
+  pure { entries, entriesByKey, defaultPreviewsByLabel, sourceDocumentsById }
 
 private def Entry.toMeta (entry : Entry) : ManifestPolicy.EntryMeta := {
   key := entry.key
@@ -489,25 +375,6 @@ private def resolvePreview (index : Index) (request : Request) : Result :=
     | none => missingResult request key "manifest-entry-missing" "manifest entry missing"
     | some entry => { entryResult request entry with key }
 
-private def resolveGroup (index : Index) (request : Request) : Result :=
-  let label := requestString request
-  if label.isEmpty then
-    missingResult request "" "missing-group" "group label missing" (label := some "")
-  else
-    match index.groupsByLabel.get? label with
-    | none =>
-        missingResult request label "group-entry-missing" "group entry missing"
-          (label := some label)
-    | some group => {
-        requestId := request.id
-        kind := request.kind
-        ok := true
-        key := label
-        label := some label
-        value := some group.raw
-        sourceLocation := unavailableSourceLocation "source location unavailable"
-      }
-
 private def resolveSourceDocument (index : Index) (request : Request) : Result :=
   let id := requestString request
   if id.isEmpty then
@@ -603,7 +470,6 @@ private def Index.resolve (index : Index) (request : Request) : Result :=
   | .preview => resolvePreview index request
   | .label => resolveLabel index request
   | .declaration => resolveDeclaration index request
-  | .group => resolveGroup index request
   | .sourceDocument => resolveSourceDocument index request
   | .sourceMetadata => resolveSourceMetadata index request
 

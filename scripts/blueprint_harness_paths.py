@@ -8,6 +8,7 @@ from scripts.blueprint_harness_branches import root_checkout_namespace
 
 REFERENCE_PROJECT_RELATIVE_ROOT = Path(".worktrees") / "_reference-blueprints"
 REFERENCE_DEPENDENCY_CACHE_RELATIVE_ROOT = REFERENCE_PROJECT_RELATIVE_ROOT / "deps"
+LAKE_ARTIFACT_CACHE_RELATIVE_ROOT = Path(".worktrees") / "_lake-artifact-cache"
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,10 @@ class HarnessLayout:
     @property
     def reference_project_edit_root(self) -> Path:
         return self.reference_project_root / "edit" / self.reference_project_edit_namespace
+
+    @property
+    def lake_artifact_cache_root(self) -> Path:
+        return self.repo_root / LAKE_ARTIFACT_CACHE_RELATIVE_ROOT
 
 
 def find_package_root(start: Path | None = None) -> Path:

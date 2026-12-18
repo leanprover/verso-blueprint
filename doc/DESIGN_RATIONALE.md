@@ -467,7 +467,15 @@ The same flow can be read as four contracts:
 ### Workflow Sources Of Truth
 
 The main rule is: each fact has one owning phase, and later phases project from
-that owner.
+that owner. A fact also has one stored form in generated data. Any other form
+of the same fact is derived when it is read, or appears in the list of
+intentional projections below with the reason it exists. A change that adds
+or moves an owning phase, a persisted record family or a deliberate second form
+updates this table in the same PR. The table lists record families, not their
+fields; the Lean types are the schema for fields. The
+[Duplication](../AGENTS.md#duplication) rules in `AGENTS.md` say how changes
+are checked against it. Known duplicate forms that still await removal are
+listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 
 | Fact family | Owner | Stored as | Main consumers |
 | --- | --- | --- | --- |
@@ -478,11 +486,30 @@ that owner.
 | External Lean declaration snapshots | Elaboration / declaration snapshot registration | `ExternalRef` records on semantic nodes, enriched with presence/status/source/render data | block renderers, code-summary badges, summary, graph, manifest |
 | Numbering, hrefs, anchors, preview keys, and placement folding policy | Traversal | `TraverseState` and `TraversalIndex` domains, projected into semantic preview entries where rendering needs them | page rendering, preview manifest, browser triggers |
 | Statement/proof preview source blocks | Traversal | `TraversalIndex.TraversalPreviews` | manifest/cache emission, same-document manual grafts |
-| Public graph data | Elaboration plus completed traversal | shared captured `Informal.Graph.GraphModel` plus occurrence label selection/options in `TraversalIndex.Graphs`, then topology-finalized once through `Informal.GraphApi.finishData` into private-constructor `GraphData`; manifest emission subsequently resolves preview candidates against the artifact index without reopening topology | graph command rendering, browser runtime, custom graph consumers |
+| Public graph data | Elaboration plus completed traversal | shared captured `Informal.Graph.GraphModel` plus occurrence label selection/options in `TraversalIndex.Graphs`, then finalized once through `Informal.GraphApi.finishData` into private-constructor `GraphData`, after the artifact index has resolved each node's default preview | graph command rendering, browser runtime, custom graph consumers |
 | Lean code preview fragments | Traversal | `TraversalIndex.LeanCodePreviews` | Lean links, manifest/cache emission |
 | Rendered preview bodies | Preview-data emission | `blueprint-html-cache.json` | browser runtime, Slides, custom generated consumers |
 | Semantic preview/catalog entries | Preview-data emission | `blueprint-manifest.json` | browser runtime, Slides, audit/custom UIs |
-| Interaction state | Browser runtime | DOM state only | previews, panels, graph controls, custom wrappers |
+| Included node rows | Preview-data emission | `PreviewManifest.File.nodes` (`NodeRow`) | CLI queries and status |
+| Group catalog | Preview-data emission, from the parents of included nodes; a group declaration supplies the title when there is one, and an undeclared group gets `declared = false` | `PreviewManifest.File.groups` (`GroupRelation`); entries refer to it through `Entry.parent` | CLI queries, `vbp check` |
+| Group panel rows | Page rendering from traversal group membership and resolved preview keys | `script.bp-relation-table` in the generated HTML | The browser opens a group without fetching the manifest. Ordinary chips on a prepared page share one table per group and carry their own current index. Blocks inside custom wrappers carry a self-contained table because a wrapper can discard a child. |
+| Original source documents | Preview-data emission from captured source provenance | `PreviewManifest.File.sourceDocuments` (`Informal.Source.Document`) | source provenance panels, grafts, browser runtime |
+| Realization frontier and project completion | Realization capture and assessment | `Informal.Frontier.Snapshot` and `Informal.Realizations.Assessment.Completion.Progress`, stored as `File.frontier` and `File.completion` | CLI frontier and status, generated consumers |
+| Declaration snippets | Preview-data emission | content-hashed chunks in `-verso-data/snippets/`, stored through `declSnippetStore` | browser runtime, Slides; grafts read the traversal snippet index instead |
+| Typed preview bodies | Preview-data emission | content-hashed chunks in `-verso-data/bodies/`, stored through `previewBodyStore` | browser typed popups, grafts, Slides |
+| VIR program and runtime | `VersoBlueprintVir.resources.forSite` | `-verso-data/vir/<content id>.virres` and the runtime directory `-verso-data/vir/<content id>/` | browser runtime |
+| Interaction state | Browser runtime | DOM state, plus runtime references for behaviour, React roots and request generations | previews, panels, graph controls, custom wrappers |
+
+Intentional projections, each kept for the reason given:
+
+- The preview artifact index derives a membership set from the final default
+  key map once per index. Page rendering and deferred preview selection use
+  this in-memory set to avoid scanning the map for every reference.
+- Generated manifest entries project traversal state. Detached consumers read
+  the manifest, while the generator reads traversal state; see below.
+- The rendered-fragment cache holds HTML projections of semantic entries for
+  consumers that have no typed renderer yet. It shrinks as typed bodies replace
+  it.
 
 This is why Blueprint keeps manifest state and traversal state separate even
 when they describe the same object. Traversal state is the live, generator-local
@@ -522,14 +549,13 @@ variants form one immutable materialized snapshot rather than another graph
 model. JSON decoding validates the same invariant before constructing it.
 
 Site generation waits for the preview artifact index before finishing graph
-blocks. Each label gets a default key only if the preview exists in both the
-manifest and the rendered cache. Nodes and variant lookup entries therefore
-share the same key by construction. The standalone
-`GraphData.filterPreviewReferences` operation can also prune keys on an
-already finished graph without changing topology or DOT.
+blocks, and fails if a node's default preview does not resolve
+(`PreviewArtifactIndex.resolves`). Nodes and variant lookup entries therefore
+share the same key by construction.
 
-Resource construction runs the pure `File.finalizePreviewReferences`
-projection and returns `PreviewManifest.Files`, whose private constructor makes
+Resource construction resolves every reference with
+`File.finalizePreviewReferences`, fails on any that should resolve and does
+not, and returns `PreviewManifest.Files`, whose private constructor makes
 the phase transition concrete. It also resolves retained HTML choices before
 serialization. There is no second admission path accepting arbitrary serialized
 bodies; imported artifacts stay `PersistedFiles` and are audited as such.
@@ -654,7 +680,8 @@ A rendered Blueprint node is intentionally assembled from a small set of owned
 components. When adding or changing node UI, use this table as the duplication
 check: a component should have one semantic renderer, with genre- or
 browser-specific code limited to configuration, lookup, insertion, or
-hydration.
+hydration. This table covers rendering code; the data a node renders has its
+owners in [Workflow Sources Of Truth](#workflow-sources-of-truth).
 
 | Component | Single owner | Used by | Duplication status |
 | --- | --- | --- | --- |

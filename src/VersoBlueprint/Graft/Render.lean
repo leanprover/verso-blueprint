@@ -102,7 +102,7 @@ private def codeOnlyGroupProblem?
     if key == entry.key then return some s!"{key} (references itself)"
     if let some index := ctx.manifestIndex? then
       let some member := index.findEntry? key | return some s!"{key} (missing from manifest)"
-      unless member.targetKind == .leanDecl || member.targetKind == .inlineLeanCode do
+      unless member.isLeanCodePreview do
         return some s!"{key} (not a Lean code preview entry)"
     unless panels.any (·.1 == key) do
       let some body := ctx.htmlCacheIndex.findHtml? key

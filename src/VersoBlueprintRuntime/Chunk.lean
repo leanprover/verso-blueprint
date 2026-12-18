@@ -28,14 +28,41 @@ so the pairing that decides a chunk's type is written once, here. -/
 structure ChunkStore where
   directory : String
   decoder : String
+  /-- Leading part of every chunk filename in this store. -/
+  chunkPrefix : String
 deriving Repr, DecidableEq, Inhabited
 
 /-- Declaration snippet chunks for typed declaration popups. -/
 def declSnippetStore : ChunkStore :=
-  { directory := "snippets", decoder := "VersoBlueprint.DeclSnippet.decodeChunk" }
+  { directory := "snippets", decoder := "VersoBlueprint.DeclSnippet.decodeChunk", chunkPrefix := "decls" }
 
 /-- Typed prose body chunks for site prose popups. -/
 def previewBodyStore : ChunkStore :=
-  { directory := "bodies", decoder := "VersoBlueprint.PreviewBody.decodeChunk" }
+  { directory := "bodies", decoder := "VersoBlueprint.PreviewBody.decodeChunk", chunkPrefix := "bodies" }
+
+/-- Lowercase hexadecimal, as content revisions and content ids are written. -/
+def isLowerHex (text : String) : Bool :=
+  !text.isEmpty && text.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')
+
+/-- The filename of a store's chunk at `index` with content `revision`. -/
+def ChunkStore.chunkName (store : ChunkStore) (index : Nat) (revision : String) : String :=
+  s!"{store.chunkPrefix}-{index}-{revision}.json"
+
+/-- Whether `digits` is written without leading zeros, as `Nat.toDigits` writes a number. -/
+private def isUnpadded (digits : String) : Bool :=
+  digits == "0" || !digits.startsWith "0"
+
+/-- Whether `name` is a name `chunkName` writes: an unpadded decimal index and an
+unpadded 64-bit hexadecimal revision, as the generators produce them. -/
+def ChunkStore.isChunkName (store : ChunkStore) (name : String) : Bool :=
+  match name.splitOn "-" with
+  | [chunkPrefix, index, last] =>
+    match last.splitOn "." with
+    | [revision, "json"] =>
+      chunkPrefix == store.chunkPrefix &&
+        !index.isEmpty && index.all Char.isDigit && isUnpadded index &&
+        isLowerHex revision && revision.length ≤ 16 && isUnpadded revision
+    | _ => false
+  | _ => false
 
 end VersoBlueprint

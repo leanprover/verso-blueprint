@@ -428,14 +428,16 @@ private def lualatexAvailable : IO Bool := do
     0, 1, 122, 1, 17, 196, 82, 34, 183, 0, 0, 0, 0, 73, 69, 78,
     68, 174, 66, 96, 130]
   IO.FS.withTempDir fun out => do
-    IO.FS.createDirAll (out / "tex")
-    IO.FS.writeBinFile (out / "tex" / "swatch.png") pngBytes
+    let swatch := out / "swatch.png"
+    IO.FS.writeBinFile swatch pngBytes
     let (messages, code) ← IO.FS.withIsolatedStreams <| PreviewManifest.blueprintMain docstringImages.toPart
       (extensionImpls := impls) (options := ["--output", out.toString, "--without-html-single", "--without-html-multi"])
-      (config := { emitTeX := true }) (model := model) (pdfOptions := { enabled := pdfEnabled, runs := 1 })
+      (config := { emitTeX := true, extraFilesTeX := [(swatch, "swatch.png")] })
+      (model := model) (pdfOptions := { enabled := pdfEnabled, runs := 1 })
     unless code == 0 do throw <| IO.userError messages
     let tex ← IO.FS.readFile (out / "tex" / "main.tex")
-    unless hasSubstr tex "Swatch" && hasSubstr tex "Verso swatch" && hasSubstr tex "[image]" &&
+    unless (← IO.FS.readBinFile (out / "tex" / "swatch.png")) == pngBytes &&
+        hasSubstr tex "Swatch" && hasSubstr tex "Verso swatch" && hasSubstr tex "[image]" &&
         hasSubstr tex "CDN swatch" && hasSubstr tex "Query swatch" && hasSubstr tex "Fragment swatch" &&
         hasSubstr tex "\\includegraphics{\"swatch.png\"}" &&
         !hasSubstr tex "data:image/png;base64," && !hasSubstr tex "example.invalid" &&

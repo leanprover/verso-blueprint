@@ -690,7 +690,7 @@ def checkGeneratedData (data : PersistedGeneratedData) : Array String :=
               | none =>
                 errors.push s!"missing manifest entry for Lean preview key {key}"
               | some target =>
-                if target.targetKind == .leanDecl || target.targetKind == .inlineLeanCode then
+                if target.isLeanCodePreview then
                   errors
                 else
                   errors.push s!"Lean preview key on {entry.key} does not target a Lean code preview: {key}"
@@ -714,29 +714,6 @@ def checkGeneratedData (data : PersistedGeneratedData) : Array String :=
       checkRelatedEntries index s!"used-by of {label}" node.usedBy errors
   let errors := checkManifestGroupIntegrity manifest errors
   checkDefaultPreviews index manifest.previews errors
-
-export VersoBlueprint.HtmlRoutes (
-  OwnedHtmlRoute
-  committedOwnedRoutesFilename
-  snapshotOwnedHtmlRoutes
-  pruneRetiredHtmlRoutes
-  validateOutputPathSyntax
-  splitAbsolutePathRoot
-  resolveCanonicalOutputPath
-  canonicalOutputPathKey
-  defaultBuildLockDir
-  buildNonAsciiBarrierLockPath
-  buildLockPath
-  withBuildOutputLock
-  tryWithBuildOutputLock
-  routeHandoffEnvVar
-  RouteHandoff
-  writeRouteHandoff
-  readRouteHandoff
-  removeRouteHandoffIfExists
-  loadCommittedOwnedHtmlRoutes
-  commitRetiredAndOwnedHtmlRoutes
-)
 
 /-- Report known Verso manual pages outside the current section routes. This
 audit reads regular index files in the selected HTML tree and leaves the tree

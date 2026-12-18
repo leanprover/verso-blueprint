@@ -516,8 +516,21 @@ resource index, producing the emission-ready semantic manifest/rendered-fragment
 The redundant `PreviewDataModel` and its serialized-artifact promotion API have
 been removed. Tools that already own serialized data use `PersistedFiles` and
 `vbp check`; auditing does not promote that data to `Files`.
-`File.finalizePreviewReferences` is a pure semantic projection for testing and
-reference filtering, not an artifact validator or an admission function.
+A preview key resolves (`PreviewArtifactIndex.resolves`) when it has a manifest
+entry and a body: an HTML cache fragment, typed prose, or, for a code-only
+preview, every one of its Lean code panels.
+`File.finalizePreviewReferences` resolves every relation, group entry and Lean
+code key against that index. A reference opens its target's default preview
+when that resolves. Otherwise, three targets have no preview by design: a label
+outside the site, a node recorded without a body (`NodeRow.bodyless`), and a
+node whose primary entry is semantic-only external markup (generated with
+`--external-markup-render none`). Any other unresolved reference, or a Lean
+code key that names something other than a Lean code preview, is an error that
+names both ends. `buildPreviewDataFiles` additionally reports a facet's
+required Lean code panel that has no stored preview (invalid panels are
+reported when they are built, and blank ones have no entry by design), and
+fails when a node's default preview does not resolve or a declaration popup
+names a snippet chunk record that was not produced.
 The final type has a private constructor, so unresolved candidates cannot enter
 the normal emission path. The runtime loads these files without repeating traversal.
 
@@ -848,9 +861,10 @@ raw HTML disabled and falls back to escaped source if MD4Lean cannot render the
 fragment; TeX falls back to escaped source. `.source` always emits escaped
 source; `.none` keeps
 external-markup entries semantic-only with no generated HTML-cache fragment.
-Relation, graph, and Lean-code preview references are serialized only when the
-referenced preview key has a manifest entry and a body: typed prose or an HTML
-cache fragment.
+A relation to such a node is serialized without a preview key, unless the
+node has another facet that resolves, such as a proof.
+Every other relation, graph and Lean code preview reference must resolve, or
+generation fails, as described under "Keyed source and realization data".
 Plain/direct renderers without prepared resource data may still start from
 traversal preview candidates; browser
 preview APIs report semantic-only missing bodies as
@@ -885,9 +899,8 @@ Use `PreviewManifest.File.groupForEntry?` in Lean to exclude the current entry.
 
 Relation entries in `uses`, `usedBy`, and top-level `groups[*].entries` carry
 their own `previewKey` field. That field is either a non-empty key that resolves
-through both the manifest and rendered-fragment cache, or `null` when the
-related node has no manifest/cache-backed preview in the generated artifact
-set. Fresh generated data does not use an empty string as a no-preview sentinel.
+(`PreviewArtifactIndex.resolves`), or `null` when the related node has no
+preview by design. Fresh generated data does not use an empty string as a no-preview sentinel.
 
 Use `Informal.PreviewManifest.previewMetadataLosses state manifest` to audit
 whether traversal-preview metadata survived manifest construction. A non-empty
@@ -969,12 +982,11 @@ while retaining old edges, children, or variants. `FromJson GraphData` likewise
 rejects duplicate dependencies and any edge, group-membership, preview mapping,
 or DOT variant that disagrees with the authoritative nodes.
 
-During site generation, the preview artifact index supplies the default key for
-each label only when the manifest and rendered-fragment cache both contain it.
-`GraphApi.finishData` applies that lookup before `GraphModel.finish` builds
-edges, children and DOT variants. For an already finished standalone graph,
-`GraphData.filterPreviewReferences` removes unavailable keys from nodes and
-variant lookups together while preserving topology and DOT.
+During site generation, the preview artifact index supplies each label's
+default key, and generation fails if that key does not resolve.
+`GraphApi.finishData` applies the lookup before `GraphModel.finish` builds
+edges, children and DOT variants, so a finished graph never needs its keys
+filtered.
 
 Once traversal has completed, use `Informal.GraphApi` to finalize either one
 rendered graph block or every graph cached during traversal:
@@ -1049,14 +1061,14 @@ internals when the finalized graph data is available.
 Finalized graph data is traversal-backed. Imported semantic nodes or code-only
 nodes that have no rendered occurrence in the current site are omitted from the
 public graph; explicit unknown-reference diagnostics are retained. Traversal
-selects each graph node's preferred `previewKey`. Preview generation filters
-those candidates against the emitted manifest/cache pair. When a
+selects each graph node's preferred `previewKey`. Preview generation replaces
+it with the node's resolved default preview, or `null` when the node has none
+by design. When a
 statement preview is unavailable but a proof preview exists, graph and relation
 UI can point at the proof preview. Bodyless source-backed nodes can point at
-their `externalMarkup:<label>` preview only when that key has a manifest entry
-and rendered cache body. When a retained node has no manifest/cache-backed
-preview in the generated artifact set, the embedded graph's `previewKey` is
-`null` and its bundled variants omit the node from `previewKeyByNodeId`.
+their `externalMarkup:<label>` preview only when that key resolves. When a
+retained node has no preview, the embedded graph's `previewKey` is `null` and
+its bundled variants omit the node from `previewKeyByNodeId`.
 Preview-enabled pages reuse those finalized graph objects. Plain/direct graph
 renderers may retain traversal candidates; the runtime still resolves them through
 the manifest/cache pair. Use fixed facet keys such as

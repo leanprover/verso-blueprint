@@ -136,6 +136,82 @@ private def writeSlidesPreviewDataFiles
   files.writeTo root
   pure (root / Informal.PreviewManifest.manifestFilename)
 
+-- A deck owns its whole marked folder. Refuse even an empty unmarked folder.
+-- On a rebuild remove all added paths, without following a link to outside data.
+#eval show IO Unit from do
+  let files ← buildPreviewDataFor leanCodeLinkPreviewDoc
+  let root ← freshSlidesSmokeRoot
+  let manifestPath ← writeSlidesPreviewDataFiles root files
+  let deck := root / "slides"
+  let render := Informal.Slides.slidesMainWithBlueprintPreviews
+    { outputDir := deck } (previewManifest? := some manifestPath)
+    staticBlueprintNodeSlideFixture.toPart (quiet := true)
+  IO.FS.createDir deck
+  let refused ← try
+      discard render
+      pure false
+    catch error => pure (error.toString.contains "without a valid")
+  unless refused && (← deck.readDir).isEmpty do
+    throw <| IO.userError "Unmarked deck was replaced"
+  IO.FS.removeDir deck
+  unless (← render) == 0 do throw <| IO.userError "First slide publication failed"
+  let outside := root / "outside"
+  IO.FS.createDir outside
+  IO.FS.writeFile (outside / "private") "keep"
+  let link := deck / "link"
+  discard <| IO.Process.run { cmd := "ln", args := #["-s", (← IO.FS.realPath outside).toString, link.toString] }
+  let added := deck / "-verso-data" / "vir" / "extra.txt"
+  IO.FS.writeFile added "user"
+  let (warnings, code) ← IO.FS.withIsolatedStreams render
+  unless code == 0 && warnings.contains "WARNING" && warnings.contains "link" &&
+      warnings.contains "-verso-data/vir/extra.txt" && !warnings.contains "private" &&
+      !(← added.pathExists) && !(← link.pathExists) &&
+      (← IO.FS.readFile (outside / "private")) == "keep" do
+    throw <| IO.userError s!"Wrong deck ownership behavior: {warnings}"
+
+-- A deck keeps its chunks when the site's store cannot be read as a plain directory,
+-- and drops them when the site genuinely has no store of that kind.
+/-- info: true -/
+#guard_msgs in
+#eval
+  show IO Bool from do
+    let files ← buildPreviewDataFor leanCodeLinkPreviewDoc
+    let root ← freshSlidesSmokeRoot
+    let outDir := root / "slides"
+    let manifestPath ← writeSlidesPreviewDataFiles root files
+    let store := VersoBlueprint.declSnippetStore
+    let siteStore := root / store.directory
+    let deckChunks := files.declSnippetChunks.map
+      (outDir / "-verso-data" / store.directory / ·.chunkName)
+    let render := Informal.Slides.slidesMainWithBlueprintPreviews
+      { outputDir := outDir } (previewManifest? := some manifestPath)
+      staticBlueprintNodeSlideFixture.toPart (quiet := true)
+    unless (← render) == 0 do return false
+    let copied ← deckChunks.allM (·.pathExists)
+    -- A late copy failure must preserve even the files written first by the renderer.
+    IO.FS.writeFile (outDir / "index.html") "previous deck"
+    IO.FS.rename siteStore (root / "snippets-real")
+    discard <| IO.Process.run { cmd := "ln", args := #["-s", "snippets-real", siteStore.toString] }
+    let failed ← try
+        discard render
+        pure false
+      catch error => pure (hasSubstr error.toString "not a plain directory")
+    let kept := (← deckChunks.allM (·.pathExists)) &&
+      (← IO.FS.readFile (outDir / "index.html")) == "previous deck"
+    let prose ← buildPreviewDataFor slideGraftSourceDoc
+    let newManifest ← writeSlidesPreviewDataFiles (root / "prose") prose
+    let rc ← Informal.Slides.slidesMainWithBlueprintPreviews
+      { outputDir := outDir } (previewManifest? := some newManifest)
+      sideBySideBlueprintNodeSlideFixture.toPart (quiet := true)
+    let dropped ← deckChunks.allM fun path => return !(← path.pathExists)
+    unless rc == 0 && hasSubstr (← IO.FS.readFile (outDir / "index.html")) "Slide left graft body." do
+      return false
+    let names := #["decls-0-0.json", "decls-12-ff.json", "decls-01-ff.json", "decls-1-0ff.json",
+      "decls-1-12345678901234567.json", "decls-1-FF.json", "bodies-1-ff.json", "decls-1-ff.txt"]
+    pure <|
+      !deckChunks.isEmpty && copied && failed && kept && dropped &&
+        names.map store.isChunkName == #[true, true, false, false, false, false, false, false]
+
 -- A code-only slide node has no parent record. Compact slides omit the panels.
 #eval show IO Unit from do
   let node := blueprintNode "code" (PreviewCache.statementKey `code)

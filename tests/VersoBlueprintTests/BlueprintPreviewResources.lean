@@ -440,9 +440,16 @@ private def readFiles (root : System.FilePath) : IO PreviewManifest.PersistedFil
     let .ok candidate := Json.parse rawGraph >>= fromJson? (α := Graph.GraphData)
       | throw <| IO.userError "Could not decode the plain generator's graph"
     let index := PreviewManifest.PreviewArtifactIndex.ofPersistedFiles files
-    unless !candidate.edges.isEmpty &&
-        toJson (candidate.filterPreviewReferences (fun key => index.resolves key.value)) == toJson graph do
-      throw <| IO.userError "Resource selection changed graph facts, links, or topology"
+    -- Resource selection only assigns each node its resolved default preview: rebuilding
+    -- the plain graph with those keys must give the prepared graph exactly.
+    let some variant := candidate.variants[0]?
+      | throw <| IO.userError "Plain generation emitted a graph without variants"
+    let expected := ({ candidate.toModel with
+      nodes := candidate.nodes.map fun node => { node with previewKey := index.defaultKey? node.label } }
+      : Graph.GraphModel).finish candidate.key variant.options
+    unless !candidate.edges.isEmpty && toJson expected == toJson graph &&
+        graph.nodes.all (·.previewKey.all (index.resolves ·.value)) do
+      throw <| IO.userError "Resource selection changed graph facts, links, or topology, or kept an unresolved key"
 
 #docs (Manual) proofFallbackDoc "Prepared proof fallback" :=
 :::::::

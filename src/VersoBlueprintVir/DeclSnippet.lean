@@ -247,10 +247,6 @@ def renderDeclSnippet
 /-- A complete row ready for Cast. All chunk and record lookups have succeeded. -/
 abbrev LoadedDeclRow := DeclRow (DenseSubVersoExport × ManualDeclSnippet)
 
-/-- Look up a declaration record inside a `ManualDeclChunk` by canonical `recordKey`. -/
-def findRecord? (chunk : ManualDeclChunk) (recordKey : String) : Option ManualDeclSnippet :=
-  (chunk.records.find? (·.1 == recordKey)).map (·.2)
-
 /-- Render one or more declaration rows (from `.leanDecl` or `codeOnlyPreview` statement popups)
 into a `<ul class="bp_code_hover_list bp_external_decl_list">` React tree with one hoisted
 VersoCast stylesheet and zero HTML string splicing. -/

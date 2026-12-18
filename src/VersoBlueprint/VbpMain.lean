@@ -6,6 +6,8 @@ Author: Emilio J. Gallego Arias
 
 import VersoBlueprint.LakeWorkspace
 import VersoBlueprint.Vbp
+import VersoBlueprint.OutputTransaction
+import VersoBlueprint.OutputTransaction.Handoff
 import Lake.CLI.Actions
 
 open Lean
@@ -552,45 +554,17 @@ def build (args : List String) : IO UInt32 := do
         | .ok context =>
             let (canonicalOutput, code) ←
               try
-                let canonicalOutput ← VersoBlueprint.Vbp.resolveCanonicalOutputPath opts.output
-                -- Prepare the Lean command (building generator imports) before acquiring
-                -- the output lock so compilation cannot deadlock against an import that
-                -- acquires a build lock for an unrelated destination.
-                let spawnArgs? ←
-                  try
-                    pure (some (← prepareGeneratorCommand context { opts with output := canonicalOutput }))
-                  catch err =>
-                    IO.eprintln s!"vbp build: generator run failed: {err}"
-                    pure none
-                let some spawnArgs := spawnArgs?
-                  | pure (canonicalOutput, 1)
-                let lockDir ← VersoBlueprint.Vbp.defaultBuildLockDir
-                let code ← VersoBlueprint.Vbp.withBuildOutputLock lockDir canonicalOutput do
-                  let destKey ← VersoBlueprint.Vbp.canonicalOutputPathKey canonicalOutput
-                  let pid ← IO.Process.getPID
-                  let handoffPath := lockDir / s!"{destKey}.{pid}.handoff.json"
-                  VersoBlueprint.Vbp.writeRouteHandoff handoffPath {
-                    lockedDestination := canonicalOutput.toString
-                  }
-                  try
-                    let code ← runPreparedGenerator context.generatorFile spawnArgs
-                      #[(VersoBlueprint.Vbp.routeHandoffEnvVar, some handoffPath.toString)]
-                    if code != 0 then
-                      pure code
-                    else
-                      let handoff ← VersoBlueprint.Vbp.readRouteHandoff handoffPath
-                      if handoff.lockedDestination != canonicalOutput.toString then
-                        throw <| IO.userError
-                          s!"route handoff destination mismatch: expected '{canonicalOutput}', got '{handoff.lockedDestination}'"
-                      if handoff.emittedMultiHtml then
-                        let previousRoutes ← VersoBlueprint.Vbp.loadCommittedOwnedHtmlRoutes canonicalOutput
-                        let pruned ← VersoBlueprint.Vbp.commitRetiredAndOwnedHtmlRoutes
-                          canonicalOutput (canonicalOutput / "html-multi") previousRoutes
-                        if opts.verbose && !pruned.isEmpty then
-                          IO.eprintln s!"Pruned {pruned.size} retired generated HTML route(s): {String.intercalate ", " pruned.toList}"
-                      pure 0
-                  finally
-                    let _ ← (VersoBlueprint.Vbp.removeRouteHandoffIfExists handoffPath).toBaseIO
+                let canonicalOutput ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath opts.output
+                let code ← VersoBlueprint.OutputTransaction.run canonicalOutput fun stage => do
+                  -- Build generator imports before acquiring the destination lock.
+                  let spawnArgs ← try
+                      prepareGeneratorCommand context { opts with output := stage }
+                    catch error =>
+                      IO.eprintln s!"vbp build: generator run failed: {error}"
+                      return pure 1
+                  return do
+                    let env ← VersoBlueprint.OutputTransaction.handoffEnv canonicalOutput stage context.workspace.root.dir
+                    runPreparedGenerator context.generatorFile spawnArgs #[env]
                 pure (canonicalOutput, code)
               catch err =>
                 IO.eprintln s!"vbp build: {err.toString}"
