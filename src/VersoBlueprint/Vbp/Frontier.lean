@@ -65,13 +65,11 @@ private structure TargetCheck where
 private structure FrontierIndex where
   keys : Std.HashMap Name (Array RealizationKey)
   known : Std.HashSet RealizationKey
-  models : Std.HashMap RealizationKey Informal.RealizationDisplay.Realization
   uses : Std.HashMap RealizationKey (Array UseEdge)
   requirements : Std.HashMap RequirementKey RequirementRow
   requirementKeys : Std.HashMap RealizationKey (Array RequirementKey)
   relationRequirements : Std.HashMap TranslationKey (Array RequirementKey)
-  relations : Std.HashMap TranslationKey Link
-  topology : Std.HashMap TranslationKey RelationIncidence
+  relations : Std.HashMap TranslationKey RelationIncidence
   incidences : Std.HashMap RealizationKey (Array TranslationKey)
   policySources : Std.HashMap RealizationKey (Array TranslationKey)
   /-- Citation checks by the exact policy target whose creation they gate. -/
@@ -88,11 +86,8 @@ private def groupBy {κ α : Type} [BEq κ] [Hashable κ] (rows : Array (κ × �
 
 private def FrontierIndex.build (manifest : ManifestFile) : FrontierIndex := Id.run do
   let data := manifest.frontier
-  let models := manifest.nodes.flatMap (·.realizations.realizations)
-  let relations := Std.HashMap.ofArray (manifest.nodes.flatMap fun row =>
-    row.realizations.links.map fun link => (link.key, link))
-  let topology := Std.HashMap.ofArray (data.relations.map fun row => (row.key, row))
-  let relevantKeys := canonical (models.map (·.key) ++
+  let modelKeys := manifest.nodes.flatMap fun node => node.realizations.realizations.map (·.key)
+  let relevantKeys := canonical (modelKeys ++
     data.uses.flatMap (fun edge => #[edge.source] ++ edge.selectedTargets) ++
     data.requirements.filterMap (·.key.subject.realization?) ++ data.actions.flatMap (·.anchors) ++
     data.relations.flatMap (fun row => row.source ++ row.target))
@@ -101,14 +96,13 @@ private def FrontierIndex.build (manifest : ManifestFile) : FrontierIndex := Id.
   return {
     keys := groupBy (relevantKeys.map fun key => (key.node, key))
     known := relevantKeys.foldl (·.insert ·) {}
-    models := .ofArray (models.map fun row => (row.key, row))
     uses := groupBy (data.uses.filterMap fun edge => if edge.defaultVisible then some (edge.source, edge) else none)
     requirements := .ofArray (data.requirements.map fun row => (row.key, row))
     requirementKeys := groupBy (data.requirements.filterMap fun row =>
       row.key.subject.realization?.map (·, row.key))
     relationRequirements := groupBy (data.requirements.filterMap fun row =>
       row.key.subject.translation?.map (·, row.key))
-    relations, topology
+    relations := .ofArray (data.relations.map fun row => (row.key, row))
     incidences := incidences.map fun _ => canonical
     policySources := (groupBy (data.relations.flatMap fun row =>
       if row.kind == .formalization || row.kind == .informalization then
@@ -236,7 +230,7 @@ private def FrontierIndex.walk (index : FrontierIndex) (roots : Array Realizatio
       for relation in index.policySources[key]?.getD #[] do
         if traversedPolicies.contains relation then continue
         traversedPolicies := traversedPolicies.insert relation
-        let some row := index.topology[relation]? | continue
+        let some row := index.relations[relation]? | continue
         neighbors := neighbors ++ row.target.map (Vertex.realization ·, Purpose.policy)
     let distance := (visits[current]?.map (·.distance)).getD 0 + 1
     for (next, purpose) in neighbors do
@@ -415,38 +409,41 @@ private def useJson (index : FrontierIndex) (edge : UseEdge)
       ("reason", toJson reason)
     ] ++ blockingFields ++ targetOriginFields ++ diagFields ++ outstandingFields)
 
-private def offSiteRelationJson (topo : RelationIncidence) (full : Bool) : Json :=
-  if full then
-    toJson topo
-  else
-    Json.mkObj [
-      ("kind", toJson topo.kind),
-      ("key", toJson topo.key),
-      ("standing", toJson topo.standing),
-      ("rendered", Json.bool false),
-      ("source", Json.arr (topo.source.map compactRealizationRef)),
-      ("target", Json.arr (topo.target.map compactRealizationRef))
-    ]
+/-- Visit each relation at its first encounter, whether via a review or
+an endpoint. Context endpoints do not add routes to the walk. -/
+private def Walk.relations (walk : Walk) (index : FrontierIndex) : Array RelationIncidence := Id.run do
+  let mut seen : Std.HashSet TranslationKey := {}
+  let mut rows := #[]
+  for vertex in walk.vertices do
+    -- A prerequisite can reach a declaration check without visiting the
+    -- realization as a separate vertex. Its incident relations still count.
+    let keys := if let some key := vertex.realization? then
+        index.incidences[key]?.getD #[]
+      else if let .requirement req := vertex then
+        req.subject.translation?.toArray
+      else #[]
+    for key in keys do
+      if seen.contains key then continue
+      seen := seen.insert key
+      if let some row := index.relations[key]? then rows := rows.push row
+  return rows
 
-private def compactRelationJson (link : Link) : Json :=
-  let endpointRefs (endpoints : Array Informal.RealizationDisplay.Address) : Array Json :=
-    (endpoints.filter (·.role == .semantic)).map fun ep => compactRealizationRef ep.key
-  let contractFields :=
-    if link.hasCorrespondenceContract then [("hasCorrespondenceContract", Json.bool true)] else []
-  let coverageFields := match link.coverageResult with
-    | some st => [("coverageResult", toJson st)]
-    | none => []
-  let correspondenceFields := match link.correspondenceResult with
-    | some st => [("correspondenceResult", toJson st)]
-    | none => []
-  Json.mkObj ([
-    ("kind", toJson link.kind),
-    ("name", toJson link.name),
-    ("project", toJson link.key.project),
-    ("standing", toJson link.standing),
-    ("source", Json.arr (endpointRefs link.source)),
-    ("target", Json.arr (endpointRefs link.target))
-  ] ++ contractFields ++ coverageFields ++ correspondenceFields)
+/-- Presentation is needed only for the relations included in this response. -/
+private def relationJson (row : RelationIncidence) (link? : Option Link) (full : Bool) : Json := Id.run do
+  if full then return match link? with
+    | some link => toJson link
+    | none => toJson row
+  let extra := match link? with
+    | none => [("key", toJson row.key), ("rendered", Json.bool false)]
+    | some link =>
+      [("name", toJson link.name), ("project", toJson row.key.project)] ++
+        (if link.hasCorrespondenceContract then [("hasCorrespondenceContract", Json.bool true)] else []) ++
+        (link.coverageResult.map fun st => ("coverageResult", toJson st)).toList ++
+        (link.correspondenceResult.map fun st => ("correspondenceResult", toJson st)).toList
+  return Json.mkObj ([
+    ("kind", toJson row.kind), ("standing", toJson row.standing),
+    ("source", Json.arr (row.source.map compactRealizationRef)),
+    ("target", Json.arr (row.target.map compactRealizationRef))] ++ extra)
 
 structure SiteCensus where
   capturedNodeCount : Nat
@@ -622,6 +619,11 @@ def proseBacklogJson (manifest : ManifestFile) (opts : ProseBacklogOptions := {}
     ("unresolvedReferenceCount", toJson unresolvedReferenceCount),
     ("entries", Json.arr entries), ("unresolvedReferences", Json.arr references)]
 
+private def model? (site : ManifestIndex) (key : RealizationKey) :
+    Option Informal.RealizationDisplay.Realization := do
+  let row ← site.nodesByLabel[key.node]?
+  row.realizations.realizations.find? (·.key == key)
+
 private def isSettledAncestor (index : FrontierIndex) (site : ManifestIndex) (key : RealizationKey) : Bool :=
   let reqs := index.requirementKeys[key]?.getD #[]
   let ownReqsComplete := reqs.all fun reqKey =>
@@ -629,7 +631,7 @@ private def isSettledAncestor (index : FrontierIndex) (site : ManifestIndex) (ke
   if !ownReqsComplete || index.nodesWithDiagnostics.contains key.node then
     false
   else
-    match index.models[key]? with
+    match model? site key with
     | some row =>
       if !row.reasons.isEmpty || !row.requirements.all (·.status == .complete) then
         false
@@ -638,10 +640,7 @@ private def isSettledAncestor (index : FrontierIndex) (site : ManifestIndex) (ke
       else if (row.standing == .unassessed || row.standing == .linked) && isProseFormat key.format && !row.planned then
         let policyRels := index.policySources[key]?.getD #[]
         if !policyRels.isEmpty then
-          policyRels.all fun relKey =>
-            match index.relations[relKey]? with
-            | some relRow => relRow.standing == .complete
-            | none => (index.topology[relKey]?).any (·.standing == .complete)
+          policyRels.all fun relKey => (index.relations[relKey]?).any (·.standing == .complete)
         else
           (site.nodesByLabel[key.node]?).any fun nodeRow =>
             nodeRow.assessment.any (·.isComplete)
@@ -682,7 +681,7 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
           if let some r := reqKey.subject.realization? then
             openModels := openModels.insert r
           if let some tr := reqKey.subject.translation? then
-            if let some topo := index.topology[tr]? then
+            if let some topo := index.relations[tr]? then
               for ep in topo.source ++ topo.target do
                 openModels := openModels.insert ep
         let distance (key : RequirementKey) :=
@@ -694,7 +693,6 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
     for key in members do
       openModels := openModels.insert key
   let mut seenModels : Std.HashSet RealizationKey := {}
-  let mut seenRelations : Std.HashSet TranslationKey := {}
   let routes := walk.actionPaths index
   for route in routes do
     match route.action with
@@ -702,50 +700,29 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
     | .finishNative req =>
       if let some r := req.subject.realization? then openModels := openModels.insert r
     | .reviewCorrespondence req =>
-      if let some topo := req.subject.translation?.bind (index.topology[·]?) then
+      if let some topo := req.subject.translation?.bind (index.relations[·]?) then
         for ep in topo.source ++ topo.target do
           openModels := openModels.insert ep
-  let mut relations : Array Json := #[]
-  let mut omittedCompletedRelations : Nat := 0
+  let reached := walk.relations index
+  let included := if full then reached else reached.filter (·.standing != .complete)
+  let omittedCompletedRelations := reached.size - included.size
+  let mut wanted : Std.HashSet TranslationKey := {}
+  for row in included do
+    wanted := wanted.insert row.key
+    unless full do
+      for endpoint in row.source ++ row.target do
+        openModels := openModels.insert endpoint
+  let mut links : Std.HashMap TranslationKey Link := {}
+  for node in manifest.nodes do
+    if wanted.isEmpty then break
+    for link in node.realizations.links do
+      if wanted.contains link.key then
+        links := links.insert link.key link
+        wanted := wanted.erase link.key
+  let relations := included.map fun row => relationJson row links[row.key]? full
   let mut unresolvedUses := #[]
   let mut candidateDeps : Array (RealizationKey × Vertex) := #[]
-  let recordRelation (relation : TranslationKey)
-      (seenRelations : Std.HashSet TranslationKey) (relations : Array Json)
-      (omittedCompletedRelations : Nat) (openModels : Std.HashSet RealizationKey) :=
-    if seenRelations.contains relation then
-      (seenRelations, relations, omittedCompletedRelations, openModels)
-    else
-      let seenRelations := seenRelations.insert relation
-      match index.relations[relation]? with
-      | some row =>
-        if full then
-          (seenRelations, relations.push (toJson row), omittedCompletedRelations, openModels)
-        else if row.standing == .complete then
-          (seenRelations, relations, omittedCompletedRelations + 1, openModels)
-        else
-          let openModels := (row.source ++ row.target).foldl (init := openModels) fun out ep =>
-            if ep.role == .semantic then out.insert ep.key else out
-          (seenRelations, relations.push (compactRelationJson row), omittedCompletedRelations, openModels)
-      | none =>
-        match index.topology[relation]? with
-        | none => (seenRelations, relations, omittedCompletedRelations, openModels)
-        | some topo =>
-          let relReqs := index.relationRequirements[relation]?.getD #[]
-          let isComplete :=
-            topo.standing == .complete &&
-              relReqs.all (fun reqKey => (index.requirements[reqKey]?).any (·.status == .complete))
-          if full then
-            (seenRelations, relations.push (offSiteRelationJson topo true), omittedCompletedRelations, openModels)
-          else if isComplete then
-            (seenRelations, relations, omittedCompletedRelations + 1, openModels)
-          else
-            let openModels := (topo.source ++ topo.target).foldl (·.insert ·) openModels
-            (seenRelations, relations.push (offSiteRelationJson topo false), omittedCompletedRelations, openModels)
   for vertex in walk.vertices do
-    if let .requirement req := vertex then
-      if let some tr := req.subject.translation? then
-        (seenRelations, relations, omittedCompletedRelations, openModels) :=
-          recordRelation tr seenRelations relations omittedCompletedRelations openModels
     let some key := vertex.realization? | continue
     if seenModels.contains key then continue
     seenModels := seenModels.insert key
@@ -759,9 +736,6 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
         for check in edge.citationChecks do
           for outKey in check.outstanding do
             openModels := openModels.insert outKey
-    for relation in index.incidences[key]?.getD #[] do
-      (seenRelations, relations, omittedCompletedRelations, openModels) :=
-        recordRelation relation seenRelations relations omittedCompletedRelations openModels
     if index.actionsAt.contains (.realization key) then openModels := openModels.insert key
   for edge in manifest.frontier.uses do
     if seenModels.contains edge.source then continue
@@ -798,7 +772,7 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
   let mut omittedCompletedAncestors : Nat := 0
   for (key, vertex) in candidateDeps do
     if full then
-      let realization := Json.mkObj <| [("key", toJson key)] ++ match index.models[key]? with
+      let realization := Json.mkObj <| [("key", toJson key)] ++ match model? site key with
         | none => []
         | some row => [("system", toJson row.system), ("planned", toJson row.planned), ("standing", toJson row.standing)]
       dependencies := dependencies.push <| Json.mkObj [
@@ -814,7 +788,7 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
         | none => []
       let renderedFields :=
         if site.nodesByLabel.contains key.node then [] else [("rendered", Json.bool false)]
-      let modelFields := match index.models[key]? with
+      let modelFields := match model? site key with
         | none => []
         | some row =>
           [("standing", toJson row.standing)] ++
