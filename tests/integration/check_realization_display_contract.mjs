@@ -37,7 +37,6 @@ const display = {
           key: { ...refKey, subject: { claim: { key: { translation, name: "claim" } } } } },
       }] }],
   }],
-  views: [{ language: "verso", realizations: ["verso.statement"], standing: "awaiting-review", role: "", through: [] }],
   proofTargets: [{
     ...requirement, name: "expectedProof", kind: "proof", specifications: ["P.Preserves"],
     ref: { ...requirement.ref, name: "expectedProof", subject: "n/P/lean/proof",
@@ -112,7 +111,16 @@ try {
     assert.equal(compact.translations[0].correspondenceResult, correspondenceResult);
   }
 
-  const emptyDisplay = { realizations: [], links: [], views: [], proofTargets: [], prerequisites: [] };
+  // Both modes derive language views from the same stored facts.
+  for (const full of [[], ["--full"]]) {
+    const result = query(manifest, ["realizations", label, ...full]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).realizations.views, [{
+      language: "verso", realizations: ["verso.statement"], standing: "awaiting-review", role: "", through: [],
+    }]);
+  }
+
+  const emptyDisplay = { realizations: [], links: [], proofTargets: [], prerequisites: [] };
   const emptyCandidate = structuredClone(manifest);
   emptyCandidate.nodes[0].realizations = structuredClone(emptyDisplay);
   const emptyResult = query(emptyCandidate);
@@ -271,10 +279,6 @@ try {
   const invalidNodeCases = [
     ["omitted realizations", node => { delete node.realizations; }],
     ["null realizations", node => { node.realizations = null; }],
-    ["incomplete view", node => { node.realizations.views = [{ standing: "complete" }]; }],
-    ["missing view role", node => { delete node.realizations.views[0].role; }],
-    ["missing view through", node => { delete node.realizations.views[0].through; }],
-    ["non-string view realization slug", node => { node.realizations.views[0].realizations = [1]; }],
     ...([
       ["missing realization key", rows => { delete rows.realizations[0].key; }],
       ["malformed realization key", rows => { rows.realizations[0].key = []; }],
@@ -292,7 +296,6 @@ try {
       ["missing target key", rows => { delete rows.links[0].target[0].key; }],
       ["invalid link standing", rows => { rows.links[0].standing = "pending"; }],
       ["invalid claim standing", rows => { rows.links[0].claims[0].standing = "pending"; }],
-      ["invalid view standing", rows => { rows.views[0].standing = "pending"; }],
       ["invalid realization requirement status", rows => { rows.realizations[0].requirements[0].status = "waiting"; }],
       ["invalid claim requirement status", rows => { rows.links[0].claims[0].requirements[0].localStatus = []; }],
       ["invalid link requirement status", rows => { rows.links[0].requirements[0].status = 1; }],

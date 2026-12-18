@@ -335,7 +335,8 @@ private def realizationsJson (manifest : ManifestFile) (node : Informal.Realizat
   let bodies := manifest.realizationDocumentIndex
   let rows := node.realizations.map fun r =>
     (toJson { r with documents := #[] }).setObjVal! "documents" (.arr (r.documents.map (documentJson bodies full)))
-  (toJson { node with realizations := #[] }).setObjVal! "realizations" (.arr rows)
+  let result := (toJson { node with realizations := #[] }).setObjVal! "realizations" (.arr rows)
+  result.setObjVal! "views" (toJson node.views)
 
 private def parseOptionalFullFlag (name : String) : List String → Except String Bool
   | [] => .ok false

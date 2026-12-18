@@ -644,6 +644,10 @@ the parent cache record carries just `codeOverrides`. Otherwise the record is ab
 
 ## Policy identities and manifest schema 40
 
+The saved manifest no longer stores language views. Lean callers use
+`Informal.RealizationDisplay.Node.views`. The CLI still returns `realizations.views`
+in both modes.
+
 The default `vbp query realizations <label>` response omits document text.
 Pass `--full` to read it. In a generated manifest, follow each selected
 document's `digest` into `realizationDocuments`. Keep selections in authored

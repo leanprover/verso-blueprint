@@ -76,8 +76,11 @@ run_cmd liftTermElabM do
       why.blocking.all (·.reasons.any (·.code == "no-current-review")) &&
       why.start == why.blocking[0]?.map (·.ref))
     s!"The correspondence starts at its missing review: {repr why}"
-  ensure ((fromJson? (α := RealizationDisplay.Node) (toJson node)).toOption == some node)
-    "Typed keys, standings, and requirement statuses must round-trip in the node's wire row"
+  let stored := toJson node
+  ensure (stored.getObjVal? "views").toOption.isNone "Language views must not be stored"
+  let .ok decoded := fromJson? (α := RealizationDisplay.Node) stored | throwError "Invalid node row"
+  ensure (decoded == node && decoded.views == node.views)
+    "The reader must recover the same views from the node's realizations and links"
 
 /-- Views are offered only beyond Lean code and text, and name the least finished realization. -/
 private def realization (slug language role : String) (standing : Validation.Standing) :
@@ -88,18 +91,18 @@ run_cmd liftTermElabM do
   let lean := #[realization "lean.statement" "lean" "statement" .complete,
     realization "lean.proof" "lean" "proof" .unfinished]
   let prose := #[realization "verso.statement" "verso" "statement" .unassessed]
-  ensure (RealizationDisplay.views (lean ++ prose) #[] "n").isEmpty
+  ensure ({ realizations := lean ++ prose } : RealizationDisplay.Node).views.isEmpty
     "Lean code and unlinked prose offer no views"
   let rocq := #[realization "rocq.statement" "rocq" "statement" .complete,
     realization "rocq.proof" "rocq" "proof" .waiting]
-  let views := RealizationDisplay.views (prose ++ rocq ++ lean) #[] "n"
+  let views := ({ realizations := prose ++ rocq ++ lean } : RealizationDisplay.Node).views
   ensure (views.map (·.language) == #["lean", "rocq"])
     s!"Lean comes first and unlinked prose is no view: {repr views}"
   ensure (views.map (fun v => (v.standing, v.role)) == #[(.unfinished, "proof"), (.waiting, "proof")])
     s!"A view names its least finished realization: {repr views}"
 
   let stale := realization "rocq.implementation" "rocq" "implementation" .reviewOutOfDate
-  let worse := RealizationDisplay.views (rocq.push stale) #[] "n"
+  let worse := ({ realizations := rocq.push stale } : RealizationDisplay.Node).views
   ensure (worse.any fun v => v.standing == .reviewOutOfDate && v.role == "implementation")
     "View aggregation uses the registry's standing order"
 

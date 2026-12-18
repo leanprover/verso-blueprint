@@ -96,7 +96,7 @@ const visual: BlueprintGraphNodeVisual = {
 };
 const row: BlueprintManifestNode = {
   label: "code-only", primaryKey: "code-only--statement", bodyless: null, assessment: null, completion: null,
-  realizations: { realizations: [], links: [], views: [], proofTargets: [], prerequisites: [] },
+  realizations: { realizations: [], links: [], proofTargets: [], prerequisites: [] },
 };
 const proseKey = { node: "thm", origin: "P", format: "verso", role: "statement" };
 const leanKey = { ...proseKey, format: "lean" };
@@ -120,8 +120,6 @@ const realizedRow: BlueprintManifestNode = {
       claims: [{ name: "alignment", interpretation: "The statements agree", assumptions: [],
         standing: "complete", reviewers: [], requirements: [] }],
     }],
-    views: [{ language: "verso", realizations: ["verso.statement"], standing: "linked", role: "",
-      through: ["readerCorrespondence"] }],
     proofTargets: [],
     prerequisites: [],
   },
