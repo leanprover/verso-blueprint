@@ -644,6 +644,12 @@ the parent cache record carries just `codeOverrides`. Otherwise the record is ab
 
 ## Policy identities and manifest schema 40
 
+The default `vbp query realizations <label>` response omits document text.
+Pass `--full` to read it. In a generated manifest, follow each selected
+document's `digest` into `realizationDocuments`. Keep selections in authored
+order even when they share a digest. A null digest denotes content rendered
+separately. Existing saved sites need regeneration.
+
 Rebuild the site and update Lean clients. For authored relations use
 `TranslationKey.authored project name`. For named checks use
 `RequirementKey.named subject name`. Generated identities are

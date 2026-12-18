@@ -838,7 +838,7 @@ private def queryExamples : List (String × List String) := [
   ("status <label>", ["status", "addition_assoc"]),
   ("frontier <label> [--full]", ["frontier", "addition_assoc"]),
   ("outstanding [--offset <n>] [--limit <n>]", ["outstanding", "--limit", "3", "--offset", "0"]),
-  ("realizations <label>", ["realizations", "addition_assoc"]),
+  ("realizations <label> [--full]", ["realizations", "addition_assoc"]),
   ("why-not-complete <label>", ["why-not-complete", "addition_assoc"]),
   ("uses <label>", ["uses", "addition_assoc"]),
   ("used-by <label>", ["used-by", "addition_assoc"]),
@@ -1556,6 +1556,7 @@ private def queryExamples : List (String × List String) := [
   let site ← freshVbpFixtureRoot
   let staleManifestJson := Json.mkObj [
     ("previews", Json.arr #[]),
+    ("realizationDocuments", Json.arr #[]),
     ("sourceDocuments", Json.arr #[])
   ]
   writeRawManifestOnlySite site staleManifestJson
@@ -1578,6 +1579,7 @@ private def queryExamples : List (String × List String) := [
       toJson (Informal.PreviewManifest.manifestInternalSchemaVersion - 1)),
     ("previews", Json.arr #[]),
     ("groups", Json.arr #[]),
+    ("realizationDocuments", Json.arr #[]),
     ("sourceDocuments", Json.arr #[])
   ]
   writeRawManifestOnlySite site staleManifestJson
@@ -4371,6 +4373,8 @@ end TypedFrontier
     ["frontier", "addition_assoc", "--bogus"],
     ["frontier", "addition_assoc", "--full", "--full"],
     ["frontier", "--full", "--full"],
+    ["realizations", "--full", "--full"],
+    ["realizations", "x", "--bogus"],
     ["prose-backlog", "--bogus"],
     ["prose-backlog", "--full", "--full"],
     ["prose-backlog", "--ready-only", "--full", "--ready-only"],
@@ -4382,11 +4386,20 @@ end TypedFrontier
       throw <| IO.userError s!"Expected parseQueryPlan to reject {badFull}"
   -- Resolve dash-prefixed labels (`-draft`, `--full`, `--site`) in compact and `--full` modes,
   -- including end-to-end through the CLI entry point so `--` protects `--site` labels.
+  let texts := #["", "∀ A, α\n"]
+  let payloads := texts.map fun text => Informal.RealizationDocuments.Payload.mk (Informal.SHA256.text text) text
+  let docs := payloads.map fun p => Informal.RealizationDocuments.Selection.mk
+    s!"selection-{p.text.utf8ByteSize}" "notes.md" `markdown (some p.digest)
   let dashManifest : ManifestFile := {
+    realizationDocuments := payloads
     nodes := #[
       mkRow "-draft" (some .theorem) none,
       mkRow "--full" (some .theorem) none,
-      mkRow "--site" (some .theorem) none,
+      { mkRow "--site" (some .theorem) none with
+        realizations := { realizations := #[{
+          key := ⟨label "--site", `P, `markdown, `statement⟩, project := "P"
+          slug := "md", role := "statement", language := "markdown", standing := .unassessed
+          documents := docs }] } },
       mkRow "--" (some .theorem) none
     ]
   }
@@ -4427,7 +4440,21 @@ end TypedFrontier
       unless code == 0 &&
           parsed.toOption.any (fun j => (jsonField? j "error").isNone && (jsonField? j "target").isSome) do
         throw <| IO.userError s!"CLI frontier failed for {cliArgs}: code={code}, out={out}"
-    -- Ensure `--` escape stays scoped to `frontier` and does not break `node -- --site <dir>`.
+    for args in [["--", "--site"], ["--full", "--", "--site"], ["--", "--site", "--full"]] do
+      let cliArgs := ["query", "realizations"] ++ args ++ ["--site", siteDir.toString]
+      let (out, code) ← IO.FS.withIsolatedStreams (VersoBlueprint.Vbp.Main.main cliArgs)
+      let actual := do
+        let root ← Json.parse out
+        let node ← root.getObjVal? "realizations"
+        let rows ← node.getObjVal? "realizations"
+        let row ← rows.getArrVal? 0
+        row.getObjVal? "documents"
+      let expected := docs.zipWith (fun doc text =>
+        let entry := (toJson doc).setObjVal! "byteCount" (toJson text.utf8ByteSize)
+        if args.contains "--full" then entry.setObjVal! "text" (.str text) else entry) texts
+      unless code == 0 && actual.toOption == some (.arr expected) do
+        throw <| IO.userError s!"CLI realizations failed for {cliArgs}: code={code}, out={out}"
+    -- Keep the separator scoped to selectors accepting a trailing `--full` flag.
     for nodeArgs in [
       ["query", "--site", siteDir.toString, "node", "--"],
       ["query", "node", "--", "--site", siteDir.toString]

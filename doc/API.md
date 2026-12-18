@@ -1440,8 +1440,18 @@ lists realizations and links with their exact keys, readable slugs, and
 `unfinished`, `unassessed`, `review-out-of-date`, `awaiting-review`, `waiting`,
 `linked`, and `complete`. A link also carries `coverageResult` and
 `correspondenceResult` as independent statuses, with `null` for an inapplicable
-projection. Claims have their own standing. External document rows can carry
-captured text for content without a native preview.
+projection. Claims have their own standing. The ordered `documents` array on a realization
+keeps each selection's `format`, basename (`name`), opaque `selection` and
+`digest`. The selection identifies the document key, including its context and
+any fragment. Its content may change without changing that key. Neither a
+basename nor a digest identifies a realization or a review subject.
+
+For external text, look up `digest` in the top-level `realizationDocuments`
+array of `{digest, text}` records. Each digest is the lowercase SHA-256 of the
+exact UTF-8 text. Equal text shares one record, even across distinct selections.
+Lean and Verso content rendered separately has `digest: null`. The Lean site
+reader checks references and digests on load. Use `file.realizationDocumentIndex`
+for repeated lookups. A copied site needs no original files.
 
 `realizations.proofTargets` lists independent Lean proof requirements awaiting
 witnesses. Each entry carries a requirement, including its exact `ref.key`,
@@ -1467,9 +1477,13 @@ reviewer's `note`, and marks the `selected` one; a native check or proof lists t
 `assumptions` (axioms) the checked declaration relies on, as Lean reports them,
 without judging them.
 
-`lake exe vbp query realizations <label>` returns the node's whole `realizations`
-record. Both queries report `asOf`: `captured-build` when the row has a captured
-assessment, else `uncaptured`.
+`lake exe vbp query realizations <label> [--full]` returns the node's
+realizations, links, checks and explanations. The default omits document
+bodies. Each selection with a digest includes `byteCount`. Use `--full` to
+include its exact `text`, including `""` for an empty document. For a label
+starting with `--` use `realizations --full -- <label>`. Both queries report
+`asOf` as `captured-build` when the row has a captured assessment and
+`uncaptured` otherwise.
 
 ### Why not complete?
 

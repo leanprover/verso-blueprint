@@ -140,7 +140,7 @@ if (realizedLink) {
 }
 const manifestFile: BlueprintManifestFile = {
   vbpInternalSchemaVersion: 40, completion: null,
-  nodes: [row], previews: [], groups: [], sourceDocuments: [], texPrelude: "",
+  nodes: [row], previews: [], groups: [], realizationDocuments: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{
       source: proseKey, authoredSelector: { bare: { label: leanKey.node, demand: "complete" } },

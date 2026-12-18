@@ -255,7 +255,8 @@
  * @typedef {Object} BlueprintRealizationDocument
  * @property {string} format Selected document format.
  * @property {string} name File name, without its directories.
- * @property {string} text Captured text, for languages other than Lean and prose; otherwise empty, since their content has its own previews.
+ * @property {string} selection Opaque document selection identity.
+ * @property {string|null} digest SHA-256 of the UTF-8 payload, or null for separately rendered content.
  */
 
 /**
@@ -552,6 +553,7 @@
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.
  * @property {BlueprintGroupRelation[]} groups Normalized group catalog referenced by node `parent` fields.
+ * @property {Array.<{digest: string, text: string}>} realizationDocuments Selected text bodies shared by digest.
  * @property {BlueprintSourceDocument[]} sourceDocuments Declared original source documents.
  * @property {string} texPrelude Project-wide TeX macro prelude shared by math formulas in this site.
  */

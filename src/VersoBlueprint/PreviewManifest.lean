@@ -957,6 +957,8 @@ structure File where
   through `Entry.parent`; each group stores its statement members once.
   -/
   groups : Array GroupRelation := #[]
+  /-- Unique document bodies for selections on the included realization rows. -/
+  realizationDocuments : Array RealizationDocuments.Payload := #[]
   /-- Original source documents referenced by source provenance entries. -/
   sourceDocuments : Array Informal.Source.Document := #[]
   /-- Project-wide TeX macro prelude shared by math formulas in this site. -/
@@ -1844,6 +1846,13 @@ private def checkManifestInternalSchema (json : Json) : Except String Unit := do
     .error <| unsupportedManifestSchemaMessage
       s!"found `{manifestInternalSchemaVersionField}` {version}, expected {manifestInternalSchemaVersion}"
 
+private def documentDigests (nodes : Array NodeRow) : Std.HashSet String :=
+  nodes.foldl (fun used row => row.realizations.collectDocumentDigests used) {}
+
+/-- Resolve selected bytes locally on a loaded site, including a relocated copy. -/
+def File.realizationDocumentIndex (file : File) : RealizationDocuments.Index :=
+  RealizationDocuments.index file.realizationDocuments
+
 /-- Check catalog identity, preview selection and native action consistency. -/
 private def File.validateNodes (file : File) : Except String Unit := do
   let index := file.index
@@ -1895,6 +1904,7 @@ def readFile (path : System.FilePath) : IO File := do
     discard <| json.getObjVal? "nodes"
     let file : File ← fromJson? json
     file.validateNodes
+    RealizationDocuments.validate file.realizationDocuments (documentDigests file.nodes)
     return file
   match result with
   | .ok file => return file
@@ -2932,20 +2942,21 @@ def buildPreviewDataFiles
   let siteEntries := siteNodes.flatMap SiteNode.entries
   let previews := (siteEntries.map (·.1) ++ leanCodePreviews ++ citationPreviews).qsort (fun a b => a.key < b.key)
   let htmlEntries := (siteEntries.filterMap (·.2) ++ leanCodeHtml ++ citationHtml).qsort (fun a b => a.key < b.key)
-  let frontier : Informal.Frontier.Snapshot ←
-    if (state.getDomainObject? TraversalIndex.RenderOverviews.spec.name "frontier").isNone then pure {}
-    else match TraversalIndex.RenderOverviews.required state `frontier with
-      | .ok frontier => pure frontier
-      | .error message => throw (IO.userError message)
-  let texPrelude := (Informal.Math.projectPrelude? state).getD ""
-  let completion : Option Realizations.Assessment.Completion.Progress ←
-    if (state.getDomainObject? TraversalIndex.RenderOverviews.spec.name "completion").isNone then pure none
-    else match TraversalIndex.RenderOverviews.required state `completion with
-      | .ok value => pure value
-      | .error message => throw (IO.userError message)
+  let overview {α : Type} [FromJson α] (name : Name) (fallback : α) : IO α := do
+    if (state.getDomainObject? TraversalIndex.RenderOverviews.spec.name name.toString).isNone then
+      return fallback
+    IO.ofExcept (TraversalIndex.RenderOverviews.required state name)
+  let nodes := siteNodes.map (SiteNode.row state)
+  let used := documentDigests nodes
+  let payloads : Array RealizationDocuments.Payload ← overview `realizationDocuments #[]
+  let realizationDocuments := payloads.filter (used.contains ·.digest)
+  unless realizationDocuments.size == used.size do
+    throw (IO.userError "Blueprint render model is missing selected realization documents")
   let manifest : File := {
-    completion
-    nodes := siteNodes.map (SiteNode.row state), previews, sourceDocuments, frontier, texPrelude
+    completion := ← overview `completion none
+    frontier := ← overview `frontier {}
+    nodes, previews, sourceDocuments, realizationDocuments
+    texPrelude := (Informal.Math.projectPrelude? state).getD ""
     groups := buildGroupRelations state siteNodes }
   let defaultKeys := siteNodes.foldl (init := ({} : Lean.NameMap PreviewKey)) fun keys node =>
     match node.defaultKey? with
@@ -3006,7 +3017,7 @@ def buildPreviewDataFiles
   let htmlCache : HtmlCache.File := {
     entries := resolvedEntries
     hoverDocs := hoverDocs.qsort (fun a b => a.id < b.id)
-    texPrelude
+    texPrelude := manifest.texPrelude
   }
   let loadedChunks := Informal.TraversalIndex.ExternalDeclSnippets.loadChunks state
   let chunks := loadedChunks.foldl

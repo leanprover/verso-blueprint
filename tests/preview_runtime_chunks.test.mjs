@@ -222,6 +222,7 @@ test("page preview shares one private data context for custom dataBaseUrl, fetch
         nodes: [],
         previews: [],
         groups: [],
+        realizationDocuments: [],
         sourceDocuments: [],
         texPrelude: "\\newcommand{\\R}{\\mathbb{R}}",
         frontier: { uses: [], requirements: [], relations: [], actions: [], sourceDiagnostics: [] },
