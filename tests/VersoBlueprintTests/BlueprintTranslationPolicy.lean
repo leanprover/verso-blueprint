@@ -87,9 +87,25 @@ private def expand (input : Input) (policies : Array TranslationPolicy := #[poli
 private def parseOptOut (json : String) : Except String PolicyOptOut :=
   (Json.parse json).bind fromJson?
 
--- Captured on 4310f313. A change to the site encoding alone must not invalidate a judgment.
+-- Baselines from 4310f313 unless noted. Site encoding alone must not invalidate a judgment.
 private def expectV6 (r : Registry) (key : RequirementKey) (digest : String) : IO Unit :=
   expect s!"unchanged v6 binding for {(toJson key).compress}" (r.bindingFor key == some ("vbp-binding-sha256-v6:" ++ digest))
+
+-- On 13426135 the v6 atoms for ab and a sort as ks6162_ < ks61_.
+-- Model order is the reverse. Retirement must restore the set before ordering it.
+#eval show IO Unit from do
+  let reviewedBy (who : Name) := { policy with requireReview := some (`statement_correspondence, who) }
+  let check (who : Name) := Policies.reviewKey (key main .statement) `statement_correspondence who
+  let dependent : RequirementKey := .named (.realization (prose main `statement)) `twoReviews
+  let input := { base with requirements := #[contribution `dependent {
+    key := dependent, expected := .review `statement_correspondence `MockReviewer
+    prerequisites := #[check `a, check `ab] }] }
+  for reviewers in #[#[`a, `ab], #[`a]] do
+    let expanded ← expand input (reviewers.map reviewedBy)
+    let r ← registry expanded.input
+    expect "only the active reviewers remain as live prerequisites"
+      ((r.requirement? dependent).any fun req => canonical req.prerequisites == canonical (reviewers.map check))
+    expectV6 r dependent "27580f8a90bcdc09d06ad3cb312333ef6430af9ca3836c37fe2cf75ca957f613"
 
 private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) : IO Frontier.Snapshot := do
   let (_, frontier) := (Assessment.Snapshot.ofAssessment {} registry #[] expanded {}).completionWithFrontier
@@ -136,9 +152,14 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
   expect "generated identities distinguish structural names with the same displayed spelling"
     (leftKey != rightKey &&
       Policies.reviewKey (key main .statement) left right != Policies.reviewKey (key main .statement) right left)
-  -- Imported policies may use distinct reviewer names that print identically.
-  let policies := #[left, right].map fun reviewer => { policy with requireReview := some (`criterion, reviewer) }
   let facts : Capture.Facts := { nodes := base.nodes, documents := base.documents, realizations := base.realizations }
+  -- The public endpoint wire cannot distinguish these names. A reviewer can use either.
+  for origin in #[left, right] do
+    let .error issues := Elaboration.evaluate facts #[{ policy with targetOrigin := origin }]
+      | throw <| IO.userError "Accepted a lossy policy endpoint"
+    expect "generated endpoints must round-trip before a snapshot can be published"
+      (issues.any (·.code == DiagnosticCode.unsupportedPublicRealizationKey))
+  let policies := #[left, right].map fun reviewer => { policy with requireReview := some (`criterion, reviewer) }
   let .ok assessed := Elaboration.evaluate facts policies | throw <| IO.userError "Rejected distinct reviewers"
   let owner := key main .statement
   let a := Policies.reviewKey owner `criterion left
