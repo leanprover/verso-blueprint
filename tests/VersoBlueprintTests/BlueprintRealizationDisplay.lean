@@ -401,10 +401,12 @@ private def first : DocumentKey := ⟨ctx, "private-root/left/notes.md#first"⟩
 private def second : DocumentKey := ⟨ctx, "private-root/left/notes.md#second"⟩
 private def third : DocumentKey := ⟨ctx, "private-root/right/notes.md#first"⟩
 
+private def sharedText := "∀ A, α\n"
+
 private def input (keys : Array DocumentKey) (other : String) : Input := {
   nodes := #[add `node { label := key.node, title := "X" }]
-  documents := #[add `a { key := first, format := `markdown, text := "∀ A, α\n" },
-    add `b { key := second, format := `markdown, text := "∀ A, α\n" },
+  documents := #[add `a { key := first, format := `markdown, text := sharedText },
+    add `b { key := second, format := `markdown, text := sharedText },
     add `c { key := third, format := `markdown, text := other }]
   realizations := #[add `account { key, context := ctx, body := .materialized #[] keys, required := #[review] }]
   requirements := #[add `rule { key := review, expected := .review `faithful `Alice }] }
@@ -438,6 +440,30 @@ run_cmd liftTermElabM do
     "Equal bytes share storage, distinct selections retain their identity"
   ensure (reversed == ordered.swapIfInBounds 0 1 && empty.map (·.selection) == ordered.map (·.selection) &&
     empty[2]!.digest != ordered[2]!.digest) "Selection identity depends on position or content"
+
+-- Equal bytes do not turn separately rendered content into an external payload.
+run_cmd liftTermElabM do
+  let verso : DocumentKey := ⟨ctx, "notes.verso"⟩
+  let native : DocumentKey := ⟨Context.forSystem `lean `Library, "Notes.lean"⟩
+  let account (format : Name) (doc : DocumentKey) : Realization :=
+    { key := { key with format }, context := doc.context, body := .materialized #[] #[doc] }
+  let base := input #[first] "other"
+  let .ok registry := admit { base with
+    documents := base.documents ++ #[
+      add `proseDoc { key := verso, format := `verso, text := sharedText },
+      -- The context determines native rendering, even with a generic text format.
+      add `nativeDoc { key := native, format := `text, text := sharedText }]
+    realizations := base.realizations ++ #[
+      add `prose (account `verso verso), add `native (account `lean native)] }
+    | throwError "Separately rendered document fixture rejected"
+  let index := RealizationDisplay.Index.build registry
+  let docs := (index.node key.node).realizations.flatMap (·.documents)
+  let #[payload] := index.documents.payloads | throwError "Expected only the Markdown payload"
+  ensure (payload.text == sharedText && docs.size == 3 &&
+    docs.any (fun d => d.format == `markdown && d.digest == some payload.digest) &&
+    docs.any (fun d => d.format == `verso && d.digest.isNone) &&
+    docs.any (fun d => d.name == "Notes.lean" && d.digest.isNone))
+    "Lean and Verso must retain selections without referring to identical external text"
 
 end DocumentSelections
 

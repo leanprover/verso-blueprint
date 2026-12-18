@@ -1440,18 +1440,30 @@ lists realizations and links with their exact keys, readable slugs, and
 `unfinished`, `unassessed`, `review-out-of-date`, `awaiting-review`, `waiting`,
 `linked`, and `complete`. A link also carries `coverageResult` and
 `correspondenceResult` as independent statuses, with `null` for an inapplicable
-projection. Claims have their own standing. The ordered `documents` array on a realization
-keeps each selection's `format`, basename (`name`), opaque `selection` and
-`digest`. The selection identifies the document key, including its context and
-any fragment. Its content may change without changing that key. Neither a
-basename nor a digest identifies a realization or a review subject.
+projection. Claims have their own standing.
+
+The ordered `documents` array on a realization keeps each selection's `format`,
+basename (`name`), opaque `selection` and `digest`. Inline sources may have an
+empty basename. The selection identifies the document key, including its
+context and any fragment. Its content may change without changing that key.
+Neither a basename nor a digest identifies a realization or a review subject.
+
+Treat `selection` as an opaque token within a site. It hashes the document
+key using `Validation.BindingEncoding.documentKey`, so a change to that
+encoding can change the token. The full path is omitted, but someone who
+knows the context can check a guessed path against the hash.
 
 For external text, look up `digest` in the top-level `realizationDocuments`
 array of `{digest, text}` records. Each digest is the lowercase SHA-256 of the
 exact UTF-8 text. Equal text shares one record, even across distinct selections.
-Lean and Verso content rendered separately has `digest: null`. The Lean site
-reader checks references and digests on load. Use `file.realizationDocumentIndex`
-for repeated lookups. A copied site needs no original files.
+Separately rendered Lean and Verso sources have `digest: null`. Both CLI
+modes omit `text` and `byteCount` for these selections. A copied site needs
+no original files.
+
+Load a saved manifest with `Informal.PreviewManifest.readFile` before running
+a query plan. The reader checks document references and digests. Query plans
+assume those checks have passed. Use `file.realizationDocumentIndex` for
+repeated lookups.
 
 `realizations.proofTargets` lists independent Lean proof requirements awaiting
 witnesses. Each entry carries a requirement, including its exact `ref.key`,
