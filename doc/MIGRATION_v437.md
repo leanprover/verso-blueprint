@@ -648,6 +648,11 @@ The saved manifest no longer stores language views. Lean callers use
 `Informal.RealizationDisplay.Node.views`. The CLI still returns `realizations.views`
 in both modes.
 
+Read the realization inventory from `RenderNode` or the manifest's `NodeRow`.
+`BlockData` and `BlockRender.RenderedContent` carry only the assessment and
+completion counts used by the heading. Drop the `realizations` argument
+to `PreviewManifest.Entry.blockData`.
+
 The default `vbp query realizations <label>` response omits document text.
 Pass `--full` to read it. In a generated manifest, follow each selected
 document's `digest` into `realizationDocuments`. Keep selections in authored
