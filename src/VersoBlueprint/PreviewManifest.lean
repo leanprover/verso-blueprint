@@ -1489,8 +1489,7 @@ def Files.withPageExtensions (files : Files) (impls : ExtensionImpls) : Extensio
     |> (Block.withPreviewRendering · renderPreview)
 
 /-- Why `key` does not resolve, for a generation error. -/
-private def PreviewArtifactIndex.unavailableReason (index : PreviewArtifactIndex)
-    (manifest : Index) (key : String) : String :=
+private def Index.unavailableReason (manifest : Index) (key : String) : String :=
   match manifest.findEntry? key with
   | none => s!"{key} has no manifest entry"
   | some entry =>
@@ -1516,7 +1515,7 @@ private def RelatedEntry.finalizePreviewReferences
   if let some primary := (manifest.primaryEntry? row).filter (·.isExternalMarkup) then
     return { entry with previewKey := if index.resolves primary.key then PreviewKey.ofString? primary.key else none }
   let reason := match entry.previewKey with
-    | some key => index.unavailableReason manifest key.value
+    | some key => manifest.unavailableReason key.value
     | none => "it has no default preview"
   throw s!"{context} refers to {entry.label}, but {reason}"
 
@@ -1530,7 +1529,7 @@ private def Entry.finalizePreviewReferences
     Except String Entry := do
   for key in entry.leanCodePreviewKeys do
     unless index.resolves key do
-      throw s!"preview {entry.key} refers to Lean code preview {key}, but {index.unavailableReason manifest key}"
+      throw s!"preview {entry.key} refers to Lean code preview {key}, but {manifest.unavailableReason key}"
     unless (manifest.findEntry? key).any (·.isLeanCodePreview) do
       throw s!"preview {entry.key} lists {key} as Lean code, but it is not a Lean code preview"
   return {
@@ -1548,7 +1547,7 @@ def File.finalizePreviewReferences
   let manifest := file.index
   for (label, key) in index.defaultKeys do
     unless index.resolves key.value do
-      throw s!"the default preview of {label} does not resolve: {index.unavailableReason manifest key.value}"
+      throw s!"the default preview of {label} does not resolve: {manifest.unavailableReason key.value}"
   let rows ← file.nodes.mapM fun row => do
     let some node := row.bodyless | return row
     let context := s!"node {row.label}"
