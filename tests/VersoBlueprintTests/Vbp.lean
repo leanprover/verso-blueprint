@@ -4569,8 +4569,8 @@ end TypedFrontier
           edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular, defaultVisible := true }
       ]
       relations := #[
-        { key := doneLinkKey, kind := .formalization, source := #[doneProse], target := #[doneLean] },
-        { key := openLinkKey, kind := .correspondence, source := #[openRootKey], target := #[openLean] }
+        { key := doneLinkKey, kind := .formalization, source := #[doneProse], target := #[doneLean], standing := doneLink.standing },
+        { key := openLinkKey, kind := .correspondence, source := #[openRootKey], target := #[openLean], standing := openLink.standing }
       ]
       requirements := #[
         { key := openReq, prerequisites := #[], status := .pending, ordinaryNative := true }
@@ -4874,6 +4874,26 @@ end TypedFrontier
       (jsonArrayField? prereqFull "nextActions").any (fun rows =>
         rows.size == 1 && (rows[0]?.bind (jsonStringField? · "kind")) == some "review-correspondence") do
     throw <| IO.userError s!"Uncited off-site review prerequisite lost relation or action: compact={prereqCompact.compress}\nfull={prereqFull.compress}"
+  -- An endpoint can be reached solely through a prerequisite, without a
+  -- citation or a visit to the endpoint's realization vertex.
+  let viaEndpoint : ManifestFile := {
+    nodes := prereqOffReviewManifest.nodes
+    frontier := {
+      relations := completeCorrOffsite.frontier.relations
+      requirements := #[
+        { key := prereqRootReq, prerequisites := #[offReqA], status := .complete, ordinaryNative := false },
+        { key := offReqA, prerequisites := #[], status := .complete, ordinaryNative := false }
+      ]
+    }
+  }
+  let .ok viaFull := executeQuery viaEndpoint ["frontier", "multi_anchor_root", "--full"]
+    | throw <| IO.userError "Failed to query an endpoint reached by a prerequisite"
+  let .ok viaCompact := executeQuery viaEndpoint ["frontier", "multi_anchor_root"]
+    | throw <| IO.userError "Failed to query compact frontier via an endpoint prerequisite"
+  unless (jsonArrayField? viaFull "relations").any (fun rows =>
+      rows.map (jsonField? · "key") == #[some (toJson offLink)]) &&
+      (jsonField? viaCompact "counts" >>= (jsonNatField? · "omittedCompletedRelations")) == some 1 do
+    throw <| IO.userError "Lost the relation incident to a prerequisite's realization"
   -- Regression 3: depth-8 vs depth-80 settled chain and completed root links stay O(1) in compact mode.
   let buildChainManifest (depth : Nat) : ManifestFile := Id.run do
     let rootL := label "chain_root"

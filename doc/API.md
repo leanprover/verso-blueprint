@@ -760,6 +760,9 @@ all reachable prerequisites internally so `nextActions`, `unresolvedPrerequisite
 and `cycles` stay exact, while settled/completed ancestor realizations and
 completed relations are omitted from `dependencies` and `relations` and summarized
 in `counts.omittedCompletedAncestors` and `counts.omittedCompletedRelations`.
+A relation's captured standing determines whether to omit it, including
+when none of its endpoints has a rendered card. Reaching an endpoint's
+check through a prerequisite also reaches its incident relations.
 Emitted `dependencies` record compact `[origin, format, role]` realization tuples
 with `depth`, `via` vertex tuples, and `edgePurpose`; `nextActions` and `cycles`
 `path` steps expose `to` (vertex tuple) and `edgePurpose`, collapsing contiguous
