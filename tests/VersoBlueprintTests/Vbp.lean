@@ -3907,16 +3907,23 @@ end TypedFrontier
   let payloads := texts.map fun text => Informal.RealizationDocuments.Payload.mk (Informal.SHA256.text text) text
   let docs := payloads.map fun p => Informal.RealizationDocuments.Selection.mk
     s!"selection-{p.text.utf8ByteSize}" "notes.md" `markdown (some p.digest)
+  let rendered := #[
+    Informal.RealizationDocuments.Selection.mk "verso" "notes.verso" `verso none,
+    Informal.RealizationDocuments.Selection.mk "native" "Notes.lean" `lean none]
+  let account (format : Name) (selections : Array Informal.RealizationDocuments.Selection) :
+      Informal.RealizationDisplay.Realization := {
+    key := ⟨label "--site", `P, format, `statement⟩, project := "P"
+    language := format.toString, slug := format.toString, role := "statement"
+    system := if format == `lean then some `lean else none
+    standing := .unassessed, documents := selections }
+  let accounts := #[account `markdown docs] ++ rendered.map (fun d => account d.format #[d])
   let dashManifest : ManifestFile := {
     realizationDocuments := payloads
     nodes := #[
       mkRow "-draft" (some .theorem) none,
       mkRow "--full" (some .theorem) none,
       { mkRow "--site" (some .theorem) none with
-        realizations := { realizations := #[{
-          key := ⟨label "--site", `P, `markdown, `statement⟩, project := "P"
-          slug := "md", role := "statement", language := "markdown", standing := .unassessed
-          documents := docs }] } },
+        realizations := { realizations := accounts } },
       mkRow "--" (some .theorem) none
     ]
   }
@@ -3963,13 +3970,17 @@ end TypedFrontier
       let actual := do
         let root ← Json.parse out
         let node ← root.getObjVal? "realizations"
-        let rows ← node.getObjVal? "realizations"
-        let row ← rows.getArrVal? 0
-        row.getObjVal? "documents"
+        let rows ← (node.getObjVal? "realizations").bind Json.getArr?
+        rows.mapM (fun row => Json.getObjVal? row "documents")
       let expected := docs.zipWith (fun doc text =>
         let entry := (toJson doc).setObjVal! "byteCount" (toJson text.utf8ByteSize)
         if args.contains "--full" then entry.setObjVal! "text" (.str text) else entry) texts
-      unless code == 0 && actual.toOption == some (.arr expected) do
+      -- Even --full must omit text and byteCount when digest is null.
+      let expectedRows := #[Json.arr expected] ++ rendered.map fun d =>
+        Json.arr #[Json.mkObj [
+          ("selection", toJson d.selection), ("name", toJson d.name),
+          ("format", toJson d.format), ("digest", .null)]]
+      unless code == 0 && actual.toOption == some expectedRows do
         throw <| IO.userError s!"CLI realizations failed for {cliArgs}: code={code}, out={out}"
     -- A literal `--` is a node label here. Quoting protects a label named `--site`.
     for (nodeArgs, expectedLabel) in [
