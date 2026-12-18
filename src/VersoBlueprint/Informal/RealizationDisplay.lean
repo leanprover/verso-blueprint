@@ -200,9 +200,6 @@ structure Node where
   realizations : Array Realization := #[]
   /-- Links with an endpoint among this node's realizations. -/
   links : Array Link := #[]
-  /-- The views a reader can switch between, Lean first. Empty when the node has
-  nothing beyond its Lean code and informal text, so it offers no switch. -/
-  views : Array View := #[]
   /-- Checked proof requests without a witness. They do not create realizations. -/
   proofTargets : Array ProofTarget := #[]
   /-- Requirements elsewhere that the node's open requirements wait on, directly
@@ -221,15 +218,17 @@ block already shows it, so it is a view only when a link touches it. -/
 def informalLanguage (language : String) : Bool :=
   language == "verso" || language == "tex" || language == "markdown"
 
-/-- The views of a node with these realizations and links, Lean first, then in
-realization order. -/
-def views (realizations : Array Realization) (links : Array Link) (owner : String) : Array View := Id.run do
-  let mut linkedSlugs : Std.HashSet String := {}
+/-- Derive language choices on demand. Only exact endpoints can make
+informal text visible. Slugs and label spellings are presentation data. -/
+def Node.views (node : Node) : Array View := Id.run do
+  let realizations := node.realizations
+  let links := node.links
+  let mut linked : Std.HashSet Realizations.RealizationKey := {}
   for link in links do
     for address in link.source ++ link.target do
-      if address.node == owner then linkedSlugs := linkedSlugs.insert address.slug
+      linked := linked.insert address.key
   let linkedLanguages := realizations.foldl (init := ({} : Std.HashSet String)) fun seen row =>
-    if linkedSlugs.contains row.slug then seen.insert row.language else seen
+    if linked.contains row.key then seen.insert row.language else seen
   let visible := realizations.filter fun r => !informalLanguage r.language || linkedLanguages.contains r.language
   let offersSwitch := !links.isEmpty || visible.any fun r => r.language != "lean" && !informalLanguage r.language
   unless offersSwitch do return #[]
@@ -576,7 +575,7 @@ def Index.node (index : Index) (label : Name) : Node :=
     incident.flatMap fun link => (index.registry.claimsForTranslation link.key).flatMap (·.required)
   let realizations := own.map index.realization
   let links := incident.map index.link
-  { realizations, links, views := views realizations links (label.toString (escape := false))
+  { realizations, links
     proofTargets := targets.filterMap fun request => do
       let .realization key := request.subject | none
       let names := Realizations.canonical (index.specificationNames.getD key #[])

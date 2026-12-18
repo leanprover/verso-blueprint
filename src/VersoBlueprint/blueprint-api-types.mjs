@@ -373,23 +373,11 @@
  */
 
 /**
- * One way to read a node: its realizations in one language.
- *
- * @typedef {Object} BlueprintRealizationView
- * @property {string} language Realization language, such as `lean` or `rocq`.
- * @property {string[]} realizations Slugs of the node's realizations in this language, in key order.
- * @property {BlueprintValidationStanding} standing Minimum registry standing of the realizations in this view.
- * @property {string} role Role of the realization with the minimum standing when the realizations disagree.
- * @property {string[]} through For a `linked` view, the links tying its realizations to checked content; otherwise empty.
- */
-
-/**
  * A node's realizations and the links that touch them.
  *
  * @typedef {Object} BlueprintRealizationDisplay
  * @property {BlueprintRealization[]} realizations The node's realizations, in key order.
  * @property {BlueprintRealizationLink[]} links Links with an endpoint among them.
- * @property {BlueprintRealizationView[]} views Views a reader can switch between, Lean first; empty when the node has nothing beyond its Lean code and informal text.
  * @property {BlueprintRealizationRequirement[]} proofTargets Explicit proof requirements without witnesses. Each entry includes its specification names.
  * @property {BlueprintRealizationRequirement[]} prerequisites Requirements elsewhere that the node's open requirements wait on, directly or through others.
  */

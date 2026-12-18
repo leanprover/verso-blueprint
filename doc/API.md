@@ -1515,7 +1515,9 @@ are read back into separate reasons, with the `node` they concern. This reading
 is temporary: once checkers record these details as data, the reasons come from
 that data instead.
 
-`realizations.views` lists ways to read the node, Lean first. Informal text is a
+Use `Informal.RealizationDisplay.Node.views` to derive the available languages
+from the node's realizations and exact link endpoints. The CLI includes this
+result in `realizations.views`, Lean first. The saved site omits it. Informal text is a
 view when a link touches it, and a node with only Lean code and unlinked prose
 has no view switch. A view gives the slugs of its realizations, the minimum of
 their standings in registry order, and the role of that realization when they
