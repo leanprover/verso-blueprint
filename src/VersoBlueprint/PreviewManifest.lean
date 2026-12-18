@@ -888,11 +888,9 @@ def Entry.primarySource? (entry : Entry) : Option Informal.Source.Ref :=
 
 /-- Convert manifest entry metadata to the shared informal block model. -/
 def Entry.blockData (entry : Entry) (assessment : Option Validation.NodeAssessment := none)
-    (realizations : Informal.RealizationDisplay.Node := {})
     (completion : Option Realizations.Assessment.Completion.Counts := none) : Informal.BlockData := {
   completion
   assessment
-  realizations
   toBlockMetadata := entry.toBlockMetadata
   kind := entry.kind.getD .theorem
   role := if entry.facet == .proof then .proof else .authoredStatement
@@ -2270,6 +2268,7 @@ private def blockCodeData?
 external markup keeps its distinct resource key. -/
 private structure SiteInput where
   canonical : BlockData
+  realizations : RealizationDisplay.Node
   markup : Array Data.ExternalMarkup
   statement? : Option (EntryKind × RenderingResolution.Facet)
   proof? : Option RenderingResolution.Facet
@@ -2350,7 +2349,7 @@ private def prepareSiteInputs (state : TraverseState) (logError : String → IO 
         | none => if markup.isEmpty then none else
             some (.externalMarkup, resolve (PreviewCache.Entry.ofBlocks label .statement #[]))
       let proof? := (facets[PreviewCache.proofKey label]?).join.map resolve
-      inputs := inputs.push { canonical, markup, statement?, proof? }
+      inputs := inputs.push { canonical, realizations := node.realizations, markup, statement?, proof? }
   for label in requested do
     logError s!"Blueprint manifest: missing rendering node for '{label}'"
   return inputs.qsort fun a b => a.canonical.traversalOrderLess b.canonical
@@ -2462,6 +2461,7 @@ private abbrev SiteEntry := Entry × Option RenderedResource
 
 private structure SiteNode where
   canonical : BlockData
+  realizations : RealizationDisplay.Node
   statement? : Option SiteEntry
   proof? : Option SiteEntry
 
@@ -2478,7 +2478,7 @@ private def SiteNode.row (state : TraverseState) (node : SiteNode) : NodeRow := 
       parentTitle := blockParentTitle? state data
       uses := buildUsesRelations state data, usedBy := buildUsedByRelations state data }
   return {
-    label := data.label, assessment := data.assessment, completion := data.completion, realizations := data.realizations
+    label := data.label, assessment := data.assessment, completion := data.completion, realizations := node.realizations
     primaryKey := primary.map (·.1.key), bodyless }
 
 /-- Among available facets prefer prose, then code alone, then a source witness.
@@ -2628,7 +2628,7 @@ private def buildSiteNodes (impls : ExtensionImpls) (logError : String → IO Un
     let (proof?, next) ← match input.proof? with
       | some facet => render .block facet next
       | none => pure (none, next)
-    nodes := nodes.push { canonical := input.canonical, statement?, proof? }
+    nodes := nodes.push { canonical := input.canonical, realizations := input.realizations, statement?, proof? }
     hovers := next
   return (nodes, hovers)
 

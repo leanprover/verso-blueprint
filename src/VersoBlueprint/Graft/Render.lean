@@ -146,7 +146,6 @@ private def resolveRenderedContent
   return .ok {
     assessment := row.bind (·.assessment)
     completion := row.bind (·.completion)
-    realizations := (row.map (·.realizations)).getD {}
     body
     codeBodies
     codeData := withFacetExternalChecks codeData entry.codeData
