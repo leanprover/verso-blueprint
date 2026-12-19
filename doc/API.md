@@ -1370,8 +1370,9 @@ a node with a Lean statement ready for a proof. `proseOnlyCount` instead
 counts nodes with prose and no native role. Neither count bounds the other.
 
 The generator uses `snapshot.completionWithFrontier` to produce the completion
-index and frontier together. It stores only unfinished judgments, attached to
-their existing requirement and relation rows or listed in `openRealizations`.
+index, frontier and matching `realizationDocuments` table together. For
+completion it records only unfinished judgments, attached to their existing
+requirement and relation rows or listed in `openRealizations`.
 Relation rows carry `openRequests`. A requirement counts as unfinished
 when its `openCodes` field is present, including an empty array. Its current
 causes are in `blockedBy`. The CLI checks the uniqueness of outstanding identities and reconciles

@@ -50,8 +50,7 @@ elab "blueprint_render_model%" : term => do
   let snapshot ← match snapshot with
     | .ok snapshot => pure snapshot
     | .error issues => throwError m!"Cannot capture Blueprint realization state: {repr issues}"
-  let documents := RealizationDocuments.capture snapshot.registry
-  let (completion, frontier) := snapshot.completionWithFrontier documents
+  let (completion, frontier, realizationDocuments) := snapshot.completionWithFrontier
   let actionableStages := frontier.actionableStageMap
   let assessments := snapshot.assessmentMap
   let assessmentFor (label : Name) :=
@@ -92,7 +91,7 @@ elab "blueprint_render_model%" : term => do
   let model : RenderModel := {
     nodes, graph, summary
     frontier
-    realizationDocuments := documents.payloads
+    realizationDocuments
     docstringBlocks := snapshot.renderDocstringBlocks
     externalDeclSnippets
     projectTexPreludeChunks }

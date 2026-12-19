@@ -109,7 +109,7 @@ private def expectV6 (r : Registry) (key : RequirementKey) (digest : String) : I
     expectV6 r dependent "27580f8a90bcdc09d06ad3cb312333ef6430af9ca3836c37fe2cf75ca957f613"
 
 private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) : IO Frontier.Snapshot := do
-  let (_, frontier) := (Assessment.Snapshot.ofAssessment {} registry #[] expanded {}).completionWithFrontier
+  let (_, frontier, _) := (Assessment.Snapshot.ofAssessment {} registry #[] expanded {}).completionWithFrontier
   IO.ofExcept (fromJson? (toJson frontier))
 
 #eval show IO Unit from do
@@ -165,7 +165,7 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
   let owner := key main .statement
   let a := Policies.reviewKey owner `criterion left
   let b := Policies.reviewKey owner `criterion right
-  let (_, frontier) := assessed.completionWithFrontier
+  let (_, frontier, _) := assessed.completionWithFrontier
   let saved : Frontier.Snapshot ← IO.ofExcept <| fromJson? (toJson frontier)
   expect "both reviews remain independently addressable after reload"
     (#[a, b].all fun k => saved.actions.any (·.action == .reviewCorrespondence k))

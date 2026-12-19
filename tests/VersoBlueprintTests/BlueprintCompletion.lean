@@ -58,7 +58,7 @@ private def ensure (condition : Bool) (message : String) : TermElabM Unit :=
 sorted by request so duplicates remain visible. -/
 private def openRequests (snapshot : Assessment.Snapshot) :
     TermElabM (Array (Request × Option Name) × Array (Request × Option Name)) := do
-  let (_, frontier) := snapshot.completionWithFrontier
+  let (_, frontier, _) := snapshot.completionWithFrontier
   let rows ← foldOutstandingM frontier #[] fun out (row : Outstanding) => pure (out.push (row.request, row.node?))
   let items := (snapshot.completionItems.filter (!·.result.complete)).map fun item => (item.request, item.node?)
   let sort (pairs : Array (Request × Option Name)) := pairs.qsort fun a b => compare a.1 b.1 == .lt
@@ -74,7 +74,7 @@ run_cmd liftTermElabM do
       index.progress.unassessedNodes == 1 && index.byNode[`C]? == some ⟨0, 0⟩)
     "A blueprint-only review must stay visible even when all assessed nodes are complete"
   let request := Request.correspondence link
-  let (projected, frontier) := snapshot.completionWithFrontier
+  let (projected, frontier, _) := snapshot.completionWithFrontier
   let selected ← foldOutstandingM frontier (#[] : Array Outstanding) fun out row => pure (out.push row)
   ensure (projected.progress == index.progress && selected.size == 1 && selected.any (fun row =>
       row.request == request && row.node?.isNone && row.result.status == .pending &&
@@ -206,7 +206,7 @@ run_cmd liftCoreM do
 
 run_cmd liftTermElabM do
   let .ok snapshot ← Assessment.run | throwError "Could not assess the witnesses"
-  let (index, frontier) := snapshot.completionWithFrontier
+  let (index, frontier, _) := snapshot.completionWithFrontier
   ensure (index.byNode[`A]? == some ⟨1, 2⟩ && index.byNode[`matching]? == some ⟨3, 3⟩ &&
       index.byNode[`unrelated]? == some ⟨1, 3⟩ && index.progress.blueprint == ⟨6, 10⟩)
     "The statement, proof subject and independently requested result must count exactly once"
