@@ -2246,10 +2246,9 @@ lake exe vbp build
 lake exe vbp build --serve
 ```
 
-Use `build --output <dir>` to choose a destination and `query --site <dir>` or
-`check --site <dir>` to read one. Paths must be nonempty; prefix a path beginning
-with `-` with `./`. Argument errors exit with code 2 before loading the project
-or generated data. `check` accepts only `--site <dir>` and rejects extra arguments.
+Use `build --output <dir>` to choose a destination and `query --site <dir>` to
+read one. Paths must be nonempty; prefix a path beginning with `-` with `./`.
+Argument errors exit with code 2 before loading the project or generated data.
 
 `build` discovers the generator and uses Lake to build its imports. It gives the
 generator a fresh output directory and publishes the result only after the

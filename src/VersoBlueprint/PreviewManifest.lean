@@ -1419,8 +1419,10 @@ def Entry.isExternalMarkup (entry : Entry) : Bool :=
 def Entry.isLeanCodePreview (entry : Entry) : Bool :=
   entry.targetKind == .leanDecl || entry.targetKind == .inlineLeanCode
 
+/-- `defaultKeys` are the default previews to check and serve: generation's own selection, or
+those a written manifest advertises. -/
 private def PreviewArtifactIndex.ofKeys
-    (manifest : File) (bodyKeys : Array String) :
+    (manifest : File) (bodyKeys : Array String) (defaultKeys : Lean.NameMap PreviewKey) :
     PreviewArtifactIndex := Id.run do
   let codePreviewKeys := manifest.previews.foldl
     (fun (keys : Std.HashSet String) entry =>
@@ -1429,24 +1431,25 @@ private def PreviewArtifactIndex.ofKeys
   let bodyKeys := bodyKeys.foldl (fun (keys : Std.HashSet String) key => keys.insert key) {}
   let hasCodePair (key : String) := codePreviewKeys.contains key && bodyKeys.contains key
   let mut previewKeys : Std.HashSet String := {}
-  let mut defaultKeys : Lean.NameMap PreviewKey := {}
   for entry in manifest.previews do
     if entry.codeOnlyPreview then
       if entry.leanCodePreviewKeys.isEmpty ||
           !entry.leanCodePreviewKeys.all (fun k => k != entry.key && hasCodePair k) then continue
     else unless bodyKeys.contains entry.key do continue
     previewKeys := previewKeys.insert entry.key
-    if entry.defaultPreview then
-      if let some key := PreviewKey.ofString? entry.key then
-        defaultKeys := defaultKeys.insert entry.label key
   return { previewKeys, defaultKeys }
 
 /-- A preview's body is its typed prose or its rendered fragment. -/
 def PreviewArtifactIndex.ofArtifacts
     (manifest : File) (htmlCache : HtmlCache.File) : PreviewArtifactIndex :=
-  PreviewArtifactIndex.ofKeys manifest <|
-    (htmlCache.entries.filter (·.hasBody) |>.map (·.key)) ++
-      (manifest.previews.filter (·.typedBody.isSome) |>.map (·.key))
+  let advertised := manifest.previews.foldl (init := ({} : Lean.NameMap PreviewKey)) fun keys entry =>
+    match entry.defaultPreview, PreviewKey.ofString? entry.key with
+    | true, some key => keys.insert entry.label key
+    | _, _ => keys
+  PreviewArtifactIndex.ofKeys manifest
+    ((htmlCache.entries.filter (·.hasBody) |>.map (·.key)) ++
+      (manifest.previews.filter (·.typedBody.isSome) |>.map (·.key)))
+    advertised
 
 /-- Index the retained output pair once for page-rendering consumers. -/
 def PreviewArtifactIndex.ofFiles (files : Files) : PreviewArtifactIndex :=
@@ -2172,13 +2175,8 @@ private def externalMarkupArray (state : TraverseState) (label : Name) :
     Array Informal.Data.ExternalMarkup :=
   (Informal.TraversalIndex.ExternalMarkup.data? state label).map (·.markup.toArray) |>.getD #[]
 
-/-- A group's displayed title, falling back to its label, and whether it was declared. -/
-private def groupRelationHeader (state : TraverseState) (parent : Name) : String × Bool :=
-  ((Informal.TraversalIndex.Groups.title? state parent).getD (labelString parent),
-    (Informal.TraversalIndex.Groups.data? state parent).isSome)
-
 private def blockParentTitle? (state : TraverseState) (blockData : Informal.BlockData) : Option String :=
-  blockData.parent.map fun parent => (groupRelationHeader state parent).1
+  blockData.parent.map fun parent => (Informal.TraversalIndex.Groups.header state parent).1
 
 private def externalDeclsFromLeanPreviewKeys
     (state : TraverseState)
@@ -2343,7 +2341,7 @@ def groupRelationForEntry? (state : TraverseState) (entry : Entry) : Option Grou
   let labels ← Informal.TraversalIndex.RelatedPanelGroupMembersCache.data? state parent
   let entries := labels.filterMap fun label =>
     (RenderingResolution.canonical state label).toOption.map (relatedEntryForBlock state)
-  let (title, declared) := groupRelationHeader state parent
+  let (title, declared) := Informal.TraversalIndex.Groups.header state parent
   pure { label := parent, title, declared, entries }
 
 private def blockSemanticManifestEntry
@@ -2439,7 +2437,7 @@ private def buildGroupRelations (state : TraverseState) (nodes : Array SiteNode)
     match indexes.get? parent with
     | some index => groups := groups.modify index fun group => { group with entries := group.entries.push member }
     | none =>
-      let (title, declared) := groupRelationHeader state parent
+      let (title, declared) := Informal.TraversalIndex.Groups.header state parent
       indexes := indexes.insert parent groups.size
       groups := groups.push { label := parent, title, declared, entries := #[member] }
   return groups
@@ -2757,6 +2755,9 @@ private def buildCitationEntries
       logError s!"Blueprint manifest: malformed citation preview entry {err.canonicalName}: {err.message}"
     | .ok stored =>
       let citation := stored.data
+      if stored.canonicalName != citation.key then
+        logError s!"Blueprint manifest: citation preview key {stored.canonicalName} disagrees with its citation {citation.key}"
+        continue
       let (html, hoverState') ← renderCitationEntryHtml impls logError state citation hoverState
       hoverState := hoverState'
       if PreviewResources.htmlIsBlank html then
@@ -2891,7 +2892,7 @@ def buildPreviewDataFiles
   let bodyKeys := htmlEntries.filterMap fun resource => do
     guard (resource.html.isSome || !resource.proseBlocks.isEmpty)
     return resource.key
-  let index := { PreviewArtifactIndex.ofKeys manifest bodyKeys with defaultKeys }
+  let index := PreviewArtifactIndex.ofKeys manifest bodyKeys defaultKeys
   let graphKey? := index.defaultKey?
   let mut graphEntries := #[]
   for decoded in Informal.GraphApi.cachedEntries state (some graphKey?) do

@@ -781,9 +781,9 @@ optional `parent` label and a resolved `parentTitle` display convenience, while
 the top-level `groups` catalog stores each group's declaration state and
 traversal-ordered statement members once. Lean and browser consumers join
 through the parent label instead of copying the same sibling array into every
-preview entry. The generated-data checker and browser loader enforce the join in
-both directions, including unique ownership and agreement between the catalog
-title and each entry's `parentTitle` convenience field.
+preview entry. Generation builds both from the same included nodes and takes the
+catalog title and each entry's `parentTitle` from `TraversalIndex.Groups.header`,
+so the join holds by construction.
 
 Consumers should join the two files by preview key at the last responsible
 moment. A renderer may use the manifest entry to decide what the object means
@@ -1223,9 +1223,9 @@ predicates. `Informal.PreviewManifest.previewMetadataLosses` audits whether
 traversal-preview Lean metadata, including bodyless `(lean := ...)` payloads,
 survived manifest construction. Preview-data generation reports non-empty audit
 results as warnings while traversal state is still available. Generated-data
-tools such as `VersoBlueprint.Vbp` operate after that boundary, so they validate
-manifest/cache consistency instead of reconstructing traversal-only audits;
-neither layer should own a parallel selector model.
+tools such as `VersoBlueprint.Vbp` operate after that boundary and only query the
+written files; they do not reconstruct traversal-only audits, and neither layer
+should own a parallel selector model.
 
 The work queue joins frontier actions with the captured node catalog and
 assessment. A graph block can select a subset of nodes without changing the

@@ -175,3 +175,18 @@ def compose_blueprint(package_root: Path, project: ComposedBlueprint, *, verbose
                 cwd=project.project_dir,
                 label=f"{project.project_id}: compose Blueprint",
             )
+            # The generator may succeed without writing Blueprint data; require a queryable site.
+            run_with_heartbeat(
+                lean_low_priority_command(
+                    package_root,
+                    "lake",
+                    "exe",
+                    "vbp",
+                    "query",
+                    "--site",
+                    str(project.output_dir),
+                    "stats",
+                ),
+                cwd=project.project_dir,
+                label=f"{project.project_id}: query composed Blueprint",
+            )

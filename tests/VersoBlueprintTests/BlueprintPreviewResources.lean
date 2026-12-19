@@ -575,16 +575,15 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
   let index := PreviewManifest.PreviewArtifactIndex.ofArtifacts manifest {}
   unless !index.resolves key do
     throw <| IO.userError "A code-only preview without members resolved"
-  -- Generation selects default previews itself; one that does not resolve fails it.
-  let some defaultKey := PreviewKey.ofString? key | throw <| IO.userError "Invalid preview key"
-  let advertised := { index with defaultKeys := ({} : Lean.NameMap PreviewKey).insert entry.label defaultKey }
-  match manifest.finalizePreviewReferences advertised with
+  -- A default preview that does not resolve fails generation.
+  match manifest.finalizePreviewReferences index with
   | .error message =>
     unless hasSubstr message "the default preview of code_without_fragment does not resolve" &&
         hasSubstr message "is a code-only preview without its Lean code" do
       throw <| IO.userError s!"Unexpected default-preview error: {message}"
   | .ok _ => throw <| IO.userError "A code-only default preview without members passed generation"
-  unless (manifest.finalizePreviewReferences index).isOk do
+  let unadvertised : PreviewManifest.File := { previews := #[{ entry with defaultPreview := false }] }
+  unless (unadvertised.finalizePreviewReferences (.ofArtifacts unadvertised {})).isOk do
     throw <| IO.userError "An unadvertised code-only preview without members was rejected"
 
 end Verso.VersoBlueprintTests.BlueprintPreviewResources

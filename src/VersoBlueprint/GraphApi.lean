@@ -45,9 +45,9 @@ private def enrichNode (state : TraverseState) (node : Informal.Graph.NodeData) 
 
 private def enrichGroup (state : TraverseState) (group : Informal.Graph.GroupMetadata) :
     Informal.Graph.GroupMetadata :=
-  match Informal.TraversalIndex.Groups.title? state group.label with
-  | some title => { group with title, declared := true }
-  | none => group
+  match Informal.TraversalIndex.Groups.header state group.label with
+  | (title, true) => { group with title, declared := true }
+  | (_, false) => group
 
 private def hasTraversalNode (state : TraverseState) (label : Name) : Bool :=
   Informal.TraversalIndex.Nodes.hasRenderedOccurrence state label

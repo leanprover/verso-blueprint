@@ -1329,7 +1329,7 @@ and never through itself. -/
 #guard_msgs in
 #eval
   show Bool from
-    match VersoBlueprint.Vbp.Main.parseSiteOptions ["--site", "_out/custom", "node", "addition_assoc"] {} with
+    match VersoBlueprint.Vbp.Main.parseQuerySiteOptions ["--site", "_out/custom", "node", "addition_assoc"] with
     | .ok opts =>
         opts.site.toString == "_out/custom" &&
           opts.rest == ["node", "addition_assoc"]
@@ -1339,7 +1339,7 @@ and never through itself. -/
 #guard_msgs in
 #eval
   show Bool from
-    match VersoBlueprint.Vbp.Main.parseSiteOptions ["--site"] {} with
+    match VersoBlueprint.Vbp.Main.parseQuerySiteOptions ["--site"] with
     | .ok _ => false
     | .error err => err.contains "missing value after --site"
 
@@ -1358,10 +1358,10 @@ info: true -/
     let invalid := ["", "  ", "--serve", "-h"]
     invalid.all (fun path =>
       !(VersoBlueprint.Vbp.Main.parseBuildOptions ["--output", path] {}).isOk &&
-      !(VersoBlueprint.Vbp.Main.parseSiteOptions ["--site", path] {}).isOk) &&
+      !(VersoBlueprint.Vbp.Main.parseQuerySiteOptions ["--site", path]).isOk) &&
     ["./-site", " output with spaces "].all (fun path =>
       match VersoBlueprint.Vbp.Main.parseBuildOptions ["--output", path] {},
-          VersoBlueprint.Vbp.Main.parseSiteOptions ["labels", "--site", path] {} with
+          VersoBlueprint.Vbp.Main.parseQuerySiteOptions ["labels", "--site", path] with
       | .ok build, .ok query =>
           build.output.toString == path && query.site.toString == path && query.rest == ["labels"]
       | _, _ => false)

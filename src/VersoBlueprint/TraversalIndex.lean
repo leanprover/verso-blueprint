@@ -680,10 +680,14 @@ def data? (state : TraverseState) (label : Name) : Option Informal.GroupBlockDat
 def saveData (state : TraverseState) (label : Name) (data : Json) : TraverseState :=
   saveObjectData state domainName label.toString data
 
-/-- A declared group's authored title: its header, unless that is blank. -/
-def title? (state : TraverseState) (label : Name) : Option String := do
-  let header := (← data? state label).header.trimAscii.toString
-  if header.isEmpty then none else some header
+/-- A group's displayed title and whether it was declared. A declared group shows its header
+unless that is blank; otherwise the title is the label's public form. -/
+def header (state : TraverseState) (label : Name) : String × Bool :=
+  match data? state label with
+  | some data =>
+    let header := data.header.trimAscii.toString
+    (if header.isEmpty then Data.Label.publicString label else header, true)
+  | none => (Data.Label.publicString label, false)
 
 end Groups
 

@@ -392,14 +392,6 @@ structure SiteOptions where
   site : FilePath := VersoBlueprint.Vbp.defaultSite
   rest : List String := []
 
-partial def parseSiteOptions : List String → SiteOptions → Except String SiteOptions
-  | [], opts => .ok { opts with rest := opts.rest.reverse }
-  | "--site" :: dir :: args, opts => do
-      let site ← parsePathOption "--site" dir
-      parseSiteOptions args { opts with site }
-  | "--site" :: [], _ => .error "missing value after --site"
-  | arg :: args, opts => parseSiteOptions args { opts with rest := arg :: opts.rest }
-
 partial def parseQuerySiteOptions (args : List String) (opts : SiteOptions := {})
     (valueOptions : List String := []) : Except String SiteOptions :=
   match args with
