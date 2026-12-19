@@ -1424,10 +1424,12 @@ def Entry.isExternalMarkup (entry : Entry) : Bool :=
 def Entry.isLeanCodePreview (entry : Entry) : Bool :=
   entry.targetKind == .leanDecl || entry.targetKind == .inlineLeanCode
 
-/-- `defaultKeys` are the default previews to check and serve: generation's own selection, or
-those a written manifest advertises. -/
-private def PreviewArtifactIndex.ofKeys
-    (manifest : File) (bodyKeys : Array String) (defaultKeys : Lean.NameMap PreviewKey) :
+/-- Index `manifest` given the keys that have a body. Generation passes its own default
+selection as `defaultKeysOverride?`, which `File.finalizePreviewReferences` then requires to
+resolve. Without it, the index serves the defaults the manifest advertises that resolve. -/
+def PreviewArtifactIndex.ofKeys
+    (manifest : File) (bodyKeys : Array String)
+    (defaultKeysOverride? : Option (Lean.NameMap PreviewKey) := none) :
     PreviewArtifactIndex := Id.run do
   let codePreviewKeys := manifest.previews.foldl
     (fun (keys : Std.HashSet String) entry =>
@@ -1436,25 +1438,25 @@ private def PreviewArtifactIndex.ofKeys
   let bodyKeys := bodyKeys.foldl (fun (keys : Std.HashSet String) key => keys.insert key) {}
   let hasCodePair (key : String) := codePreviewKeys.contains key && bodyKeys.contains key
   let mut previewKeys : Std.HashSet String := {}
+  let mut defaultKeys : Lean.NameMap PreviewKey := {}
   for entry in manifest.previews do
     if entry.codeOnlyPreview then
       if entry.leanCodePreviewKeys.isEmpty ||
           !entry.leanCodePreviewKeys.all (fun k => k != entry.key && hasCodePair k) then continue
     else unless bodyKeys.contains entry.key do continue
     previewKeys := previewKeys.insert entry.key
-  return { previewKeys, defaultKeys, defaultKeyValues := defaultKeyValueSet defaultKeys }
+    if defaultKeysOverride?.isNone && entry.defaultPreview then
+      if let some key := PreviewKey.ofString? entry.key then
+        defaultKeys := defaultKeys.insert entry.label key
+  let finalDefaultKeys := defaultKeysOverride?.getD defaultKeys
+  return { previewKeys, defaultKeys := finalDefaultKeys, defaultKeyValues := defaultKeyValueSet finalDefaultKeys }
 
 /-- A preview's body is its typed prose or its rendered fragment. -/
 def PreviewArtifactIndex.ofArtifacts
     (manifest : File) (htmlCache : HtmlCache.File) : PreviewArtifactIndex :=
-  let advertised := manifest.previews.foldl (init := ({} : Lean.NameMap PreviewKey)) fun keys entry =>
-    match entry.defaultPreview, PreviewKey.ofString? entry.key with
-    | true, some key => keys.insert entry.label key
-    | _, _ => keys
-  PreviewArtifactIndex.ofKeys manifest
-    ((htmlCache.entries.filter (·.hasBody) |>.map (·.key)) ++
-      (manifest.previews.filter (·.typedBody.isSome) |>.map (·.key)))
-    advertised
+  PreviewArtifactIndex.ofKeys manifest <|
+    (htmlCache.entries.filter (·.hasBody) |>.map (·.key)) ++
+      (manifest.previews.filter (·.typedBody.isSome) |>.map (·.key))
 
 /-- Index the retained output pair once for page-rendering consumers. -/
 def PreviewArtifactIndex.ofFiles (files : Files) : PreviewArtifactIndex :=
@@ -2897,7 +2899,7 @@ def buildPreviewDataFiles
   let bodyKeys := htmlEntries.filterMap fun resource => do
     guard (resource.html.isSome || !resource.proseBlocks.isEmpty)
     return resource.key
-  let index := PreviewArtifactIndex.ofKeys manifest bodyKeys defaultKeys
+  let index := PreviewArtifactIndex.ofKeys manifest bodyKeys (defaultKeysOverride? := some defaultKeys)
   let graphKey? := index.defaultKey?
   let mut graphEntries := #[]
   for decoded in Informal.GraphApi.cachedEntries state (some graphKey?) do

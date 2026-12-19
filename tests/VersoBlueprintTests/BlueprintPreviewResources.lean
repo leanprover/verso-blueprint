@@ -513,7 +513,7 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
   let (blocks, state) ← Informal.traverseManualBlocks blocks (model.withExtensions impls)
   let files ← PreviewManifest.buildPreviewDataFiles impls (fun msg => throw (IO.userError msg))
     (PreviewManifest.PreparedPreviewState.prepare state)
-  let index := PreviewManifest.PreviewArtifactIndex.ofFiles files
+  let index := PreviewManifest.PreviewArtifactIndex.ofArtifacts files.manifest files.htmlCache
   -- A code-only statement still owns metadata even when the proof is a
   -- better default preview. Without either prose or code, the proof owns both.
   for (node, primary) in #[(label, statementKey), (codeLabel, codeKey),
@@ -575,16 +575,18 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
   let index := PreviewManifest.PreviewArtifactIndex.ofArtifacts manifest {}
   unless !index.resolves key do
     throw <| IO.userError "A code-only preview without members resolved"
-  -- A default preview that does not resolve fails generation.
-  match manifest.finalizePreviewReferences index with
+  -- Generation selects default previews itself; one that does not resolve fails it.
+  let some defaultKey := PreviewKey.ofString? key | throw <| IO.userError "Invalid preview key"
+  let selected := PreviewManifest.PreviewArtifactIndex.ofKeys manifest #[]
+    (defaultKeysOverride? := some (({} : Lean.NameMap PreviewKey).insert entry.label defaultKey))
+  match manifest.finalizePreviewReferences selected with
   | .error message =>
     unless hasSubstr message "the default preview of code_without_fragment does not resolve" &&
         hasSubstr message "is a code-only preview without its Lean code" do
       throw <| IO.userError s!"Unexpected default-preview error: {message}"
   | .ok _ => throw <| IO.userError "A code-only default preview without members passed generation"
-  let unadvertised : PreviewManifest.File := { previews := #[{ entry with defaultPreview := false }] }
-  unless (unadvertised.finalizePreviewReferences (.ofArtifacts unadvertised {})).isOk do
-    throw <| IO.userError "An unadvertised code-only preview without members was rejected"
+  unless (manifest.finalizePreviewReferences index).isOk do
+    throw <| IO.userError "A read-back index served an unresolved default"
 
 #eval show IO Unit from do
   -- Duplicate labels where a later default replaces an earlier key, missing
@@ -615,7 +617,7 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
   }
   let mkBody (key : String) : PreviewManifest.HtmlCache.Entry :=
     { key, html? := some s!"<p>{key}</p>" }
-  let files : PreviewManifest.PersistedFiles := {
+  let files : EmittedFiles := {
     manifest := {
       previews := #[
         mkEntry dupLabel dupEarlier (facet := .statement),
@@ -645,7 +647,7 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
       ]
     }
   }
-  let index := PreviewManifest.PreviewArtifactIndex.ofPersistedFiles files
+  let index := PreviewManifest.PreviewArtifactIndex.ofArtifacts files.manifest files.htmlCache
   let mustKey (raw : String) : IO PreviewKey := do
     let some key := PreviewKey.ofString? raw | throw <| IO.userError s!"Invalid test key {raw}"
     pure key
@@ -705,10 +707,8 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
     else
       expectedTrue := expectedTrue.push (← mustKey stmtKey)
     expectedFalse := expectedFalse.push (← mustKey s!"absent-scale-{i}")
-  let scaleIndex := PreviewManifest.PreviewArtifactIndex.ofPersistedFiles {
-    manifest := { previews := scaleEntries }
-    htmlCache := { entries := scaleBodies }
-  }
+  let scaleIndex := PreviewManifest.PreviewArtifactIndex.ofArtifacts
+    { previews := scaleEntries } { entries := scaleBodies }
   let mut hits := 0
   for key in expectedTrue do
     unless scaleIndex.isDefaultKey key do
@@ -734,10 +734,8 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
         let proofKey := PreviewCache.proofKey label
         entries := entries.push (mkEntry label proofKey (facet := .proof))
         bodies := bodies.push (mkBody proofKey)
-    PreviewManifest.PreviewArtifactIndex.ofPersistedFiles {
-      manifest := { previews := entries }
-      htmlCache := { entries := bodies }
-    }
+    PreviewManifest.PreviewArtifactIndex.ofArtifacts
+      { previews := entries } { entries := bodies }
   let smallIndex := buildDefaultIndex 64
   let largeIndex := buildDefaultIndex 2000
   let mut probes : Array PreviewKey := Array.mkEmpty 256
