@@ -374,6 +374,15 @@ def declSnippetManifestModel : Informal.RenderModel := blueprint_render_model%
     throw <| IO.userError "emitted chunk revision mismatch"
   unless (Json.parse emittedChunk.json).isOk && (emittedChunk.json.splitOn expectedDecl).length > 1 do
     throw <| IO.userError s!"emitted chunk JSON missing {expectedDecl}"
+  let snippets := Informal.DeclSnippet.Lookup.ofChunks
+    (fun name => if name == declEntry.label then some loc else none) files.declSnippetChunks
+  -- A traversal lookup can return a chunk whose embedded name differs from its key.
+  let misnamed := { snippets with chunk? := fun _ => some { emittedChunk with chunkName := "other" } }
+  unless (snippets.snippet? declEntry.label).isSome &&
+      (misnamed.resolve? loc).isNone &&
+      (snippets.resolve? { loc with revision := "stale" }).isNone &&
+      (snippets.resolve? { loc with recordKey := "absent" }).isNone do
+    throw <| IO.userError "Native lookup must select the emitted chunk, revision and record"
   -- Verify `files.declSnippetChunks` only contains chunks referenced by manifest entries
   let referencedNames := files.manifest.previews.flatMap fun entry =>
     entry.declPopupItems.filterMap fun

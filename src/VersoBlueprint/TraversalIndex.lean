@@ -453,9 +453,8 @@ def lookupChunk? (state : TraverseState) (chunkName : String) :
 
 def lookupSnippet? (state : TraverseState) (decl : Name) :
     Option (VersoBlueprint.DeclSnippet.DenseSubVersoExport × VersoBlueprint.DeclSnippet.ManualDeclSnippet) := do
-  let loc ← lookupLocator? state decl
-  let emitted ← lookupChunk? state loc.chunkName
-  pure (emitted.chunk.exports, ← emitted.locate? loc)
+  let lookup : Informal.DeclSnippet.Lookup := { locator? := lookupLocator? state, chunk? := lookupChunk? state }
+  lookup.snippet? decl
 
 def loadChunks (state : TraverseState) : Array Informal.DeclSnippet.EmittedDeclChunk :=
   match (state.get? (α := Lean.Json) chunkOrderStateKey).bind Except.toOption with

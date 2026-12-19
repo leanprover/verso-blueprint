@@ -591,6 +591,15 @@ markup should use `HtmlCache.File.codeHtmlBodies` with the selected facet.
 The bundled preview runtime resolves code-only groups in display order.
 See the [cache lookup rules](API.md#lean-graft-and-render-apis).
 
+If you call `Informal.LeanCodePreview.renderWithState` directly, pass a
+snippet lookup after the traversal state. For a single preview use
+`Informal.TraversalIndex.ExternalDeclSnippets.lookupSnippet? state`.
+For a batch, build `Informal.DeclSnippet.Lookup.ofChunks` once from the
+name lookup and decoded chunks, and pass `lookup.snippet?`. For an existing
+locator, use `lookup.resolve? loc` in place of `EmittedDeclChunk.locate?`.
+It returns the export table together with the selected record after checking
+the chunk name and revision. Sites and slide decks need no changes.
+
 ## Graph selections replace custom graph models
 
 A graph block now selects nodes from the one captured project graph instead
