@@ -467,6 +467,28 @@ private def panelEntryDataHtml (cfg : PanelConfig) (renderPreview : PreviewResou
     scriptJson (toJson entry.current)
   ]
 
+/-- Shared chip, accessible wrapper and empty state. Serialize the descriptor only
+when the chip can open. The heading counts all rows, the button only other rows. -/
+private def renderPanelChip (cfg : PanelConfig) (owner : PanelOwner) (total listed : Nat)
+    (extraAttrs : Array (String × String)) (descriptor : Unit → Output.Html) : Output.Html :=
+  if listed == 0 then
+    html%{<span class={cfg.emptyChipClass} title={cfg.chipTitle 0}>{.text (cfg.chipText 0)}</span>}
+  else
+    let wrapAttrs := #[
+      ("class", cfg.wrapClass),
+      ("data-bp-preview-mode", cfg.openMode.dataValue),
+      ("data-bp-relation-eyebrow", cfg.eyebrow total),
+      ("data-bp-relation-title", owner.title),
+      ("data-bp-relation-label", Data.Label.publicString owner.label)
+    ] ++ extraAttrs ++ (cfg.note?.map (("data-bp-relation-note", ·))).toArray
+    .element "div" wrapAttrs html%{
+      <button type="button" class={cfg.chipClass} title={cfg.chipTitle listed}
+          aria-haspopup="dialog" aria-expanded="false">
+        {.text (cfg.chipText listed)}
+      </button>
+      {descriptor ()}
+    }
+
 /--
 Render a relation chip and the data its popup is built from.
 
@@ -480,25 +502,10 @@ key depends on resource availability.
 def renderPanel (cfg : PanelConfig) (owner : PanelOwner) (entries : Array PanelEntry)
     (renderPreview : PreviewResources.Render := PreviewResources.immediate) : Output.Html :=
   let listed := (entries.filter (!·.current)).size
-  if listed == 0 then
-    html%{<span class={cfg.emptyChipClass} title={cfg.chipTitle 0}>{.text (cfg.chipText 0)}</span>}
-  else
+  renderPanelChip cfg owner entries.size listed #[] fun _ =>
     let selectedEntry? := selectedPanelEntry? cfg entries
     let rowData := jsonArrayHtml (entries.map (panelEntryDataHtml cfg renderPreview selectedEntry?))
-    let wrapAttrs := #[
-      ("class", cfg.wrapClass),
-      ("data-bp-preview-mode", cfg.openMode.dataValue),
-      ("data-bp-relation-eyebrow", cfg.eyebrow entries.size),
-      ("data-bp-relation-title", owner.title),
-      ("data-bp-relation-label", Data.Label.publicString owner.label)
-    ] ++ (cfg.note?.map (("data-bp-relation-note", ·))).toArray
-    .element "div" wrapAttrs html%{
-      <button type="button" class={cfg.chipClass} title={cfg.chipTitle listed}
-          aria-haspopup="dialog" aria-expanded="false">
-        {.text (cfg.chipText listed)}
-      </button>
-      <script type="application/json" class="bp-relation-entries">{rowData}</script>
-    }
+    html%{<script type="application/json" class="bp-relation-entries">{rowData}</script>}
 
 private def blockOwner (state : TraverseState) (data : BlockData) : PanelOwner :=
   let reference := RenderingResolution.referenceOfData state data
@@ -537,11 +544,9 @@ private partial def isPureRawHtml : Output.Html → Bool
   | _ => false
 
 /-- Pre-rendered base rows for one group, reusable across every chip in the site.
-Per-occurrence `current` and `active` flags are reconstructed from the chip's
-index into `members` rather than re-resolving or re-serializing every row. -/
+Each chip supplies its row index so the browser can derive `current` and `active`. -/
 private structure PreparedGroupTable where
   tableId : String
-  members : Array Data.Label
   indexByLabel : Data.LabelMap Nat
   rowsHtml : Output.Html
 
@@ -563,63 +568,26 @@ private def prepareGroupTable (state : TraverseState) (group : GroupRenderInfo)
     (renderPreview : PreviewResources.Render) : PreparedGroupTable := Id.run do
   let members := collectGroupEntries state group
   let cfg := groupPanelConfig group.label group.title group.declared
-  let mut labels : Array Data.Label := Array.mkEmpty members.size
   let mut indexByLabel : Data.LabelMap Nat := Std.TreeMap.empty
   let mut rows : Array Output.Html := Array.mkEmpty members.size
   for source in members do
     if (indexByLabel.find? source.label).isSome then
       continue
-    let idx := labels.size
-    labels := labels.push source.label
-    indexByLabel := indexByLabel.insert source.label idx
+    indexByLabel := indexByLabel.insert source.label rows.size
     let entry := mkBlockEntry state source (groupPreviewId group.label source.label)
     rows := rows.push (panelEntryDataHtml cfg renderPreview none entry)
   let rawRows := jsonArrayHtml rows
   let rowsHtml := if isPureRawHtml rawRows then .raw rawRows.render else rawRows
   return {
     tableId := Data.Label.publicString group.label
-    members := labels
     indexByLabel
     rowsHtml
   }
 
-private def renderGroupPanel
-    (cfg : PanelConfig) (owner : PanelOwner) (table : PreparedGroupTable)
-    (currentIndex? : Option Nat) (emitTable : Bool) : Output.Html :=
-  let listed := table.members.size - (if currentIndex?.isSome then 1 else 0)
-  if listed == 0 then
-    html%{<span class={cfg.emptyChipClass} title={cfg.chipTitle 0}>{.text (cfg.chipText 0)}</span>}
-  else
-    let wrapAttrs := #[
-      ("class", cfg.wrapClass),
-      ("data-bp-preview-mode", cfg.openMode.dataValue),
-      ("data-bp-relation-eyebrow", cfg.eyebrow table.members.size),
-      ("data-bp-relation-title", owner.title),
-      ("data-bp-relation-label", Data.Label.publicString owner.label),
-      ("data-bp-relation-table", table.tableId)
-    ] ++ (currentIndex?.map (fun idx => ("data-bp-relation-current-index", toString idx))).toArray
-      ++ (cfg.note?.map (("data-bp-relation-note", ·))).toArray
-    let tableScript : Output.Html :=
-      if emitTable then
-        .element "script" #[
-          ("type", "application/json"),
-          ("class", "bp-relation-table"),
-          ("data-bp-relation-table", table.tableId)
-        ] table.rowsHtml
-      else
-        .empty
-    .element "div" wrapAttrs html%{
-      <button type="button" class={cfg.chipClass} title={cfg.chipTitle listed}
-          aria-haspopup="dialog" aria-expanded="false">
-        {.text (cfg.chipText listed)}
-      </button>
-      {tableScript}
-    }
-
 /-- Render the group-membership header extra, sharing a prepared row table and
 emitting its JSON payload at most once per page when `session?` and `pagePath?`
 are supplied. -/
-def renderGroupExtraWithSession
+def renderGroupExtra
     (state : TraverseState)
     (data : BlockData)
     (pagePath? : Option (Array String))
@@ -640,38 +608,32 @@ def renderGroupExtraWithSession
           let built := prepareGroupTable state group renderPreview
           session.ref.modify fun s => { s with tables := s.tables.insert group.label built }
           pure built
-    if group.declared && table.members.all (· == data.label) then
-      return none
     let currentIndex? := table.indexByLabel.find? data.label
-    let listed := table.members.size - (if currentIndex?.isSome then 1 else 0)
+    let total := table.indexByLabel.size
+    let listed := total - (if currentIndex?.isSome then 1 else 0)
+    if group.declared && listed == 0 then return none
     let emitTable ←
       if listed == 0 then pure false
       else match session?, pagePath? with
         | some session, some pagePath =>
           session.ref.modifyGet fun s =>
-            let key := (pagePath, group.label.toString)
+            let key := (pagePath, table.tableId)
             if s.emittedOnPage.contains key then (false, s)
             else (true, { s with emittedOnPage := s.emittedOnPage.insert key })
         | _, _ => pure true
     let cfg := (groupPanelConfig group.label group.title group.declared).forBlock data
-    return some (renderGroupPanel cfg { title := group.title, label := group.label } table currentIndex? emitTable)
-
-/-- Render the group-membership header extra, if the block belongs to a group. -/
-def renderGroupExtra
-    (state : TraverseState)
-    (data : BlockData)
-    (renderPreview : PreviewResources.Render := PreviewResources.immediate) :
-    Option Output.Html := Id.run do
-  match data.isProof, groupRenderInfo? state data with
-  | true, _ => return none
-  | false, none => return none
-  | false, some group =>
-    let table := prepareGroupTable state group renderPreview
-    if group.declared && table.members.all (· == data.label) then
-      return none
-    let currentIndex? := table.indexByLabel.find? data.label
-    let cfg := (groupPanelConfig group.label group.title group.declared).forBlock data
-    return some (renderGroupPanel cfg { title := group.title, label := group.label } table currentIndex? true)
+    let attrs := #[("data-bp-relation-table", table.tableId)] ++
+      (currentIndex?.map (fun idx => ("data-bp-relation-current-index", toString idx))).toArray
+    let owner : PanelOwner := { title := group.title, label := group.label }
+    return some <| renderPanelChip cfg owner total listed attrs fun _ =>
+      if emitTable then
+        .element "script" #[
+          ("type", "application/json"),
+          ("class", "bp-relation-table"),
+          ("data-bp-relation-table", table.tableId)
+        ] table.rowsHtml
+      else
+        .empty
 
 end RelatedPanel
 end Informal

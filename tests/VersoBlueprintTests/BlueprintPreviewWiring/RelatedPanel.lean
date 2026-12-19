@@ -450,7 +450,7 @@ private def cachedStatement
   let mut pageAHtml := ""
   let mut pageBHtml := ""
   for (bd, pagePath) in blocks do
-    let some chip ← Informal.RelatedPanel.renderGroupExtraWithSession st bd
+    let some chip ← Informal.RelatedPanel.renderGroupExtra st bd
         (some pagePath) (some session) renderPreview
       | throw <| IO.userError s!"Missing group extra for {bd.label}"
     if pagePath == #["pageA"] then
@@ -502,7 +502,7 @@ private def cachedStatement
   let some (firstBlock, _) := blocks[0]? | throw <| IO.userError "Empty test blocks"
   let some (secondBlock, _) := blocks[1]? | throw <| IO.userError "Missing second test block"
   let deferredSession ← Informal.RelatedPanel.newGroupTableSession
-  let some deferredChip ← Informal.RelatedPanel.renderGroupExtraWithSession st firstBlock
+  let some deferredChip ← Informal.RelatedPanel.renderGroupExtra st firstBlock
       (some #["pageA"]) (some deferredSession) Informal.PreviewResources.deferred
     | throw <| IO.userError "Missing deferred group extra"
   let .ok finishedChip := Informal.PreviewResources.finish
@@ -512,7 +512,7 @@ private def cachedStatement
   unless rowsDeferred == rowsA do
     throw <| IO.userError "Deferred and immediate shared group tables diverged"
   -- Detached call (pagePath? := none) must remain self-contained with its own table.
-  let some detachedChip ← Informal.RelatedPanel.renderGroupExtraWithSession st secondBlock
+  let some detachedChip ← Informal.RelatedPanel.renderGroupExtra st secondBlock
       none (some session) renderPreview
     | throw <| IO.userError "Missing detached group extra"
   unless countSubstr detachedChip.render tableMarker == 1 &&
@@ -541,7 +541,7 @@ private def cachedStatement
   let mut totalTables := 0
   let mut totalBytes := 0
   for (bd, pagePath) in scaleBlocks do
-    let some chip ← Informal.RelatedPanel.renderGroupExtraWithSession scaleSt bd
+    let some chip ← Informal.RelatedPanel.renderGroupExtra scaleSt bd
         (some pagePath) (some scaleSession) (Informal.PreviewResources.immediate (fun _ => true))
       | throw <| IO.userError s!"Missing scale group extra {bd.label}"
     let html := chip.render

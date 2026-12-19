@@ -152,7 +152,7 @@ private def informalBlockToHtml
         let pagePath? :=
           if hasEnclosingCustomBlock id ctxt.blockContext then none
           else s.externalTags[id]?.map (·.path)
-        let groupExtra? ← RelatedPanel.renderGroupExtraWithSession s data pagePath? groupTables? renderPreview
+        let groupExtra? ← RelatedPanel.renderGroupExtra s data pagePath? groupTables? renderPreview
         let headerExtras := HeaderExtras.forFacet data.isProof (HeaderExtra.uses usesEntry) fun _ => {
           group? := groupExtra?.map HeaderExtra.group
           usedBy? := some (HeaderExtra.usedBy (RelatedPanel.renderUsedByExtra s data renderPreview))

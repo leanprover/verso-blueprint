@@ -766,6 +766,8 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
 Shared emitter group
 :::
 
+# First Chapter
+
 :::theorem "emitter_group_one" (parent := "emitter_shared_group")
 First emitter group member.
 :::
@@ -774,8 +776,14 @@ First emitter group member.
 Second emitter group member.
 :::
 
+# Second Chapter
+
 :::theorem "emitter_group_three" (parent := "emitter_shared_group")
 Third emitter group member.
+:::
+
+:::theorem "emitter_group_four" (parent := "emitter_shared_group")
+Fourth emitter group member.
 :::
 :::::::
 
@@ -783,37 +791,44 @@ Third emitter group member.
   let impls : ExtensionImpls := extension_impls%
   let model : RenderModel := blueprint_render_model%
   let part := groupEmitterDoc.toPart
+  -- Two chips per chapter, all four together on the single page. The first
+  -- chapter and single page also contain the member we later discard.
+  let pages := #[("html-single/index.html", 4, true),
+    ("html-multi/First-Chapter/index.html", 2, true),
+    ("html-multi/Second-Chapter/index.html", 2, false)]
+  let cfg : RenderConfig := {
+    features := {}, htmlDepth := 1
+    emitHtmlSingle := .immediately, emitHtmlMulti := .immediately }
+  let checkTables (destination : System.FilePath) (discardFirst : Bool) : IO Unit := do
+    for (rel, members, hasFirst) in pages do
+      let page ← IO.FS.readFile (destination / rel)
+      let expected := if discardFirst && hasFirst then members - 1 else members
+      let chips := countSubstr page "data-bp-relation-current-index="
+      let tables := countSubstr page "class=\"bp-relation-table\""
+      unless chips == expected && tables == 1 do
+        throw <| IO.userError s!"Expected {expected} chips and one table in {destination / rel}, got {chips} and {tables}"
   -- Plain generation must preserve an explicitly supplied Block.informal.toHtml hook.
   let some descriptor := impls.getBlock? ``Informal.Block.informal
     | throw <| IO.userError "Missing Block.informal descriptor"
   let customImpls := impls.insertBlock ``Informal.Block.informal {
     descriptor with toHtml := some fun _ _ _ _ _ => pure (.raw "CUSTOM_PLAIN_BLOCK_MARKER") }
-  let plainCfg : RenderConfig := {
-    features := {}, destination := root / "plain-custom"
-    emitHtmlSingle := .immediately, emitHtmlMulti := .immediately }
+  let plainCfg := { cfg with destination := root / "plain-custom" }
   let (_, plainCode) ← IO.FS.withIsolatedStreams <|
     PreviewManifest.blueprintMain part (extensionImpls := customImpls)
       (options := []) (config := plainCfg) (model := model)
   unless plainCode == 0 do
     throw <| IO.userError s!"Plain custom-hook generation failed with exit code {plainCode}"
-  for rel in #["html-single/index.html", "html-multi/index.html"] do
+  for (rel, members, _) in pages do
     let page ← IO.FS.readFile (plainCfg.destination / rel)
-    unless countSubstr page "CUSTOM_PLAIN_BLOCK_MARKER" == 3 &&
+    unless countSubstr page "CUSTOM_PLAIN_BLOCK_MARKER" == members &&
         countSubstr page "class=\"bp-relation-table\"" == 0 do
       throw <| IO.userError s!"Plain generation dropped custom Block.informal hook in {rel}"
-  -- Prepared generation with ordinary top-level members emits 3 chips and 1 shared table per page.
-  let ordinaryCfg : RenderConfig := {
-    features := {}, destination := root / "prepared-ordinary"
-    emitHtmlSingle := .immediately, emitHtmlMulti := .immediately }
+  let ordinaryCfg := { cfg with destination := root / "prepared-ordinary" }
   let (_, ordCode) ← IO.FS.withIsolatedStreams <|
     PreviewManifest.blueprintMainWithPreviewData part [] impls (config := ordinaryCfg) (model := model)
   unless ordCode == 0 do
     throw <| IO.userError s!"Prepared ordinary group generation failed with exit code {ordCode}"
-  for rel in #["html-single/index.html", "html-multi/index.html"] do
-    let page ← IO.FS.readFile (ordinaryCfg.destination / rel)
-    unless countSubstr page "data-bp-relation-current-index=" == 3 &&
-        countSubstr page "class=\"bp-relation-table\"" == 1 do
-      throw <| IO.userError s!"Prepared ordinary group output had wrong chip/table count in {rel}"
+  checkTables ordinaryCfg.destination false
   -- A discarding custom wrapper around the first group member must not consume
   -- the page's shared table emission claim for surviving top-level members.
   let hideOnceImpls := impls.insertBlock `hideOnceGroupMember {
@@ -822,8 +837,8 @@ Third emitter group member.
       let _ ← contents.mapM goB
       pure .empty
     toTeX := none }
-  let wrappedPart := { part with
-    content := part.content.map fun (block : Doc.Block Manual) => block.rewriteOther
+  let wrapFirst (block : Doc.Block Manual) : Doc.Block Manual :=
+    block.rewriteOther
       (fun go container contents => .other container (contents.map go))
       (fun _ go container contents =>
         let wrapped := Doc.Block.other container (contents.map go)
@@ -834,19 +849,16 @@ Third emitter group member.
               .other { name := `hideOnceGroupMember } #[wrapped]
             else wrapped
           | _ => wrapped
-        else wrapped) }
-  let wrappedCfg : RenderConfig := {
-    features := {}, destination := root / "prepared-discarded-first"
-    emitHtmlSingle := .immediately, emitHtmlMulti := .immediately }
+        else wrapped)
+  let wrapChapter (chapter : Doc.Part Manual) : Doc.Part Manual :=
+    { chapter with content := chapter.content.map wrapFirst }
+  let wrappedPart := { part with subParts := part.subParts.map wrapChapter }
+  let wrappedCfg := { cfg with destination := root / "prepared-discarded-first" }
   let (_, wrappedCode) ← IO.FS.withIsolatedStreams <|
     PreviewManifest.blueprintMainWithPreviewData wrappedPart [] hideOnceImpls
       (config := wrappedCfg) (model := model)
   unless wrappedCode == 0 do
     throw <| IO.userError s!"Prepared wrapped group generation failed with exit code {wrappedCode}"
-  for rel in #["html-single/index.html", "html-multi/index.html"] do
-    let page ← IO.FS.readFile (wrappedCfg.destination / rel)
-    unless countSubstr page "data-bp-relation-current-index=" == 2 &&
-        countSubstr page "class=\"bp-relation-table\"" == 1 do
-      throw <| IO.userError s!"Discarded first nested block dropped shared group table in {rel}: chips={countSubstr page "data-bp-relation-current-index="}, tables={countSubstr page "class=\"bp-relation-table\""}"
+  checkTables wrappedCfg.destination true
 
 end Verso.VersoBlueprintTests.BlueprintPreviewResources
