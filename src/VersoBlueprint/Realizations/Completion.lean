@@ -174,9 +174,11 @@ private def OpenIndex.add (index : OpenIndex) (item : Item) : OpenIndex :=
   | .subject _ => index -- No other subjects are selected by completionItems.
 
 /-- Join selected results to the project-wide frontier before filtering site
-pages. Relation and requirement keys stay on their original rows. -/
-def Snapshot.completionWithFrontier (snapshot : Snapshot)
-    (documents : RealizationDocuments.Capture := RealizationDocuments.capture snapshot.registry) : Completion.Index × Frontier.Snapshot :=
+pages. Return the matching document bodies together with their selections.
+Relation and requirement keys stay on their original rows. -/
+def Snapshot.completionWithFrontier (snapshot : Snapshot) :
+    Completion.Index × Frontier.Snapshot × Array RealizationDocuments.Payload :=
+  let documents := RealizationDocuments.capture snapshot.registry
   let (counts, details) := snapshot.indexWith {} OpenIndex.add
   let frontier := snapshot.frontier documents
   (counts, { frontier with
@@ -184,6 +186,6 @@ def Snapshot.completionWithFrontier (snapshot : Snapshot)
     requirements := frontier.requirements.map fun row =>
       { row with openCodes? := details.requirements[row.key]? }
     relations := frontier.relations.map fun row =>
-      { row with openRequests? := details.relations[row.key]? } })
+      { row with openRequests? := details.relations[row.key]? } }, documents.payloads)
 
 end Informal.Realizations.Assessment

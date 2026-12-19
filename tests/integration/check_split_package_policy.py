@@ -107,8 +107,7 @@ run_cmd liftTermElabM do
   let snapshot ← match ← Assessment.run with
     | .ok snapshot => pure snapshot
     | .error issues => throwError "Capture rejected split-package manual: {repr issues}"
-  let documents := Informal.RealizationDocuments.capture snapshot.registry
-  let (completion, frontier) := snapshot.completionWithFrontier documents
+  let (completion, frontier, realizationDocuments) := snapshot.completionWithFrontier
   let created := frontier.actions.filterMap fun row =>
     match row.action with | .createTarget target => some target | _ => none
   for label in #["local-complete", "lib-a-complete", "lib-a-sorry", "lib-b-complete", "multi-origin-complete",
@@ -170,7 +169,7 @@ run_cmd liftTermElabM do
       assessment := assessments.get? label
       completion := completion.byNode[label]? }
   let manifest : Informal.PreviewManifest.File := {
-    nodes, frontier, realizationDocuments := documents.payloads, completion := some completion.progress }
+    nodes, frontier, realizationDocuments, completion := some completion.progress }
   IO.FS.writeFile MANIFEST_PATH (toJson manifest).pretty
 """
 

@@ -357,9 +357,12 @@ sites receive the standard rebuild instruction from `lake exe vbp`.
 ## Requested work and native checks
 
 Rebuild generated sites and saved HTML checkpoints with the current generator.
-Custom manifest producers should compute
-`let (index, frontier) := snapshot.completionWithFrontier` once. Save that
-frontier with the manifest so the CLI can account for each unfinished result.
+Custom manifest producers publishing all captured nodes should compute
+`let (index, frontier, realizationDocuments) := snapshot.completionWithFrontier`
+once. Save both `frontier` and `realizationDocuments` on the manifest. The
+reader verifies that each referenced body is present and matches its digest.
+For a subset of pages use the site generator, which restricts both the
+selections and the payload table to the published nodes.
 Set the file's `completion` to `some index.progress` and each captured
 row's `completion` to `index.byNode[label]?`. Leave both `assessment` and
 `completion` absent for uncaptured rows. Rebuild any earlier schema 35
