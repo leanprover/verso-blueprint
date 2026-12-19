@@ -440,7 +440,7 @@ run_cmd liftTermElabM do
   finally
     setEnv original
 
--- Warm delta rollback after partial work and incremental warm-session scaling.
+-- Early root validation, incremental warm-session reuse and digest equivalence.
 run_cmd liftTermElabM do
   let original ← getEnv
   let project := `deltaScalingProject
@@ -470,12 +470,12 @@ run_cmd liftTermElabM do
       if i == 0 || i == 49 || i == 99 then
         let warmSizes ← session.sizes
         let nextValid := names[i + 1]!
-        -- A failing multi-root request where the first root is valid and unseen
-        -- must discard its request-local expression/declaration deltas cleanly.
+        -- Root validation fails before traversal. The hidden-dependency test
+        -- below exercises rollback after collecting new expressions.
         let bad ← session.context project #[nextValid, `Missing.DeltaRollbackRoot] .implementation
         ensure (!bad.isOk) "Missing second root in warm multi-root request was accepted"
         ensure ((← session.sizes) == warmSizes)
-          "Failed warm multi-root request leaked partial deltas into committed cache"
+          "Missing root changed the warm semantic cache during validation"
         let tracedBad ← withOptions (·.setBool `trace.blueprint.capture.semantic true) do
           session.context project #[nextValid, `Missing.DeltaRollbackRoot] .statement
         ensure (!tracedBad.isOk && (← session.sizes) == warmSizes)

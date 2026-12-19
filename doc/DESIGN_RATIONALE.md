@@ -492,7 +492,6 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Semantic preview/catalog entries | Preview-data emission | `blueprint-manifest.json` | browser runtime, Slides, audit/custom UIs |
 | Included node rows | Preview-data emission | `PreviewManifest.File.nodes` (`NodeRow`) | CLI queries and status |
 | Group catalog | Preview-data emission, from the parents of included nodes; a group declaration supplies the title when there is one, and an undeclared group gets `declared = false` | `PreviewManifest.File.groups` (`GroupRelation`); entries refer to it through `Entry.parent` | CLI queries, `vbp check` |
-| Group panel rows | Page rendering from traversal group membership and resolved preview keys | `script.bp-relation-table` in the generated HTML | The browser opens a group without fetching the manifest. Ordinary chips on a prepared page share one table per group and carry their own current index. Blocks inside custom wrappers carry a self-contained table because a wrapper can discard a child. |
 | Original source documents | Preview-data emission from captured source provenance | `PreviewManifest.File.sourceDocuments` (`Informal.Source.Document`) | source provenance panels, grafts, browser runtime |
 | Realization frontier and project completion | Realization capture and assessment | `Informal.Frontier.Snapshot` and `Informal.Realizations.Assessment.Completion.Progress`, stored as `File.frontier` and `File.completion` | CLI frontier and status, generated consumers |
 | Declaration snippets | Preview-data emission | content-hashed chunks in `-verso-data/snippets/`, stored through `declSnippetStore` | browser runtime, Slides; grafts read the traversal snippet index instead |
@@ -502,6 +501,12 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 
 Intentional projections, each kept for the reason given:
 
+- Ordinary chips on a prepared Manual page share one `script.bp-relation-table`
+  per group, derived from traversal membership and resolved preview keys. Each
+  chip carries its own current index. Blocks inside custom wrappers carry a
+  self-contained table because a wrapper can discard a child. Manifest-backed
+  grafts and Slides project the group catalog into per-chip `bp-relation-entries`
+  with selection included so a detached fragment needs no page table.
 - The preview artifact index derives a membership set from the final default
   key map once per index. Page rendering and deferred preview selection use
   this in-memory set to avoid scanning the map for every reference.
