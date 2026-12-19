@@ -920,13 +920,11 @@ their own `previewKey` field. That field is either a non-empty key that resolves
 (`PreviewArtifactIndex.resolves`), or `null` when the related node has no
 preview by design. Fresh generated data does not use an empty string as a no-preview sentinel.
 
-Use `Informal.PreviewManifest.previewMetadataLosses state manifest` to audit
-whether traversal-preview metadata survived manifest construction. A non-empty
-result means a traversal preview, such as a bodyless directive carrying
-`(lean := ...)`, had Lean preview keys that were not represented by the matching
-manifest entry. The standard preview-data generator reports the same condition
-as a non-fatal warning so source-backed import issues are visible without blocking
-site generation.
+A manifest entry's `leanCodePreviewKeys` come from the same resolver that
+traversal uses to record a node's Lean code, including a bodyless directive's
+`(lean := ...)` declarations. A key is left out only when its panel is not
+stored: an invalid or missing panel fails generation, and only an inline code
+panel can be dropped as blank, since a declaration panel always renders a row.
 
 Three common workflows consume that same model:
 
