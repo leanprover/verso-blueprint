@@ -840,8 +840,13 @@ def inspectGoals (site : Informal.PreviewManifest.File)
   the endpoint key from the final `relation` step with `ActionPath.reviewAnchor?`.
   A review reached directly as a prerequisite ends in a `validation` step and
   has no such anchor.
-- Both methods return `none` for keys absent from the site's navigation index.
-  A known key can yield `some #[]` even with a failed check.
+- Both methods return `none` for keys absent from the navigation index.
+  The index includes every realization in the project snapshot, even when
+  only a subset of pages is published. It also includes keys introduced by
+  uses, checks, action anchors and semantic endpoints. A known key can
+  yield `some #[]` even with a failed check. For example, a context-only
+  realization on an omitted page is known, but context alone offers no
+  route to a review. Use `file.findNodeRow?` to check page membership.
 
 The node-wide `vbp query frontier` starts from all the node's keys and keeps
 one path to shared work. Filtering that path by role can lose other routes.
@@ -1445,8 +1450,10 @@ def readNode (file : Informal.PreviewManifest.File) (label : String) :
   return file.realizationIndex.node row.label
 ```
 
-For a batch, bind `let index := file.realizationIndex` outside the loop.
-For a live registry, use `Informal.RealizationDisplay.Index.build registry`.
+For repeated Lean lookups, bind `let index := file.realizationIndex` outside
+the loop and call `index.node` for each label. Running a separate CLI query
+plan per label rebuilds the index. For a live registry, use
+`Informal.RealizationDisplay.Index.build registry`.
 Both paths derive slugs, link membership, views and explanations from the
 same records. The CLI fields described below belong to the resulting view.
 

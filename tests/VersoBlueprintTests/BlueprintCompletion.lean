@@ -180,6 +180,14 @@ run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
       partialSite.frontier.realizations.any (fun r => r.key == stmt `B && !r.planned) &&
       partialSite.frontier.realizations.all (fun r => r.key.node == `A || r.documents.isEmpty) do
     throw <| IO.userError s!"Off-site endpoints changed the source card: {partialSite.nodes.map (·.label)}"
+  -- C has no published page, semantic incidence, checks or work. Its record
+  -- still identifies it. Context alone must not lead to the port review.
+  let navigation := VersoBlueprint.Vbp.Navigation.prepare partialSite
+  let unknown := { contextKey with role := `unwritten }
+  unless (navigation.directUses? contextKey).any (·.isEmpty) &&
+      (navigation.reachableActions? contextKey).any (·.isEmpty) &&
+      (navigation.directUses? unknown).isNone && (navigation.reachableActions? unknown).isNone do
+    throw <| IO.userError "Off-site context and unknown keys need distinct navigation results"
 
 run_cmd liftTermElabM do
   let .ok snapshot ← Assessment.run | throwError "Could not assess the requested proof"
