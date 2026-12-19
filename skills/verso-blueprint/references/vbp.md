@@ -4,14 +4,13 @@ Use `lake exe vbp ...` from the Blueprint project root.
 
 ## Commands
 
-Run `lake exe vbp --help` for complete local CLI usage, or `lake exe vbp <subcommand> --help` (for `discover`, `build`, `serve`, `query`, or `check`) for focused subcommand help. The main command forms are:
+Run `lake exe vbp --help` for complete local CLI usage, or `lake exe vbp <subcommand> --help` (for `discover`, `build`, `serve`, or `query`) for focused subcommand help. The main command forms are:
 
 ```bash
 lake exe vbp discover
 lake exe vbp build [--output <dir>] [--pdf] [--verbose] [--serve] [--port <n>]
 lake exe vbp serve [--site <dir>] [--port <n>]
 lake exe vbp query [--site <dir>] <selector>
-lake exe vbp check [--site <dir>]
 ```
 
 Query selectors:
@@ -44,11 +43,11 @@ Defaults:
 
 - `build` writes `_out/site`.
 - `serve` serves `_out/site/html-multi` without rebuilding.
-- `query` and `check` read `_out/site`.
+- `query` reads `_out/site`.
 - Pass `--output <dir>` only to choose where `build` writes generated output.
 - Pass `--pdf` to build `_out/site/pdf/main.pdf` from the generated TeX.
 - Pass `--verbose` to show Blueprint generation phase progress while building.
-- Pass `--site <dir>` to `serve`, `query`, or `check` only when reading a non-default site.
+- Pass `--site <dir>` to `serve` or `query` only when reading a non-default site.
 
 ## Build And Serve
 
@@ -87,8 +86,8 @@ exact local flag surface.
 
 `serve` serves an already-built site from `<site>/html-multi` (or `<site>` directly when `<site>/-verso-data/blueprint-manifest.json` exists) without forcing a rebuild. It defaults to `--site _out/site` and shares the same port selection behavior (`--port <n>` pins a fixed TCP port; omitting `--port` tries `8000` then falls back to an available port). If the HTML directory does not exist, `serve` exits nonzero and instructs you to run `lake exe vbp build` first.
 
-`discover`, `query`, and `check` print compact JSON to stdout on success.
-When running repeated `query` or `check` calls in an already-built project (especially inside scripts or agent pipelines that require empty stderr and clean JSON), invoke the compiled `vbp` binary directly (for example `.lake/packages/VersoBlueprint/.lake/build/bin/vbp query --site _out/site ...`) instead of `lake exe vbp`, which replays dependency build warnings to stderr and adds Lake startup overhead. Note that `discover` on `.lean` lakefiles still needs a Lake environment (`lake env ...` or `lake exe vbp discover`).
+`discover` and `query` print compact JSON to stdout on success.
+When running repeated `query` calls in an already-built project (especially inside scripts or agent pipelines that require empty stderr and clean JSON), invoke the compiled `vbp` binary directly (for example `.lake/packages/VersoBlueprint/.lake/build/bin/vbp query --site _out/site ...`) instead of `lake exe vbp`, which replays dependency build warnings to stderr and adds Lake startup overhead. Note that `discover` on `.lean` lakefiles still needs a Lake environment (`lake env ...` or `lake exe vbp discover`).
 `build` streams the attached Lake/generator stdout and stderr. If the generator
 run fails, `vbp` writes `vbp build: generator run failed ...` to stderr and
 exits nonzero.
@@ -97,7 +96,7 @@ generated data also prints an error to stderr and exits nonzero.
 
 ## Query Output
 
-All query commands print compact JSON for agent consumption. The JSON shape is fully unstable today; do not treat it as a compatibility contract. Top-level query objects include `"apiStability":"unstable"`. Query arguments are validated before generated data is read, so unknown or malformed selectors do not require a built site. Query reads the semantic manifest only for valid selectors; use `check` when you need to validate the rendered HTML cache as well.
+All query commands print compact JSON for agent consumption. The JSON shape is fully unstable today; do not treat it as a compatibility contract. Top-level query objects include `"apiStability":"unstable"`. Query arguments are validated before generated data is read, so unknown or malformed selectors do not require a built site. Query reads the semantic manifest only for valid selectors.
 
 - `selectors`: query selector forms supported by this `vbp` binary. This selector does not require generated Blueprint data.
 - `labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]`: compact node summaries for included Blueprint nodes in `manifest.nodes` (including statement blocks, external-markup statements, proof-only nodes, and bodyless nodes). Multi-node list queries (`labels`, `work-queue`, default `prose-backlog`, `metadata`, `search`, `code`) emit compact node summary fields (`label`, `title`, optional `kind`, non-default `facet`, distinct `authoredLabel`, and populated triage fields only, omitting null/empty triage fields, `key`, `href`, and `leanCodePreviewKeys`; inspect a single node with `node <label>` or `node-compact <label>`). Optional filters combine as logical AND and are validated before reading the manifest:
@@ -183,8 +182,7 @@ If generated data is missing, run `lake exe vbp build` first. If a label is unkn
 For a current completeness claim, run `lake exe vbp build` then
 `lake exe vbp query status <label>`. An existing site is suitable for historical
 inspection; say that its evidence describes the last generation. Query is
-read-only and does not recheck changed sources. `check` audits artifact
-consistency and cannot establish freshness.
+read-only and does not recheck changed sources.
 
 After checking `validation.captured: true`, read these fields under `validation`:
 
@@ -238,16 +236,6 @@ intended mathematical meaning. Use the exact labeled contract and its assumption
 been established. Use work queues for planning: an inherited hole
 or verification failure does not identify a local proof-writing task. Do not
 infer completeness from absent warnings, preview text, or zero sorry counts.
-
-## Check
-
-`lake exe vbp check` audits an already-generated artifact boundary. It is not a repair phase or a required second step after normal generation: `build` catches Lean/Lake compilation, elaboration, generator, and rendering failures, and production generation constructs and finalizes the manifest/cache pair together. Use `check` for persisted, copied, or externally supplied output. It strictly parses generated graph projections and verifies that semantic entries, Lean preview keys, relation previews, and group previews have corresponding rendered HTML cache entries. It prints:
-
-```json
-{"apiStability":"unstable","ok":true,"manifestEntries":0,"htmlCacheEntries":0,"errors":[]}
-```
-
-The command exits nonzero when generated data is missing, malformed, or internally inconsistent.
 
 ## Fallback Without `vbp`
 

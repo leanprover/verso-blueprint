@@ -2,9 +2,8 @@
 
 ## Choosing an API
 
-- Use `lake exe vbp query` to inspect a site and `lake exe vbp check` to
-  validate its generated artifacts. Rebuild with `lake exe vbp build` when
-  changing VBP revisions.
+- Use `lake exe vbp query` to inspect a site. Rebuild with
+  `lake exe vbp build` when changing VBP revisions.
 - Use the [graph model](#graph-data-apis) for Lean graph consumers.
 - Use [Lean grafts](#lean-graft-and-render-apis) to place a node in another
   document. For proof status see [Lean completeness evidence](#lean-completeness-evidence).
@@ -513,15 +512,13 @@ this boundary; the upstream emitter seam is tracked in UPC-0002.
 candidates and finalizes their nested views and manifest references against one
 resource index, producing the emission-ready semantic manifest/rendered-fragment-cache
 `Files` pair. This is the sole construction path for emission-ready resources.
-The redundant `PreviewDataModel` and its serialized-artifact promotion API have
-been removed. Tools that already own serialized data use `PersistedFiles` and
-`vbp check`; auditing does not promote that data to `Files`.
 A preview key resolves (`PreviewArtifactIndex.resolves`) when it has a manifest
 entry and a body: an HTML cache fragment, typed prose, or, for a code-only
 preview, every one of its Lean code panels.
-`File.finalizePreviewReferences` resolves every relation, group entry and Lean
-code key against that index. A reference opens its target's default preview
-when that resolves. Otherwise, three targets have no preview by design: a label
+`File.finalizePreviewReferences` first requires every node's default preview
+to resolve, then resolves every relation, group entry and Lean code key against
+that index. A reference opens its target's default preview when the target has
+one. Otherwise, three targets have no preview by design: a label
 outside the site, a node recorded without a body (`NodeRow.bodyless`), and a
 node whose primary entry is semantic-only external markup (generated with
 `--external-markup-render none`). Any other unresolved reference, or a Lean
@@ -529,21 +526,17 @@ code key that names something other than a Lean code preview, is an error that
 names both ends. `buildPreviewDataFiles` additionally reports a facet's
 required Lean code panel that has no stored preview (invalid panels are
 reported when they are built, and blank ones have no entry by design), and
-fails when a node's default preview does not resolve or a declaration popup
-names a snippet chunk record that was not produced.
+fails when a declaration popup names a snippet chunk record that was not
+produced.
 The final type has a private constructor, so unresolved candidates cannot enter
 the normal emission path. The runtime loads these files without repeating traversal.
 
-Persisted or externally supplied manifest/cache pairs enter maintainer audits
-as `PreviewManifest.PersistedFiles`, not as emission-ready `Files`. Parsing each
-file cannot by itself establish their cross-artifact reference invariants;
-`vbp check` reports violations without repairing or promoting the decoded pair.
-Preview keys must be unique within each file: repeated manifest preview keys or
-HTML cache entry keys are audit errors, even when their payloads agree. Matching
-keys across the two files are expected and are not duplicates.
-A cache key with an empty or whitespace-only body is unavailable and receives an
-audit diagnostic even if nothing references it. Blank detection agrees with the
-browser's `String.trim()` contract, including Unicode whitespace. Typed prose
+Written files are trusted: there is no separate audit of persisted output, and
+editing or mixing generated files by hand is unsupported. Rebuild instead.
+Preview keys are unique within each file; matching keys across the two files
+are expected. A cache key with an empty or whitespace-only body is unavailable.
+Blank detection agrees with the browser's `String.trim()` contract, including
+Unicode whitespace. Typed prose
 and code-only groups omit the cache body. The generator writes a record for
 them only when the occurrence has panel overrides.
 
@@ -893,8 +886,8 @@ members once. Group labels are unique, each member label belongs to at most one
 group, and participating manifest entries and bodyless node rows must agree with the catalog on group
 ownership and `parentTitle`. Every group member joins either a matching
 block/external-markup preview entry or a `nodes[*].bodyless` row.
-Both `vbp check` and the browser manifest loader enforce these joins and reject
-conflicting ownership, duplicate membership, and broken preview references.
+Generation builds the group catalog from the included nodes, so these joins
+hold by construction; nothing re-checks them after the files are written.
 Use `PreviewManifest.File.groupForEntry?` in Lean to exclude the current entry.
 
 Relation entries in `uses`, `usedBy`, and top-level `groups[*].entries` carry
@@ -1506,7 +1499,6 @@ site-wide failed selections and source diagnostics. It replaces the former aggre
 `asOf: "captured-build"` means the answer describes the last generation;
 `"uncaptured"` means no assessment was supplied. Query does not recheck sources.
 Rebuild current sources before treating a persisted capture as current.
-`vbp check` validates artifact consistency, not freshness or a hole-free proof.
 The graph runtime consumes the graph's exported `actionableStage` rather
 than reconstructing readiness from status colors.
 

@@ -29,10 +29,6 @@ open Lean
 open Verso
 open Verso.Genre Manual
 
-private def resolveStoredGroupData?
-    (state : TraverseState) (label : Data.Label) : Option GroupBlockData :=
-  Informal.TraversalIndex.Groups.data? state label
-
 private structure GroupRenderInfo where
   label : Data.Label
   title : String
@@ -41,9 +37,8 @@ private structure GroupRenderInfo where
 private def groupRenderInfo?
     (state : TraverseState) (data : BlockData) : Option GroupRenderInfo := do
   let parent ← data.parent
-  match resolveStoredGroupData? state parent with
-  | some groupData => some { label := parent, title := groupData.header, declared := true }
-  | none => some { label := parent, title := parent.toString, declared := false }
+  let (title, declared) := Informal.TraversalIndex.Groups.header state parent
+  some { label := parent, title, declared }
 
 /-- One previewable row in a Blueprint related-entry panel. -/
 structure PanelEntry where

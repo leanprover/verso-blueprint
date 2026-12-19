@@ -1284,19 +1284,6 @@ abbrev BlueprintExtraStep :=
 def emitBuildMetadata (metadata : BuildMetadata) : BlueprintExtraStep := fun prepared => do
   writeBuildMetadataHtml metadata (outDirForMode prepared.config.toConfig prepared.mode / "index.html")
 
-/--
-Manifest/cache files decoded from persisted or externally supplied output.
-
-Parsing establishes each file's local schema but does not establish the
-cross-artifact invariants enforced during production construction. Consumers
-such as `vbp check` audit this value rather than treating it as emission-ready
-`Files`.
--/
-structure PersistedFiles where
-  manifest : File := {}
-  htmlCache : HtmlCache.File := {}
-deriving Inhabited, Repr
-
 structure Index where
   entriesByKey : Std.HashMap String Entry := {}
   nodesByLabel : Std.HashMap Name NodeRow := {}
@@ -1417,9 +1404,8 @@ preview reference can render.
 -/
 structure PreviewArtifactIndex where
   private mk ::
-  manifestKeys : Std.HashSet String := {}
-  /-- Keys with a body: typed prose or a nonblank rendered fragment. -/
-  bodyKeys : Std.HashSet String := {}
+  /-- Keys that resolve: a typed or nonblank rendered body, or a code-only
+  preview whose Lean code panels all have one. -/
   previewKeys : Std.HashSet String := {}
   defaultKeys : Lean.NameMap PreviewKey := {}
   defaultKeyValues : Std.HashSet String := {}
@@ -1438,12 +1424,13 @@ def Entry.isExternalMarkup (entry : Entry) : Bool :=
 def Entry.isLeanCodePreview (entry : Entry) : Bool :=
   entry.targetKind == .leanDecl || entry.targetKind == .inlineLeanCode
 
-private def PreviewArtifactIndex.ofKeys
+/-- Index `manifest` given the keys that have a body. Generation passes its own default
+selection as `defaultKeysOverride?`, which `File.finalizePreviewReferences` then requires to
+resolve. Without it, the index serves the defaults the manifest advertises that resolve. -/
+def PreviewArtifactIndex.ofKeys
     (manifest : File) (bodyKeys : Array String)
     (defaultKeysOverride? : Option (Lean.NameMap PreviewKey) := none) :
     PreviewArtifactIndex := Id.run do
-  let manifestKeys := manifest.previews.foldl
-    (fun (keys : Std.HashSet String) entry => keys.insert entry.key) {}
   let codePreviewKeys := manifest.previews.foldl
     (fun (keys : Std.HashSet String) entry =>
       if entry.isLeanCodePreview then keys.insert entry.key
@@ -1462,11 +1449,10 @@ private def PreviewArtifactIndex.ofKeys
       if let some key := PreviewKey.ofString? entry.key then
         defaultKeys := defaultKeys.insert entry.label key
   let finalDefaultKeys := defaultKeysOverride?.getD defaultKeys
-  let defaultKeyValues := defaultKeyValueSet finalDefaultKeys
-  return { manifestKeys, bodyKeys, previewKeys, defaultKeys := finalDefaultKeys, defaultKeyValues }
+  return { previewKeys, defaultKeys := finalDefaultKeys, defaultKeyValues := defaultKeyValueSet finalDefaultKeys }
 
 /-- A preview's body is its typed prose or its rendered fragment. -/
-private def PreviewArtifactIndex.ofArtifacts
+def PreviewArtifactIndex.ofArtifacts
     (manifest : File) (htmlCache : HtmlCache.File) : PreviewArtifactIndex :=
   PreviewArtifactIndex.ofKeys manifest <|
     (htmlCache.entries.filter (·.hasBody) |>.map (·.key)) ++
@@ -1475,17 +1461,6 @@ private def PreviewArtifactIndex.ofArtifacts
 /-- Index the retained output pair once for page-rendering consumers. -/
 def PreviewArtifactIndex.ofFiles (files : Files) : PreviewArtifactIndex :=
   PreviewArtifactIndex.ofArtifacts files.manifest files.htmlCache
-
-def PreviewArtifactIndex.ofPersistedFiles (files : PersistedFiles) : PreviewArtifactIndex :=
-  PreviewArtifactIndex.ofArtifacts files.manifest files.htmlCache
-
-def PreviewArtifactIndex.hasManifestKey
-    (index : PreviewArtifactIndex) (key : String) : Bool :=
-  index.manifestKeys.contains key
-
-def PreviewArtifactIndex.hasBody
-    (index : PreviewArtifactIndex) (key : String) : Bool :=
-  index.bodyKeys.contains key
 
 def PreviewArtifactIndex.resolves (index : PreviewArtifactIndex) (key : String) :
     Bool :=
@@ -1524,11 +1499,12 @@ def Files.withPageExtensions (files : Files) (impls : ExtensionImpls)
     |> (Block.withPreviewRendering · renderPreview groupTables?)
 
 /-- Why `key` does not resolve, for a generation error. -/
-def PreviewArtifactIndex.unavailableReason (index : PreviewArtifactIndex) (key : String) :
-    String :=
-  if !index.manifestKeys.contains key then s!"{key} has no manifest entry"
-  else if !index.bodyKeys.contains key then s!"{key} has no body"
-  else s!"{key} is a code-only preview without its Lean code"
+private def Index.unavailableReason (manifest : Index) (key : String) : String :=
+  match manifest.findEntry? key with
+  | none => s!"{key} has no manifest entry"
+  | some entry =>
+    if entry.codeOnlyPreview then s!"{key} is a code-only preview without its Lean code"
+    else s!"{key} has no body"
 
 /-- The preview that a reference to another node opens. It is the node's default
 preview when that resolves, or the key the reference carries when that resolves.
@@ -1549,7 +1525,7 @@ private def RelatedEntry.finalizePreviewReferences
   if let some primary := (manifest.primaryEntry? row).filter (·.isExternalMarkup) then
     return { entry with previewKey := if index.resolves primary.key then PreviewKey.ofString? primary.key else none }
   let reason := match entry.previewKey with
-    | some key => index.unavailableReason key.value
+    | some key => manifest.unavailableReason key.value
     | none => "it has no default preview"
   throw s!"{context} refers to {entry.label}, but {reason}"
 
@@ -1563,7 +1539,7 @@ private def Entry.finalizePreviewReferences
     Except String Entry := do
   for key in entry.leanCodePreviewKeys do
     unless index.resolves key do
-      throw s!"preview {entry.key} refers to Lean code preview {key}, but {index.unavailableReason key}"
+      throw s!"preview {entry.key} refers to Lean code preview {key}, but {manifest.unavailableReason key}"
     unless (manifest.findEntry? key).any (·.isLeanCodePreview) do
       throw s!"preview {entry.key} lists {key} as Lean code, but it is not a Lean code preview"
   return {
@@ -1574,10 +1550,14 @@ private def Entry.finalizePreviewReferences
   }
 
 /-- Resolve every preview reference against the artifacts that will be written.
-A reference whose target should have a preview but does not is an error. -/
+A node's default preview, which its graph node, links and relations open, must
+resolve, and so must every reference whose target should have a preview. -/
 def File.finalizePreviewReferences
     (file : File) (index : PreviewArtifactIndex) : Except String File := do
   let manifest := file.index
+  for (label, key) in index.defaultKeys do
+    unless index.resolves key.value do
+      throw s!"the default preview of {label} does not resolve: {manifest.unavailableReason key.value}"
   let rows ← file.nodes.mapM fun row => do
     let some node := row.bodyless | return row
     let context := s!"node {row.label}"
@@ -1631,16 +1611,6 @@ def Entry.isQueryableStatement (entry : Entry) : Bool :=
 /-- Whether this manifest entry's authored public label matches `label`. -/
 def Entry.matchesAuthoredLabel (entry : Entry) (label : String) : Bool :=
   entry.authoredLabel == label
-
-/--
-Whether generated-data consistency checks require a rendered-fragment cache body
-for this manifest entry.
-
-External-markup entries can be intentionally semantic-only when source-backed
-nodes are generated without cache fragments.
--/
-def Entry.requiresRenderedBody (entry : Entry) : Bool :=
-  !entry.isExternalMarkup && entry.typedBody.isNone && !entry.codeOnlyPreview
 
 /--
 Find the manifest entry that should carry metadata for a traversal preview.
@@ -2212,16 +2182,8 @@ private def externalMarkupArray (state : TraverseState) (label : Name) :
     Array Informal.Data.ExternalMarkup :=
   (Informal.TraversalIndex.ExternalMarkup.data? state label).map (·.markup.toArray) |>.getD #[]
 
-private def groupTitle? (state : TraverseState) (parent : Name) : Option String :=
-  match Informal.TraversalIndex.Groups.data? state parent with
-  | some groupData =>
-      let header := groupData.header.trimAscii.toString
-      if header.isEmpty then none else some header
-  | none => none
-
 private def blockParentTitle? (state : TraverseState) (blockData : Informal.BlockData) : Option String :=
-  blockData.parent.map fun parent =>
-    (groupTitle? state parent).getD (labelString parent)
+  blockData.parent.map fun parent => (Informal.TraversalIndex.Groups.header state parent).1
 
 private def externalDeclsFromLeanPreviewKeys
     (state : TraverseState)
@@ -2376,15 +2338,6 @@ private def buildUsesRelations (state : TraverseState) (data : Informal.BlockDat
 private def buildUsedByRelations (state : TraverseState) (data : Informal.BlockData) : Array RelatedEntry :=
   (Informal.RelatedPanel.usedByEntries state data).map RelatedEntry.ofPanel
 
-private def groupRelationHeader
-    (state : TraverseState)
-    (parent : Name) : String × Bool :=
-  match Informal.TraversalIndex.Groups.data? state parent with
-  | some groupData =>
-      let header := groupData.header.trimAscii.toString
-      (if header.isEmpty then labelString parent else header, true)
-  | none => (labelString parent, false)
-
 /--
 Resolve traversal-backed group metadata from the member index installed by the
 standard Blueprint traversal pipeline. Every member is listed, including the entry
@@ -2395,7 +2348,7 @@ def groupRelationForEntry? (state : TraverseState) (entry : Entry) : Option Grou
   let labels ← Informal.TraversalIndex.RelatedPanelGroupMembersCache.data? state parent
   let entries := labels.filterMap fun label =>
     (RenderingResolution.canonical state label).toOption.map (relatedEntryForBlock state)
-  let (title, declared) := groupRelationHeader state parent
+  let (title, declared) := Informal.TraversalIndex.Groups.header state parent
   pure { label := parent, title, declared, entries }
 
 private def blockSemanticManifestEntry
@@ -2491,7 +2444,7 @@ private def buildGroupRelations (state : TraverseState) (nodes : Array SiteNode)
     match indexes.get? parent with
     | some index => groups := groups.modify index fun group => { group with entries := group.entries.push member }
     | none =>
-      let (title, declared) := groupRelationHeader state parent
+      let (title, declared) := Informal.TraversalIndex.Groups.header state parent
       indexes := indexes.insert parent groups.size
       groups := groups.push { label := parent, title, declared, entries := #[member] }
   return groups
@@ -2809,6 +2762,9 @@ private def buildCitationEntries
       logError s!"Blueprint manifest: malformed citation preview entry {err.canonicalName}: {err.message}"
     | .ok stored =>
       let citation := stored.data
+      if stored.canonicalName != citation.key then
+        logError s!"Blueprint manifest: citation preview key {stored.canonicalName} disagrees with its citation {citation.key}"
+        continue
       let (html, hoverState') ← renderCitationEntryHtml impls logError state citation hoverState
       hoverState := hoverState'
       if PreviewResources.htmlIsBlank html then
@@ -2944,10 +2900,6 @@ def buildPreviewDataFiles
     guard (resource.html.isSome || !resource.proseBlocks.isEmpty)
     return resource.key
   let index := PreviewArtifactIndex.ofKeys manifest bodyKeys (defaultKeysOverride? := some defaultKeys)
-  -- A node's default preview is what its graph node, links and relations open.
-  for (label, key) in defaultKeys do
-    unless index.resolves key.value do
-      throw <| IO.userError s!"Blueprint manifest: the default preview of {label} does not resolve: {index.unavailableReason key.value}"
   let graphKey? := index.defaultKey?
   let mut graphEntries := #[]
   for decoded in Informal.GraphApi.cachedEntries state (some graphKey?) do
@@ -3005,8 +2957,7 @@ def buildPreviewDataFiles
   for entry in previews do
     for item in entry.declPopupItems do
       let .snippet loc _ _ := item | continue
-      let found := (chunks.get? loc.chunkName).filter (·.revision == loc.revision)
-      unless (found.bind (·.chunk.record? loc.recordKey)).isSome do
+      unless ((chunks.get? loc.chunkName).bind (·.locate? loc)).isSome do
         throw <| IO.userError
           s!"Blueprint manifest: preview {entry.key} has a declaration popup for record {loc.recordKey} of snippet chunk {loc.chunkName} ({loc.revision}), which was not produced"
       referencedChunks := referencedChunks.insert loc.chunkName

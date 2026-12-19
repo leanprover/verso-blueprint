@@ -2006,8 +2006,7 @@ rendering through KaTeX.
 
 ## Metadata Export and Preview Data
 
-Use `lake exe vbp query` to inspect the site and `lake exe vbp check` to
-validate it. The generator currently writes a private manifest and rendered
+Use `lake exe vbp query` to inspect the site. The generator currently writes a private manifest and rendered
 fragments for previews, grafts and slides. Regenerate them together when
 changing VBP revisions. See [Generated Data Files](./API.md#generated-data-files)
 for implementation details.
@@ -2247,10 +2246,9 @@ lake exe vbp build
 lake exe vbp build --serve
 ```
 
-Use `build --output <dir>` to choose a destination and `query --site <dir>` or
-`check --site <dir>` to read one. Paths must be nonempty; prefix a path beginning
-with `-` with `./`. Argument errors exit with code 2 before loading the project
-or generated data. `check` accepts only `--site <dir>` and rejects extra arguments.
+Use `build --output <dir>` to choose a destination and `query --site <dir>` to
+read one. Paths must be nonempty; prefix a path beginning with `-` with `./`.
+Argument errors exit with code 2 before loading the project or generated data.
 
 `build` discovers the generator and uses Lake to build its imports. It gives the
 generator a fresh output directory and publishes the result only after the

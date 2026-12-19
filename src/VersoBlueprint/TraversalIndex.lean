@@ -455,7 +455,7 @@ def lookupSnippet? (state : TraverseState) (decl : Name) :
     Option (VersoBlueprint.DeclSnippet.DenseSubVersoExport × VersoBlueprint.DeclSnippet.ManualDeclSnippet) := do
   let loc ← lookupLocator? state decl
   let emitted ← lookupChunk? state loc.chunkName
-  pure (emitted.chunk.exports, ← emitted.chunk.record? loc.recordKey)
+  pure (emitted.chunk.exports, ← emitted.locate? loc)
 
 def loadChunks (state : TraverseState) : Array Informal.DeclSnippet.EmittedDeclChunk :=
   match (state.get? (α := Lean.Json) chunkOrderStateKey).bind Except.toOption with
@@ -679,6 +679,15 @@ def data? (state : TraverseState) (label : Name) : Option Informal.GroupBlockDat
 
 def saveData (state : TraverseState) (label : Name) (data : Json) : TraverseState :=
   saveObjectData state domainName label.toString data
+
+/-- A group's displayed title and whether it was declared. A declared group shows its header
+unless that is blank; otherwise the title is the label's public form. -/
+def header (state : TraverseState) (label : Name) : String × Bool :=
+  match data? state label with
+  | some data =>
+    let header := data.header.trimAscii.toString
+    (if header.isEmpty then Data.Label.publicString label else header, true)
+  | none => (Data.Label.publicString label, false)
 
 end Groups
 
