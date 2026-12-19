@@ -1403,10 +1403,15 @@ Indexes over the generated preview data used to decide whether a serialized
 preview reference can render.
 -/
 structure PreviewArtifactIndex where
+  private mk ::
   /-- Keys that resolve: a typed or nonblank rendered body, or a code-only
   preview whose Lean code panels all have one. -/
   previewKeys : Std.HashSet String := {}
   defaultKeys : Lean.NameMap PreviewKey := {}
+  defaultKeyValues : Std.HashSet String := {}
+
+private def defaultKeyValueSet (defaultKeys : Lean.NameMap PreviewKey) : Std.HashSet String :=
+  defaultKeys.foldl (fun (keys : Std.HashSet String) _ key => keys.insert key.value) {}
 
 /-- Whether this manifest entry represents a source-backed external-markup node. -/
 def Entry.isExternalMarkup (entry : Entry) : Bool :=
@@ -1437,7 +1442,7 @@ private def PreviewArtifactIndex.ofKeys
           !entry.leanCodePreviewKeys.all (fun k => k != entry.key && hasCodePair k) then continue
     else unless bodyKeys.contains entry.key do continue
     previewKeys := previewKeys.insert entry.key
-  return { previewKeys, defaultKeys }
+  return { previewKeys, defaultKeys, defaultKeyValues := defaultKeyValueSet defaultKeys }
 
 /-- A preview's body is its typed prose or its rendered fragment. -/
 def PreviewArtifactIndex.ofArtifacts
@@ -1473,23 +1478,23 @@ def PreviewArtifactIndex.facetKey? (index : PreviewArtifactIndex)
     if index.resolves markupKey then PreviewKey.ofString? markupKey else none
   else none
 
-private def PreviewArtifactIndex.defaultMembership (index : PreviewArtifactIndex) : PreviewKey → Bool :=
-  let keys := index.defaultKeys.foldl
-    (fun (keys : Std.HashSet String) _ key => keys.insert key.value) {}
-  fun key => keys.contains key.value
+def PreviewArtifactIndex.isDefaultKey
+    (index : PreviewArtifactIndex) (key : PreviewKey) : Bool :=
+  index.defaultKeyValues.contains key.value
 
 /-- Install the standard page consumers of this output's prepared resources.
 The same availability index feeds relations and authored references; graph pages
 reuse the already-finalized graph objects. Resource-body construction defers
 these same presentation decisions until the completed resource set is available. -/
-def Files.withPageExtensions (files : Files) (impls : ExtensionImpls) : ExtensionImpls :=
+def Files.withPageExtensions (files : Files) (impls : ExtensionImpls)
+    (groupTables? : Option Informal.RelatedPanel.GroupTableSession := none) : ExtensionImpls :=
   let index := PreviewArtifactIndex.ofFiles files
   let available := fun key : PreviewKey => index.resolves key.value
-  let renderPreview := PreviewResources.immediate available index.defaultMembership
+  let renderPreview := PreviewResources.immediate available index.isDefaultKey
   Informal.Commands.withPreparedGraphs impls files.graphs
     |> (Informal.Commands.withSummaryPreviewRendering · renderPreview (some index.defaultKey?))
     |> (Inline.withPreviewRendering · renderPreview)
-    |> (Block.withPreviewRendering · renderPreview)
+    |> (Block.withPreviewRendering · renderPreview groupTables?)
 
 /-- Why `key` does not resolve, for a generation error. -/
 private def Index.unavailableReason (manifest : Index) (key : String) : String :=
@@ -2900,7 +2905,7 @@ def buildPreviewDataFiles
     | .error err => logError s!"Blueprint manifest: malformed graph entry {err.canonicalName}: {err.message}"
     | .ok stored => graphEntries := graphEntries.push stored.data
   let graphs := graphEntries.qsort (fun a b => a.key < b.key)
-  let defaultAvailable := index.defaultMembership
+  let defaultAvailable := index.isDefaultKey
   let resolveGraph := Informal.Commands.resolveDeferredGraphs state graphs
   let resolve := fun html => PreviewResources.finish (fun key => index.resolves key.value) html defaultAvailable resolveGraph
   let serializeStart ← if verbose then IO.monoMsNow else pure 0
@@ -3188,9 +3193,11 @@ private def emitBlueprintHtml
   withTimedBuildProgress cfg.verbose s!"writing {modeDescription} xrefs" <|
     emitXrefsJson htmlRoot prepared.state
   let impls ← read
-  let pageImpls := match prepared.previewFiles? with
-    | none => impls
-    | some files => files.withPageExtensions impls
+  let pageImpls ← match prepared.previewFiles? with
+    | none => pure impls
+    | some files => do
+      let groupTables ← Informal.RelatedPanel.newGroupTableSession
+      pure (files.withPageExtensions impls (some groupTables))
   withReader (fun _ => pageImpls) <|
     withTimedBuildProgress cfg.verbose s!"emitting {modeDescription} HTML" prepared.emit
   if prepared.previewFiles?.isSome then

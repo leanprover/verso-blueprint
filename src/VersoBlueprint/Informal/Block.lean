@@ -58,10 +58,23 @@ Elaboration, traversal, and rendering are standard, using {ref VersoManual} help
 
 -/
 
+private def hasEnclosingCustomBlock
+    (id : Verso.Multi.InternalId) (blockContext : Array Manual.BlockContext) : Bool :=
+  let ancestors :=
+    match blockContext.back? with
+    | some (.other container) =>
+      if container.id == some id then blockContext.pop else blockContext
+    | _ => blockContext
+  ancestors.any fun
+    | .other _ => true
+    | _ => false
+
 open Verso.Doc.Html in
 /-- Render this occurrence with relation previews restricted to the resources
 prepared for its output. Semantic resolution and numbering remain occurrence-owned. -/
-private def informalBlockToHtml (renderPreview : PreviewResources.Render := PreviewResources.immediate) :
+private def informalBlockToHtml
+    (renderPreview : PreviewResources.Render := PreviewResources.immediate)
+    (groupTables? : Option RelatedPanel.GroupTableSession := none) :
     BlockToHtml Manual (ReaderT Multi.AllRemotes (ReaderT ExtensionImpls (BuildLogT IO))) :=
     fun _goI goB id data blocks => do
       match ← ExtensionDecode.decode? (α := BlockOccurrence) data
@@ -132,8 +145,16 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
           | none => blocks.mapM goB
         let codeEntry := (headingParts?.map (·.codeEntry)).getD .empty
         let usesEntry := RelatedPanel.renderUsesExtra s data renderPreview
+        -- Only top-level (or built-in container) blocks can reliably claim a page's
+        -- shared group-table slot; a custom enclosing block extension may discard
+        -- this child's rendered HTML, so nested occurrences stay self-contained
+        -- while still reusing the cached prepared table.
+        let pagePath? :=
+          if hasEnclosingCustomBlock id ctxt.blockContext then none
+          else s.externalTags[id]?.map (·.path)
+        let groupExtra? ← RelatedPanel.renderGroupExtra s data pagePath? groupTables? renderPreview
         let headerExtras := HeaderExtras.forFacet data.isProof (HeaderExtra.uses usesEntry) fun _ => {
-          group? := (RelatedPanel.renderGroupExtra s data renderPreview).map HeaderExtra.group
+          group? := groupExtra?.map HeaderExtra.group
           usedBy? := some (HeaderExtra.usedBy (RelatedPanel.renderUsedByExtra s data renderPreview))
           markup? := renderExternalMarkupHeaderExtra? markup
           code? := some (HeaderExtra.code codeEntry)
@@ -192,12 +213,13 @@ block_extension Block.informal (data : BlockOccurrence) where
 /-- Bind the standard block HTML renderer's relation presentation hook.
 Traversal, TeX, and other supplied extension hooks are retained. -/
 def Block.withPreviewRendering (impls : ExtensionImpls)
-    (renderPreview : PreviewResources.Render) : ExtensionImpls :=
+    (renderPreview : PreviewResources.Render)
+    (groupTables? : Option RelatedPanel.GroupTableSession := none) : ExtensionImpls :=
   match impls.getBlock? ``Block.informal with
   | none => impls
   | some descriptor =>
     impls.insertBlock ``Block.informal
-      { descriptor with toHtml := some (informalBlockToHtml renderPreview) }
+      { descriptor with toHtml := some (informalBlockToHtml renderPreview groupTables?) }
 
 /-- Resolve page relation previews immediately against prepared resources. -/
 def Block.withPreviewAvailability (impls : ExtensionImpls)

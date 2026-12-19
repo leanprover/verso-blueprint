@@ -401,4 +401,156 @@ private def cachedStatement
       !hasSubstr out "data-bp-relation-preview-id=\"bp-group-"
     )
 
+#eval show IO Unit from do
+  -- Shared page-local group tables: build rows once per group, emit the table
+  -- at most once per page, reconstruct exact per-occurrence state, preserve
+  -- links, unavailable previews, script escaping, deferred resolution, and
+  -- scale linearly across many group members.
+  let addMember (st : Verso.Genre.Manual.TraverseState) (bd : Informal.BlockData)
+      (pagePath : Verso.Multi.Path) : Verso.Genre.Manual.TraverseState :=
+    let (id, st) := (Verso.Genre.Manual.freshId :
+      StateM Verso.Genre.Manual.TraverseState Verso.Multi.InternalId).run st
+    let (_, st) := (Verso.Genre.Manual.externalTag id pagePath bd.label.toString :
+      StateM Verso.Genre.Manual.TraverseState Verso.Genre.Manual.Tag).run st
+    let st := Informal.TraversalIndex.Nodes.saveNode st (Informal.RenderNode.ofBlockData bd)
+    let st := Informal.TraversalIndex.Nodes.saveId st bd.label id
+    Informal.TraversalIndex.TraversalPreviews.saveSelected st id
+      (Informal.PreviewCache.Entry.ofBlocks bd.label .statement #[.para #[.text "body"]])
+  let groupLabel := Lean.Name.mkSimple "shared_group"
+  let memberSpecs : Array (Lean.Name × Option String × Verso.Multi.Path) := #[
+    (Lean.Name.mkSimple "grp_a", some "Alpha </script><script>", #["pageA"]),
+    (Lean.Name.mkSimple "grp_b", some "Beta", #["pageA"]),
+    (Lean.Name.mkSimple "grp_c", some "Gamma", #["pageA"]),
+    (Lean.Name.mkSimple "grp_d", some "Delta", #["pageB"]),
+    (Lean.Name.mkSimple "grp_e", some "Epsilon", #["pageB"])
+  ]
+  let mut st : Verso.Genre.Manual.TraverseState := .initialize {}
+  st := Informal.TraversalIndex.Groups.saveData st groupLabel <|
+    Lean.toJson ({ label := groupLabel, header := "Shared Group Title" } : Informal.GroupBlockData)
+  let mut blocks : Array (Informal.BlockData × Verso.Multi.Path) := #[]
+  for h : i in [:memberSpecs.size] do
+    let (lbl, title?, pagePath) := memberSpecs[i]
+    let bd : Informal.BlockData := {
+      kind := .lemma
+      label := lbl
+      count := i + 1
+      partPrefix := title?
+      parent := some groupLabel
+    }
+    blocks := blocks.push (bd, pagePath)
+    st := addMember st bd pagePath
+  st := Informal.RelatedPanel.patchRelationCaches st
+  -- Only grp_a and grp_d have available default previews; others have unavailable previews.
+  let availSet : Std.HashSet String :=
+    ({} : Std.HashSet String)
+      |>.insert (Informal.PreviewCache.statementKey (Lean.Name.mkSimple "grp_a"))
+      |>.insert (Informal.PreviewCache.statementKey (Lean.Name.mkSimple "grp_d"))
+  let renderPreview := Informal.PreviewResources.immediate (fun k => availSet.contains k.value)
+  let session ← Informal.RelatedPanel.newGroupTableSession
+  let mut pageAHtml := ""
+  let mut pageBHtml := ""
+  for (bd, pagePath) in blocks do
+    let some chip ← Informal.RelatedPanel.renderGroupExtra st bd
+        (some pagePath) (some session) renderPreview
+      | throw <| IO.userError s!"Missing group extra for {bd.label}"
+    if pagePath == #["pageA"] then
+      pageAHtml := pageAHtml ++ chip.render
+    else
+      pageBHtml := pageBHtml ++ chip.render
+  let tableMarker := "class=\"bp-relation-table\""
+  unless countSubstr pageAHtml tableMarker == 1 && countSubstr pageBHtml tableMarker == 1 do
+    throw <| IO.userError s!"Expected 1 shared table per page, got A={countSubstr pageAHtml tableMarker}, B={countSubstr pageBHtml tableMarker}"
+  unless countSubstr pageAHtml "data-bp-relation-table=\"shared_group\"" == 4 &&
+      countSubstr pageBHtml "data-bp-relation-table=\"shared_group\"" == 3 do
+    throw <| IO.userError "Unexpected data-bp-relation-table occurrences on pages A/B"
+  for idx in [:3] do
+    unless hasSubstr pageAHtml s!"data-bp-relation-current-index=\"{idx}\"" do
+      throw <| IO.userError s!"Page A missing current index {idx}"
+  for idx in [3:5] do
+    unless hasSubstr pageBHtml s!"data-bp-relation-current-index=\"{idx}\"" do
+      throw <| IO.userError s!"Page B missing current index {idx}"
+  unless hasSubstr pageAHtml "\\u003c/script>\\u003cscript>" &&
+      !hasSubstr pageAHtml "Alpha </script><script>" do
+    throw <| IO.userError "Shared group table failed to escape </script>"
+  -- Extract JSON table from Page A and Page B and verify exact equality and fields.
+  let extractTable (html : String) : IO (Array (Array Lean.Json)) := do
+    let some after := (html.splitOn "data-bp-relation-table=\"shared_group\">")[1]?
+      | throw <| IO.userError "Missing shared table script body"
+    let raw := (after.splitOn "</script>").head!
+    match Lean.Json.parse raw >>= Lean.fromJson? (α := Array (Array Lean.Json)) with
+    | .ok rows => pure rows
+    | .error err => throw <| IO.userError s!"Failed to decode shared group table: {err}"
+  let rowsA ← extractTable pageAHtml
+  let rowsB ← extractTable pageBHtml
+  unless rowsA == rowsB && rowsA.size == 5 do
+    throw <| IO.userError s!"Page A and Page B shared tables differed or had wrong length ({rowsA.size}/{rowsB.size})"
+  -- Verify unavailable previews are null, available ones keep keys, links are preserved,
+  -- and base rows have active=false, current=false.
+  for h : i in [:rowsA.size] do
+    let row := rowsA[i]
+    let (lbl, _, pagePath) := memberSpecs[i]!
+    let expectKey := availSet.contains (Informal.PreviewCache.statementKey lbl)
+    let expectedHref := s!"{pagePath[0]!}/#{lbl.toString.sluggify}"
+    unless row.size == 8 &&
+        (row[1]! != Lean.Json.null) == expectKey &&
+        row[2]! == Lean.Json.str lbl.toString &&
+        row[3]! == Lean.Json.str expectedHref &&
+        row[5]! == Lean.Json.bool false &&
+        row[7]! == Lean.Json.bool false do
+      throw <| IO.userError s!"Unexpected base row {i}: {row} (expected href {expectedHref})"
+  -- Verify deferred PreviewResources path resolves the shared table identically.
+  let some (firstBlock, _) := blocks[0]? | throw <| IO.userError "Empty test blocks"
+  let some (secondBlock, _) := blocks[1]? | throw <| IO.userError "Missing second test block"
+  let deferredSession ← Informal.RelatedPanel.newGroupTableSession
+  let some deferredChip ← Informal.RelatedPanel.renderGroupExtra st firstBlock
+      (some #["pageA"]) (some deferredSession) Informal.PreviewResources.deferred
+    | throw <| IO.userError "Missing deferred group extra"
+  let .ok finishedChip := Informal.PreviewResources.finish
+      (fun k => availSet.contains k.value) deferredChip (fun k => availSet.contains k.value)
+    | throw <| IO.userError "Failed to finish deferred shared group table"
+  let rowsDeferred ← extractTable finishedChip.render
+  unless rowsDeferred == rowsA do
+    throw <| IO.userError "Deferred and immediate shared group tables diverged"
+  -- Detached call (pagePath? := none) must remain self-contained with its own table.
+  let some detachedChip ← Informal.RelatedPanel.renderGroupExtra st secondBlock
+      none (some session) renderPreview
+    | throw <| IO.userError "Missing detached group extra"
+  unless countSubstr detachedChip.render tableMarker == 1 &&
+      hasSubstr detachedChip.render "data-bp-relation-current-index=\"1\"" do
+    throw <| IO.userError "Detached group chip did not emit a self-contained table"
+  -- Scaling control: 400 group members across 2 pages emit only 2 tables total.
+  let scaleGroup := Lean.Name.mkSimple "scale_group"
+  let mut scaleSt : Verso.Genre.Manual.TraverseState := .initialize {}
+  scaleSt := Informal.TraversalIndex.Groups.saveData scaleSt scaleGroup <|
+    Lean.toJson ({ label := scaleGroup, header := "Large Scale Group" } : Informal.GroupBlockData)
+  let scaleCount := 400
+  let mut scaleBlocks : Array (Informal.BlockData × Verso.Multi.Path) := Array.mkEmpty scaleCount
+  for i in [:scaleCount] do
+    let lbl := Lean.Name.mkSimple s!"scale_member_{i}"
+    let bd : Informal.BlockData := {
+      kind := .theorem
+      label := lbl
+      count := i + 1
+      parent := some scaleGroup
+    }
+    let pagePath : Verso.Multi.Path := if i < 200 then #["scalePage1"] else #["scalePage2"]
+    scaleBlocks := scaleBlocks.push (bd, pagePath)
+    scaleSt := addMember scaleSt bd pagePath
+  scaleSt := Informal.RelatedPanel.patchRelationCaches scaleSt
+  let scaleSession ← Informal.RelatedPanel.newGroupTableSession
+  let mut totalTables := 0
+  let mut totalBytes := 0
+  for (bd, pagePath) in scaleBlocks do
+    let some chip ← Informal.RelatedPanel.renderGroupExtra scaleSt bd
+        (some pagePath) (some scaleSession) (Informal.PreviewResources.immediate (fun _ => true))
+      | throw <| IO.userError s!"Missing scale group extra {bd.label}"
+    let html := chip.render
+    totalTables := totalTables + countSubstr html tableMarker
+    totalBytes := totalBytes + html.utf8ByteSize
+  unless totalTables == 2 do
+    throw <| IO.userError s!"Expected 2 shared tables across 2 pages for 400 members, got {totalTables}"
+  -- Without sharing, 400 chips × 400 rows would exceed 16 MB; with sharing, 2 tables + 400 chips is < 400 KB.
+  unless totalBytes < 400000 do
+    throw <| IO.userError s!"Shared 400-member group emitted unexpectedly large HTML ({totalBytes} bytes)"
+
 end Verso.VersoBlueprintTests.BlueprintPreviewWiring.RelatedPanel

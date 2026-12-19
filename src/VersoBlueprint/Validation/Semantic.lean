@@ -21,13 +21,14 @@ private structure Expressions where
   expressions : Std.HashMap Meta.Sym.ExprPtr String := {}
   levels : LevelMap String := {}
 
-private partial def levelDigest (level : Level) : StateM Expressions String := do
+private partial def levelDigest (committed : @& Expressions) (level : Level) : StateM Expressions String := do
+  if let some digest := committed.levels[level]? then return digest
   if let some digest := (← get).levels[level]? then return digest
   let (tag, parts) ← match level with
     | .zero => pure ("zero", #[])
-    | .succ u => pure ("succ", #[← levelDigest u])
-    | .max u v => pure ("max", #[← levelDigest u, ← levelDigest v])
-    | .imax u v => pure ("imax", #[← levelDigest u, ← levelDigest v])
+    | .succ u => pure ("succ", #[← levelDigest committed u])
+    | .max u v => pure ("max", #[← levelDigest committed u, ← levelDigest committed v])
+    | .imax u v => pure ("imax", #[← levelDigest committed u, ← levelDigest committed v])
     | .param name => pure ("param", #[Vir.nameKey name])
     | .mvar name => pure ("mvar", #[Vir.nameKey name.name])
   let digest := SHA256.tagged ("lean.level.v1." ++ tag) parts
@@ -55,28 +56,29 @@ private def boolTag (value : Bool) : String :=
 private def namesDigest (tag : String) (names : List Name) : String :=
   SHA256.tagged tag (names.toArray.map Vir.nameKey)
 
-private partial def expressionDigest (expression : Expr) : StateM Expressions String := do
+private partial def expressionDigest (committed : @& Expressions) (expression : Expr) : StateM Expressions String := do
+  if let some digest := committed.expressions[(⟨expression⟩ : Meta.Sym.ExprPtr)]? then return digest
   if let some digest := (← get).expressions[(⟨expression⟩ : Meta.Sym.ExprPtr)]? then return digest
   let digest ← match expression with
     -- Metadata (including source syntax) is definitionally irrelevant. Keep
     -- source locations and formatting outside semantic review identity.
-    | .mdata _ body => expressionDigest body
+    | .mdata _ body => expressionDigest committed body
     | other => do
       let (tag, parts) ← match other with
         | .bvar index => pure ("bvar", #[toString index])
         | .fvar id => pure ("fvar", #[Vir.nameKey id.name])
         | .mvar id => pure ("mvar", #[Vir.nameKey id.name])
-        | .sort level => pure ("sort", #[← levelDigest level])
-        | .const name levels => pure ("const", #[Vir.nameKey name] ++ (← levels.toArray.mapM levelDigest))
-        | .app fn arg => pure ("app", #[← expressionDigest fn, ← expressionDigest arg])
+        | .sort level => pure ("sort", #[← levelDigest committed level])
+        | .const name levels => pure ("const", #[Vir.nameKey name] ++ (← levels.toArray.mapM (levelDigest committed)))
+        | .app fn arg => pure ("app", #[← expressionDigest committed fn, ← expressionDigest committed arg])
         | .lam name type body binder => pure ("lam", #[Vir.nameKey name, binderTag binder,
-            ← expressionDigest type, ← expressionDigest body])
+            ← expressionDigest committed type, ← expressionDigest committed body])
         | .forallE name type body binder => pure ("forall", #[Vir.nameKey name, binderTag binder,
-            ← expressionDigest type, ← expressionDigest body])
+            ← expressionDigest committed type, ← expressionDigest committed body])
         | .letE name type value body nondep => pure ("let", #[Vir.nameKey name, boolTag nondep,
-            ← expressionDigest type, ← expressionDigest value, ← expressionDigest body])
+            ← expressionDigest committed type, ← expressionDigest committed value, ← expressionDigest committed body])
         | .lit value => pure ("literal", #[literalDigest value])
-        | .proj name index body => pure ("projection", #[Vir.nameKey name, toString index, ← expressionDigest body])
+        | .proj name index body => pure ("projection", #[Vir.nameKey name, toString index, ← expressionDigest committed body])
         | .mdata _ _ => unreachable!
       pure <| SHA256.tagged ("lean.expr.v1." ++ tag) parts
   modify fun state => { state with expressions := state.expressions.insert ⟨expression⟩ digest }
@@ -86,9 +88,9 @@ private partial def expressionDigest (expression : Expr) : StateM Expressions St
 sharing. Open-expression IDs are encoded, but checked declarations below reject
 open terms. This descriptor never substitutes for kernel/definitional checks. -/
 def fingerprint (expression : Expr) : String :=
-  (expressionDigest expression).run' {}
+  (expressionDigest {} expression).run' {}
 
-private def shape (info : ConstantInfo) : StateM Expressions (String × Array Name) := do
+private def shape (committed : @& Expressions) (info : ConstantInfo) : StateM Expressions (String × Array Name) := do
   let (tag, parts, extra) ← match info with
     | .axiomInfo _ => pure ("axiom", #[], #[])
     | .thmInfo value => pure ("theorem", #[namesDigest "lean.names.all.v1" value.all], value.all.toArray)
@@ -110,7 +112,7 @@ private def shape (info : ConstantInfo) : StateM Expressions (String × Array Na
     | .recInfo value => do
       let rules ← value.rules.toArray.mapM fun rule => do
         pure <| SHA256.tagged "lean.recursor.rule.v1" #[Vir.nameKey rule.ctor, toString rule.nfields,
-          ← expressionDigest rule.rhs]
+          ← expressionDigest committed rule.rhs]
       pure ("recursor", #[namesDigest "lean.names.all.v1" value.all,
         toString value.numParams, toString value.numIndices, toString value.numMotives,
         toString value.numMinors, boolTag value.k] ++ rules,
@@ -150,26 +152,15 @@ private def unavailable (name : Name) (message : String) : Diagnostic :=
 
 initialize registerTraceClass `blueprint.capture.semantic
 
-private def Session.collectContext (session : Session) (project : Name) (roots : Array Name)
-    (scope : ContentScope) (tracing : Bool) :
-    CoreM (Except Diagnostic String) := do
-  if project.isAnonymous || roots.isEmpty then
-    return .error {
-      code := "invalid-semantic-context"
-      subject := "native"
-      message := "Semantic capture requires explicit project and declaration roots" }
-  unless unsafe ptrEq (← getEnv) session.environment do
-    return .error {
-      code := "semantic-session-mismatch"
-      subject := "native"
-      message := "Semantic session belongs to another environment snapshot; create a fresh session" }
-  -- Transfer the growing expression table directly between encodings. Keeping
-  -- it inside a parent record needed for another field aliases it on every
-  -- declaration and forces repeated copy-on-write. Publish only after success.
-  let initial ← session.state.get
-  let mut expressions := initial.expressions
-  let mut declarations := initial.declarations
-  let env := session.environment
+private def computeDelta (env : Environment) (committed : @& State) (project : Name)
+    (roots : Array Name) (scope : ContentScope) (tracing : Bool) :
+    CoreM (Except Diagnostic (String × Expressions × Std.HashMap Name String)) := do
+  -- Read committed memo tables without mutating them, accumulating only newly
+  -- discovered entries in request-local deltas. The caller drops its reference
+  -- to `committed` before merging the deltas in place on success, avoiding both
+  -- copy-on-write duplication of the committed tables and partial writes on error.
+  let mut deltaExpressions : Expressions := {}
+  let mut deltaDeclarations : Std.HashMap Name String := {}
   let mut todo : Array Name := #[]
   let mut typeRoots : Std.HashMap Name ConstantInfo := {}
   for name in roots do
@@ -206,7 +197,7 @@ private def Session.collectContext (session : Session) (project : Name) (roots :
   while !todo.isEmpty do
     let name := todo.back!
     todo := todo.pop
-    if seen.contains name || declarations.contains name then continue
+    if seen.contains name || committed.declarations.contains name then continue
     seen := seen.insert name
     let some info := env.checked.get.find? name
       | return .error <| unavailable name "Semantic dependency is not in the current checked environment"
@@ -224,27 +215,27 @@ private def Session.collectContext (session : Session) (project : Name) (roots :
         body.any (fun value => value.hasFVar || value.hasMVar || value.hasLevelMVar) then
       return .error <| unavailable name "Checked semantic declaration contains unresolved variables"
     let encode : StateM Expressions (String × Array Name) := do
-      let (kind, extra) ← if proofValued then pure ("proof-type-v2", #[]) else shape info
-      let type ← expressionDigest info.type
+      let (kind, extra) ← if proofValued then pure ("proof-type-v2", #[]) else shape committed.expressions info
+      let type ← expressionDigest committed.expressions info.type
       let value ← match body with
-        | some value => pure <| SHA256.tagged "lean.body.present.v1" #[← expressionDigest value]
+        | some value => pure <| SHA256.tagged "lean.body.present.v1" #[← expressionDigest committed.expressions value]
         | none => pure <| SHA256.tagged "lean.body.absent.v1" #[]
       return (SHA256.tagged "lean.statement.v2"
         #[Vir.nameKey name, namesDigest "lean.names.levelParams.v1" info.levelParams,
           type, value, boolTag info.isUnsafe, kind], extra)
-    let ((payload, extra), updatedExpressions) := encode.run expressions
-    expressions := updatedExpressions
+    let ((payload, extra), updatedExpressions) := encode.run deltaExpressions
+    deltaExpressions := updatedExpressions
     let dependencies := info.type.getUsedConstants ++
       (body.map Expr.getUsedConstants).getD #[] ++ extra
     entries := entries.insert name (payload, dependencies)
     todo := todo ++ dependencies
     if tracing && (entries.size == 1 || entries.size % 1024 == 0) then
       trace[blueprint.capture.semantic]
-        "collected={entries.size} expressions={expressions.expressions.size} pending={todo.size} last={name}"
+        "collected={entries.size} expressions={committed.expressions.expressions.size + deltaExpressions.expressions.size} pending={todo.size} last={name}"
   if !entries.isEmpty then
     -- Pass only touched cached terminals, not the whole accumulated session.
     let terminals := entries.fold (init := {}) fun out _ (_, dependencies) =>
-      dependencies.foldl (fun out name => match declarations[name]? with
+      dependencies.foldl (fun out name => match committed.declarations[name]? with
         | some digest => out.insert name digest
         | none => out) out
     let graph := Merkle.graph entries.keysArray Vir.nameKey
@@ -252,41 +243,89 @@ private def Session.collectContext (session : Session) (project : Name) (roots :
     let computed ← match graph with
       | .ok digests => pure digests
       | .error message => return .error { code := "invalid-semantic-graph", subject := "native", message }
-    declarations := computed.fold (init := declarations) (fun out name digest => out.insert name digest)
+    deltaDeclarations := entries.fold (init := deltaDeclarations) fun out name _ =>
+      out.insert name computed[name]!
+  let declarationDigest! (name : Name) : String :=
+    match deltaDeclarations[name]? with
+    | some digest => digest
+    | none => committed.declarations[name]!
   let mut rootParts : Array (String × String) := #[]
   for name in roots do
     let digest ← if let some info := typeRoots[name]? then do
       -- A root type projection must never populate or reuse the full dependency
       -- digest for this name. When reached from another type, its value matters.
-      let (type, updated) := (expressionDigest info.type).run expressions
-      expressions := updated
+      let (type, updated) := (expressionDigest committed.expressions info.type).run deltaExpressions
+      deltaExpressions := updated
       let dependencies := info.type.getUsedConstants.map fun dependency =>
-        SHA256.tagged "lean.dependency.v2" #[Vir.nameKey dependency, declarations[dependency]!]
+        SHA256.tagged "lean.dependency.v2" #[Vir.nameKey dependency, declarationDigest! dependency]
       pure <| SHA256.tagged "lean.statement.type.v1"
         (#[Vir.nameKey name, namesDigest "lean.names.levelParams.v1" info.levelParams,
           type, boolTag info.isUnsafe] ++ dependencies)
-    else if scope == .statement then pure declarations[name]! else do
-      let statement := declarations[name]!
+    else if scope == .statement then pure (declarationDigest! name) else do
+      let statement := declarationDigest! name
       let body := ownBodies.find? (·.1 == name) |>.map (·.2)
       let (bodyDigest, updated) := (do
         match body with
         | none => pure <| SHA256.tagged "lean.implementation.absent.v2" #[]
         | some value =>
-          let expression ← expressionDigest value
+          let expression ← expressionDigest committed.expressions value
           let dependencies := value.getUsedConstants.map fun n =>
-            SHA256.tagged "lean.dependency.v2" #[Vir.nameKey n, declarations[n]!]
+            SHA256.tagged "lean.dependency.v2" #[Vir.nameKey n, declarationDigest! n]
           pure <| SHA256.tagged "lean.implementation.body.v2" (#[expression] ++ dependencies)
-        : StateM Expressions String).run expressions
-      expressions := updated
+        : StateM Expressions String).run deltaExpressions
+      deltaExpressions := updated
       pure <| SHA256.tagged "lean.implementation.v2" #[statement, bodyDigest]
     rootParts := rootParts.push (Vir.nameKey name, digest)
   let orderedRoots := rootParts.qsort (fun a b => a.1 < b.1) |>.foldl
     (fun out item => if out.back? == some item then out else out.push item)
     (#[] : Array (String × String))
-  session.state.set { expressions, declarations }
-  return .ok <| SHA256.tagged "lean.semantic-context.v2"
+  let digest := SHA256.tagged "lean.semantic-context.v2"
     (#[Vir.nameKey project, if scope == .statement then "statement" else "implementation"] ++
       orderedRoots.map (fun (name, digest) => SHA256.tagged "lean.root.v2" #[name, digest]))
+  return .ok (digest, deltaExpressions, deltaDeclarations)
+
+@[noinline]
+private def computeRequest (session : Session) (project : Name) (roots : Array Name)
+    (scope : ContentScope) (tracing : Bool) :
+    CoreM (Except Diagnostic (String × Expressions × Std.HashMap Name String)) := do
+  let committed ← session.state.get
+  computeDelta session.environment committed project roots scope tracing
+
+@[noinline]
+private def commitDelta (ref : IO.Ref State)
+    (deltaExpressions : Expressions) (deltaDeclarations : Std.HashMap Name String) : IO Unit := do
+  if deltaExpressions.expressions.isEmpty && deltaExpressions.levels.isEmpty &&
+      deltaDeclarations.isEmpty then
+    return ()
+  ref.modify fun state =>
+    let { expressions := exprState, declarations } := state
+    let { expressions, levels } := exprState
+    let expressions := deltaExpressions.expressions.fold (init := expressions)
+      fun acc key digest => acc.insert key digest
+    let levels := deltaExpressions.levels.fold (init := levels)
+      fun acc level digest => acc.insert level digest
+    let declarations := deltaDeclarations.fold (init := declarations)
+      fun acc name digest => acc.insert name digest
+    { expressions := { expressions, levels }, declarations }
+
+private def Session.collectContext (session : Session) (project : Name) (roots : Array Name)
+    (scope : ContentScope) (tracing : Bool) :
+    CoreM (Except Diagnostic String) := do
+  if project.isAnonymous || roots.isEmpty then
+    return .error {
+      code := "invalid-semantic-context"
+      subject := "native"
+      message := "Semantic capture requires explicit project and declaration roots" }
+  unless unsafe ptrEq (← getEnv) session.environment do
+    return .error {
+      code := "semantic-session-mismatch"
+      subject := "native"
+      message := "Semantic session belongs to another environment snapshot; create a fresh session" }
+  match ← computeRequest session project roots scope tracing with
+  | .error err => return .error err
+  | .ok (digest, deltaExpressions, deltaDeclarations) =>
+    commitDelta session.state deltaExpressions deltaDeclarations
+    return .ok digest
 
 /-- Hash each newly reached declaration once. SCC condensation handles mutual
 blocks and inductive/constructor back-links. Missing/hidden bodies fail closed;

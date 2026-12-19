@@ -29,6 +29,8 @@ open VersoBlueprint.Runtime.PopupPlacement
 
 /-- Host callbacks supplied once by JS during VIR-2a (retired in VIR-2b when render/data move to Lean). -/
 structure HostBridge where
+  /-- Parse a script on the host, returning JS null for invalid JSON. -/
+  readJsonScript : Js.Function1 Element Js.Any
   /-- `resolvePreview(key)` -> `Promise<BlueprintPreviewResult>` -/
   resolvePreview : Js.Function1 Js.String (Js.Promise Js.Any)
   /-- `renderHtmlInto(target, html, opts)` -/
@@ -185,6 +187,7 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
     else
       return none
   return {
+    readJsonScript := ← getFn "readJsonScript"
     resolvePreview := ← getFn "resolvePreview"
     renderHtmlInto := ← getFn "renderHtmlInto"
     hydrate := ← getFn "hydrate"

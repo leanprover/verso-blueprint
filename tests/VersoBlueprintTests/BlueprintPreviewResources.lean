@@ -586,4 +586,284 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
   unless (unadvertised.finalizePreviewReferences (.ofArtifacts unadvertised {})).isOk do
     throw <| IO.userError "An unadvertised code-only preview without members was rejected"
 
+#eval show IO Unit from do
+  -- Duplicate labels where a later default replaces an earlier key, missing
+  -- cache bodies, code-only groups, and external markup fallbacks must produce
+  -- identical default membership in immediate and deferred resolution.
+  let dupLabel := `dup_default_node
+  let dupEarlier := PreviewCache.statementKey dupLabel
+  let dupLater := PreviewCache.proofKey dupLabel
+  let missingBodyLabel := `missing_body_default_node
+  let missingBodyValid := PreviewCache.statementKey missingBodyLabel
+  let missingBodyBroken := PreviewCache.proofKey missingBodyLabel
+  let codeOnlyLabel := `code_only_default_node
+  let codeOnlyKey := PreviewCache.statementKey codeOnlyLabel
+  let codeMemberKey := "lean-decl:CodeOnly.Witness"
+  let brokenCodeLabel := `broken_code_only_default_node
+  let brokenCodeKey := PreviewCache.statementKey brokenCodeLabel
+  let missingCodeMemberKey := "lean-decl:CodeOnly.MissingBody"
+  let extOnlyLabel := `external_markup_default_node
+  let extOnlyKey := PreviewSource.externalMarkupKey extOnlyLabel
+  let extSupersededLabel := `external_markup_superseded_node
+  let extSupersededKey := PreviewSource.externalMarkupKey extSupersededLabel
+  let extWinnerKey := PreviewCache.proofKey extSupersededLabel
+  let mkEntry (label : Name) (key : String) (targetKind : PreviewManifest.EntryKind := .block)
+      (facet : PreviewCache.Facet := .statement) (defaultPreview : Bool := true)
+      (codeOnlyPreview : Bool := false) (leanCodePreviewKeys : Array String := #[]) :
+      PreviewManifest.Entry := {
+    label, key, targetKind, facet, title := key, defaultPreview, codeOnlyPreview, leanCodePreviewKeys
+  }
+  let mkBody (key : String) : PreviewManifest.HtmlCache.Entry :=
+    { key, html? := some s!"<p>{key}</p>" }
+  let files : PreviewManifest.PersistedFiles := {
+    manifest := {
+      previews := #[
+        mkEntry dupLabel dupEarlier (facet := .statement),
+        mkEntry dupLabel dupLater (facet := .proof),
+        mkEntry missingBodyLabel missingBodyValid (facet := .statement),
+        mkEntry missingBodyLabel missingBodyBroken (facet := .proof),
+        mkEntry `CodeOnly.Witness codeMemberKey (targetKind := .leanDecl) (defaultPreview := false),
+        mkEntry codeOnlyLabel codeOnlyKey (codeOnlyPreview := true)
+          (leanCodePreviewKeys := #[codeMemberKey]),
+        mkEntry `CodeOnly.MissingBody missingCodeMemberKey (targetKind := .leanDecl) (defaultPreview := false),
+        mkEntry brokenCodeLabel brokenCodeKey (codeOnlyPreview := true)
+          (leanCodePreviewKeys := #[missingCodeMemberKey]),
+        mkEntry extOnlyLabel extOnlyKey (targetKind := .externalMarkup),
+        mkEntry extSupersededLabel extSupersededKey (targetKind := .externalMarkup),
+        mkEntry extSupersededLabel extWinnerKey (facet := .proof)
+      ]
+    }
+    htmlCache := {
+      entries := #[
+        mkBody dupEarlier,
+        mkBody dupLater,
+        mkBody missingBodyValid,
+        mkBody codeMemberKey,
+        mkBody extOnlyKey,
+        mkBody extSupersededKey,
+        mkBody extWinnerKey
+      ]
+    }
+  }
+  let index := PreviewManifest.PreviewArtifactIndex.ofPersistedFiles files
+  let mustKey (raw : String) : IO PreviewKey := do
+    let some key := PreviewKey.ofString? raw | throw <| IO.userError s!"Invalid test key {raw}"
+    pure key
+  let cases : Array (String × Bool × Bool) := #[
+    (dupEarlier, true, false),
+    (dupLater, true, true),
+    (missingBodyValid, true, true),
+    (missingBodyBroken, false, false),
+    (codeOnlyKey, true, true),
+    (brokenCodeKey, false, false),
+    (extOnlyKey, true, true),
+    (extSupersededKey, true, false),
+    (extWinnerKey, true, true)
+  ]
+  unless index.defaultKey? dupLabel == PreviewKey.ofString? dupLater &&
+      index.defaultKey? missingBodyLabel == PreviewKey.ofString? missingBodyValid &&
+      index.defaultKey? codeOnlyLabel == PreviewKey.ofString? codeOnlyKey &&
+      index.defaultKey? brokenCodeLabel == none &&
+      index.defaultKey? extOnlyLabel == PreviewKey.ofString? extOnlyKey &&
+      index.facetKey? extOnlyLabel .statement == PreviewKey.ofString? extOnlyKey &&
+      index.defaultKey? extSupersededLabel == PreviewKey.ofString? extWinnerKey do
+    throw <| IO.userError "Final defaultKey? map disagreed with expected collision/fallback rules"
+  let available := fun key : PreviewKey => index.resolves key.value
+  let immediate := PreviewResources.immediate available index.isDefaultKey
+  for (raw, expectResolves, expectDefault) in cases do
+    let key ← mustKey raw
+    unless index.resolves raw == expectResolves && index.isDefaultKey key == expectDefault do
+      throw <| IO.userError s!"Membership mismatch for {raw}: resolves={index.resolves raw}, isDefault={index.isDefaultKey key}"
+    for defaultOnly in #[false, true] do
+      let expectedPresent := if defaultOnly then expectDefault else expectResolves
+      let mkChoice (render : PreviewResources.Render) :=
+        PreviewResources.select render #[key] (fun k => .text s!"hit:{k.value}") (fun _ => .text "miss") defaultOnly
+      let immHtml := (mkChoice immediate).render
+      let .ok defHtml := PreviewResources.finish available (mkChoice PreviewResources.deferred) index.isDefaultKey
+        | throw <| IO.userError s!"Deferred resolution failed for {raw}"
+      let expectedText := if expectedPresent then s!"hit:{raw}" else "miss"
+      unless immHtml == expectedText && defHtml.render == expectedText do
+        throw <| IO.userError s!"Immediate/deferred mismatch for {raw} (defaultOnly={defaultOnly}): imm={immHtml}, def={defHtml.render}"
+  -- Scaling control: build the final default key set once per index across many
+  -- entries including duplicate-label overrides, and verify every lookup agrees.
+  let count := 2000
+  let mut scaleEntries : Array PreviewManifest.Entry := Array.mkEmpty (count + 200)
+  let mut scaleBodies : Array PreviewManifest.HtmlCache.Entry := Array.mkEmpty (count + 200)
+  let mut expectedTrue : Array PreviewKey := Array.mkEmpty count
+  let mut expectedFalse : Array PreviewKey := Array.mkEmpty (count + 200)
+  for i in [:count] do
+    let label := Name.mkSimple s!"scale_node_{i}"
+    let stmtKey := PreviewCache.statementKey label
+    scaleEntries := scaleEntries.push (mkEntry label stmtKey (facet := .statement))
+    scaleBodies := scaleBodies.push (mkBody stmtKey)
+    if i < 200 then
+      let proofKey := PreviewCache.proofKey label
+      scaleEntries := scaleEntries.push (mkEntry label proofKey (facet := .proof))
+      scaleBodies := scaleBodies.push (mkBody proofKey)
+      expectedTrue := expectedTrue.push (← mustKey proofKey)
+      expectedFalse := expectedFalse.push (← mustKey stmtKey)
+    else
+      expectedTrue := expectedTrue.push (← mustKey stmtKey)
+    expectedFalse := expectedFalse.push (← mustKey s!"absent-scale-{i}")
+  let scaleIndex := PreviewManifest.PreviewArtifactIndex.ofPersistedFiles {
+    manifest := { previews := scaleEntries }
+    htmlCache := { entries := scaleBodies }
+  }
+  let mut hits := 0
+  for key in expectedTrue do
+    unless scaleIndex.isDefaultKey key do
+      throw <| IO.userError s!"Expected default key hit for {key.value}"
+    hits := hits + 1
+  for key in expectedFalse do
+    if scaleIndex.isDefaultKey key then
+      throw <| IO.userError s!"Unexpected default key hit for {key.value}"
+  unless hits == count && scaleIndex.defaultKeyValues.size == count do
+    throw <| IO.userError s!"Unexpected default key count: hits={hits}, setSize={scaleIndex.defaultKeyValues.size}"
+  -- Fixed-probe lookup-only heartbeat scaling control: comparing 64 vs 2,000
+  -- defaults over the same 256 probes must stay O(1) per lookup and fail if
+  -- `isDefaultKey` rebuilds the set from `defaultKeys` on each call.
+  let buildDefaultIndex (n : Nat) : PreviewManifest.PreviewArtifactIndex := Id.run do
+    let mut entries : Array PreviewManifest.Entry := Array.mkEmpty (n + 16)
+    let mut bodies : Array PreviewManifest.HtmlCache.Entry := Array.mkEmpty (n + 16)
+    for i in [:n] do
+      let label := Name.mkSimple s!"hb_probe_node_{i}"
+      let stmtKey := PreviewCache.statementKey label
+      entries := entries.push (mkEntry label stmtKey (facet := .statement))
+      bodies := bodies.push (mkBody stmtKey)
+      if i < 16 then
+        let proofKey := PreviewCache.proofKey label
+        entries := entries.push (mkEntry label proofKey (facet := .proof))
+        bodies := bodies.push (mkBody proofKey)
+    PreviewManifest.PreviewArtifactIndex.ofPersistedFiles {
+      manifest := { previews := entries }
+      htmlCache := { entries := bodies }
+    }
+  let smallIndex := buildDefaultIndex 64
+  let largeIndex := buildDefaultIndex 2000
+  let mut probes : Array PreviewKey := Array.mkEmpty 256
+  for i in [:64] do
+    let label := Name.mkSimple s!"hb_probe_node_{i}"
+    let hitRaw := if i < 16 then PreviewCache.proofKey label else PreviewCache.statementKey label
+    let missRaw := if i < 16 then PreviewCache.statementKey label else s!"hb-absent-{i}"
+    probes := probes.push (← mustKey hitRaw)
+    probes := probes.push (← mustKey hitRaw)
+    probes := probes.push (← mustKey missRaw)
+    probes := probes.push (← mustKey s!"hb-missing-{i}")
+  let measureLookups (idx : PreviewManifest.PreviewArtifactIndex) : IO (Nat × Nat) := do
+    let hb0 ← IO.getNumHeartbeats
+    let mut found := 0
+    for key in probes do
+      if idx.isDefaultKey key then
+        found := found + 1
+    let hb1 ← IO.getNumHeartbeats
+    pure (hb1 - hb0, found)
+  let (smallHb, smallHits) ← measureLookups smallIndex
+  let (largeHb, largeHits) ← measureLookups largeIndex
+  unless smallHits == 128 && largeHits == 128 do
+    throw <| IO.userError s!"Fixed-probe lookup hit mismatch: small={smallHits}, large={largeHits}"
+  unless largeHb <= smallHb * 4 + 4096 do
+    throw <| IO.userError
+      s!"Default-key lookup heartbeats scaled with index size (64 -> {smallHb}, 2000 -> {largeHb} over {probes.size} probes)"
+
+#docs (Manual) groupEmitterDoc "Group emitter regressions" :=
+:::::::
+:::group "emitter_shared_group"
+Shared emitter group
+:::
+
+# First Chapter
+
+:::theorem "emitter_group_one" (parent := "emitter_shared_group")
+First emitter group member.
+:::
+
+:::theorem "emitter_group_two" (parent := "emitter_shared_group")
+Second emitter group member.
+:::
+
+# Second Chapter
+
+:::theorem "emitter_group_three" (parent := "emitter_shared_group")
+Third emitter group member.
+:::
+
+:::theorem "emitter_group_four" (parent := "emitter_shared_group")
+Fourth emitter group member.
+:::
+:::::::
+
+#eval IO.FS.withTempDir fun root => do
+  let impls : ExtensionImpls := extension_impls%
+  let model : RenderModel := blueprint_render_model%
+  let part := groupEmitterDoc.toPart
+  -- Two chips per chapter, all four together on the single page. The first
+  -- chapter and single page also contain the member we later discard.
+  let pages := #[("html-single/index.html", 4, true),
+    ("html-multi/First-Chapter/index.html", 2, true),
+    ("html-multi/Second-Chapter/index.html", 2, false)]
+  let cfg : RenderConfig := {
+    features := {}, htmlDepth := 1
+    emitHtmlSingle := .immediately, emitHtmlMulti := .immediately }
+  let checkTables (destination : System.FilePath) (discardFirst : Bool) : IO Unit := do
+    for (rel, members, hasFirst) in pages do
+      let page ← IO.FS.readFile (destination / rel)
+      let expected := if discardFirst && hasFirst then members - 1 else members
+      let chips := countSubstr page "data-bp-relation-current-index="
+      let tables := countSubstr page "class=\"bp-relation-table\""
+      unless chips == expected && tables == 1 do
+        throw <| IO.userError s!"Expected {expected} chips and one table in {destination / rel}, got {chips} and {tables}"
+  -- Plain generation must preserve an explicitly supplied Block.informal.toHtml hook.
+  let some descriptor := impls.getBlock? ``Informal.Block.informal
+    | throw <| IO.userError "Missing Block.informal descriptor"
+  let customImpls := impls.insertBlock ``Informal.Block.informal {
+    descriptor with toHtml := some fun _ _ _ _ _ => pure (.raw "CUSTOM_PLAIN_BLOCK_MARKER") }
+  let plainCfg := { cfg with destination := root / "plain-custom" }
+  let (_, plainCode) ← IO.FS.withIsolatedStreams <|
+    PreviewManifest.blueprintMain part (extensionImpls := customImpls)
+      (options := []) (config := plainCfg) (model := model)
+  unless plainCode == 0 do
+    throw <| IO.userError s!"Plain custom-hook generation failed with exit code {plainCode}"
+  for (rel, members, _) in pages do
+    let page ← IO.FS.readFile (plainCfg.destination / rel)
+    unless countSubstr page "CUSTOM_PLAIN_BLOCK_MARKER" == members &&
+        countSubstr page "class=\"bp-relation-table\"" == 0 do
+      throw <| IO.userError s!"Plain generation dropped custom Block.informal hook in {rel}"
+  let ordinaryCfg := { cfg with destination := root / "prepared-ordinary" }
+  let (_, ordCode) ← IO.FS.withIsolatedStreams <|
+    PreviewManifest.blueprintMainWithPreviewData part [] impls (config := ordinaryCfg) (model := model)
+  unless ordCode == 0 do
+    throw <| IO.userError s!"Prepared ordinary group generation failed with exit code {ordCode}"
+  checkTables ordinaryCfg.destination false
+  -- A discarding custom wrapper around the first group member must not consume
+  -- the page's shared table emission claim for surviving top-level members.
+  let hideOnceImpls := impls.insertBlock `hideOnceGroupMember {
+    traverse := fun _ _ _ => pure none
+    toHtml := some fun _ goB _ _ contents => do
+      let _ ← contents.mapM goB
+      pure .empty
+    toTeX := none }
+  let wrapFirst (block : Doc.Block Manual) : Doc.Block Manual :=
+    block.rewriteOther
+      (fun go container contents => .other container (contents.map go))
+      (fun _ go container contents =>
+        let wrapped := Doc.Block.other container (contents.map go)
+        if container.name == ``Informal.Block.informal then
+          match fromJson? (α := BlockOccurrence) container.data with
+          | .ok occurrence =>
+            if occurrence.label == `emitter_group_one then
+              .other { name := `hideOnceGroupMember } #[wrapped]
+            else wrapped
+          | _ => wrapped
+        else wrapped)
+  let wrapChapter (chapter : Doc.Part Manual) : Doc.Part Manual :=
+    { chapter with content := chapter.content.map wrapFirst }
+  let wrappedPart := { part with subParts := part.subParts.map wrapChapter }
+  let wrappedCfg := { cfg with destination := root / "prepared-discarded-first" }
+  let (_, wrappedCode) ← IO.FS.withIsolatedStreams <|
+    PreviewManifest.blueprintMainWithPreviewData wrappedPart [] hideOnceImpls
+      (config := wrappedCfg) (model := model)
+  unless wrappedCode == 0 do
+    throw <| IO.userError s!"Prepared wrapped group generation failed with exit code {wrappedCode}"
+  checkTables wrappedCfg.destination true
+
 end Verso.VersoBlueprintTests.BlueprintPreviewResources
