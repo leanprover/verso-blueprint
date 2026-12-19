@@ -56,6 +56,10 @@ def citationAnchorId (label : String) : String :=
     else
       acc.push '-'
 
+/-- The entry fragment shared by inline citations and their bibliography rows. -/
+def bibliographyEntryId (label : String) : String :=
+  s!"bp-bib-{citationAnchorId label}"
+
 initialize bibExt : PersistentEnvExtension (Name × Name) (Name × Name) (Lean.NameMap Name) ←
   registerPersistentEnvExtension {
     mkInitial := pure {}
@@ -453,7 +457,7 @@ def CiteItem.reference (item : CiteItem) (state : TraverseState) (style : Citati
   let base? := Resolve.resolveDomainHref? state Verso.Genre.Manual.sectionDomain
       "Contents--Blueprint-Bibliography" <|> TraversalIndex.Bibliography.href? state item.label
   let href? := base?.map fun href =>
-    s!"{href.takeWhile (· != '#')}#bp-bib-{citationAnchorId item.label}"
+    s!"{href.takeWhile (· != '#')}#{bibliographyEntryId item.label}"
   (pieceText style item.citation, href?)
 
 def citationPreviewKey (item : CiteItem) (style : CitationStyle)

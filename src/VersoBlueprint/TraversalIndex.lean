@@ -809,8 +809,8 @@ def spec : StoreSpec := {
   name := Resolve.bibliographyDomainName
   kind := .semanticDomain
   key := "citation label"
-  value := "bibliography entry anchor ids"
-  summary := "Semantic index for bibliography entry anchors keyed by citation label."
+  value := "bibliography block anchor ids"
+  summary := "Each citation label identifies the bibliography block containing its entry."
 }
 
 def domainName : Name := spec.name
