@@ -604,9 +604,9 @@ def proseBacklogJson (manifest : ManifestFile) (opts : ProseBacklogOptions := {}
           [("outstanding", Json.arr (outstanding.map compactRealizationRef))])
     let summaryFields :=
       if opts.full then
-        nodeSummaryFields node (site.primaryEntry? row)
+        nodeSummaryFields site node (site.primaryEntry? row)
       else
-        compactNodeSummaryFields node (site.primaryEntry? row)
+        compactNodeSummaryFields site node (site.primaryEntry? row)
     entries := entries.push <| Json.mkObj (summaryFields ++ [("readyForFormalization", toJson isReady)] ++
       (if inCycle then [("inCycle", Json.bool true)] else []) ++ [("targetCandidates", toJson candidates)])
   let mut unresolvedReferenceCount : Nat := 0
@@ -829,7 +829,7 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
         ("realization", compactRoleRef key),
         ("depth", Json.num visit.distance)
       ] ++ renderedFields ++ modelFields ++ viaFields)
-  let metadata := Json.mkObj (nodeSummaryFields rootNode rootEntry ++ [
+  let metadata := Json.mkObj (nodeSummaryFields manifest.index rootNode rootEntry ++ [
     ("sourceLocation", (rootEntry.map (toJson ·.sourceLocation)).getD .null),
     ("assessment", compactAssessmentJson rootRow
       (manifest.frontier.actionableStageMap.get? rootRow.label) (omitCompletedLinks := !full)),

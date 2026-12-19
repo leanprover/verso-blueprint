@@ -53,7 +53,7 @@ const display = {
 };
 const missing = { status: "pending", codes: ["witness-unavailable"], blockedBy: [] };
 const manifest = {
-  vbpInternalSchemaVersion: 39,
+  vbpInternalSchemaVersion: 40,
   completion: { blueprint: { satisfied: 1, total: 3 }, nodes: { satisfied: 0, total: 1 }, unassessedNodes: 0 },
   groups: [], previews: [], sourceDocuments: [], texPrelude: "",
   frontier: {
@@ -71,7 +71,7 @@ const manifest = {
     label, primaryKey: null,
     bodyless: {
       label, authoredLabel: label, kind: "theorem", title: "Schema control", href: null,
-      parent: null, parentTitle: null, owner: null, ownerDisplayName: null, ownerUrl: null, ownerImageUrl: null,
+      parent: null, owner: null, ownerDisplayName: null, ownerUrl: null, ownerImageUrl: null,
       issueUrl: null, prUrl: null, priority: null, effort: null, tags: [], statementUses: [], proofUses: [],
       uses: [], usedBy: [],
     },

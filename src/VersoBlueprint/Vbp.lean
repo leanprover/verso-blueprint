@@ -21,12 +21,12 @@ private def nodeSummaries (manifest : ManifestFile)
     let node ← index.nodeMetadata? row
     let entry := index.primaryEntry? row
     guard (includeNode row node entry)
-    return Json.mkObj (compactNodeSummaryFields node entry)
+    return Json.mkObj (compactNodeSummaryFields index node entry)
 
 private def nodeGroupJson (manifest : ManifestFile) (node : NodeOccurrenceMetadata) : Json :=
   ((manifest.index.groupForNode? node).map groupRelationJson).getD Json.null
 
-private def entryDetailFields
+private def entryDetailFields (index : ManifestIndex)
     (entry : Entry)
     (group? : Option GroupRelation := none) : List (String × Json) := [
     ("key", Json.str entry.key),
@@ -40,7 +40,7 @@ private def entryDetailFields
     ("displayLabel", optionStringJson entry.displayLabel),
     ("href", optionStringJson entry.href),
     ("parent", optionNameJson entry.parent),
-    ("parentTitle", optionStringJson entry.parentTitle),
+    ("parentTitle", optionStringJson (index.parentTitle? entry.toNodeOccurrenceMetadata)),
     ("statementUses", Json.arr (entry.statementUses.map useRefJson)),
     ("proofUses", Json.arr (entry.proofUses.map useRefJson)),
     ("leanCodePreviewKeys", stringArrayJson entry.leanCodePreviewKeys),
@@ -61,12 +61,12 @@ private def entryDetailFields
 private def entryResponseJson (manifest : ManifestFile) (entry : Entry) : Json :=
   let proof? := (manifest.findBlockEntriesByLabel entry.authoredLabel).find?
     (·.facet == .proof)
-  responseJson <| entryDetailFields entry (manifest.groupForEntry? entry) ++ [
-    ("proof", proof?.map (fun proof => Json.mkObj (entryDetailFields proof)) |>.getD Json.null)
+  responseJson <| entryDetailFields manifest.index entry (manifest.groupForEntry? entry) ++ [
+    ("proof", proof?.map (fun proof => Json.mkObj (entryDetailFields manifest.index proof)) |>.getD Json.null)
   ]
 
 private def bodylessResponseJson (manifest : ManifestFile) (node : NodeOccurrenceMetadata) : Json :=
-  responseJson <| nodeSummaryFields node none ++ [
+  responseJson <| nodeSummaryFields manifest.index node none ++ [
     ("targetKind", Json.null),
     ("displayCaption", Json.null),
     ("displayLabel", Json.null),
@@ -415,7 +415,7 @@ private def querySelectors : List QuerySelector := [
       let (assessment, nextStep) ← workQueueAssessment? stageMap row
       let node ← index.nodeMetadata? row
       let (statementStatus, proofStatus) := Informal.Graph.statusesForAssessment assessment (some nextStep)
-      return Json.mkObj <| compactNodeSummaryFields node (index.primaryEntry? row) ++ [
+      return Json.mkObj <| compactNodeSummaryFields index node (index.primaryEntry? row) ++ [
         ("nextStep", Json.str nextStep),
         ("statementStatus", Json.str statementStatus.toText),
         ("proofStatus", Json.str proofStatus.toText)]
@@ -436,7 +436,7 @@ private def querySelectors : List QuerySelector := [
   QuerySelector.oneArg "search" "text" fun text manifest =>
     responseJson [
       ("query", Json.str text),
-      ("labels", Json.arr (nodeSummaries manifest fun _ node _ => node.matchesText text))
+      ("labels", Json.arr (nodeSummaries manifest fun _ node _ => manifest.index.nodeMatchesText node text))
     ],
   QuerySelector.oneArg "code" "decl" fun decl manifest =>
     responseJson [

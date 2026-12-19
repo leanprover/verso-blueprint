@@ -146,7 +146,7 @@ def jsonArrayField? (json : Json) (field : String) : Option (Array Json) :=
   | some (.arr values) => some values
   | _ => none
 
-def nodeSummaryFields (node : NodeOccurrenceMetadata) (entry : Option Entry) :
+def nodeSummaryFields (index : ManifestIndex) (node : NodeOccurrenceMetadata) (entry : Option Entry) :
     List (String × Json) := [
     ("key", optionStringJson (entry.map (·.key))),
     ("label", nameJson node.label),
@@ -156,7 +156,7 @@ def nodeSummaryFields (node : NodeOccurrenceMetadata) (entry : Option Entry) :
     ("facet", toJson (entry.map (·.facet))),
     ("href", optionStringJson node.href),
     ("parent", optionNameJson node.parent),
-    ("parentTitle", optionStringJson node.parentTitle),
+    ("parentTitle", optionStringJson (index.parentTitle? node)),
     ("owner", optionNameJson node.owner),
     ("ownerDisplayName", optionStringJson node.ownerDisplayName),
     ("tags", stringArrayJson node.tags),
@@ -172,7 +172,7 @@ def nodeSummaryFields (node : NodeOccurrenceMetadata) (entry : Option Entry) :
 `prose-backlog`, `metadata`, `search`, `code`), omitting unset triage fields,
 redundant `authoredLabel` when equal to `label`, default `statement` facet,
 and internal preview keys / `href` (use `node` or `node-compact` for details). -/
-def compactNodeSummaryFields (node : NodeOccurrenceMetadata) (entry : Option Entry) :
+def compactNodeSummaryFields (index : ManifestIndex) (node : NodeOccurrenceMetadata) (entry : Option Entry) :
     List (String × Json) :=
   let labelStr := Informal.PreviewManifest.labelString node.label
   let optField {α : Type} [ToJson α] (name : String) : Option α → List (String × Json)
@@ -190,7 +190,7 @@ def compactNodeSummaryFields (node : NodeOccurrenceMetadata) (entry : Option Ent
    | some e => if e.facet == .statement then [] else [("facet", toJson e.facet)]
    | none => []) ++
   optNameField "parent" node.parent ++
-  optField "parentTitle" node.parentTitle ++
+  optField "parentTitle" (index.parentTitle? node) ++
   optNameField "owner" node.owner ++
   optField "ownerDisplayName" node.ownerDisplayName ++
   (if node.tags.isEmpty then [] else [("tags", stringArrayJson node.tags)]) ++

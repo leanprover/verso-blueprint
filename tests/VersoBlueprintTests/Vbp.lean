@@ -155,7 +155,6 @@ private def sampleUnfinalizedReferenceManifest : ManifestFile := withNodeRows {
       kind := some .theorem
       title := "Reference source"
       parent := some (label "reference_group")
-      parentTitle := some "Reference group"
       leanCodePreviewKeys := #[
         "lean:Valid",
         "lean:MissingManifest",
