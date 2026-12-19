@@ -807,8 +807,6 @@ structure NodeOccurrenceMetadata extends Informal.BlockMetadata where
   title : String
   /-- Canonical link target for the rendered informal node. -/
   href : Option String := none
-  /-- Resolved display title for the parent/group, if any. -/
-  parentTitle : Option String := none
   /-- Informal nodes used by this node, with facet-bound dependency facts and preview keys. -/
   uses : Array RelatedEntry := #[]
   /-- Informal statement nodes that depend on this node, with dependency axes and preview keys. -/
@@ -1331,6 +1329,10 @@ its group popup lists them. -/
 def Index.groupOfEntry? (index : Index) (entry : Entry) : Option GroupRelation := do
   index.findGroup? (← entry.parent)
 
+/-- Display title of the node's group, read from the group catalog. -/
+def Index.parentTitle? (index : Index) (node : NodeOccurrenceMetadata) : Option String := do
+  pure (← index.findGroup? (← node.parent)).title
+
 def Index.groupForNode? (index : Index) (node : NodeOccurrenceMetadata) : Option GroupRelation := do
   let parent ← node.parent
   let group ← index.findGroup? parent
@@ -1766,12 +1768,12 @@ def NodeOccurrenceMetadata.hasTriageMetadata (node : NodeOccurrenceMetadata) : B
 private def containsSearchText (text value : String) : Bool :=
   value.toLower.contains text
 
-/-- Case-insensitive text search over user-facing block manifest fields. -/
-def NodeOccurrenceMetadata.matchesText (entry : NodeOccurrenceMetadata) (query : String) : Bool :=
+/-- Case-insensitive text search over a node's user-facing fields and its group title. -/
+def Index.nodeMatchesText (index : Index) (entry : NodeOccurrenceMetadata) (query : String) : Bool :=
   let text := query.toLower
   containsSearchText text entry.authoredLabel ||
     containsSearchText text entry.title ||
-    entry.parentTitle.any (containsSearchText text) ||
+    (index.parentTitle? entry).any (containsSearchText text) ||
     entry.tags.any (containsSearchText text) ||
     entry.ownerDisplayName.any (containsSearchText text)
 
@@ -2205,9 +2207,6 @@ private def externalMarkupArray (state : TraverseState) (label : Name) :
     Array Informal.Data.ExternalMarkup :=
   (Informal.TraversalIndex.ExternalMarkup.data? state label).map (·.markup.toArray) |>.getD #[]
 
-private def blockParentTitle? (state : TraverseState) (blockData : Informal.BlockData) : Option String :=
-  blockData.parent.map fun parent => (Informal.TraversalIndex.Groups.header state parent).1
-
 private def externalDeclsFromLeanPreviewKeys
     (state : TraverseState)
     (keys : Array String) : Array Informal.Data.ExternalRef :=
@@ -2394,7 +2393,6 @@ private def blockSemanticManifestEntry
     displayLabel := heading?.map (·.displayLabel)
     href := reference.href
     sourceLocation := preview.sourceLocation
-    parentTitle := blockParentTitle? state blockData
     leanCodePreviewKeys := codeKeys
     codeData
     issueNumber := blockData.issueUrl.bind fun url => (Informal.issueNumberSegment? url).bind String.toNat?
@@ -2443,7 +2441,6 @@ private def SiteNode.row (state : TraverseState) (node : SiteNode) : NodeRow := 
     some {
       toBlockMetadata := data.toBlockMetadata
       kind := some data.kind, title := reference.title, href := reference.href
-      parentTitle := blockParentTitle? state data
       uses := buildUsesRelations state data, usedBy := buildUsedByRelations state data }
   return {
     label := data.label, assessment := data.assessment, completion := data.completion, realizations := data.realizations

@@ -139,7 +139,7 @@ if (realizedLink) {
   void [invalidRole, invalidStanding];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 39, completion: null,
+  vbpInternalSchemaVersion: 40, completion: null,
   nodes: [row], previews: [], groups: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{

@@ -24,7 +24,6 @@
           "error": null
         },
         "parent": "sample_group",
-        "parentTitle": "Sample group",
         "sources": [
           {
             "document": "paper",
@@ -65,7 +64,6 @@
           "error": null
         },
         "parent": "sample_group",
-        "parentTitle": "Sample group",
         "sources": []
       },
       {

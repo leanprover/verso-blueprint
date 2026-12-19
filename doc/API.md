@@ -882,9 +882,11 @@ Manifest entries serialize several label-like fields with distinct roles:
 Group membership is normalized: an informal block or source-backed
 external-markup entry's optional `parent` names one record in the manifest's
 top-level `groups` array. Each group stores its traversal-ordered statement
-members once. Group labels are unique, each member label belongs to at most one
-group, and participating manifest entries and bodyless node rows must agree with the catalog on group
-ownership and `parentTitle`. Every group member joins either a matching
+members once, with its title. Group labels are unique, each member label belongs
+to at most one group, and participating manifest entries and bodyless node rows
+must agree with the catalog on group ownership. Entries and rows do not store the
+group title; `Index.parentTitle?` reads it from the catalog, and `vbp query`
+reports it as `parentTitle`. Every group member joins either a matching
 block/external-markup preview entry or a `nodes[*].bodyless` row.
 Generation builds the group catalog from the included nodes, so these joins
 hold by construction; nothing re-checks them after the files are written.

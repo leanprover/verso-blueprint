@@ -785,14 +785,13 @@ rendered-fragment cache stores opaque HTML bodies keyed by preview keys for
 entries that have generated preview bodies, plus the Verso hover payloads
 needed by those bodies.
 
-Group membership is normalized inside the manifest itself. Entries carry their
-optional `parent` label and a resolved `parentTitle` display convenience, while
-the top-level `groups` catalog stores each group's declaration state and
-traversal-ordered statement members once. Lean and browser consumers join
-through the parent label instead of copying the same sibling array into every
-preview entry. Generation builds both from the same included nodes and takes the
-catalog title and each entry's `parentTitle` from `TraversalIndex.Groups.header`,
-so the join holds by construction.
+Group membership is normalized inside the manifest itself. Entries carry only
+their optional `parent` label, while the top-level `groups` catalog stores each
+group's title, declaration state and traversal-ordered statement members once.
+Lean and browser consumers join through the parent label instead of copying the
+title or the sibling array into every preview entry. Generation builds both from
+the same included nodes and takes the catalog title from
+`TraversalIndex.Groups.header`, so the join holds by construction.
 
 Consumers should join the two files by preview key at the last responsible
 moment. A renderer may use the manifest entry to decide what the object means

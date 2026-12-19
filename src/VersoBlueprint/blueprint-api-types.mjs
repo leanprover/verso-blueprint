@@ -221,8 +221,7 @@
  * @property {string} authoredLabel Authored/display label without Lean pretty-name quoting.
  * @property {string} [facet] Rendered facet such as `statement` or `proof`.
  * @property {string} [href] Link to the canonical generated node.
- * @property {string | null} parent Parent group label, used by block and external-markup entries to join against the shared group catalog.
- * @property {string | null} parentTitle Resolved display title for the parent group; when `parent` is present, this agrees with the catalog title.
+ * @property {string | null} parent Parent group label, used by block and external-markup entries to join against the shared group catalog, which holds the group's title.
  * @property {BlueprintSourceLocationResult} sourceLocation Original source location lookup result for this entry.
  * @property {BlueprintExternalMarkup[]} [externalMarkup] Attached external source snippets.
  * @property {BlueprintSourceRef[]} [sources] Original source refs for this entry.
@@ -431,7 +430,6 @@
  * @property {string | null} kind Blueprint declaration kind.
  * @property {string | null} href Link to the canonical occurrence.
  * @property {string | null} parent Parent group label.
- * @property {string | null} parentTitle Parent group title.
  * @property {string | null} owner Assigned owner identifier.
  * @property {string | null} ownerDisplayName Assigned owner's display name.
  * @property {string | null} ownerUrl Assigned owner's link.
@@ -543,7 +541,7 @@
  *
  * @typedef {Object} BlueprintManifestFile
  * @property {BlueprintProgress | null} completion Progress across the entire blueprint.
- * @property {39} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {40} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.
