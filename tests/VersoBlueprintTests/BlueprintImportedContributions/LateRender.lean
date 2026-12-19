@@ -201,11 +201,22 @@ end ProofOnlyXrefControl
     let findDir := outDir / "find"
     IO.FS.createDirAll findDir
     let findIndex := findDir / "index.html"
-    IO.FS.writeFile findIndex s!"<script>window.xref = \{};\n{Verso.Genre.Manual.find.js}</script>"
     let cfg : Verso.Genre.Manual.Config := { destination := tmpDir }
+    -- Verso's own find page, so the rewrite also meets its content security policy.
+    let versoXref := "{}"
+    let versoPage ← Verso.Genre.Manual.renderPage cfg
+      (Verso.Genre.Manual.xref [] versoXref Verso.Genre.Manual.find.js state cfg)
+    IO.FS.writeFile findIndex versoPage
     Informal.PreviewManifest.emitPublicXref .multi (fun msg => throw <| IO.userError msg) cfg state
     let xrefText ← IO.FS.readFile (outDir / "xref.json")
     let findText ← IO.FS.readFile findIndex
+    let findScript (json : String) := s!"window.xref = {json};\n" ++ Verso.Genre.Manual.find.js
+    let hash := Verso.Output.Html.ContentSecurityPolicy.scriptHash
+    unless hasSubstr versoPage (hash (findScript versoXref)) &&
+        hasSubstr findText (findScript xrefText) &&
+        hasSubstr findText (hash (findScript xrefText)) &&
+        !hasSubstr findText (hash (findScript versoXref)) do
+      throw <| IO.userError "The rewritten find script is not authorized by the page's content security policy"
     unless (Json.parse xrefText).toOption == some xref &&
         hasSubstr xrefText "proof_only_xref_node" &&
         hasSubstr findText "proof_only_xref_node" &&

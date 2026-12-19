@@ -234,6 +234,13 @@ class TestPreviewRuntimeRegressions:
         for name in excluded:
             assert name not in find_html
 
+    def test_find_page_script_runs_under_its_content_security_policy(self, server: str, page: Page):
+        errors = record_runtime_errors(page)
+        page.goto(f"{server}/find/")
+
+        assert page.evaluate("typeof window.xref") == "object"
+        assert not [error for error in errors if "Content Security Policy" in error], errors
+
     def test_highlighted_startup_js_guards_tactic_state_and_avoids_inner_text(self, server: str):
         with urllib.request.urlopen(f"{server}/Blueprint-Summary/") as response:
             html = response.read().decode("utf-8")

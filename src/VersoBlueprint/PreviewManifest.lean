@@ -2174,19 +2174,44 @@ private def publicXrefDomains (state : TraverseState) :
 def buildPublicXrefJson (state : TraverseState) : Json :=
   Verso.Multi.xrefJson (publicXrefDomains state) state.externalTags
 
-private def replaceFindPageXref (html xrefJson : String) : Option String :=
-  let marker := "window.xref = "
-  match html.splitOn marker with
-  | before :: afterMarkerPart :: afterMarkerParts =>
-      let afterMarker := String.intercalate marker (afterMarkerPart :: afterMarkerParts)
-      match afterMarker.splitOn Verso.Genre.Manual.find.js with
-      | _oldJson :: afterFindJsPart :: afterFindJsParts =>
-          some <|
-            before ++ marker ++ xrefJson ++ ";\n" ++
-            Verso.Genre.Manual.find.js ++
-            String.intercalate Verso.Genre.Manual.find.js (afterFindJsPart :: afterFindJsParts)
-      | _ => none
+/-- The text before and after the first occurrence of `sep`. -/
+private def splitAtFirst? (text sep : String) : Option (String × String) :=
+  match text.splitOn sep with
+  | before :: rest@(_ :: _) => some (before, String.intercalate sep rest)
   | _ => none
+
+/-- Replace one inline script hash in a rendered content security policy, keeping the hashes
+sorted as `ContentSecurityPolicy.Policy.render` emits them. A page without a policy is
+returned unchanged. -/
+private def replacePolicyScriptHash (html oldScript newScript : String) : Except String String := do
+  let openPolicy := "<meta http-equiv=\"Content-Security-Policy\" content=\""
+  let some (beforePolicy, policyAndRest) := splitAtFirst? html openPolicy | return html
+  let some (policy, afterPolicy) := splitAtFirst? policyAndRest "\"" |
+    throw "unterminated content security policy"
+  let some (scriptSources, otherDirectives) := splitAtFirst? policy ";" |
+    throw "content security policy without a script-src directive"
+  let oldHash := Verso.Output.Html.ContentSecurityPolicy.scriptHash oldScript
+  let newHash := Verso.Output.Html.ContentSecurityPolicy.scriptHash newScript
+  let sources := scriptSources.splitOn " "
+  unless sources.contains oldHash do
+    throw "the content security policy does not authorize the find script"
+  let isHash (source : String) := source.startsWith "'sha256-"
+  let hashes := ((sources.filter isHash).erase oldHash |>.insert newHash).toArray.qsort (· < ·)
+  let policy := " ".intercalate (sources.filter (!isHash ·) ++ hashes.toList) ++ ";" ++ otherDirectives
+  return beforePolicy ++ openPolicy ++ policy ++ "\"" ++ afterPolicy
+
+/-- Replace the xref payload of Verso's find script, `window.xref = <json>;` followed by
+`find.js`, and that script's hash in the page's content security policy. -/
+private def replaceFindPageXref (html xrefJson : String) : Except String String := do
+  let marker := "window.xref = "
+  let findJs := Verso.Genre.Manual.find.js
+  let some (before, afterMarker) := splitAtFirst? html marker |
+    throw "could not find the embedded xref payload"
+  let some (oldPayload, after) := splitAtFirst? afterMarker findJs |
+    throw "could not find the find script after the xref payload"
+  let oldScript := marker ++ oldPayload ++ findJs
+  let newScript := marker ++ xrefJson ++ ";\n" ++ findJs
+  replacePolicyScriptHash (before ++ newScript ++ after) oldScript newScript
 
 def emitPublicXref (mode : Mode) (logError : String → IO Unit) (cfg : Verso.Genre.Manual.Config)
     (state : TraverseState) : IO Unit := do
@@ -2195,10 +2220,9 @@ def emitPublicXref (mode : Mode) (logError : String → IO Unit) (cfg : Verso.Ge
   IO.FS.writeFile (outDir / "xref.json") json
   let findIndex := outDir / "find" / "index.html"
   if ← findIndex.pathExists then
-    let html ← IO.FS.readFile findIndex
-    match replaceFindPageXref html json with
-    | some html => IO.FS.writeFile findIndex html
-    | none => logError s!"Blueprint xref filter: could not find embedded xref payload in {findIndex}"
+    match replaceFindPageXref (← IO.FS.readFile findIndex) json with
+    | .ok html => IO.FS.writeFile findIndex html
+    | .error err => logError s!"Blueprint xref filter: {err} in {findIndex}"
 
 private def externalMarkupArray (state : TraverseState) (label : Name) :
     Array Informal.Data.ExternalMarkup :=
