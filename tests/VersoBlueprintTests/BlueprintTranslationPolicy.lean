@@ -87,6 +87,10 @@ private def expand (input : Input) (policies : Array TranslationPolicy := #[poli
 private def parseOptOut (json : String) : Except String PolicyOptOut :=
   (Json.parse json).bind fromJson?
 
+private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) : IO Frontier.Snapshot := do
+  let (_, frontier) := (Assessment.Snapshot.ofAssessment {} registry #[] expanded {}).completionWithFrontier
+  IO.ofExcept (fromJson? (toJson frontier))
+
 #eval show IO Unit from do
   let .ok scopedOptOut := parseOptOut "{\"kind\":\"formalization\",\"targetOrigin\":\"PolicyProject\",\"targetFormat\":\"lean\"}"
     | throw <| IO.userError "Rejected valid scoped policy opt-out"
@@ -101,7 +105,6 @@ private def parseOptOut (json : String) : Except String PolicyOptOut :=
   expect "a misspelled target field is named in the error" (message.contains "targetOrign")
 
 #eval show IO Unit from do
-  let second := `policySibling
   let left := Name.mkSimple "foo.bar»"
   let right := Name.str (Name.mkSimple "foo") "bar»"
   let leftKey := key left .statement
@@ -109,6 +112,25 @@ private def parseOptOut (json : String) : Except String PolicyOptOut :=
   expect "generated identities distinguish structural names with the same displayed spelling"
     (leftKey != rightKey && (fromJson? (toJson leftKey.name)).toOption == some leftKey.name &&
       Policies.reviewKey (key main .statement) left right != Policies.reviewKey (key main .statement) right left)
+  -- Imported policies may use distinct reviewer names that print identically.
+  let policies := #[left, right].map fun reviewer => { policy with requireReview := some (`criterion, reviewer) }
+  let facts : Capture.Facts := { nodes := base.nodes, documents := base.documents, realizations := base.realizations }
+  let .ok assessed := Elaboration.evaluate facts policies | throw <| IO.userError "Rejected distinct reviewers"
+  let owner := key main .statement
+  let a := Policies.reviewKey owner `criterion left
+  let b := Policies.reviewKey owner `criterion right
+  let (_, frontier) := assessed.completionWithFrontier
+  let saved : Frontier.Snapshot ← IO.ofExcept <| fromJson? (toJson frontier)
+  expect "both reviews remain independently addressable after reload"
+    (#[a, b].all fun k => saved.actions.any (·.action == .reviewCorrespondence owner k))
+  let approved ← withMockEvidence assessed.registry.contributions `leftApproval a
+    (.review { criterion := `criterion, reviewer := left, outcome := .passed })
+  let r ← registry approved
+  expect "one approval discharges only the matching reviewer"
+    ((r.localResult a).complete && !(r.localResult b).complete && r.bindingFor a != r.bindingFor b)
+
+#eval show IO Unit from do
+  let second := `policySibling
   let input := addModel { base with nodes := base.nodes.push (node second .definition) } (prose second `statement)
   let first := key main .statement
   let q := Policies.reviewKey first `statement_correspondence `MockReviewer
@@ -121,6 +143,18 @@ private def parseOptOut (json : String) : Except String PolicyOptOut :=
       (r.translation? (key second .statement)).isSome &&
       (r.translation? (key second .proofCoverage)).isNone &&
       (r.translation? (key main .proofCoverage)).any (·.required.isEmpty))
+  -- Authors may reference the generated keys in evidence, but cannot define them.
+  let some relation := r.translation? first | throw <| IO.userError "Missing policy relation"
+  let some review := r.requirement? q | throw <| IO.userError "Missing policy review"
+  let duplicate := { input with
+    translations := #[contribution `myRelation relation]
+    requirements := #[contribution `myReview review] }
+  let .error issues := Policies.expand duplicate #[policy] {}
+    | throw <| IO.userError "Accepted authored definitions of generated identities"
+  for (site, subject) in #[(`myRelation, toJson first), (`myReview, toJson q)] do
+    expect "the diagnostic identifies the authored definition and the reserved key"
+      (issues.any fun d => d.code == DiagnosticCode.reservedPolicyIdentity &&
+        d.subject == subject.compress && d.provenance.any (·.id == site))
   let approved ← withMockEvidence expanded.input `approved q mockReview
   let wider := addModel { input with evidence := approved.evidence, reviewSelections := approved.reviewSelections }
     (native main `implementation)
@@ -174,6 +208,18 @@ private def parseOptOut (json : String) : Except String PolicyOptOut :=
   let generated := key main .statement
   let owner : TranslationKey := ⟨policy.targetOrigin, `narrowOverride⟩
   let review := Policies.reviewKey owner `statement_correspondence `MockReviewer
+  -- The delivery stays the same when its owner changes. A saved review
+  -- must identify the active relation even without any rendered node.
+  let checkSavedReview (saved : Frontier.Snapshot) (active : TranslationKey) : IO Unit := do
+    let expected := Policies.reviewKey active `statement_correspondence `MockReviewer
+    let reviews := saved.actions.filterMap fun row => match row.action with
+      | .reviewCorrespondence relation requirement => some (relation, requirement)
+      | _ => none
+    expect "the saved review joins the current delivery owner and its exact check"
+      (reviews == #[(active, expected)] && saved.requirements.any (·.key == expected) &&
+        saved.relations.any (fun row => row.key == active &&
+          (row.openRequests?.bind (·.delivery?)).any (fun delivery =>
+            delivery.target == statement.base && delivery.slot == .statement)))
   let statementCheck : RequirementKey := ⟨.realization statement, `check⟩
   let implementationCheck : RequirementKey := ⟨.realization implementation, `check⟩
   let input := { base with
@@ -200,6 +246,7 @@ private def parseOptOut (json : String) : Except String PolicyOptOut :=
   let observed := ({} : Std.HashMap RealizationBase (Array Name)).insert statement.base #[`implementation]
   let narrow ← expand wider #[policy] observed
   let r ← registry narrow.input
+  checkSavedReview (← savedFrontier r narrow) generated
   expect "a narrow override leaves the generated obligation and its pending implementation visible"
     ((r.translation? generated).any (fun relation => relation.target.map (·.realization) == #[statement, implementation]) &&
       (r.resultForRequirement implementationCheck).status == .pending &&
@@ -209,6 +256,7 @@ private def parseOptOut (json : String) : Except String PolicyOptOut :=
     { record with value.target := #[statement, implementation] } }
   let updated ← expand updated #[policy] observed
   let r ← registry updated.input
+  checkSavedReview (← savedFrontier r updated) owner
   expect "an override that includes the implementation replaces the policy relation and stales its old approval"
     ((r.translation? generated).isNone &&
       (r.coverageResult owner).any (·.status == .pending) &&
@@ -223,6 +271,8 @@ private def parseOptOut (json : String) : Except String PolicyOptOut :=
   let q := Policies.reviewKey proof `statement_correspondence `MockReviewer
   let input := addModel base (prose main `proof)
   let input := { input with
+    realizations := input.realizations.map fun c =>
+      if c.value.key == prose main `statement then { c with value.required := #[dependency] } else c
     claims := #[contribution `authoredClaim { key := claim, interpretation := "Proof translation", required := #[judgment] }]
     requirements := #[
       contribution `review { key := judgment, expected := .review `statement_correspondence `MockReviewer },
@@ -247,6 +297,12 @@ private def parseOptOut (json : String) : Except String PolicyOptOut :=
   expect "retirement blocks the surviving dependent while preserving its local binding"
     ((r.localResult dependency).complete && (r.resultForRequirement dependency).status == .blocked &&
       (r.resultForRequirement dependency).blockedBy == canonical #[q, judgment])
+  let saved ← savedFrontier r quarantined
+  expect "retired checks survive as causes without becoming live requirements again"
+    (!saved.requirements.any (fun row => row.key == q || row.key == judgment) &&
+      (saved.openRealizations?.getD #[]).any (fun row =>
+        row.key == prose main `statement && row.status == .blocked &&
+        row.blockedBy.contains q && row.blockedBy.contains judgment))
   let restored ← expand input
   let restored ← registry restored.input
   expect "restoring the exact proof re-admits the saved approval"

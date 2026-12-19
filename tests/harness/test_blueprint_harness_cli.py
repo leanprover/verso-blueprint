@@ -911,6 +911,126 @@ class BlueprintHarnessCliTests(unittest.TestCase):
         output = out.getvalue()
         self.assertIn("recommended_merge_method=squash", output)
         self.assertNotIn("Use a merge commit when landing", output)
+        self.assertNotIn("Single source:", output)
+
+    def test_raised_vir_size_caps_from_diff_ignores_lowered_or_unchanged_caps(self) -> None:
+        diff_raised = (
+            '-    assert info["memberCount"] <= 85, info\n'
+            '+    assert info["memberCount"] <= 88, info\n'
+            '-    assert info["totalIrBytes"] <= 1_460_000, info\n'
+            '+    assert info["totalIrBytes"] <= 1_450_000, info\n'
+            '-    assert info["packGzipBytes"] <= 525_000, info\n'
+            '+    assert info["packGzipBytes"] <= 530_000, info\n'
+        )
+        self.assertEqual(
+            harness_mod.raised_vir_size_caps_from_diff(diff_raised),
+            ["memberCount", "packGzipBytes"],
+        )
+        diff_lowered = (
+            '-    assert info["packBytes"] <= 1_500_000, info\n'
+            '+    assert info["packBytes"] <= 1_400_000, info\n'
+        )
+        self.assertEqual(harness_mod.raised_vir_size_caps_from_diff(diff_lowered), [])
+
+    def test_prepare_pr_prompts_single_source_for_generated_data_and_size_caps(self) -> None:
+        args = argparse.Namespace(
+            title="refactor: tighten manifest schema",
+            summary="This PR consolidates manifest rows.",
+            change=None,
+            source_branch="refactor/manifest-rows",
+            exempt=None,
+            single_source=None,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = SimpleNamespace(package_root=Path(tmp))
+            out = io.StringIO()
+            with patched_attrs(
+                harness_mod,
+                detect_harness_layout=lambda _start=None: layout,
+                load_branch_policy=lambda _checkout_root: SimpleNamespace(
+                    default_dev_branch="v4.37.0",
+                    required_backport_branches=(),
+                ),
+                require_checkout_role=lambda *_args, **_kwargs: None,
+                source_changed_files=lambda _repo_root, _source_branch: [
+                    "src/VersoBlueprint/PreviewManifest.lean",
+                    "tests/browser/test_vir_client.py",
+                ],
+                detect_raised_vir_size_caps=lambda _repo_root, _source_branch, base_ref=None: [
+                    "packGzipBytes",
+                ],
+            ):
+                with redirect_stdout(out):
+                    self.assertEqual(harness_mod.command_prepare_pr(args), 0)
+
+        output = out.getvalue()
+        self.assertIn("This PR changes generated data; confirm one stored form per fact", output)
+        self.assertIn("This PR raises VIR size cap(s) (packGzipBytes)", output)
+        self.assertIn("Single source: <one-line check", output)
+
+    def test_prepare_pr_prefills_single_source_and_stays_quiet_for_unrelated_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = SimpleNamespace(package_root=Path(tmp))
+            out_prefilled = io.StringIO()
+            with patched_attrs(
+                harness_mod,
+                detect_harness_layout=lambda _start=None: layout,
+                load_branch_policy=lambda _checkout_root: SimpleNamespace(
+                    default_dev_branch="v4.37.0",
+                    required_backport_branches=(),
+                ),
+                require_checkout_role=lambda *_args, **_kwargs: None,
+                source_changed_files=lambda _repo_root, _source_branch: [
+                    "src/VersoBlueprint/Commands/Common.lean",
+                ],
+            ):
+                with redirect_stdout(out_prefilled):
+                    self.assertEqual(
+                        harness_mod.command_prepare_pr(
+                            argparse.Namespace(
+                                title="fix: trim popup edge margins",
+                                summary="This PR trims edge margins.",
+                                change=None,
+                                source_branch="fix/popup-margins",
+                                exempt=None,
+                                single_source=None,
+                            )
+                        ),
+                        0,
+                    )
+                self.assertNotIn("Single source:", out_prefilled.getvalue())
+
+            out_explicit = io.StringIO()
+            with patched_attrs(
+                harness_mod,
+                detect_harness_layout=lambda _start=None: layout,
+                load_branch_policy=lambda _checkout_root: SimpleNamespace(
+                    default_dev_branch="v4.37.0",
+                    required_backport_branches=(),
+                ),
+                require_checkout_role=lambda *_args, **_kwargs: None,
+                source_changed_files=lambda _repo_root, _source_branch: [
+                    "src/VersoBlueprint/DeclSnippet.lean",
+                ],
+            ):
+                with redirect_stdout(out_explicit):
+                    self.assertEqual(
+                        harness_mod.command_prepare_pr(
+                            argparse.Namespace(
+                                title="refactor: share declaration ranges",
+                                summary="This PR unifies declaration ranges.",
+                                change=None,
+                                source_branch="refactor/decl-ranges",
+                                exempt=None,
+                                single_source="Ranges stay on the snippet record; no second copy added.",
+                            )
+                        ),
+                        0,
+                    )
+                self.assertIn(
+                    "Single source: Ranges stay on the snippet record; no second copy added.",
+                    out_explicit.getvalue(),
+                )
 
     def test_prepare_backport_pr_prints_standardized_scaffold(self) -> None:
         args = argparse.Namespace(

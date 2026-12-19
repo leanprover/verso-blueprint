@@ -489,3 +489,76 @@ def test_superseded_react_commit_skips_hydration(page, external_surface):
         expect(external_surface).to_contain_text("First peer in the same group.")
         assert external_surface.get_attribute("data-hydrated") is None
     expect(external_surface).to_have_attribute("data-hydrated", re.compile("keeps its rendered body"))
+
+
+@pytest.fixture
+def relation_chip(page, external_markup_manifest):
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    with serve_site(external_markup_manifest.parent.parent) as url:
+        page.goto(f"{url}/Code-Panels/index.html", wait_until="networkidle")
+        yield page.locator(
+            '.bp_graft_uses_wrap[data-bp-relation-label="panel_docstring_source"] > button.bp_relation_chip'
+        ).first
+        assert not errors, errors
+
+
+def open_relation_panel(page, chip):
+    """Open the chip's panel; it names its panel once the page program has mounted."""
+    chip.click()
+    expect(chip).to_have_attribute("aria-controls", re.compile(r"."))
+    panel = page.locator(f"#{chip.get_attribute('aria-controls')}")
+    expect(panel).to_be_visible()
+    return panel
+
+
+@pytest.mark.parametrize("interaction", ["pointer", "keyboard"])
+def test_escape_dismisses_cast_before_relation_panel(page, relation_chip, interaction):
+    panel = open_relation_panel(page, relation_chip)
+    token = panel.locator("code.hl.lean[data-verso-hovers] [data-verso-token-index]").first
+    expect(token).to_be_visible(timeout=15000)
+
+    # Held, composing, or already handled: the panel stays.
+    page.evaluate("""() => {
+        for (const flags of [{repeat: true}, {isComposing: true}, {prevented: true}]) {
+            const event = new KeyboardEvent('keydown', {key: 'Escape', cancelable: true, ...flags});
+            if (flags.prevented) event.preventDefault();
+            document.dispatchEvent(event);
+        }
+    }""")
+    expect(panel).to_be_visible()
+
+    # A token's tooltip takes the first Escape; the second closes the panel.
+    if interaction == "pointer":
+        token.hover()
+    else:
+        expect(token).to_have_attribute("tabindex", "0")
+        token.focus()
+        page.keyboard.press("Enter")
+    # The panel has no portal layer, so Cast shows the tooltip inside it.
+    tooltip = panel.locator("[data-verso-hover-popover]")
+    expect(tooltip).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(tooltip).to_have_count(0)
+    expect(panel.locator("[data-verso-hover-anchor]")).to_have_count(0)
+    expect(panel).to_be_visible()
+
+    # A tooltip of another Cast instance elsewhere on the page does not hold it.
+    page.evaluate("""() => {
+        const other = document.body.appendChild(document.createElement('span'));
+        other.dataset.versoHoverPopover = 'true';
+    }""")
+    page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    expect(relation_chip).to_have_attribute("aria-expanded", "false")
+
+
+def test_escape_from_a_focused_token_without_a_tooltip_closes_the_relation_panel(page, relation_chip):
+    """With no tooltip open, Escape belongs to the panel even while a token has focus."""
+    panel = open_relation_panel(page, relation_chip)
+    token = panel.locator("code.hl.lean[data-verso-hovers] [data-verso-token-index]").first
+    expect(token).to_be_visible(timeout=15000)
+    token.focus()
+    expect(page.locator("[data-verso-hover-popover]")).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()

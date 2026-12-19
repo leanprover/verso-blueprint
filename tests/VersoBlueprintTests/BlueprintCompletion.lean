@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprint
 import VersoBlueprint.Realizations.Authoring
 import VersoBlueprint.Realizations.Completion
+import VersoBlueprint.Vbp
 
 open Lean Elab Command Term Informal Verso Genre Manual
 
@@ -33,6 +34,7 @@ A note about equality.
 
 open Informal.Realizations Informal.Translations Informal.Validation
 
+private def contextKey : RealizationKey := ⟨`C, `Probe, `verso, `statement⟩
 private def stmt (label : Name) : RealizationKey := ⟨label, `Probe, `lean, `statement⟩
 private def link : TranslationKey := ⟨`Probe, `port⟩
 private def review : RequirementKey := ⟨.translation link, `faithful⟩
@@ -42,7 +44,7 @@ run_cmd liftCoreM do
   Authoring.stage `translate {
     translations := #[{
       key := link, kind := .correspondence
-      source := #[⟨stmt `A, .semantic⟩, ⟨⟨`C, `Probe, `verso, `statement⟩, .context⟩]
+      source := #[⟨stmt `A, .semantic⟩, ⟨contextKey, .context⟩]
       target := #[⟨stmt `B, .semantic⟩]
       required := #[review] }]
     requirements := #[{ key := review, expected := .review `fidelity `Alice }] }
@@ -134,6 +136,34 @@ run_cmd liftTermElabM do
 
 -- A predicate is a delivered statement. Only A also promises a proof.
 run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
+
+-- All three cards show the same correspondence. Only the two semantic
+-- endpoints can reach its review, and only A requests a proof.
+#eval show IO Unit from IO.FS.withTempDir fun output => do
+  let model : RenderModel := blueprint_render_model%
+  let config : RenderConfig := { destination := output, emitHtmlSingle := .no, features := {} }
+  let (messages, code) ← IO.FS.withIsolatedStreams <|
+    PreviewManifest.blueprintMainWithPreviewData book.toPart [] (by exact extension_impls%)
+      (config := config) (model := model)
+  unless code == 0 do throw <| IO.userError s!"Could not render the port: {messages}"
+  let site ← VersoBlueprint.Vbp.readManifestForSite output
+  let index := site.index
+  let query := VersoBlueprint.Vbp.Navigation.prepare site
+  for root in #[stmt `A, stmt `B, contextKey] do
+    let some row := index.nodesByLabel[root.node]? | throw <| IO.userError "Missing port node"
+    let #[shown] := row.realizations.links | throw <| IO.userError "Expected one visible link"
+    unless shown.key == link && shown.requirements.map (·.ref.key) == #[review] &&
+        shown.source.map (fun ep => (ep.key, ep.role)) == #[(stmt `A, .semantic), (contextKey, .context)] &&
+        shown.target.map (·.key) == #[stmt `B] do
+      throw <| IO.userError "A port card lost its review or changed the ordered endpoints"
+    let some routes := query.reachableActions? root | throw <| IO.userError "Missing port endpoint"
+    let expected := if root == contextKey then #[] else #[Frontier.Action.reviewCorrespondence link review]
+    unless routes.map (·.action) == expected && routes.all (·.reviewAnchor? == some root) do
+      throw <| IO.userError s!"Wrong actions from {root.node} after reading the site"
+  let proof := { stmt `A with role := `proof }
+  let some #[route] := query.reachableActions? proof | throw <| IO.userError "Missing proof request"
+  unless route.action == .createTarget proof && route.path.isEmpty do
+    throw <| IO.userError "The requested proof must be reachable at its own key before a witness exists"
 
 run_cmd liftTermElabM do
   let .ok snapshot ← Assessment.run | throwError "Could not assess the requested proof"

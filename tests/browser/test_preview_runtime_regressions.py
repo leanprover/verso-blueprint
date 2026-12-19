@@ -2131,6 +2131,31 @@ class TestPreviewRuntimeRegressions:
         assert not any("blueprint-html-cache.json" in u for u in requests), requests
         assert_no_runtime_errors(errors)
 
+    def test_typed_prose_popup_trims_edge_margins(self, server: str, page: Page):
+        """A typed prose body trims top/bottom margins at the preview panel edges."""
+        errors = record_runtime_errors(page)
+        page.goto(f"{server}/Inline-Hover-Previews/")
+        page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+
+        page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_outer--statement"]').first.hover()
+        bare = page.locator("#bp-inline-preview-panel .bp_preview_panel_body > :first-child > .vir-verso-bare")
+        expect(bare).to_be_visible()
+        margins = bare.evaluate("""el => {
+            const first = el.firstElementChild;
+            const last = el.lastElementChild;
+            return {
+                firstTag: first ? first.tagName : null,
+                lastTag: last ? last.tagName : null,
+                marginTop: first ? getComputedStyle(first).marginTop : null,
+                marginBottom: last ? getComputedStyle(last).marginBottom : null,
+            };
+        }""")
+        assert margins["firstTag"] == "P", margins
+        assert margins["lastTag"] == "P", margins
+        assert margins["marginTop"] == "0px", margins
+        assert margins["marginBottom"] == "0px", margins
+        assert_no_runtime_errors(errors)
+
     def test_prose_with_unsupported_extensions_keeps_its_rendered_fragment(self, server: str, page: Page):
         """Prose the browser cannot render faithfully has no typed body and uses native HTML."""
         errors = record_runtime_errors(page)
