@@ -165,7 +165,7 @@ def test_data_api_retries_lookup_errors(page, vir_client_site):
         const originalProgram = ready.program;
         const oldEntry = {key: 'alpha--statement', label: 'alpha', targetKind: 'block',
             facet: 'statement', href: '#old', sourceLocation: {ok: false}};
-        const data = createBlueprintDataApi({fetchJson: async () => ({previews: [oldEntry], groups: [], nodes: [{label: 'alpha', realizations: {realizations: [], links: [], proofTargets: [], prerequisites: []}}]})});
+        const data = createBlueprintDataApi({fetchJson: async () => ({previews: [oldEntry], groups: [], nodes: [{label: 'alpha'}]})});
         let lookupCalls = 0;
         try {
             // Fault injection at the lookup boundary: current failures reject cleanly
@@ -291,7 +291,7 @@ def test_data_api_rejects_invalid_lookup_response(page, vir_client_site):
         const entry = {key: 'alpha--statement', label: 'alpha', authoredLabel: 'alpha', targetKind: 'block',
             facet: 'statement', href: '#alpha', sourceLocation: {ok: false}};
         const data = createBlueprintDataApi({
-            fetchJson: async () => ({previews: [entry], groups: [], nodes: [{label: 'alpha', realizations: {realizations: [], links: [], proofTargets: [], prerequisites: []}}]})
+            fetchJson: async () => ({previews: [entry], groups: [], nodes: [{label: 'alpha'}]})
         });
         try {
             ready.program = {call(target, ...args) {
@@ -331,7 +331,7 @@ def test_source_metadata_preserves_own_manifest_entry_guard(page, vir_client_sit
         const manifest = {
             previews: [indexedEntry],
             groups: [],
-            nodes: [{label: 'alpha', realizations: {realizations: [], links: [], proofTargets: [], prerequisites: []}}],
+            nodes: [{label: 'alpha'}],
             sourceDocuments: [
                 {id: 'paper', title: 'Paper'},
                 {id: 'wrong', title: 'Wrong'},
@@ -399,7 +399,7 @@ def test_source_metadata_snapshots_input_across_deferred_fetch(page, vir_client_
         const manifest = {
             previews: [alphaEntry, betaEntry],
             groups: [],
-            nodes: [{label: 'alpha', realizations: {realizations: [], links: [], proofTargets: [], prerequisites: []}}, {label: 'beta', realizations: {realizations: [], links: [], proofTargets: [], prerequisites: []}}],
+            nodes: [{label: 'alpha'}, {label: 'beta'}],
             sourceDocuments: [alphaDoc, betaDoc],
         };
         let releaseFetch;
@@ -517,7 +517,7 @@ def test_source_metadata_honors_own_enumerable_fields_and_sparse_sources(page, v
         const manifest = {
             previews: [indexedEntry],
             groups: [],
-            nodes: [{label: 'alpha', realizations: {realizations: [], links: [], proofTargets: [], prerequisites: []}}],
+            nodes: [{label: 'alpha'}],
             sourceDocuments: [paperDoc, otherDoc],
         };
         const data = createBlueprintDataApi({fetchJson: async () => manifest});
@@ -611,7 +611,7 @@ def test_prewarm_failure_recovers_on_first_explicit_lookup(page, vir_client_site
             shared,
             entry,
             data: createBlueprintDataApi({
-                fetchJson: async () => ({previews: [entry], groups: [], nodes: [{label: 'alpha', realizations: {realizations: [], links: [], proofTargets: [], prerequisites: []}}]}),
+                fetchJson: async () => ({previews: [entry], groups: [], nodes: [{label: 'alpha'}]}),
             }),
         };
         shared.prewarmBlueprintProgram();
@@ -660,23 +660,21 @@ def test_data_api_large_manifest_stays_instant_with_zero_copy_handles(page, vir_
         const shared = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
         const nodes = [];
         const previews = [];
+        const realizations = [];
         const heavyBlob = 'x'.repeat(12000);
         for (let i = 0; i < 305; i++) {
             const label = `node_${i}`;
+            realizations.push({
+                key: {node: label, origin: 'bench', format: 'rocq', role: 'statement'},
+                system: 'rocq', planned: false, project: 'bench', declarations: [],
+                documents: [{format: 'rocq', name: 'Source.v', selection: label, digest: 'shared'}],
+                standing: 'unassessed', required: [], issues: [], witnesses: [],
+            });
             nodes.push({
                 label,
                 completion: { satisfied: 2, total: 2 },
                 assessment: {
                     statement: "complete", implementation: null, proof: "complete", axiomLike: false,
-                },
-                realizations: {
-                    realizations: [{
-                        key: {node: label, origin: 'bench', format: 'rocq', role: 'statement'},
-                        system: 'rocq', planned: false, slug: 'rocq.statement', language: 'rocq', project: 'bench',
-                        role: 'statement', declarations: [], documents: [{format: 'rocq', name: 'Source.v', text: heavyBlob}],
-                        standing: 'unassessed', requirements: [], reasons: [], checkedThrough: [],
-                    }],
-                    links: [], proofTargets: [], prerequisites: [],
                 },
             });
             previews.push({
@@ -724,6 +722,8 @@ def test_data_api_large_manifest_stays_instant_with_zero_copy_handles(page, vir_
             previews,
             groups: [],
             nodes,
+            frontier: {realizations, proofTargets: [], uses: [], actions: [], relations: [], requirements: [], sourceDiagnostics: []},
+            realizationDocuments: [{digest: 'shared', text: heavyBlob}],
             completion: {
                 blueprint: { satisfied: 2 * nodes.length, total: 2 * nodes.length },
                 nodes: { satisfied: nodes.length, total: nodes.length }, unassessedNodes: 0,

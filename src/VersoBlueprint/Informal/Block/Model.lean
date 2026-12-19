@@ -9,7 +9,6 @@ import VersoBlueprint.Realizations.PreparedBlocks
 import Lean
 import VersoBlueprint.Data
 import VersoBlueprint.PreviewCache
-import VersoBlueprint.Informal.RealizationDisplay
 import VersoBlueprint.Source.Data
 import VersoBlueprint.Validation
 import VersoBlueprint.Realizations.Progress
@@ -375,9 +374,6 @@ structure RenderNode extends BlockMetadata where
   assessment : Option Validation.NodeAssessment := none
   /-- Requested work is independent of the native role summary. -/
   completion : Option Realizations.Assessment.Completion.Counts := none
-  /-- The node's realizations and their links, shaped for display. Empty when
-  this rendering projection has no captured snapshot. -/
-  realizations : RealizationDisplay.Node := {}
   kind : Data.NodeKind := .lemma
   hasAuthoredStatement : Bool := false
   defaultStatement : StatementBlocksRef := .none
@@ -503,8 +499,7 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     (nativeChecks : Option (Std.HashMap (Realizations.RealizationKey × Realizations.ObjectKey) Data.ProvedStatus) :=
       none)
     (verifiedDocstring : Realizations.DocumentKey → Bool := fun _ => false)
-    (usesOn : Name → Array Data.UseRef := node.usesOn)
-    (realizations : RealizationDisplay.Node := {}) : RenderNode :=
+    (usesOn : Name → Array Data.UseRef := node.usesOn) : RenderNode :=
   let adoption := node.adoptedStatement?
   {
     label
@@ -533,7 +528,6 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     prUrl := node.prUrl
     issueUrl := node.issueUrl
     assessment
-    realizations
   }
 
 def BlockData.toOccurrence (data : BlockData) : BlockOccurrence := {

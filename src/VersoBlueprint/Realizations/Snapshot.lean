@@ -198,7 +198,8 @@ def Snapshot.nodeSourceDiagnostics (snapshot : Snapshot) : Array Informal.Fronti
   return canonical rows
 
 /-- Export the exact captured use rows and compute project-wide work readiness. -/
-def Snapshot.frontier (snapshot : Snapshot) : Informal.Frontier.Snapshot :=
+def Snapshot.frontier (snapshot : Snapshot)
+    (documents : RealizationDocuments.Capture := RealizationDocuments.capture snapshot.registry) : Informal.Frontier.Snapshot :=
   let ordinaryRequirements := snapshot.registry.nodes.foldl (fun keys node =>
     (snapshot.nativeCheckContracts (snapshot.nativeRealizationsFor node.label)).foldl (fun keys contract =>
       if let some (key, _) := contract.required then keys.insert key else keys) keys)
@@ -213,7 +214,7 @@ def Snapshot.frontier (snapshot : Snapshot) : Informal.Frontier.Snapshot :=
     intent := edge.use.intent
     defaultVisible := !snapshot.hiddenUseSources.contains edge.use.source
     ordinaryNative := snapshot.registry.isOrdinaryNativeRealization edge.use.source
-  }) ordinaryRequirements snapshot.policyOwners snapshot.destinationRoles snapshot.nodeSourceDiagnostics
+  }) ordinaryRequirements snapshot.policyOwners snapshot.destinationRoles snapshot.nodeSourceDiagnostics documents snapshot.specificationNames
 
 /-- Fold registry standings for the ordinary native realizations of one label. -/
 def Snapshot.assessmentFor (snapshot : Snapshot) (label : Name) : NodeAssessment := Id.run do
