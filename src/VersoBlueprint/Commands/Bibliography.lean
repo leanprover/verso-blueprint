@@ -62,7 +62,7 @@ block_extension Block.bibliography (biblio : BibliographyData) where
       pure \TeX{\begin{description}\Lean{items}\end{description}}
   toHtml :=
     open Verso.Doc.Html in
-    some <| fun goI _goB _id data _blocks => do
+    some <| fun goI _goB id data _blocks => do
       let some data ← Informal.ExtensionDecode.decode? (α := BibliographyData) data
           (fun _ => "Malformed data in Block.bibliography.toHtml")
         | pure .empty
@@ -70,7 +70,7 @@ block_extension Block.bibliography (biblio : BibliographyData) where
       let entries := data.entries.toArray.qsort (fun a b => a.citation.sortKey < b.citation.sortKey)
       let rows ← entries.mapM fun entry => do
         let rendered ← entry.citation.bibHtml goI
-        let itemId := s!"bp-bib-{Informal.Cite.citationAnchorId entry.label}"
+        let itemId := Informal.Cite.bibliographyEntryId entry.label
         let usageHrefs := Informal.TraversalIndex.CitationUsages.hrefs st entry.label
         let usageData : Informal.Cite.CitationUsageData :=
           (Informal.TraversalIndex.CitationUsages.data? st entry.label).getD {}
@@ -134,7 +134,7 @@ block_extension Block.bibliography (biblio : BibliographyData) where
           </li>
         }
       pure html%{
-        <div class="bp_bibliography">
+        <div class="bp_bibliography" {...st.htmlId id}>
           <details class="bp_bibliography_section" open>
             <summary>{s!"Bibliography ({entries.size})"}</summary>
             <ul class="bp_bibliography_list">
