@@ -125,11 +125,19 @@ export function graphCanvasFor(root) {
 export function readGraphJsonScript(root, selector) {
   const container = graphCanvasFor(root);
   if (!container) return null;
-  const payloadNode = container.querySelector(selector);
-  if (!isScriptElement(payloadNode)) return null;
-  const scriptNode = /** @type {HTMLScriptElement} */ (payloadNode);
+  return readJsonScript(container.querySelector(selector));
+}
+
+/**
+ * Read an embedded JSON descriptor. Catch native SyntaxError here because
+ * host exceptions can bypass a VIR caller's Lean exception handler.
+ * @param {Element | null} node
+ * @returns {unknown | null}
+ */
+export function readJsonScript(node) {
+  if (!node || !isScriptElement(node)) return null;
   try {
-    return JSON.parse((scriptNode.textContent || "").trim());
+    return JSON.parse((node.textContent || "").trim());
   } catch (_err) {
     return null;
   }

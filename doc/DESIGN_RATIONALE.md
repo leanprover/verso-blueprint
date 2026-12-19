@@ -501,6 +501,15 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 
 Intentional projections, each kept for the reason given:
 
+- Ordinary chips on a prepared Manual page share one `script.bp-relation-table`
+  per group, derived from traversal membership and resolved preview keys. Each
+  chip carries its own current index. Blocks inside custom wrappers carry a
+  self-contained table because a wrapper can discard a child. Manifest-backed
+  grafts and Slides project the group catalog into per-chip `bp-relation-entries`
+  with selection included so a detached fragment needs no page table.
+- The preview artifact index derives a membership set from the final default
+  key map once per index. Page rendering and deferred preview selection use
+  this in-memory set to avoid scanning the map for every reference.
 - Generated manifest entries project traversal state. Detached consumers read
   the manifest, while the generator reads traversal state; see below.
 - The rendered-fragment cache holds HTML projections of semantic entries for
