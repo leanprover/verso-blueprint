@@ -3,137 +3,32 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Realizations.Policy
+import VersoBlueprint.Realizations.Records
 
 namespace Informal.Frontier
 
 open Lean Realizations Translations Validation
 
-inductive EdgePurpose where
-  | citation
-  | validation
-  deriving Inhabited, Repr, BEq, ToJson, FromJson
-
-structure Resolution where
-  requirements : Array RequirementKey := #[]
-  diagnostic : Option Diagnostic := none
-  deriving Inhabited, Repr, ToJson, FromJson
-
-/-- Status of this citation at the exact destination of a policy target. -/
-structure CitationCheck where
-  target : RealizationKey
-  destination : RealizationBase
-  status : Status
-  /-- Exact destination roles whose contracts have yet to complete. -/
-  outstanding : Array RealizationKey := #[]
-  deriving Inhabited, Repr, BEq, Ord, ToJson, FromJson
-
-/-- An authored incidence with its exact captured resolution. A failed
-selection can still carry individually identified prerequisite contracts. -/
-structure UseEdge where
-  source : RealizationKey
-  authoredSelector : AuthoredTarget
-  selectedTargets : Array RealizationKey
-  edgePurpose : EdgePurpose
-  resolutionOutcome : Resolution
-  origin : Data.UseOrigin
-  intent : Data.UseIntent
-  defaultVisible : Bool
-  ordinaryNative : Bool := false
-  citationChecks : Array CitationCheck := #[]
-  deriving Inhabited, Repr, ToJson, FromJson
-
-inductive Action where
-  | createTarget (target : RealizationKey)
-  | finishNative (requirement : RequirementKey)
-  | reviewCorrespondence (translation : TranslationKey) (requirement : RequirementKey)
-  deriving Inhabited, Repr, BEq, Ord, DecidableEq, Hashable, ToJson, FromJson
-
-/-- Exact anchors keep actions reachable even for helpers without rendered rows. -/
-structure ActionRow where
-  action : Action
-  anchors : Array RealizationKey
-  deriving Inhabited, Repr, BEq, Ord, ToJson, FromJson
-
-/-- Compact evidence for a selected unfinished judgment. Preserve exact blockers
-without copying source text or diagnostic provenance into the frontier. -/
-structure Reasons where
-  codes : Array String := #[]
-  blockedBy : Array RequirementKey := #[]
-  deriving Inhabited, Repr, ToJson, FromJson
-
-structure OpenResult extends Reasons where
-  status : Status
-  deriving Inhabited, Repr, ToJson, FromJson
-
-structure OpenRealization extends OpenResult where
-  key : RealizationKey
-  deriving Inhabited, Repr, ToJson, FromJson
-
-structure Delivery where
-  target : RealizationBase
-  slot : ObligationSlot
-  deriving Inhabited, Repr, ToJson, FromJson
-
-/-- A proves relation selects the whole translation. Other relations may
-select two independent judgments, with a shared optional policy owner. -/
-structure OpenRelation where
-  delivery? : Option Delivery := none
-  translation? : Option OpenResult := none
-  coverage? : Option OpenResult := none
-  correspondence? : Option OpenResult := none
-  deriving Inhabited, Repr, ToJson, FromJson
-
-structure RequirementRow where
-  key : RequirementKey
-  prerequisites : Array RequirementKey
-  status : Status
-  /-- Present only when this requirement itself counts as unfinished work. -/
-  openReasons? : Option Reasons := none
-  /-- Whether this requirement is an ordinary native declaration check. -/
-  ordinaryNative : Bool := false
-  deriving Inhabited, Repr, ToJson, FromJson
-
-/-- Semantic relation endpoints needed by the walk, including off-site links. -/
-structure RelationIncidence where
-  key : TranslationKey
-  kind : TranslationKind
-  source : Array RealizationKey
-  target : Array RealizationKey
-  standing : Standing := .unassessed
-  openRequests? : Option OpenRelation := none
-  deriving Inhabited, Repr, ToJson, FromJson
-
-/-- A source or provider diagnostic associated with an admitted concept, a
-site-level policy/check (`node == .anonymous, document == none`), or an
-unattached source document (`node == .anonymous, document == some doc`). -/
-structure NodeDiagnostic where
-  node : Name
-  document : Option DocumentKey := none
-  diagnostic : Diagnostic
-  deriving Inhabited, Repr, BEq, Ord, ToJson, FromJson
-
-/-- The project-wide incidence and requirement graph. Rendered realization and
-relation results live on the existing per-node display rows. -/
-structure Snapshot where
-  uses : Array UseEdge := #[]
-  requirements : Array RequirementRow := #[]
-  relations : Array RelationIncidence := #[]
-  actions : Array ActionRow := #[]
-  sourceDiagnostics : Array NodeDiagnostic := #[]
-  openRealizations? : Option (Array OpenRealization) := none
-  deriving Inhabited, Repr, ToJson, FromJson
-
 /-- Actionable native stages in priority order. -/
 def actionableStages : Array String := #["statement", "implementation", "proof"]
 
+/-- Only ordinary native checks can offer a declaration action. A pending
+check has an available provider and closure-complete prerequisites. -/
+def nativeActions (registry : Registry) (ordinary : Std.HashSet RequirementKey) : Array ActionRow := Id.run do
+  let mut actions := #[]
+  for key in ordinary do
+    let .declaration model _ := key.subject | continue
+    if (registry.resultForRequirement key).status == .pending then
+      actions := actions.push { action := .finishNative key, anchors := #[model] }
+  return actions
+
 /-- Project the highest-priority ready native contract for each concept. -/
-def Snapshot.actionableStageMap (snapshot : Snapshot) : NameMap String := Id.run do
+def stagesForActions (actions : Array ActionRow) : NameMap String := Id.run do
   let mut stages : NameMap String := {}
-  for row in snapshot.actions do
+  for row in actions do
     let .finishNative key := row.action | continue
-    let .declaration realization _ := key.subject | continue
-    let rank := match key.name with
+    let .named (.declaration realization _) name := key | continue
+    let rank := match name with
       | `statement => 0
       | `implementation => 1
       | `proof => 2
@@ -145,14 +40,17 @@ def Snapshot.actionableStageMap (snapshot : Snapshot) : NameMap String := Id.run
       stages := stages.insert realization.node stage
   return stages
 
+def Snapshot.actionableStageMap (snapshot : Snapshot) : NameMap String :=
+  stagesForActions snapshot.actions
+
 /-- Join actions to pending ordinary declaration rows and their exact anchors,
 including off-site rows. The registry has already evaluated prerequisite closure
 when assigning each status. -/
 def Snapshot.validateNativeActions (snapshot : Snapshot) : Except String Unit := do
   let nativeRealization (key : RequirementKey) : Except String RealizationKey := do
-    let .declaration realization _ := key.subject
+    let .named (.declaration realization _) name := key
       | throw s!"finishNative action must name a declaration requirement: {(toJson key).compress}"
-    unless realization.role == key.name && actionableStages.contains key.name.toString do
+    unless realization.role == name && actionableStages.contains name.toString do
       throw s!"finishNative action must match its declaration's native role: {(toJson key).compress}"
     return realization
   let mut requirements : Std.HashMap RequirementKey RequirementRow := {}
@@ -193,7 +91,7 @@ def publicKeyIssues (registry : Registry) (documents : Array DocumentKey := #[])
     (registry.contributions.retiredBlockers.map (·.retired) ++ registry.requirements.flatMap fun req =>
       (registry.resultForRequirement req.key).blockedBy.push req.key)
   return canonical (registry.translations.filterMap (check ·.key) ++
-    requirementKeys.toArray.filterMap check ++
+    registry.claims.filterMap (check ·.key) ++ requirementKeys.toArray.filterMap check ++
     registry.realizations.filterMap (fun model => model.context.system.bind check) ++
     registry.documents.flatMap (fun doc => (check doc.key).toArray ++ (check doc.format).toArray) ++
     documents.filterMap check ++ (canonical provenance).filterMap check)
@@ -253,32 +151,27 @@ follow exact keys and present these decisions. -/
 def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet RequirementKey)
     (owners : Std.HashMap TranslationKey Policies.Obligation)
     (roles : Policies.DestinationRoles)
-    (sourceDiagnostics : Array NodeDiagnostic := #[]) : Snapshot := Id.run do
+    (sourceDiagnostics : Array NodeDiagnostic := #[])
+    (documents : RealizationDocuments.Capture := RealizationDocuments.capture r)
+    (specifications : Std.HashMap RealizationKey (Array Name) := {}) : Snapshot := Id.run do
+  let data := records r documents specifications
   let bySource := (uses.mapIdx (fun i edge => (i, edge))).foldl
     (init := ({} : Std.HashMap RealizationKey (Array (Nat × UseEdge)))) fun out (i, edge) =>
       if edge.edgePurpose == .citation then
         out.alter edge.source fun found => some ((found.getD #[]).push (i, edge))
       else out
   let mut uses := uses
-  let mut actions := #[]
+  let mut actions := nativeActions r ordinary
   let mut policyTargets : Std.HashSet RealizationKey := {}
   let mut requirements := #[]
-  for req in r.requirements do
-    let result := r.resultForRequirement req.key
+  for req in data.requirements do
     let ordinaryNative := ordinary.contains req.key
-    requirements := requirements.push {
-      key := req.key, prerequisites := req.prerequisites, status := result.status, ordinaryNative }
-    if let .declaration key _ := req.key.subject then
-      -- A pending native contract has an available provider and every direct
-      -- prerequisite is closure-complete. Otherwise the Registry returns blocked.
-      if ordinaryNative && result.status == .pending then
-        actions := actions.push { action := .finishNative req.key, anchors := #[key] }
+    requirements := requirements.push { req with ordinaryNative }
     if let some owner := req.key.subject.translation? then
       if let some relation := r.translation? owner then
         if [Standing.awaitingReview, .reviewOutOfDate].contains (r.reviewStandingFor req.key) then
-          let anchors := (relation.source ++ relation.target).filterMap fun endpoint =>
-            if endpoint.role == .semantic then some endpoint.realization else none
-          actions := actions.push { action := .reviewCorrespondence owner req.key, anchors }
+          let anchors := semanticKeys (relation.source ++ relation.target)
+          actions := actions.push { action := .reviewCorrespondence req.key, anchors }
   let demands := r.proofTargets.filterMap fun request => do
     guard ((r.resultForRequirement request).status == .pending)
     request.subject.realization?
@@ -305,14 +198,7 @@ def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet Requir
   for target in demands do
     unless policyTargets.contains target do
       actions := actions.push { action := .createTarget target, anchors := #[target] }
-  let semantic (endpoints : Array Endpoint) := endpoints.filterMap fun endpoint =>
-    if endpoint.role == .semantic then some endpoint.realization else none
-  let relations := r.translations.map fun relation => {
-    key := relation.key, kind := relation.kind
-    source := semantic relation.source, target := semantic relation.target
-    standing := r.standingFor (.translation relation.key) : RelationIncidence }
-  return {
-    relations
+  return { data with
     uses := uses.map fun use => { use with citationChecks := canonical use.citationChecks }
     requirements, actions := canonical actions
     sourceDiagnostics := canonical sourceDiagnostics }

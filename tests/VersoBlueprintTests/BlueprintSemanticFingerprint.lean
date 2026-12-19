@@ -30,8 +30,8 @@ run_cmd liftCoreM do
   let prose : RealizationKey := ⟨node, `proseStatement, `verso, `statement⟩
   let object : ObjectKey := ⟨leanContext, "Golden.witness"⟩
   let document : DocumentKey := ⟨proseContext, "golden.md"⟩
-  let check : RequirementKey := ⟨.declaration native object, `statement⟩
-  let review : RequirementKey := ⟨.realization prose, `review⟩
+  let check : RequirementKey := .named (.declaration native object) `statement
+  let review : RequirementKey := .named (.realization prose) `review
   let input : Translations.Input := {
     nodes := #[producer `node { label := node, title := "Binding golden vectors" }]
     documents := #[producer `doc { key := document, format := `verso, text := "Fixed statement prose (λ)." }]
@@ -66,8 +66,8 @@ run_cmd liftCoreM do
   ensure (SHA256.text unresolved == "dd39f0f0ecdc78390d6b873d2d63efc989f486a09f111e142acd0364860bc7c0")
     "Unresolved selected-use encoding golden vector changed unexpectedly"
 
-  let relation : TranslationKey := ⟨`goldenProject, `alignment⟩
-  let relationReview : RequirementKey := ⟨.translation relation, `review⟩
+  let relation : TranslationKey := .authored `goldenProject `alignment
+  let relationReview : RequirementKey := .named (.translation relation) `review
   let additionalSource := { prose with origin := `additionalProse }
   let inputWithRole (role : Translations.EndpointRole) : Translations.Input := { input with
     realizations := input.realizations.push (producer `extraProse {
@@ -93,7 +93,7 @@ run_cmd liftCoreM do
   let doc : DocumentKey := ⟨context, "origin-prose"⟩
   let binding (origin format documentFormat : Name) : CoreM String := do
     let key : RealizationKey := ⟨`node, origin, format, `statement⟩
-    let requirement : RequirementKey := ⟨.realization key, `review⟩
+    let requirement : RequirementKey := .named (.realization key) `review
     let .ok registry := Translations.admit {
       nodes := #[⟨{ site with id := `node }, { label := key.node, title := "Origin contract" }⟩]
       documents := #[⟨{ site with id := `doc }, { key := doc, format := documentFormat, text := "Same prose." }⟩]
@@ -174,7 +174,7 @@ run_cmd liftCoreM do
     "Semantic expression fingerprint golden vector changed unexpectedly"
   ensure ((Informal.Validation.BindingEncoding.contentScope .statement).compress ==
       "[\"content-scope\",\"statement\"]" &&
-      (Informal.Validation.BindingEncoding.claim ⟨⟨`proj, `tr⟩, `c⟩ "interp" #["a1", "a2"]).compress ==
+      (Informal.Validation.BindingEncoding.claim ⟨.authored `proj `tr, `c⟩ "interp" #["a1", "a2"]).compress ==
       "[\"claim\",[\"claim-key\",[\"translation-key\",\"s70726f6a/\",\"s7472/\"],\"s63/\"],\"interp\",[\"a1\",\"a2\"]]")
     "BindingEncoding golden vector changed unexpectedly"
 
@@ -188,8 +188,8 @@ run_cmd liftCoreM do
   let document : Informal.Realizations.DocumentKey := ⟨context, "MOCK.md"⟩
   let keyA : Informal.Realizations.RealizationKey := ⟨`node, nameA, `verso, `statement⟩
   let keyB : Informal.Realizations.RealizationKey := ⟨`node, nameB, `verso, `statement⟩
-  let requirementA : Informal.Realizations.RequirementKey := ⟨.realization keyA, `review⟩
-  let requirementB : Informal.Realizations.RequirementKey := ⟨.realization keyB, `review⟩
+  let requirementA : Informal.Realizations.RequirementKey := .named (.realization keyA) `review
+  let requirementB : Informal.Realizations.RequirementKey := .named (.realization keyB) `review
   let makeInput (key : Informal.Realizations.RealizationKey)
       (requirement : Informal.Realizations.RequirementKey) : Informal.Translations.Input := {
     nodes := #[⟨{ id := `node, moduleName := `MOCK_NAME_TEST }, { label := `node, title := "Mock name test" }⟩]

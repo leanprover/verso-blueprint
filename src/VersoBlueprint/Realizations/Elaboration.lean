@@ -38,11 +38,11 @@ private def nativeContracts (facts : Facts) : Candidate := Id.run do
     let witness := declaration.witness
     for role in declaration.roles do
       let some nativeRole := NativeLean.NativeRole.ofName? role | continue
-      let key : RequirementKey := ⟨.declaration (base.keyFor role) witness, role⟩
+      let key : RequirementKey := .named (.declaration (base.keyFor role) witness) role
       generated := generated.insert key
       let validator := nativeRole.validator
       let prerequisites := if nativeRole != .statement then
-        #[⟨.declaration (base.keyFor `statement) witness, `statement⟩] else #[]
+        #[.named (.declaration (base.keyFor `statement) witness) `statement] else #[]
       collected := { collected with
         input.requirements := collected.input.requirements.push
           (contribution `requirement (BindingEncoding.requirementKey key) {
@@ -58,7 +58,7 @@ private def nativeContracts (facts : Facts) : Candidate := Id.run do
     unless record.isOrdinaryNativeRealization do return record
     let model := record.value
     let declarations := model.declarations.map fun decl =>
-      let key : RequirementKey := ⟨.declaration model.key decl.object, model.key.role⟩
+      let key : RequirementKey := .named (.declaration model.key decl.object) model.key.role
       if generated.contains key then { decl with required := #[key] } else decl
     return { record with value.body := .materialized declarations model.documents }
   return { collected with input.realizations := realizations }
@@ -70,7 +70,7 @@ private def proofRequests (facts : Facts) (collected : Candidate) : Candidate :=
   let mut contracts : Std.HashMap RealizationKey RequirementKey := {}
   for fact in facts.goals do
     let key := fact.request.target
-    let expectedKey : RequirementKey := ⟨.realization key, `expectedProof⟩
+    let expectedKey : RequirementKey := .named (.realization key) `expectedProof
     let expected := match fact.result with
       | .inl goal => Expectation.proofTarget goal
       | .inr checked => .proof checked.goal checked.observation.witness
@@ -167,7 +167,7 @@ private def UseIndex.nativeContract (index : UseIndex) (key : RealizationKey) (d
     | throw (fail DiagnosticCode.unavailableNativeContract s!"No current native classification for '{decl.object.native}'")
   let some role := NativeLean.NativeRole.ofName? key.role
     | throw (fail DiagnosticCode.invalidNativeContract "Invalid native dependency role")
-  let requirement : RequirementKey := ⟨.declaration key decl.object, key.role⟩
+  let requirement : RequirementKey := .named (.declaration key decl.object) key.role
   let some contract := index.requirements[requirement]?
     | throw (fail DiagnosticCode.unavailableNativeContract "Dependency has no exact checked native contract")
   unless checked.roles.contains role && decl.projection == role.projection &&
@@ -175,7 +175,7 @@ private def UseIndex.nativeContract (index : UseIndex) (key : RealizationKey) (d
       decl.required.contains requirement do
     throw (fail DiagnosticCode.invalidNativeContract "Dependency has no exact contract for its selected native role")
   if role != .statement then
-    let statement : RequirementKey := ⟨.declaration (key.base.keyFor `statement) decl.object, `statement⟩
+    let statement : RequirementKey := .named (.declaration (key.base.keyFor `statement) decl.object) `statement
     unless contract.prerequisites.contains statement && index.requirements.contains statement do
       throw (fail DiagnosticCode.invalidNativeContract "A body role must depend on its own selected statement")
   return requirement
@@ -362,9 +362,9 @@ private def connectUses (collected : Candidate) (uses : Array SelectedUse) : Can
       let subject := Subject.declaration model.key declaration.object
       let name := model.key.role
       let validator := role.validator
-      let key : RequirementKey := ⟨subject, name⟩
+      let key : RequirementKey := .named subject name
       unless nativeContracts[key]? == some validator do continue
-      let selectionKey : RequirementKey := ⟨subject, name ++ `dependencySelection⟩
+      let selectionKey : RequirementKey := .named subject (name ++ `dependencySelection)
       let bindings := relevant.map fun edge =>
         let part := edge.bindingData
         (part.compress, part)
@@ -462,7 +462,7 @@ def assess (facts : Facts) (policies : Array TranslationPolicy) : Except (Array 
     collected.observations.mapM fun (provenance, key, observation) => do
       let some binding := bindingFor key
         | throw #[{
-            code := DiagnosticCode.missingBinding, subject := key.name.toString,
+            code := DiagnosticCode.missingBinding, subject := (toJson key).compress,
             message := "Complete candidate has no contract binding", provenance := canonical #[provenance] }]
       return { provenance, value := { id := provenance.id, requirement := key, binding, observation } }
   let provenance := collected.sourceDiagnostics.nodes.flatMap (·.2.provenance) ++

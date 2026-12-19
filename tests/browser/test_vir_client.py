@@ -885,8 +885,7 @@ def test_code_group_uses_one_manifest_and_rejects_bad_members(page, vir_client_s
             const group = {...row('parent', 'block'), label: 'parent', codeOnlyPreview: true,
                 leanCodePreviewKeys: ['inline', 'decl']};
             const manifest = {previews: [group, row('inline', 'inlineLeanCode'), row('decl', 'leanDecl')],
-                nodes: [{label: 'unrelated', assessment: 'bad',
-                    realizations: {realizations: [], links: [], views: [], prerequisites: []}}],
+                nodes: [{label: 'unrelated', assessment: 'bad'}],
                 groups: [], sourceDocuments: []};
             const cache = {entries: [
                 {key: 'parent', codeOverrides: [['decl', '<p>override</p>']]},

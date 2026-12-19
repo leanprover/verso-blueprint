@@ -106,13 +106,18 @@ structure Vocab where
   entries : Array VocabEntry := #[]
   deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson, FromJson
 
+/-- A direct assessment and a prerequisite of a particular requirement
+can wait on different retired checks, even on the same subject. -/
+inductive RetiredBlocker.Holder where
+  | subject (key : Subject)
+  | requirement (key : RequirementKey)
+  deriving Ord, Repr, Inhabited, BEq, DecidableEq, Hashable, ToJson
+
 /-- A surviving requirement or subject still blocked by a retired obligation. -/
 structure RetiredBlocker where
-  holder : Subject
+  holder : RetiredBlocker.Holder
   retired : RequirementKey
   code : String := DiagnosticCode.retiredObligation
-  /-- The holder's requirement name for a prerequisite, or `none` for direct subject assessment. -/
-  requirement : Option Name := none
   deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
 
 /-- Collected before cross-record resolution, permitting forward references. -/
@@ -219,7 +224,7 @@ structure Registry where
   private bindings : Std.HashMap RequirementKey ContentBinding := {}
   private localValues : Std.HashMap RequirementKey Result := {}
   private resultValues : Std.HashMap RequirementKey Result := {}
-  private retiredByHolder : Std.HashMap (Subject × Option Name) (Array RetiredBlocker)
+  private retiredByHolder : Std.HashMap RetiredBlocker.Holder (Array RetiredBlocker)
   private retiredKeys : Std.HashSet RequirementKey
   private subjectResults : Std.HashMap Subject Result := {}
   private coverageResults : Std.HashMap TranslationKey Result := {}
@@ -281,9 +286,13 @@ private def Registry.isReviewRequirement (r : Registry) (key : RequirementKey) :
 
 /-- Whether a translation has an attached claim or an explicitly required
 review contract. A coverage-only formalization can complete without either. -/
+def hasCorrespondenceContract (owner : TranslationKey) (hasClaims : Bool)
+    (required : Array RequirementKey) (isReview : RequirementKey → Bool) : Bool :=
+  hasClaims || required.any fun key => key.subject == .translation owner && isReview key
+
 def Registry.hasCorrespondenceContract (r : Registry) (relation : Translation) : Bool :=
-  !(r.claimsForTranslation relation.key).isEmpty ||
-    relation.required.any fun key => key.subject == .translation relation.key && r.isReviewRequirement key
+  Translations.hasCorrespondenceContract relation.key (!(r.claimsForTranslation relation.key).isEmpty)
+    relation.required r.isReviewRequirement
 
 /-- Whether a translation kind can attest that its semantic endpoints say the
 same thing, given the presence or absence of its correspondence contract. -/
@@ -536,7 +545,10 @@ def Registry.requirementReferenceIssues (r : Registry) : Array Diagnostic := Id.
           (r.realization? key).all (fun model => model.isPlanned && model.context == goal.context)
       | .proofTarget _, _ => false
       | _, subject => r.hasSubject subject
-    if !validSubject || requirement.key.name.isAnonymous || !requirement.expected.valid then
+    let validKey := match requirement.key with
+      | .named _ name => !name.isAnonymous
+      | .policyReview _ criterion reviewer => requirement.expected == .review criterion reviewer
+    if !validSubject || !validKey || !requirement.expected.valid then
       diagnostics := diagnostics.push <| issue DiagnosticCode.invalidRequirement requirement.key "Invalid subject/name/expectation"
     if let .proves witness := requirement.expected then
       let valid : Bool := match requirement.key.subject with
@@ -603,12 +615,13 @@ def Registry.bindingInputReferenceIssues (r : Registry) : Array Diagnostic := Id
 private def Registry.retiredReferenceIssues (r : Registry) : Array Diagnostic := Id.run do
   let mut diagnostics := #[]
   for blocker in r.input.retiredBlockers do
-    if let some name := blocker.requirement then
-      let key : RequirementKey := ⟨blocker.holder, name⟩
-      if !r.requirementIndex.contains key then
+    match blocker.holder with
+    | .requirement key =>
+      unless r.requirementIndex.contains key do
         diagnostics := diagnostics.push (issue DiagnosticCode.unknownRequirement key "Missing retirement holder")
-    else if !r.hasSubject blocker.holder then
-      diagnostics := diagnostics.push (issue DiagnosticCode.unknownSubject blocker.holder "Missing retirement holder")
+    | .subject subject =>
+      unless r.hasSubject subject do
+        diagnostics := diagnostics.push (issue DiagnosticCode.unknownSubject subject "Missing retirement holder")
   for key in r.retiredKeys do
     if r.requirementIndex.contains key then
       diagnostics := diagnostics.push (issue DiagnosticCode.invalidRequirement key "A retired obligation cannot be admitted as a live requirement")
@@ -616,13 +629,13 @@ private def Registry.retiredReferenceIssues (r : Registry) : Array Diagnostic :=
 
 def Input.policyIdentityIssues (input : Input) : Array Diagnostic :=
   (input.translations.filterMap fun record =>
-    if !record.provenance.generated && policyObligationNamespace.isPrefixOf record.value.key.name then
-      some (issue DiagnosticCode.reservedPolicyIdentity record.value.key "Authored translation uses the reserved obligation namespace"
+    if !record.provenance.generated && record.value.key.isPolicy then
+      some (issue DiagnosticCode.reservedPolicyIdentity record.value.key "Authored translation cannot define a policy obligation"
         #[record.provenance])
     else none) ++
   (input.requirements.filterMap fun record =>
-    if !record.provenance.generated && policyReviewNamespace.isPrefixOf record.value.key.name then
-      some (issue DiagnosticCode.reservedPolicyIdentity record.value.key "Authored requirement uses the reserved review namespace"
+    if !record.provenance.generated && record.value.key.isPolicyReview then
+      some (issue DiagnosticCode.reservedPolicyIdentity record.value.key "Authored requirement cannot define a policy review"
         #[record.provenance])
     else none)
 
@@ -844,9 +857,9 @@ private def Registry.selectRequirementContent (r : Registry)
     return { availability.unmaterialized := true }
   let selected := content[key.subject]?.getD {}
   -- Retirement removes the live dependency edge, but the contract still names the same obligation.
-  let retired := (r.retiredByHolder[(key.subject, some key.name)]?.getD #[]).map (·.retired)
+  let retired := (r.retiredByHolder.getD (.requirement key) #[]).map (·.retired)
   let bindingContract := if retired.isEmpty then requirement else
-    { requirement with prerequisites := canonical (requirement.prerequisites ++ retired) }
+    { requirement with prerequisites := requirement.prerequisites ++ retired }
   let parts := #[(BindingEncoding.requirement bindingContract).compress] ++ selected.parts ++
     contractInputs.map bindingInputPart
   let .proof goal witness := requirement.expected
@@ -1011,7 +1024,7 @@ private def Registry.computeResults (r : Registry) : Std.HashMap RequirementKey 
     let prerequisiteResults := external.map fun dependency =>
       results[dependency]?.getD { status := .blocked }
     let retired := component.flatMap fun key =>
-      (r.retiredByHolder[(key.subject, some key.name)]?.getD #[]).map RetiredBlocker.result
+      (r.retiredByHolder.getD (.requirement key) #[]).map RetiredBlocker.result
     if !cyclic && retired.isEmpty && prerequisiteResults.all (·.complete) then
       results := results.insert first (localResult first)
       continue
@@ -1097,7 +1110,7 @@ private def conjunct (results : Array Result) : Result := {
   diagnostics := canonical (results.flatMap (·.diagnostics)) }
 
 private def Registry.retiredSubjectRoots (r : Registry) (subject : Subject) : Array Result :=
-  (r.retiredByHolder[(subject, (none : Option Name))]?.getD #[]).map RetiredBlocker.result
+  (r.retiredByHolder.getD (.subject subject) #[]).map RetiredBlocker.result
 
 private def Registry.assessmentRoots (r : Registry) (subject : Subject)
     (keys : Array RequirementKey) : Array Result :=
@@ -1309,10 +1322,10 @@ private def admitCore (input : Input) (demandDriven : Bool)
   let reviewSelectionIndex := (values input.reviewSelections).foldl (fun out selection =>
     out.insert selection.requirement ((out[selection.requirement]?.getD #[]).push selection))
     ({} : Std.HashMap RequirementKey (Array ReviewSelection))
-  let mut retiredByHolder : Std.HashMap (Subject × Option Name) (Array RetiredBlocker) := {}
+  let mut retiredByHolder : Std.HashMap RetiredBlocker.Holder (Array RetiredBlocker) := {}
   let mut retiredKeys : Std.HashSet RequirementKey := {}
   for blocker in input.retiredBlockers do
-    retiredByHolder := retiredByHolder.alter (blocker.holder, blocker.requirement) fun found =>
+    retiredByHolder := retiredByHolder.alter blocker.holder fun found =>
       some ((found.getD #[]).push blocker)
     retiredKeys := retiredKeys.insert blocker.retired
   let ordinaryNativeByNode := ordinaryNativeByNode input.realizations
@@ -1549,7 +1562,7 @@ def Registry.selectRequirement (r : Registry) (selection : Selection) : Except D
     | some key => key.node == selection.node &&
         selection.origin.all (· == key.origin) && selection.format.all (· == key.format) &&
         selection.context.all (fun context => (r.realization? key).any (·.context == context)) &&
-        req.key.name == selection.requirement &&
+        req.key == .named req.key.subject selection.requirement &&
         selection.role.all (· == key.role)
   match candidates.toList with
   | [req] => .ok req.key

@@ -170,11 +170,11 @@ After upgrading, `lake exe vbp query work-queue` can shrink even when the same t
 - **Blocked native nodes** whose prerequisites lack complete native contracts (for example, a prose-only prerequisite or an unfinished proof-axis dependency) are omitted from `query work-queue` when no sibling native check is ready. The blocker remains visible on the node's own status report.
 - **Missing or unusable external declarations** appear in `frontier.sourceDiagnostics` and no longer create a ready queue step. Summary group health and coverage count these unfinished checks as blocked when the node has no other ready native work.
 
-The current internal manifest schema is **39** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
+The current internal manifest schema is **40** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
 Saved `--delay-html` and `--delay-html-multi` checkpoints now use version 4 and bind the manifest and graph schema versions. Regenerate older checkpoints before resuming.
 
 `vbp query frontier` review paths now reach the review requirement itself.
-Use the action's typed translation and requirement keys for identity. The
+Use the action's requirement key for identity. Its subject supplies the relation. The
 review's `label` names the endpoint traversed by a final `relation` step.
 It is null when a prerequisite reaches the check directly. The label does
 not assign responsibility for completion. Use `--full` for exact sources.
@@ -357,9 +357,12 @@ sites receive the standard rebuild instruction from `lake exe vbp`.
 ## Requested work and native checks
 
 Rebuild generated sites and saved HTML checkpoints with the current generator.
-Custom manifest producers should compute
-`let (index, frontier) := snapshot.completionWithFrontier` once. Save that
-frontier with the manifest so the CLI can account for each unfinished result.
+Custom manifest producers publishing all captured nodes should compute
+`let (index, frontier, realizationDocuments) := snapshot.completionWithFrontier`
+once. Save both `frontier` and `realizationDocuments` on the manifest. The
+reader verifies that each referenced body is present and matches its digest.
+For a subset of pages use the site generator, which restricts both the
+selections and the payload table to the published nodes.
 Set the file's `completion` to `some index.progress` and each captured
 row's `completion` to `index.byNode[label]?`. Leave both `assessment` and
 `completion` absent for uncaptured rows. Rebuild any earlier schema 35
@@ -641,3 +644,45 @@ Use `PreviewArtifactIndex.resolves` to decide whether a preview can open.
 A code-only group requires its ordered Lean panels and has no body of its own.
 If a panel needs an occurrence-specific badge, source link or docstring policy,
 the parent cache record carries just `codeOverrides`. Otherwise the record is absent.
+
+## Policy identities and manifest schema 40
+
+Regenerate sites and rebuild compiled document generators. Replace
+`row.realizations` with `file.realizationIndex.node row.label`. Bind the index
+once for repeated lookups. For an in-memory rendering model use
+`Informal.RealizationDisplay.Index.ofSnapshot model.frontier`. The CLI
+still returns `realizations.views` in both modes.
+
+Read the project records from `frontier`. Join direct `required` keys to
+`requirements`, and use `blockedBy` for current causes. The former
+`openReasons` field becomes `openCodes` with causes on the check itself.
+Relation endpoints now pair `realization` with `role`. Use
+`Informal.Frontier.semanticKeys` for navigation. On partial sites,
+`directUses?` and `reachableActions?` now recognize every recorded realization,
+including off-site keys with no navigation edges. An isolated recorded key
+returns `some #[]`. Use `file.findNodeRow?` to check whether the site includes
+a page for the label. See [Realization records and node queries](API.md#realization-records-and-node-queries).
+
+`BlockData` and `BlockRender.RenderedContent` carry only the assessment and
+completion counts used by the heading. Drop the `realizations` argument
+to `PreviewManifest.Entry.blockData`.
+
+The default `vbp query realizations <label>` response omits document text.
+Pass `--full` to read it. In a generated manifest, follow each selected
+document's `digest` into `realizationDocuments`. Keep selections in authored
+order even when they share a digest. A null digest denotes content rendered
+separately. Existing saved sites need regeneration.
+
+Rebuild the site and update Lean clients. For authored relations use
+`TranslationKey.authored project name`. For named checks use
+`RequirementKey.named subject name`. Generated identities are
+`TranslationKey.policy obligation` and
+`RequirementKey.policyReview owner criterion reviewer`. You can reference these
+keys from evidence, selections and prerequisites. Only policy expansion can
+define them. A name beginning with `blueprint.policy` has no special meaning.
+
+Match `.reviewCorrespondence requirement` and read
+`requirement.subject.translation?` for its owner. Consumers of generated sites
+should follow the [CLI key contract](API.md#keyed-source-and-realization-data) and replace any joins
+on names with joins on the typed keys. Preserve existing v6 review fingerprints.
+Changing the content covered by the review still requires reassessment.

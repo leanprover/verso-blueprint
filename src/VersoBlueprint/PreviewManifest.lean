@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import Lean
+import VersoBlueprint.Informal.RealizationDisplay
 import Vir.Compiler.Interface.Classify.Core
 import VersoBlueprintVir.ExternalMarkup
 import VersoBlueprint.Lib.HtmlId
@@ -888,11 +889,9 @@ def Entry.primarySource? (entry : Entry) : Option Informal.Source.Ref :=
 
 /-- Convert manifest entry metadata to the shared informal block model. -/
 def Entry.blockData (entry : Entry) (assessment : Option Validation.NodeAssessment := none)
-    (realizations : Informal.RealizationDisplay.Node := {})
     (completion : Option Realizations.Assessment.Completion.Counts := none) : Informal.BlockData := {
   completion
   assessment
-  realizations
   toBlockMetadata := entry.toBlockMetadata
   kind := entry.kind.getD .theorem
   role := if entry.facet == .proof then .proof else .authoredStatement
@@ -931,8 +930,6 @@ structure NodeRow where
   bodyless : Option NodeOccurrenceMetadata := none
   assessment : Option Validation.NodeAssessment
   completion : Option Realizations.Assessment.Completion.Counts := none
-  /-- The node's realizations and their links, shaped for display. -/
-  realizations : Informal.RealizationDisplay.Node := {}
   deriving Inhabited, Repr, ToJson, FromJson
 
 structure File where
@@ -957,6 +954,8 @@ structure File where
   through `Entry.parent`; each group stores its statement members once.
   -/
   groups : Array GroupRelation := #[]
+  /-- Unique document bodies for selections on the included realization rows. -/
+  realizationDocuments : Array RealizationDocuments.Payload := #[]
   /-- Original source documents referenced by source provenance entries. -/
   sourceDocuments : Array Informal.Source.Document := #[]
   /-- Project-wide TeX macro prelude shared by math formulas in this site. -/
@@ -1844,6 +1843,22 @@ private def checkManifestInternalSchema (json : Json) : Except String Unit := do
     .error <| unsupportedManifestSchemaMessage
       s!"found `{manifestInternalSchemaVersionField}` {version}, expected {manifestInternalSchemaVersion}"
 
+/-- Build a reusable projection once when querying multiple nodes. -/
+def File.realizationIndex (file : File) : RealizationDisplay.Index :=
+  RealizationDisplay.Index.ofSnapshot file.frontier
+
+/-- Off-site endpoints still participate in relations and slug allocation.
+Their document selections and bodies are outside this site's publication. -/
+private def restrictDocuments (data : Frontier.Snapshot) (nodes : Array NodeRow) : Frontier.Snapshot :=
+  let included := nodes.foldl (init := ({} : NameSet)) fun seen row => seen.insert row.label
+  { data with realizations := data.realizations.map fun row =>
+      if included.contains row.key.node then row else
+        { row with documents := #[], externalFormat? := row.documents[0]?.map (·.format) } }
+
+/-- Resolve selected bytes locally on a loaded site, including a relocated copy. -/
+def File.realizationDocumentIndex (file : File) : RealizationDocuments.Index :=
+  RealizationDocuments.index file.realizationDocuments
+
 /-- Check catalog identity, preview selection and native action consistency. -/
 private def File.validateNodes (file : File) : Except String Unit := do
   let index := file.index
@@ -1895,6 +1910,7 @@ def readFile (path : System.FilePath) : IO File := do
     discard <| json.getObjVal? "nodes"
     let file : File ← fromJson? json
     file.validateNodes
+    RealizationDocuments.validate file.realizationDocuments file.frontier.documentDigests
     return file
   match result with
   | .ok file => return file
@@ -1964,6 +1980,13 @@ private partial def popupWireSchema (model : Vir.Interface.InterfaceType) :
         return requiredObjectSchema #[kind, ("fields", requiredObjectSchema props)]
     return Json.mkObj [("oneOf", Json.arr variants)]
   | _ => throwError "Unsupported declaration popup wire type: {model.label}"
+
+/-- The component array used by policy review names in `RequirementKey`. -/
+private def reviewNameSchema : Json :=
+  let numeral := requiredObjectSchema #[("num", Json.mkObj
+    [("type", Json.str "string"), ("pattern", Json.str "^(0|[1-9][0-9]*)$")])]
+  let component := Json.mkObj [("oneOf", Json.arr #[Json.mkObj [("type", Json.str "string")], numeral])]
+  Json.mkObj [("type", Json.str "array"), ("items", component)]
 
 private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json := do
   let ty ← Meta.whnf ty
@@ -2085,15 +2108,21 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
               ("type", Json.str "string"),
               ("enum", Json.arr enumVals)
             ]
-            let payloadSchema ← if #[``Informal.Frontier.Action, ``Realizations.AuthoredTarget, ``Realizations.Subject].contains name then do
+            let payloadSchema ← if #[``Informal.Frontier.Action, ``Realizations.AuthoredTarget,
+                ``Realizations.Subject, ``Realizations.TranslationKey, ``Realizations.RequirementKey].contains name then do
               let variants ← info.ctors.toArray.mapM fun ctorName => do
                 let ctor ← getConstInfoCtor ctorName
                 let fields ← Meta.forallTelescopeReducing ctor.type fun binders _ =>
                   binders.mapM fun binder => do
                     let decl ← binder.fvarId!.getDecl
                     pure (decl.userName.getString!, decl.type)
-                let properties ← fields.mapM fun (key, ty) => return (key, ← schemaForType ty)
-                return requiredObjectSchema #[(ctorName.getString!, requiredObjectSchema properties)]
+                let properties ← fields.mapM fun (key, ty) => do
+                  if ctorName == ``Realizations.RequirementKey.policyReview && ty.isConstOf ``Name then
+                    return (key, reviewNameSchema)
+                  return (key, ← schemaForType ty)
+                let payload := requiredObjectSchema properties
+                if ctorName == ``Realizations.RequirementKey.named then return payload
+                return requiredObjectSchema #[(ctorName.getString!, payload)]
               pure <| Json.mkObj [("oneOf", Json.arr variants)]
             else if name == ``Data.ProvedStatus then do
               -- Match the actual one-field constructor serializer and recursively
@@ -2468,7 +2497,7 @@ private def SiteNode.row (state : TraverseState) (node : SiteNode) : NodeRow := 
       parentTitle := blockParentTitle? state data
       uses := buildUsesRelations state data, usedBy := buildUsedByRelations state data }
   return {
-    label := data.label, assessment := data.assessment, completion := data.completion, realizations := data.realizations
+    label := data.label, assessment := data.assessment, completion := data.completion
     primaryKey := primary.map (·.1.key), bodyless }
 
 /-- Among available facets prefer prose, then code alone, then a source witness.
@@ -2919,20 +2948,22 @@ def buildPreviewDataFiles
   let siteEntries := siteNodes.flatMap SiteNode.entries
   let previews := (siteEntries.map (·.1) ++ leanCodePreviews ++ citationPreviews).qsort (fun a b => a.key < b.key)
   let htmlEntries := (siteEntries.filterMap (·.2) ++ leanCodeHtml ++ citationHtml).qsort (fun a b => a.key < b.key)
-  let frontier : Informal.Frontier.Snapshot ←
-    if (state.getDomainObject? TraversalIndex.RenderOverviews.spec.name "frontier").isNone then pure {}
-    else match TraversalIndex.RenderOverviews.required state `frontier with
-      | .ok frontier => pure frontier
-      | .error message => throw (IO.userError message)
-  let texPrelude := (Informal.Math.projectPrelude? state).getD ""
-  let completion : Option Realizations.Assessment.Completion.Progress ←
-    if (state.getDomainObject? TraversalIndex.RenderOverviews.spec.name "completion").isNone then pure none
-    else match TraversalIndex.RenderOverviews.required state `completion with
-      | .ok value => pure value
-      | .error message => throw (IO.userError message)
+  let overview {α : Type} [FromJson α] (name : Name) (fallback : α) : IO α := do
+    if (state.getDomainObject? TraversalIndex.RenderOverviews.spec.name name.toString).isNone then
+      return fallback
+    IO.ofExcept (TraversalIndex.RenderOverviews.required state name)
+  let nodes := siteNodes.map (SiteNode.row state)
+  let frontier := restrictDocuments (← overview `frontier {}) nodes
+  let used := frontier.documentDigests
+  let payloads : Array RealizationDocuments.Payload ← overview `realizationDocuments #[]
+  let realizationDocuments := payloads.filter (used.contains ·.digest)
+  unless realizationDocuments.size == used.size do
+    throw (IO.userError "Blueprint render model is missing selected realization documents")
   let manifest : File := {
-    completion
-    nodes := siteNodes.map (SiteNode.row state), previews, sourceDocuments, frontier, texPrelude
+    completion := ← overview `completion none
+    frontier
+    nodes, previews, sourceDocuments, realizationDocuments
+    texPrelude := (Informal.Math.projectPrelude? state).getD ""
     groups := buildGroupRelations state siteNodes }
   let defaultKeys := siteNodes.foldl (init := ({} : Lean.NameMap PreviewKey)) fun keys node =>
     match node.defaultKey? with
@@ -2993,7 +3024,7 @@ def buildPreviewDataFiles
   let htmlCache : HtmlCache.File := {
     entries := resolvedEntries
     hoverDocs := hoverDocs.qsort (fun a b => a.id < b.id)
-    texPrelude
+    texPrelude := manifest.texPrelude
   }
   let loadedChunks := Informal.TraversalIndex.ExternalDeclSnippets.loadChunks state
   let chunks := loadedChunks.foldl

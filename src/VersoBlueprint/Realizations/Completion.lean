@@ -28,7 +28,7 @@ inductive Request where
 @[inline] private def Request.destination? (request : Request) (delivery : Option Name) :
     Option Name :=
   match request with
-  | .subject (.realization key) | .requirement ⟨.realization key, _⟩ => some key.node
+  | .subject (.realization key) | .requirement (.named (.realization key) _) => some key.node
   | _ => delivery
 
 /-- One selected request and its admitted result. A policy delivery keeps
@@ -68,8 +68,8 @@ def Outstanding.node? (item : Outstanding) : Option Name :=
   for row in frontier.openRealizations?.getD #[] do
     acc ← visit acc { request := .subject (.realization row.key), result := row.toOpenResult }
   for row in frontier.requirements do
-    if let some reasons := row.openReasons? then
-      acc ← visit acc { request := .requirement row.key, result := { reasons with status := row.status } }
+    if let some codes := row.openCodes? then
+      acc ← visit acc { request := .requirement row.key, result := { codes, blockedBy := row.blockedBy, status := row.status } }
   for row in frontier.relations do
     let some detail := row.openRequests? | continue
     if let some result := detail.translation? then
@@ -94,11 +94,11 @@ def Snapshot.completionItems (snapshot : Snapshot) : Array Item := Id.run do
   let input := r.contributions
   let retired := input.retiredBlockers.foldl (init := ({} : Std.HashSet Subject)) fun out blocker =>
     -- Retired prerequisites contribute through their selected parent only.
-    if blocker.requirement.isSome then out else
     match blocker.holder with
-    | .declaration key _ => out.insert (.realization key)
-    | .claim key => out.insert (.translation key.translation)
-    | holder => out.insert holder
+    | .requirement _ => out
+    | .subject (.declaration key _) => out.insert (.realization key)
+    | .subject (.claim key) => out.insert (.translation key.translation)
+    | .subject subject => out.insert subject
   let mut out : Array Item := #[]
   for model in r.realizations do
     let subject := Subject.realization model.key
@@ -151,7 +151,7 @@ def Snapshot.completionIndex (snapshot : Snapshot) : Completion.Index :=
 
 private structure OpenIndex where
   realizations : Array Frontier.OpenRealization := #[]
-  requirements : Std.HashMap RequirementKey Frontier.Reasons := {}
+  requirements : Std.HashMap RequirementKey (Array String) := {}
   relations : Std.HashMap TranslationKey Frontier.OpenRelation := {}
 
 private def OpenIndex.add (index : OpenIndex) (item : Item) : OpenIndex :=
@@ -167,22 +167,25 @@ private def OpenIndex.add (index : OpenIndex) (item : Item) : OpenIndex :=
   | .subject (.realization key) =>
     { index with realizations := index.realizations.push { key, toOpenResult := detail } }
   | .requirement key =>
-    { index with requirements := index.requirements.insert key detail.toReasons }
+    { index with requirements := index.requirements.insert key detail.codes }
   | .subject (.translation key) => relation key fun row => { row with translation? := some detail }
   | .coverage key => relation key fun row => { row with coverage? := some detail }
   | .correspondence key => relation key fun row => { row with correspondence? := some detail }
   | .subject _ => index -- No other subjects are selected by completionItems.
 
 /-- Join selected results to the project-wide frontier before filtering site
-pages. Relation and requirement keys stay on their original rows. -/
-def Snapshot.completionWithFrontier (snapshot : Snapshot) : Completion.Index × Frontier.Snapshot :=
+pages. Return the matching document bodies together with their selections.
+Relation and requirement keys stay on their original rows. -/
+def Snapshot.completionWithFrontier (snapshot : Snapshot) :
+    Completion.Index × Frontier.Snapshot × Array RealizationDocuments.Payload :=
+  let documents := RealizationDocuments.capture snapshot.registry
   let (counts, details) := snapshot.indexWith {} OpenIndex.add
-  let frontier := snapshot.frontier
+  let frontier := snapshot.frontier documents
   (counts, { frontier with
     openRealizations? := if details.realizations.isEmpty then none else some details.realizations
     requirements := frontier.requirements.map fun row =>
-      { row with openReasons? := details.requirements[row.key]? }
+      { row with openCodes? := details.requirements[row.key]? }
     relations := frontier.relations.map fun row =>
-      { row with openRequests? := details.relations[row.key]? } })
+      { row with openRequests? := details.relations[row.key]? } }, documents.payloads)
 
 end Informal.Realizations.Assessment

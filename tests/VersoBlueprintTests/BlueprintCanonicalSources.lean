@@ -387,7 +387,7 @@ private def proofModel : Realization := {
     "Membership equality is independent of model declaration presentation order"
   let explicitContract := withDeclarations complete (complete.declarations.map fun decl =>
     if decl.object == object b then
-      { decl with required := #[⟨.declaration proofKey (object b), `selectedCheck⟩] }
+      { decl with required := #[.named (.declaration proofKey (object b)) `selectedCheck] }
     else decl)
   ensure ((nativeMembershipIssues node explicitContract associations #[source] checkedRoles).isEmpty)
     "Exact native membership does not restrict an independently explicit declaration requirement"

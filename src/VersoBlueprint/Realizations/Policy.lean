@@ -8,12 +8,6 @@ import VersoBlueprint.Translations
 namespace Informal.Realizations
 open Lean Data Translations Validation
 
-inductive ObligationSlot where
-  | statement
-  | proof
-  | proofCoverage
-  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, Hashable, DecidableEq, ToJson, FromJson
-
 local instance : Ord (Name × Name) := ⟨fun a b => (compare a.1 b.1).then (compare a.2 b.2)⟩
 
 structure TranslationPolicy where
@@ -88,39 +82,14 @@ def effective (option : Option (Array TranslationPolicy)) (imported : Array Tran
   | projects => throw (issue DiagnosticCode.invalidTranslationPolicy projects
       "Multiple configured projects require an explicit translation policy")
 
--- The structural key uses hex/decimal components separated by slashes.
--- Underscores preserve those boundaries inside one public Lean name atom.
-private def atom (key : Name) : String := "k" ++ (Vir.nameKey key).replace "/" "_"
-
-private def namespaced (namespaceName : Name) (fields : Array Name) : Name :=
-  fields.foldl (fun name field => .str name (atom field)) namespaceName
-
 private def translationKind : PolicyKind → TranslationKind
   | .formalization => .formalization
   | .informalization => .informalization
 
-structure Obligation where
-  kind : PolicyKind
-  source : RealizationKey
-  target : RealizationBase
-  slot : ObligationSlot
-  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq
-
-/-- Each typed field occupies one injective name atom. Endpoint expansion does
-not participate in the identity. -/
-def Obligation.key (obligation : Obligation) : TranslationKey :=
-  let source := obligation.source
-  let target := obligation.target
-  let slot := match obligation.slot with
-    | .statement => `statement
-    | .proof => `proof
-    | .proofCoverage => `proofCoverage
-  ⟨target.origin, namespaced policyObligationNamespace
-    #[.mkSimple (translationKind obligation.kind).wireName, source.node, source.origin, source.format, source.role,
-      target.node, target.origin, target.format, slot]⟩
+def Obligation.key (obligation : Obligation) : TranslationKey := .policy obligation
 
 def reviewKey (owner : TranslationKey) (criterion reviewer : Name) : RequirementKey :=
-  ⟨.translation owner, namespaced policyReviewNamespace #[criterion, reviewer]⟩
+  .policyReview owner criterion reviewer
 
 private def overrideOf (relation : Translation) : Option Obligation := do
   let kind ← match relation.kind with
@@ -250,7 +219,7 @@ structure Expanded where
 private def quarantine (input : Input) (live : Std.HashSet TranslationKey)
     (coverageOnly : Std.HashSet TranslationKey) (reviews : Std.HashSet RequirementKey) : Expanded := Id.run do
   let relationCode (key : TranslationKey) : Option String :=
-    if policyObligationNamespace.isPrefixOf key.name && !live.contains key then
+    if key.isPolicy && !live.contains key then
       some DiagnosticCode.retiredObligation else none
   let subjectCode (subject : Subject) : Option String := do
     let key ← subject.translation?
@@ -266,7 +235,7 @@ private def quarantine (input : Input) (live : Std.HashSet TranslationKey)
       out.insert record.value.key else out
   let requirementCode (key : RequirementKey) : Option String :=
     subjectCode key.subject <|> (if disallowed.contains key then some DiagnosticCode.proofCoverageCorrespondenceDisallowed
-      else if policyReviewNamespace.isPrefixOf key.name && !reviews.contains key then some DiagnosticCode.retiredObligation
+      else if key.isPolicyReview && !reviews.contains key then some DiagnosticCode.retiredObligation
       else none)
   let diagnostic {α : Type} [ToJson α] (key : α) (code : String) (source : Provenance) : Diagnostic :=
     issue code key "Policy quarantined an inactive correspondence record" #[source]
@@ -275,38 +244,38 @@ private def quarantine (input : Input) (live : Std.HashSet TranslationKey)
     bindingInputs := #[], realizations := #[], translations := #[] }
   let mut diagnostics := #[]
   let mut blockers := input.retiredBlockers
-  let strip (holder : Subject) (requirement : Option Name) (keys : Array RequirementKey)
+  let strip (holder : RetiredBlocker.Holder) (keys : Array RequirementKey)
       (blocked : Array RetiredBlocker) : Array RequirementKey × Array RetiredBlocker :=
     keys.foldl (init := (#[], blocked)) fun (kept, blocked) key =>
       match requirementCode key with
       | none => (kept.push key, blocked)
-      | some code => (kept, blocked.push ⟨holder, key, code, requirement⟩)
+      | some code => (kept, blocked.push ⟨holder, key, code⟩)
   for record in input.requirements do
     let key := record.value.key
     if let some code := requirementCode key then
       diagnostics := diagnostics.push (diagnostic key code record.provenance)
       continue
-    let (prerequisites, blocked) := strip key.subject (some key.name) record.value.prerequisites blockers
+    let (prerequisites, blocked) := strip (.requirement key) record.value.prerequisites blockers
     blockers := blocked
     out := { out with requirements := out.requirements.push { record with value.prerequisites := prerequisites } }
   for record in input.claims do
     if let some code := subjectCode (.claim record.value.key) then
       diagnostics := diagnostics.push (diagnostic record.value.key code record.provenance)
     else
-      let (required, blocked) := strip (.claim record.value.key) none record.value.required blockers
+      let (required, blocked) := strip (.subject (.claim record.value.key)) record.value.required blockers
       blockers := blocked
       out := { out with claims := out.claims.push { record with value.required := required } }
   for record in input.translations do
-    let (required, blocked) := strip (.translation record.value.key) none record.value.required blockers
+    let (required, blocked) := strip (.subject (.translation record.value.key)) record.value.required blockers
     blockers := blocked
     out := { out with translations := out.translations.push { record with value.required := required } }
   for record in input.realizations do
     let model := record.value
-    let (required, blocked) := strip (.realization model.key) none model.required blockers
+    let (required, blocked) := strip (.subject (.realization model.key)) model.required blockers
     blockers := blocked
     let mut declarations := #[]
     for decl in model.declarations do
-      let (required, blocked) := strip (.declaration model.key decl.object) none decl.required blockers
+      let (required, blocked) := strip (.subject (.declaration model.key decl.object)) decl.required blockers
       blockers := blocked
       declarations := declarations.push { decl with required }
     let body := if model.isPlanned then RealizationBody.planned else .materialized declarations model.documents

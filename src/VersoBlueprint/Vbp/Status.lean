@@ -154,10 +154,9 @@ def progressFields (row : NodeRow) (actionableStage? : Option String) : List (St
    ("actionableStage", optionStringJson actionableStage?)]
 
 /-- The CLI status fields shared by the standalone, compact, and frontier queries. -/
-def assessmentFields (row : NodeRow) (actionableStage? : Option String)
+def assessmentFields (display : Informal.RealizationDisplay.Node) (row : NodeRow) (actionableStage? : Option String)
     (omitCompletedLinks : Bool := false) : List (String × Json) :=
   let assessment? := row.assessment
-  let display := row.realizations
   let base := progressFields row actionableStage?
   let base := if display.proofTargets.isEmpty then base else
     base ++ [("proofTargets", toJson (display.proofTargets.map fun request =>
@@ -177,9 +176,9 @@ def assessmentFields (row : NodeRow) (actionableStage? : Option String)
       ("proofStatus", Json.str proofStatus.toText),
       ("proseCorrespondence", proseCorrespondenceJson display (omitCompletedLinks := omitCompletedLinks))]
 
-def compactAssessmentJson (row : NodeRow) (stage : Option String)
+def compactAssessmentJson (display : Informal.RealizationDisplay.Node) (row : NodeRow) (stage : Option String)
     (omitCompletedLinks : Bool := false) : Json :=
-  Json.mkObj (assessmentFields row stage (omitCompletedLinks := omitCompletedLinks))
+  Json.mkObj (assessmentFields display row stage (omitCompletedLinks := omitCompletedLinks))
 
 def nodeCompactJson (manifest : ManifestFile) (row : NodeRow)
     (node : NodeOccurrenceMetadata) (entry : Option Entry) : Json := Id.run do
@@ -208,7 +207,7 @@ def nodeCompactJson (manifest : ManifestFile) (row : NodeRow)
     ("usedByLabels", Json.arr usedByLabels),
     ("declarations", Json.arr (compactDeclarationsJson manifest labelStr)),
     ("asOf", Json.str (if row.assessment.isSome then "captured-build" else "uncaptured")),
-    ("status", compactAssessmentJson row
+    ("status", compactAssessmentJson (manifest.realizationIndex.node row.label) row
       (manifest.frontier.actionableStageMap.get? row.label))
   ]
 

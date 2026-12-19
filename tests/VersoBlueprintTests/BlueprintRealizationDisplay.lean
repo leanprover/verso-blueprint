@@ -76,8 +76,11 @@ run_cmd liftTermElabM do
       why.blocking.all (·.reasons.any (·.code == "no-current-review")) &&
       why.start == why.blocking[0]?.map (·.ref))
     s!"The correspondence starts at its missing review: {repr why}"
-  ensure ((fromJson? (α := RealizationDisplay.Node) (toJson node)).toOption == some node)
-    "Typed keys, standings, and requirement statuses must round-trip in the node's wire row"
+  let stored := toJson node
+  ensure (stored.getObjVal? "views").toOption.isNone "Language views must not be stored"
+  let .ok decoded := fromJson? (α := RealizationDisplay.Node) stored | throwError "Invalid node row"
+  ensure (decoded == node && decoded.views == node.views)
+    "The reader must recover the same views from the node's realizations and links"
 
 /-- Views are offered only beyond Lean code and text, and name the least finished realization. -/
 private def realization (slug language role : String) (standing : Validation.Standing) :
@@ -88,18 +91,18 @@ run_cmd liftTermElabM do
   let lean := #[realization "lean.statement" "lean" "statement" .complete,
     realization "lean.proof" "lean" "proof" .unfinished]
   let prose := #[realization "verso.statement" "verso" "statement" .unassessed]
-  ensure (RealizationDisplay.views (lean ++ prose) #[] "n").isEmpty
+  ensure ({ realizations := lean ++ prose } : RealizationDisplay.Node).views.isEmpty
     "Lean code and unlinked prose offer no views"
   let rocq := #[realization "rocq.statement" "rocq" "statement" .complete,
     realization "rocq.proof" "rocq" "proof" .waiting]
-  let views := RealizationDisplay.views (prose ++ rocq ++ lean) #[] "n"
+  let views := ({ realizations := prose ++ rocq ++ lean } : RealizationDisplay.Node).views
   ensure (views.map (·.language) == #["lean", "rocq"])
     s!"Lean comes first and unlinked prose is no view: {repr views}"
   ensure (views.map (fun v => (v.standing, v.role)) == #[(.unfinished, "proof"), (.waiting, "proof")])
     s!"A view names its least finished realization: {repr views}"
 
   let stale := realization "rocq.implementation" "rocq" "implementation" .reviewOutOfDate
-  let worse := RealizationDisplay.views (rocq.push stale) #[] "n"
+  let worse := ({ realizations := rocq.push stale } : RealizationDisplay.Node).views
   ensure (worse.any fun v => v.standing == .reviewOutOfDate && v.role == "implementation")
     "View aggregation uses the registry's standing order"
 
@@ -114,10 +117,10 @@ run_cmd liftTermElabM do
   let leanKey : Realizations.RealizationKey := ⟨`co_node, `proj, `lean, `statement⟩
   let versoKey : Realizations.RealizationKey := ⟨`co_node, `proj, `verso, `statement⟩
   let rocqKey : Realizations.RealizationKey := ⟨`co_node, `proj, `rocq, `statement⟩
-  let leanReq : Realizations.RequirementKey := ⟨.realization leanKey, `check1⟩
-  let relKey : Realizations.TranslationKey := ⟨`proj, `co_corr⟩
+  let leanReq : Realizations.RequirementKey := .named (.realization leanKey) `check1
+  let relKey : Realizations.TranslationKey := .authored `proj `co_corr
   let claimKey : Realizations.ClaimKey := ⟨relKey, `corr⟩
-  let revReq : Realizations.RequirementKey := ⟨.claim claimKey, `rev1⟩
+  let revReq : Realizations.RequirementKey := .named (.claim claimKey) `rev1
   let contrib {α : Type} (name : Name) (value : α) : Realizations.Contribution α :=
     { provenance := { id := name, moduleName := `BlueprintRealizationDisplay }, value }
   let baseCo : Translations.Input := {
@@ -175,8 +178,8 @@ run_cmd liftTermElabM do
         reg.standingFor (.realization versoKey) == .unassessed)
       "Registry standing must agree with display projection on co-source vs opposite target"
 
-  let extraKey := { relKey with name := `another_corr }
-  let extraReview : Realizations.RequirementKey := ⟨.translation extraKey, `rev1⟩
+  let extraKey := Realizations.TranslationKey.authored relKey.project `another_corr
+  let extraReview : Realizations.RequirementKey := .named (.translation extraKey) `rev1
   let twoLinks : Translations.Input := { fullCo with
     translations := fullCo.translations.push (contrib `extraLink {
       key := extraKey, source := #[leanKey], target := #[rocqKey], required := #[extraReview] })
@@ -195,7 +198,7 @@ run_cmd liftTermElabM do
       (twoDisplay.realizations.find? (·.key == rocqKey)).any (·.checkedThrough == #["another_corr", "co_corr"]))
     "Witness keys and display names both retain canonical order after reversed insertion"
 
-  let rocqReq : Realizations.RequirementKey := ⟨.realization rocqKey, `pendingTarget⟩
+  let rocqReq : Realizations.RequirementKey := .named (.realization rocqKey) `pendingTarget
   let mixed : Translations.Input := { baseCo with
     realizations := baseCo.realizations.map fun record =>
       if record.value.key == rocqKey then { record with value.required := #[rocqReq] } else record
@@ -231,10 +234,10 @@ run_cmd liftTermElabM do
   let primeKey : Realizations.RealizationKey := ⟨`slug_node, `informal, `verso, `statement'2⟩
   let slugLeanKey : Realizations.RealizationKey := ⟨`slug_node, `proj, `lean, `proof⟩
   let slugLeanDoc : Realizations.DocumentKey := { context := leanCtx, path := "Slug.lean" }
-  let slugLeanReq : Realizations.RequirementKey := ⟨.realization slugLeanKey, `check1⟩
-  let slugRelKey : Realizations.TranslationKey := ⟨`proj, `slug_corr⟩
+  let slugLeanReq : Realizations.RequirementKey := .named (.realization slugLeanKey) `check1
+  let slugRelKey : Realizations.TranslationKey := .authored `proj `slug_corr
   let slugClaimKey : Realizations.ClaimKey := ⟨slugRelKey, `corr⟩
-  let slugRevReq : Realizations.RequirementKey := ⟨.claim slugClaimKey, `rev1⟩
+  let slugRevReq : Realizations.RequirementKey := .named (.claim slugClaimKey) `rev1
   let baseSlug : Translations.Input := {
     nodes := #[contrib `sn { label := `slug_node, title := "Slug Node" }]
     documents := #[
@@ -294,7 +297,7 @@ run_cmd liftTermElabM do
 /-- Own failing evidence comes first; a cycle is marked on each member; chains are
 followed through prerequisites to where they end. -/
 private def ref (subject name : String) (node := "n") : RealizationDisplay.RequirementRef :=
-  { key := ⟨.realization ⟨node.toName, `P, `lean, `proof⟩, name.toName⟩,
+  { key := .named (.realization ⟨node.toName, `P, `lean, `proof⟩) name.toName,
     node, kind := "realization", subject, name }
 
 private def requirement (r : RealizationDisplay.RequirementRef) (status localStatus : Validation.Status)
@@ -351,7 +354,7 @@ run_cmd liftTermElabM do
   ensure (leanProof.requirements.any fun r => r.evidence.any fun e => e.kind == "check" && e.outcome == "passed")
     s!"Native checks record their evidence: {repr leanProof.requirements}"
 
--- Unmet generated policy obligations do not leak as display links; met ones get readable names.
+-- Missing or planned policy targets need a selected check or a claim to appear on a card.
 run_cmd liftTermElabM do
   let c {α : Type} (name : Name) (value : α) : Realizations.Contribution α :=
     { value, provenance := { id := name, moduleName := `policyDisplayTest } }
@@ -362,32 +365,130 @@ run_cmd liftTermElabM do
   let versoDoc : Realizations.DocumentKey := ⟨proseCtx, "pol.verso"⟩
   let leanObj : Realizations.ObjectKey := ⟨leanCtx, "P.pol"⟩
   let polKey : Realizations.TranslationKey :=
-    ⟨`P, Realizations.policyObligationNamespace ++ `kformalization_pol⟩
+    .policy ⟨.formalization, versoKey, leanKey.base, .statement⟩
+  let policy : Realizations.TranslationPolicy := {
+    kind := .formalization, sourceOrigin := `P, sourceFormat := `verso
+    targetOrigin := `P, targetFormat := `lean }
+  let expand (input : Translations.Input) (rule := policy) : TermElabM Translations.Registry := do
+    let .ok expanded := Realizations.Policies.expand input #[rule] {}
+      | throwError "Policy expansion failed"
+    ensure expanded.diagnostics.isEmpty s!"Unexpected quarantine: {repr expanded.diagnostics}"
+    let .ok registry := Translations.admit expanded.input | throwError "Policy fixture rejected"
+    ensure (registry.translation? polKey).isSome "Expected a generated statement obligation"
+    return registry
+  let links (registry : Translations.Registry) :=
+    ((RealizationDisplay.Index.build registry).node `pol_node).links
   let baseInput : Translations.Input := {
-    nodes := #[c `n { label := `pol_node, title := "Policy display node" }]
+    nodes := #[c `n { label := `pol_node, title := "Policy display node", kind := .definition }]
     documents := #[c `d { key := versoDoc, format := `verso, text := "Prose" }]
-    realizations := #[c `rv { key := versoKey, context := proseCtx, body := .materialized #[] #[versoDoc] }]
-    translations := #[{
-      value := {
-        key := polKey, kind := .formalization
-        source := #[⟨versoKey, .semantic⟩], target := #[⟨leanKey, .semantic⟩] }
-      provenance := { id := `tr, moduleName := `policyDisplayTest, generated := true } }]
-    vocab := ⟨#[⟨`P, `lean, #[`statement]⟩]⟩ }
-  let .ok unmetReg := Translations.admit baseInput
-    | throwError "Unmet policy fixture rejected: {repr (Translations.admit baseInput |>.map fun _ => ())}"
-  let unmetDisplay := (RealizationDisplay.Index.build unmetReg).node `pol_node
-  ensure unmetDisplay.links.isEmpty
-    s!"Unmet generated policy obligation must not emit a display link: {repr unmetDisplay.links}"
+    realizations := #[c `rv { key := versoKey, context := proseCtx, body := .materialized #[] #[versoDoc] }] }
+  ensure (links (← expand baseInput)).isEmpty "A missing target alone must not create a card link"
+  let planned ← expand { baseInput with
+    realizations := baseInput.realizations.push (c `plan { key := leanKey, context := leanCtx, body := .planned }) }
+  ensure (links planned).isEmpty "A planned target alone must not create a card link"
+  -- A claim belongs to the relation even when it selects no checks.
+  let claimed ← expand { baseInput with
+    claims := #[c `claim { key := ⟨polKey, `faithful⟩, interpretation := "Same statement" }] }
+  let #[link] := links claimed | throwError "A requirement-free claim must keep its link"
+  ensure (link.key == polKey && link.claims.map (·.name) == #["faithful"] &&
+      link.requirements.isEmpty && link.claims.all (·.requirements.isEmpty))
+    "The claim must survive without adding a requirement"
+  -- Mentioning a subject does not make a check part of its selected contract.
+  let audit : Realizations.RequirementKey := .named (.translation polKey) `audit
+  let audited ← expand { baseInput with
+    requirements := #[c `audit { key := audit, expected := .review `faithful `Alice }] }
+  ensure ((audited.requirement? audit).isSome && (links audited).isEmpty)
+    "An optional check must remain available without creating a card link"
+  let selected ← expand baseInput { policy with requireReview := some (`faithful, `Alice) }
+  let #[review] := links selected | throwError "A selected review must keep its link"
+  ensure (review.requirements.map (·.ref.key) == #[Realizations.Policies.reviewKey polKey `faithful `Alice])
+    "The policy link must carry its selected review"
   let metInput : Translations.Input := { baseInput with
     objects := #[c `o { key := leanObj, resolution := .resolved }]
     realizations := baseInput.realizations.push (c `rl {
       key := leanKey, context := leanCtx
       body := .materialized #[{ object := leanObj, projection := .statement }] #[] }) }
-  let .ok metReg := Translations.admit metInput | throwError "Met policy fixture rejected"
-  let metDisplay := (RealizationDisplay.Index.build metReg).node `pol_node
-  ensure (metDisplay.links.size == 1 &&
-      metDisplay.links[0]!.key == polKey &&
-      metDisplay.links[0]!.name == "formalization (statement)")
-    s!"Met generated policy obligation must emit a readable link preserving key: {repr metDisplay.links}"
+  let #[met] := links (← expand metInput) | throwError "Missing materialized policy link"
+  ensure (met.key == polKey && met.name == "formalization (statement)")
+    "A materialized policy link must retain its key and readable name"
+
+namespace DocumentSelections
+
+open Realizations Translations Validation
+private def add (id : Name) (value : α) : Contribution α := ⟨{ id, moduleName := `Probe }, value⟩
+private def ctx := Context.prose `Library
+private def key : RealizationKey := ⟨`X, `Edition, `markdown, `statement⟩
+private def review : RequirementKey := .named (.realization key) `audit
+private def first : DocumentKey := ⟨ctx, "private-root/left/notes.md#first"⟩
+private def second : DocumentKey := ⟨ctx, "private-root/left/notes.md#second"⟩
+private def third : DocumentKey := ⟨ctx, "private-root/right/notes.md#first"⟩
+
+private def sharedText := "∀ A, α\n"
+
+private def input (keys : Array DocumentKey) (other : String) : Input := {
+  nodes := #[add `node { label := key.node, title := "X" }]
+  documents := #[add `a { key := first, format := `markdown, text := sharedText },
+    add `b { key := second, format := `markdown, text := sharedText },
+    add `c { key := third, format := `markdown, text := other }]
+  realizations := #[add `account { key, context := ctx, body := .materialized #[] keys, required := #[review] }]
+  requirements := #[add `rule { key := review, expected := .review `faithful `Alice }] }
+
+private def project (keys : Array DocumentKey) (text := "other\n") :
+    TermElabM (Option ContentBinding × Array RealizationDocuments.Selection × Array RealizationDocuments.Payload) := do
+  let .ok registry := admit (input keys text) | throwError "Document fixture rejected"
+  let documents := RealizationDocuments.capture registry
+  let records := Frontier.records registry documents
+  let node := (RealizationDisplay.Index.ofSnapshot records).node `X
+  let #[row] := node.realizations | throwError "Missing realization"
+  let payloads := documents.payloads
+  let used := records.documentDigests
+  ensure (RealizationDocuments.validate payloads used).isOk "Invalid document table"
+  ensure (RealizationDocuments.validate #[] used).toOption.isNone "Accepted a missing payload"
+  ensure (RealizationDocuments.validate (payloads.modify 0 fun p => { p with text := "wrong" }) used).toOption.isNone
+    "Accepted a mismatched digest"
+  let bodies := RealizationDocuments.index payloads
+  ensure (!((toJson node).compress.contains "private-root")) "Leaked a private document path"
+  ensure (row.documents.map (fun d => d.digest.bind (bodies[·]?)) ==
+    keys.map (fun k => (registry.document? k).map (·.text))) "Selection order or contents changed"
+  ensure (row.documents.all (·.name == "notes.md")) "Expected only the basename"
+  return (registry.bindingFor review, row.documents, payloads)
+
+run_cmd liftTermElabM do
+  let (a, ordered, payloads) ← project #[first, second, third]
+  let (b, reversed, _) ← project #[second, first, third]
+  let (c, empty, _) ← project #[first, second, third] ""
+  ensure (a.isSome && a != b && a != c) "Order and changed content must affect the review"
+  ensure (payloads.size == 2 && ordered.size == 3 && ordered[0]!.digest == ordered[1]!.digest &&
+    ordered[0]!.selection != ordered[1]!.selection && ordered[1]!.digest != ordered[2]!.digest)
+    "Equal bytes share storage, distinct selections retain their identity"
+  ensure (reversed == ordered.swapIfInBounds 0 1 && empty.map (·.selection) == ordered.map (·.selection) &&
+    empty[2]!.digest != ordered[2]!.digest) "Selection identity depends on position or content"
+
+-- Equal bytes do not turn separately rendered content into an external payload.
+run_cmd liftTermElabM do
+  let verso : DocumentKey := ⟨ctx, "notes.verso"⟩
+  let native : DocumentKey := ⟨Context.forSystem `lean `Library, "Notes.lean"⟩
+  let account (format : Name) (doc : DocumentKey) : Realization :=
+    { key := { key with format }, context := doc.context, body := .materialized #[] #[doc] }
+  let base := input #[first] "other"
+  let .ok registry := admit { base with
+    documents := base.documents ++ #[
+      add `proseDoc { key := verso, format := `verso, text := sharedText },
+      -- The context determines native rendering, even with a generic text format.
+      add `nativeDoc { key := native, format := `text, text := sharedText }]
+    realizations := base.realizations ++ #[
+      add `prose (account `verso verso), add `native (account `lean native)] }
+    | throwError "Separately rendered document fixture rejected"
+  let documents := RealizationDocuments.capture registry
+  let index := RealizationDisplay.Index.ofSnapshot (Frontier.records registry documents)
+  let docs := (index.node key.node).realizations.flatMap (·.documents)
+  let #[payload] := documents.payloads | throwError "Expected only the Markdown payload"
+  ensure (payload.text == sharedText && docs.size == 3 &&
+    docs.any (fun d => d.format == `markdown && d.digest == some payload.digest) &&
+    docs.any (fun d => d.format == `verso && d.digest.isNone) &&
+    docs.any (fun d => d.name == "Notes.lean" && d.digest.isNone))
+    "Lean and Verso must retain selections without referring to identical external text"
+
+end DocumentSelections
 
 end BlueprintRealizationDisplay

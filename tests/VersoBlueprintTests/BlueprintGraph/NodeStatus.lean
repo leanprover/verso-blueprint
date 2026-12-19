@@ -23,8 +23,8 @@ private def obtain [Repr ε] (value : Except ε α) : TermElabM α :=
 private def label (raw : String) : Name := Name.mkSimple raw
 
 private def nativeProofCheck (node declaration : Name) : RequirementKey :=
-  ⟨.declaration ((⟨node, `blueprintFixtures, `lean, `proof⟩ : RealizationKey))
-    ⟨⟨some `lean, `blueprintFixtures⟩, declaration.toString⟩, `proof⟩
+  .named (.declaration ((⟨node, `blueprintFixtures, `lean, `proof⟩ : RealizationKey))
+    ⟨⟨some `lean, `blueprintFixtures⟩, declaration.toString⟩) `proof
 
 @[blueprint "capture.statementOnly"]
 def statementOnly : Prop := True
@@ -68,7 +68,7 @@ run_cmd liftTermElabM do
   ensure (wrongAssessment.proof == some .unfinished && wrongNode.statementStatus == .formalized &&
     wrongNode.proofStatus == .incomplete && wrongNode.actionableStage.isNone)
     "A failed expected proposition belongs to the proof standing without creating ordinary native work"
-  let expectedKey : RequirementKey := ⟨.realization ⟨wrongExpected, `blueprintFixtures, `lean, `proof⟩, `expectedProof⟩
+  let expectedKey : RequirementKey := .named (.realization ⟨wrongExpected, `blueprintFixtures, `lean, `proof⟩) `expectedProof
   ensure ((registry.requirement? expectedKey).isSome &&
     (registry.resultForRequirement expectedKey).diagnostics.any (·.message.contains "wrong-proposition"))
     "The registry must expose the wrong-proposition result on its own expected proof contract"

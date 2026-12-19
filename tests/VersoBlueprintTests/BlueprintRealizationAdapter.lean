@@ -139,8 +139,8 @@ run_cmd liftTermElabM do
   let siblingKey : RealizationBase := ⟨`sibling, `blueprintFixtures, `lean⟩
   let firstProof := firstKey.keyFor `proof
   let siblingProof := siblingKey.keyFor `proof
-  let q : RequirementKey := ⟨.declaration firstProof first.declaration, `proof⟩
-  let siblingCheck : RequirementKey := ⟨.declaration siblingProof sibling.declaration, `proof⟩
+  let q : RequirementKey := .named (.declaration firstProof first.declaration) `proof
+  let siblingCheck : RequirementKey := .named (.declaration siblingProof sibling.declaration) `proof
   let record {α : Type} (id : Name) (value : α) : Contribution α :=
     { provenance := { id, moduleName := first.moduleName, source := s!"module:{first.moduleName}" }, value }
   let input : Input := {
@@ -172,7 +172,7 @@ run_cmd liftTermElabM do
     ensure (issues.any (·.code == "wrong-declaration-subject"))
       "Sibling requirement borrowing must be rejected at admission"
   | .ok _ => throwError "Sibling declaration borrowed another declaration's native requirement"
-  let realizationCheck : RequirementKey := ⟨.realization firstProof, `broadCheck⟩
+  let realizationCheck : RequirementKey := .named (.realization firstProof) `broadCheck
   let broadOnly := { input with
     requirements := input.requirements.push (record `broadNativeRequirement {
       key := realizationCheck, expected := .check NativeLean.bodyValidator, coverage := .dependencyClosure })
@@ -193,7 +193,7 @@ run_cmd liftTermElabM do
         { entry with value.body := .materialized (entry.value.declarations.map fun decl =>
           { decl with required := #[siblingCheck] }) entry.value.documents }
       else entry }
-  let jointKey : RequirementKey := ⟨.realization firstProof, `jointReview⟩
+  let jointKey : RequirementKey := .named (.realization firstProof) `jointReview
   let joint := { validInput with
     requirements := input.requirements.push (record `jointReviewRequirement {
       key := jointKey, expected := .review `jointReview `MockReviewer })
@@ -557,8 +557,8 @@ private def hiddenCapture (plan : Capture.Plan) : TermElabM Unit := do
   let snapshot ← obtain (Assessment.evaluate plan observations)
   let registry := snapshot.registry
   let key (label : String) (name role : Name) : RequirementKey :=
-    ⟨.declaration ((⟨Name.mkSimple label, `blueprintFixtures, `lean, role⟩ : RealizationKey))
-      ⟨⟨some `lean, `blueprintFixtures⟩, name.toString⟩, role⟩
+    .named (.declaration ((⟨Name.mkSimple label, `blueprintFixtures, `lean, role⟩ : RealizationKey))
+      ⟨⟨some `lean, `blueprintFixtures⟩, name.toString⟩) role
   let checked (name : Name) : TermElabM NativeLean.CheckedDeclaration := do
     let some result := snapshot.nativeChecks.find? (·.declaration.native == name.toString)
       | throwError "Missing native check for {name}"
