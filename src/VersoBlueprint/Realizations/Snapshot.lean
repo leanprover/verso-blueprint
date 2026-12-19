@@ -197,13 +197,20 @@ def Snapshot.nodeSourceDiagnostics (snapshot : Snapshot) : Array Informal.Fronti
       rows := rows.push { node := Name.anonymous, document := some doc, diagnostic }
   return canonical rows
 
-/-- Export the exact captured use rows and compute project-wide work readiness. -/
-def Snapshot.frontier (snapshot : Snapshot)
-    (documents : RealizationDocuments.Capture := RealizationDocuments.capture snapshot.registry) : Informal.Frontier.Snapshot :=
-  let ordinaryRequirements := snapshot.registry.nodes.foldl (fun keys node =>
+private def Snapshot.ordinaryRequirements (snapshot : Snapshot) : Std.HashSet RequirementKey :=
+  snapshot.registry.nodes.foldl (fun keys node =>
     (snapshot.nativeCheckContracts (snapshot.nativeRealizationsFor node.label)).foldl (fun keys contract =>
       if let some (key, _) := contract.required then keys.insert key else keys) keys)
     ({} : Std.HashSet RequirementKey)
+
+/-- Live graphs and summaries need native readiness without exporting document
+selections, evidence or relation records. A generated site reuses its frontier. -/
+def Snapshot.actionableStageMap (snapshot : Snapshot) : NameMap String :=
+  Frontier.stagesForActions (Frontier.nativeActions snapshot.registry snapshot.ordinaryRequirements)
+
+/-- Export the exact captured use rows and compute project-wide work readiness. -/
+def Snapshot.frontier (snapshot : Snapshot)
+    (documents : RealizationDocuments.Capture := RealizationDocuments.capture snapshot.registry) : Informal.Frontier.Snapshot :=
   Informal.Frontier.capture snapshot.registry (snapshot.uses.map fun edge => {
     source := edge.use.source
     authoredSelector := edge.use.target
@@ -214,7 +221,8 @@ def Snapshot.frontier (snapshot : Snapshot)
     intent := edge.use.intent
     defaultVisible := !snapshot.hiddenUseSources.contains edge.use.source
     ordinaryNative := snapshot.registry.isOrdinaryNativeRealization edge.use.source
-  }) ordinaryRequirements snapshot.policyOwners snapshot.destinationRoles snapshot.nodeSourceDiagnostics documents snapshot.specificationNames
+  }) snapshot.ordinaryRequirements snapshot.policyOwners snapshot.destinationRoles
+    snapshot.nodeSourceDiagnostics documents snapshot.specificationNames
 
 /-- Fold registry standings for the ordinary native realizations of one label. -/
 def Snapshot.assessmentFor (snapshot : Snapshot) (label : Name) : NodeAssessment := Id.run do

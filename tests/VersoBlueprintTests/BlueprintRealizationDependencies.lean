@@ -203,7 +203,11 @@ run_cmd liftTermElabM do
   let mixedImplementation := contract "mixed" ``mixedValue `implementation
 
   let assessment (label : String) := snapshot.assessmentFor (Name.mkSimple ("dependencies." ++ label))
-  let stageMap := snapshot.frontier.actionableStageMap
+  let stageMap := snapshot.actionableStageMap
+  let savedStages := snapshot.frontier.actionableStageMap
+  for node in registry.nodes do
+    ensure (stageMap.get? node.label == savedStages.get? node.label)
+      s!"Live and exported native readiness differ for {node.label}"
   let stage (label : String) := stageMap.get? (Name.mkSimple ("dependencies." ++ label))
   let unfinishedStatement := contract "unfinishedTarget" ``unfinishedTarget `statement
   let unfinishedProof := contract "unfinishedTarget" ``unfinishedTarget `proof

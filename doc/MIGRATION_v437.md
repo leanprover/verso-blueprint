@@ -657,8 +657,11 @@ Read the project records from `frontier`. Join direct `required` keys to
 `requirements`, and use `blockedBy` for current causes. The former
 `openReasons` field becomes `openCodes` with causes on the check itself.
 Relation endpoints now pair `realization` with `role`. Use
-`Informal.Frontier.semanticKeys` for navigation. See
-[Realization records and node queries](API.md#realization-records-and-node-queries).
+`Informal.Frontier.semanticKeys` for navigation. On partial sites,
+`directUses?` and `reachableActions?` now recognize every recorded realization,
+including off-site keys with no navigation edges. An isolated recorded key
+returns `some #[]`. Use `file.findNodeRow?` to check whether the site includes
+a page for the label. See [Realization records and node queries](API.md#realization-records-and-node-queries).
 
 `BlockData` and `BlockRender.RenderedContent` carry only the assessment and
 completion counts used by the heading. Drop the `realizations` argument

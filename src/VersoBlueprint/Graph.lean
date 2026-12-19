@@ -894,7 +894,7 @@ def buildModel
     (resolveTitle? : Name → Option String := fun _ => none)
     (groupTitles : Array (Name × String) := #[])
     (assessmentFor : Name → Validation.NodeAssessment := snapshot.assessmentFor)
-    (actionableStages : NameMap String := snapshot.frontier.actionableStageMap) : GraphModel :=
+    (actionableStages : NameMap String := snapshot.actionableStageMap) : GraphModel :=
   {
     nodes := (expandLabels snapshot roots).map (capturedNodeData snapshot assessmentFor actionableStages resolveHref? resolveTitle?)
     groupMetadata := groupMetadataFromTitles groupTitles

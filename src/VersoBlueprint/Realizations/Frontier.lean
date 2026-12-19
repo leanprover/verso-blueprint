@@ -12,10 +12,20 @@ open Lean Realizations Translations Validation
 /-- Actionable native stages in priority order. -/
 def actionableStages : Array String := #["statement", "implementation", "proof"]
 
+/-- Only ordinary native checks can offer a declaration action. A pending
+check has an available provider and closure-complete prerequisites. -/
+def nativeActions (registry : Registry) (ordinary : Std.HashSet RequirementKey) : Array ActionRow := Id.run do
+  let mut actions := #[]
+  for key in ordinary do
+    let .declaration model _ := key.subject | continue
+    if (registry.resultForRequirement key).status == .pending then
+      actions := actions.push { action := .finishNative key, anchors := #[model] }
+  return actions
+
 /-- Project the highest-priority ready native contract for each concept. -/
-def Snapshot.actionableStageMap (snapshot : Snapshot) : NameMap String := Id.run do
+def stagesForActions (actions : Array ActionRow) : NameMap String := Id.run do
   let mut stages : NameMap String := {}
-  for row in snapshot.actions do
+  for row in actions do
     let .finishNative key := row.action | continue
     let .named (.declaration realization _) name := key | continue
     let rank := match name with
@@ -29,6 +39,9 @@ def Snapshot.actionableStageMap (snapshot : Snapshot) : NameMap String := Id.run
     if rank < currentRank.getD actionableStages.size then
       stages := stages.insert realization.node stage
   return stages
+
+def Snapshot.actionableStageMap (snapshot : Snapshot) : NameMap String :=
+  stagesForActions snapshot.actions
 
 /-- Join actions to pending ordinary declaration rows and their exact anchors,
 including off-site rows. The registry has already evaluated prerequisite closure
@@ -148,17 +161,12 @@ def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet Requir
         out.alter edge.source fun found => some ((found.getD #[]).push (i, edge))
       else out
   let mut uses := uses
-  let mut actions := #[]
+  let mut actions := nativeActions r ordinary
   let mut policyTargets : Std.HashSet RealizationKey := {}
   let mut requirements := #[]
   for req in data.requirements do
     let ordinaryNative := ordinary.contains req.key
     requirements := requirements.push { req with ordinaryNative }
-    if let .declaration key _ := req.key.subject then
-      -- A pending native contract has an available provider and every direct
-      -- prerequisite is closure-complete. Otherwise the Registry returns blocked.
-      if ordinaryNative && req.status == .pending then
-        actions := actions.push { action := .finishNative req.key, anchors := #[key] }
     if let some owner := req.key.subject.translation? then
       if let some relation := r.translation? owner then
         if [Standing.awaitingReview, .reviewOutOfDate].contains (r.reviewStandingFor req.key) then
