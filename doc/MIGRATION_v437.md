@@ -598,7 +598,9 @@ For a batch, build `Informal.DeclSnippet.Lookup.ofChunks` once from the
 name lookup and decoded chunks, and pass `lookup.snippet?`. For an existing
 locator, use `lookup.resolve? loc` in place of `EmittedDeclChunk.locate?`.
 It returns the export table together with the selected record after checking
-the chunk name and revision. Sites and slide decks need no changes.
+the chunk name and revision. If you used `TraversalIndex.ExternalDeclSnippets.load`,
+use `loadChunks` for ordered emission and `lookupLocator?` for individual names.
+Sites and slide decks need no changes.
 
 ## Graph selections replace custom graph models
 
