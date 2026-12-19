@@ -2175,10 +2175,9 @@ def buildPublicXrefJson (state : TraverseState) : Json :=
   Verso.Multi.xrefJson (publicXrefDomains state) state.externalTags
 
 /-- The text before and after the first occurrence of `sep`. -/
-private def splitAtFirst? (text sep : String) : Option (String × String) :=
-  match text.splitOn sep with
-  | before :: rest@(_ :: _) => some (before, String.intercalate sep rest)
-  | _ => none
+private def splitAtFirst? (text sep : String) : Option (String × String) := do
+  let pos ← text.find? sep
+  return ((text.sliceTo pos).copy, ((text.sliceFrom pos).dropPrefix sep).copy)
 
 /-- Replace one inline script hash in a rendered content security policy, keeping the hashes
 sorted as `ContentSecurityPolicy.Policy.render` emits them. A page without a policy is

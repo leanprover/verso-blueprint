@@ -234,11 +234,13 @@ class TestPreviewRuntimeRegressions:
         for name in excluded:
             assert name not in find_html
 
-    def test_find_page_script_runs_under_its_content_security_policy(self, server: str, page: Page):
+    def test_find_page_redirects_under_its_content_security_policy(self, server: str, page: Page):
         errors = record_runtime_errors(page)
-        page.goto(f"{server}/find/")
+        page.goto(f"{server}/find/?name=preview_base", wait_until="commit")
 
-        assert page.evaluate("typeof window.xref") == "object"
+        anchor = "--informal-preview-preview_base--statement"
+        expect(page).to_have_url(f"{server}/Core-Previews/#{anchor}")
+        expect(page.locator(f"#{anchor}")).to_have_count(1)
         assert not [error for error in errors if "Content Security Policy" in error], errors
 
     def test_highlighted_startup_js_guards_tactic_state_and_avoids_inner_text(self, server: str):
