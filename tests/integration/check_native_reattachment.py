@@ -67,7 +67,8 @@ run_cmd liftTermElabM do
   unless !state.projectsByModule.isEmpty && (state.rootProjects env).isEmpty do
     throwError "Foreign registration projects leaked into implicit policy selection"
   let .ok snapshot ← Assessment.run | throwError "Imported projects made implicit policy ambiguous"
-  unless snapshot.policyOwners.isEmpty do throwError "A foreign project generated root policies"
+  if snapshot.completionItems.any (·.policy.isSome) then
+    throwError "A foreign project generated root policies"
 
 set_option verso.blueprint.project "OptionProject" in
 run_cmd liftTermElabM do

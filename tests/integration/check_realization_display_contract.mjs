@@ -6,7 +6,6 @@ import { join } from "node:path";
 const label = "n";
 const prose = { node: label, origin: "P", format: "verso", role: "statement" };
 const lean = { ...prose, format: "lean" };
-const translation = { authored: { project: "P", name: "alignment" } };
 const refKey = { subject: { realization: { key: prose } }, name: "review" };
 const proofKey = { name: "expectedProof", subject: { realization: { key: { ...lean, role: "proof" } } } };
 const check = {
@@ -29,8 +28,11 @@ const manifest = {
     proofTargets: [{ key: proofKey, specifications: ["P.Preserves"] }],
     requirements: [{ ...check, key: proofKey, contract: "proofTarget", openCodes: missing.codes }, check],
     relations: [{
-      key: translation, kind: "correspondence", standing: "awaiting-review",
-      source: [{ realization: prose, role: "target" }], target: [{ realization: lean, role: "target" }],
+      spec: { authored: {
+        project: "P", name: "alignment", kind: "correspondence", delivery: null,
+        source: [{ realization: prose, role: "target" }], target: [{ realization: lean, role: "target" }],
+      } },
+      standing: "awaiting-review",
       required: [], issues: [], coverageResult: null, correspondenceResult: "pending",
       claims: [{ name: "claim", interpretation: "The statements agree", assumptions: [],
         standing: "awaiting-review", required: [] }],
@@ -218,8 +220,8 @@ try {
   // policy destination contributes them to a node's local counts.
   const delivery = structuredClone(manifest);
   const relation = delivery.frontier.relations[0];
-  relation.kind = "formalization";
-  relation.openRequests.delivery = { slot: "statement", target: { node: label, origin: "P", format: "lean" } };
+  relation.spec.authored.kind = "formalization";
+  relation.spec.authored.delivery = { slot: "statement", target: { node: label, origin: "P", format: "lean" } };
   relation.openRequests.coverage = { ...missing, status: "blocked", codes: ["missing-realization"] };
   delivery.completion.blueprint.total = delivery.nodes[0].completion.total = 4;
   const judgments = response(delivery, "why-not-complete", label).outstanding;
@@ -227,8 +229,18 @@ try {
   assert.deepEqual(judgments.filter(row => row.policySlot === "statement").map(row => row.kind).sort(),
     ["correspondence", "coverage"]);
   assert.equal(judgments.find(row => row.kind === "coverage").status, "blocked");
+  const generated = structuredClone(delivery);
+  generated.frontier.relations[0].spec = { policy: {
+    obligation: { kind: "formalization", source: prose, ...relation.spec.authored.delivery },
+    roles: ["statement", "implementation"],
+  } };
+  const generatedReview = response(generated, "why-not-complete", label).outstanding
+    .find(row => row.kind === "correspondence");
+  assert.deepEqual(generatedReview.sources, [prose]);
+  assert.deepEqual(generatedReview.targets, [lean, { ...lean, role: "implementation" }]);
+  assert.equal(generatedReview.policySlot, "statement");
   const explicit = structuredClone(manifest);
-  explicit.frontier.relations[0].kind = "formalization";
+  explicit.frontier.relations[0].spec.authored.kind = "formalization";
   const review = response(explicit, "outstanding").outstanding.find(row => row.kind === "correspondence");
   assert.equal(review.policySlot, undefined);
   assert.equal(review.node, undefined);
@@ -262,8 +274,8 @@ try {
     ["invalid contract", rows => { rows.requirements[0].contract = "bogus"; }],
     ["invalid blocker key", rows => { rows.requirements[0].blockedBy = [{}]; }],
     ["invalid local status", rows => { rows.requirements[0].localStatus = "waiting"; }],
-    ["missing source role", rows => { delete rows.relations[0].source[0].role; }],
-    ["missing endpoint", rows => { delete rows.relations[0].target[0].realization; }],
+    ["missing source role", rows => { delete rows.relations[0].spec.authored.source[0].role; }],
+    ["missing endpoint", rows => { delete rows.relations[0].spec.authored.target[0].realization; }],
     ["invalid claim standing", rows => { rows.relations[0].claims[0].standing = "pending"; }],
     ["invalid claim membership", rows => { rows.relations[0].claims[0].required = [false]; }],
   ];

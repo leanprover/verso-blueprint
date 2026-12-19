@@ -14,6 +14,17 @@ namespace VersoBlueprintTests.BlueprintTranslationPolicy
 open Lean Informal Informal.Data Informal.Realizations Informal.Translations Informal.Validation
 open VersoBlueprintTests.BlueprintRealizations
 
+-- These equalities cover every selector and preserve role order and multiplicity.
+example (edge : Frontier.UseEdge) (key : RealizationKey) (target : RealizationBase)
+    (h : key.base = target) :
+    edge.citationDestination key = { target with node := edge.authoredSelector.node } := by
+  cases h
+  rfl
+
+example (o : Policies.Obligation) (roles : Array Name) :
+    (o.targets roles).map (·.realization.role) = roles := by
+  simp [Policies.Obligation.targets, RealizationBase.keyFor, Array.map_map, Function.comp_def]
+
 private def policy : TranslationPolicy := {
   kind := .formalization, sourceOrigin := `PolicyProject, sourceFormat := `verso
   targetOrigin := `PolicyProject, targetFormat := `lean
@@ -270,7 +281,7 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
     expect "the saved review joins the current delivery owner and its exact check"
       (reviews == #[(active, expected)] && saved.requirements.any (·.key == expected) &&
         saved.relations.any (fun row => row.key == active &&
-          (row.openRequests?.bind (·.delivery?)).any (fun delivery =>
+          row.openRequests?.isSome && row.delivery?.any (fun delivery =>
             delivery.target == statement.base && delivery.slot == .statement)))
   let statementCheck : RequirementKey := .named (.realization statement) `check
   let implementationCheck : RequirementKey := .named (.realization implementation) `check
@@ -299,6 +310,10 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
   let observed := ({} : Std.HashMap RealizationBase (Array Name)).insert statement.base #[`implementation]
   let narrow ← expand wider #[policy] observed
   let r ← registry narrow.input
+  let generatedAssessment := Assessment.Snapshot.ofAssessment {} r #[] narrow {}
+  expect "an insufficient authored override does not own the policy"
+    ((generatedAssessment.policyFor? generated).map (·.key) == some generated &&
+      (generatedAssessment.policyFor? owner).isNone && narrow.policyOverrides.isEmpty)
   checkSavedReview (← savedFrontier r narrow) generated
   expect "a narrow override leaves the generated obligation and its pending implementation visible"
     ((r.translation? generated).any (fun relation => relation.target.map (·.realization) == #[statement, implementation]) &&
@@ -309,6 +324,10 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
     { record with value.target := #[statement, implementation] } }
   let updated ← expand updated #[policy] observed
   let r ← registry updated.input
+  let overridden := Assessment.Snapshot.ofAssessment {} r #[] updated {}
+  expect "a displaced generated key no longer owns its obligation"
+    ((overridden.policyFor? owner).map (·.key) == some generated &&
+      (overridden.policyFor? generated).isNone)
   checkSavedReview (← savedFrontier r updated) owner
   expect "an override that includes the implementation replaces the policy relation and stales its old approval"
     ((r.translation? generated).isNone &&
@@ -525,7 +544,7 @@ run_cmd liftTermElabM do
       (covered.completionIndex.byNode[target]?).any (·.complete) &&
       (reviewed.completionIndex.byNode[target]?).any (fun c => c.assessed && !c.complete) &&
       rows.any (fun item => item.request == .coverage owner && item.result.complete) &&
-      judgment.policy == reviewed.policyOwners[owner]? && judgment.result.status == .pending &&
+      judgment.policy.map (·.key) == some owner && reviewed.policyFor? owner == judgment.policy && judgment.result.status == .pending &&
       (reviewed.assessmentFor target).isComplete)
     "A policy review must block delivery independently of native validity and coverage"
   verify (!facts.declarations.isEmpty && facts.realizations.all fun record =>

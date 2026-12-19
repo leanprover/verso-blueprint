@@ -2168,8 +2168,8 @@ open Verso Genre Manual in
     let some selected := snapshot.registry.realization? key | throw <| IO.userError "Missing exact realization"
     selections := selections.push (key, selected.documents)
     let relation : Informal.Frontier.RelationIncidence := {
-      key := .authored `P `correspondence, kind := .correspondence, standing := .complete
-      source := #[key], target := #[leanKey], correspondenceResult := some .complete
+      spec := .authored `P `correspondence .correspondence #[key] #[leanKey] none
+      standing := .complete, correspondenceResult := some .complete
       claims := #[{ name := `alignment, interpretation := "Same statement", standing := .complete }] }
     let manifest := withNodeRows fixture (fun _ => some {})
     let manifest := { manifest with frontier := { toWork := { snapshot.frontier with relations := #[relation] } } }
@@ -2514,7 +2514,7 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
     let expanded ← IO.ofExcept ((Policies.expand candidate #[policy] {}).mapError reprStr)
     let r ← registry expanded.input
     let citation := { completeDemand with selectedTargets := #[helperProse], resolutionOutcome := {} }
-    let frontier := Frontier.capture r #[citation] {} expanded.owners expanded.destinationRoles
+    let frontier := Frontier.capture r #[citation] {} expanded.policyOverrides expanded.destinationRoles
     expect "Expansion and complete-demand citations agree about the missing or unassessed proof"
       ((r.realization? proof₁).isSome == materialized &&
         (!materialized || (r.resultFor (.realization proof₁)).status == .unassessed) &&
@@ -3041,7 +3041,7 @@ run_cmd liftTermElabM do
     targetOrigin := target.origin, targetFormat := target.format }
   let expanded ← IO.ofExcept ((Policies.expand input #[reverse] {}).mapError reprStr)
   let r ← registry expanded.input
-  let frontier := Frontier.capture r #[] {} expanded.owners expanded.destinationRoles
+  let frontier := Frontier.capture r #[] {} expanded.policyOverrides expanded.destinationRoles
   let manifest := frontierFixture source.node frontier (some { statement := some .complete })
 
   let result ← IO.ofExcept (executeQuery manifest ["frontier", "reverseRoot"])
@@ -3084,7 +3084,7 @@ run_cmd liftTermElabM do
     targetOrigin := `P, targetFormat := `lean }
   let expanded ← IO.ofExcept ((Policies.expand input #[policy] {}).mapError reprStr)
   let r ← registry expanded.input
-  let frontier := Frontier.capture r edges {} expanded.owners expanded.destinationRoles
+  let frontier := Frontier.capture r edges {} expanded.policyOverrides expanded.destinationRoles
 
   let mkRow (node : Name) : Informal.PreviewManifest.NodeRow := {
     label := node
@@ -3174,7 +3174,7 @@ run_cmd liftTermElabM do
     let input : Input := { nodes, documents := docs, realizations := models }
     let expanded ← IO.ofExcept ((Policies.expand input #[policy] {}).mapError reprStr)
     let r ← registry expanded.input
-    let frontier := Frontier.capture r edges {} expanded.owners expanded.destinationRoles
+    let frontier := Frontier.capture r edges {} expanded.policyOverrides expanded.destinationRoles
 
     let manifest : ManifestFile := {
       nodes := nodeSpecs.map fun (n, title) => {
@@ -3261,7 +3261,7 @@ run_cmd liftTermElabM do
   let mixedReg ← registry mixedExpanded.input
   let mixedEdges := #[mkCite puProse leanDep ldLean .statement]
   let mixedFrontier := Frontier.capture mixedReg mixedEdges (({} : Std.HashSet RequirementKey).insert ldReq)
-    mixedExpanded.owners mixedExpanded.destinationRoles
+    mixedExpanded.policyOverrides mixedExpanded.destinationRoles
 
   let mixedManifest : ManifestFile := {
     nodes := #[
@@ -3311,7 +3311,7 @@ run_cmd liftTermElabM do
     mkCite crossAProse crossB crossBProseStmt .complete,
     mkCite crossBProseProof crossC crossCProse .statement,
     mkCite crossCProse crossA crossAProse .statement]
-  let crossFrontier := Frontier.capture crossReg crossEdges {} crossExpanded.owners crossExpanded.destinationRoles
+  let crossFrontier := Frontier.capture crossReg crossEdges {} crossExpanded.policyOverrides crossExpanded.destinationRoles
 
   let crossManifest : ManifestFile := {
     nodes := #[
@@ -3353,7 +3353,7 @@ run_cmd liftTermElabM do
   let splitExpanded ← IO.ofExcept ((Policies.expand splitInput #[policy] {}).mapError reprStr)
   let splitReg ← registry splitExpanded.input
   let splitFrontier := Frontier.capture splitReg #[mkCite stProseProof splitDep sdProseStmt .statement] {}
-    splitExpanded.owners splitExpanded.destinationRoles
+    splitExpanded.policyOverrides splitExpanded.destinationRoles
 
   let splitManifest : ManifestFile := {
     nodes := #[
@@ -4036,8 +4036,6 @@ end TypedFrontier
   let openLean : Informal.Realizations.RealizationKey := ⟨label "open_anc", `P, `lean, `proof⟩
   let openObj : Informal.Realizations.ObjectKey := ⟨Informal.Realizations.Context.forSystem `lean `P, "Open.thm"⟩
   let openReq : Informal.Realizations.RequirementKey := .named (.declaration openLean openObj) `proof
-  let doneLinkKey : Informal.Realizations.TranslationKey := .authored `P `done_formal
-  let openLinkKey : Informal.Realizations.TranslationKey := .authored `P `open_review
   let proseRow (key : Informal.Realizations.RealizationKey) : Informal.Frontier.RealizationRow :=
     { key, project := "P", standing := .unassessed }
   let leanRow (key : Informal.Realizations.RealizationKey) (standing : Informal.Validation.Standing) :
@@ -4056,8 +4054,8 @@ end TypedFrontier
           edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular, defaultVisible := true }
       ]
       relations := #[
-        { key := doneLinkKey, kind := .formalization, source := #[doneProse], target := #[doneLean], standing := .complete, coverageResult := some .complete },
-        { key := openLinkKey, kind := .correspondence, source := #[openRootKey], target := #[openLean], standing := .awaitingReview, correspondenceResult := some .pending }
+        { spec := .authored `P `done_formal .formalization #[doneProse] #[doneLean] none, standing := .complete, coverageResult := some .complete },
+        { spec := .authored `P `open_review .correspondence #[openRootKey] #[openLean] none, standing := .awaitingReview, correspondenceResult := some .pending }
       ]
       requirements := #[
         { key := openReq, prerequisites := #[], status := .pending, localStatus := .pending, contract := .check "lean", ordinaryNative := true }
@@ -4149,7 +4147,7 @@ end TypedFrontier
           edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular, defaultVisible := true }
       ]
       relations := #[
-        { key := offLink, kind := .correspondence, source := #[offA], target := #[offB] }
+        { spec := .authored `P `offsite_corr .correspondence #[offA] #[offB] none }
       ]
       requirements := #[
         { key := offReqA, prerequisites := #[], status := .complete, localStatus := .complete, contract := .check "lean", ordinaryNative := false },
@@ -4241,7 +4239,7 @@ end TypedFrontier
           edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular, defaultVisible := true }
       ]
       relations := #[
-        { key := offLink, kind := .correspondence, source := #[offA], target := #[offB], standing := .unassessed }
+        { spec := .authored `P `offsite_corr .correspondence #[offA] #[offB] none, standing := .unassessed }
       ]
       requirements := #[
         { key := offReqA, prerequisites := #[], status := .complete, localStatus := .complete, contract := .check "lean", ordinaryNative := false },
@@ -4279,7 +4277,7 @@ end TypedFrontier
     frontier := {
       unassessedCorrOffsite.frontier with
       relations := #[
-        { key := offLink, kind := .correspondence, source := #[offA], target := #[offB], standing := .complete }
+        { spec := .authored `P `offsite_corr .correspondence #[offA] #[offB] none, standing := .complete }
       ]
     }
   }
@@ -4305,7 +4303,7 @@ end TypedFrontier
     frontier := {
       realizations := #[proseRow revRoot]
       relations := #[
-        { key := offLink, kind := .correspondence, source := #[offA], target := #[offB], standing := .awaitingReview }
+        { spec := .authored `P `offsite_corr .correspondence #[offA] #[offB] none, standing := .awaitingReview }
       ]
       requirements := #[
         { key := prereqRootReq, prerequisites := #[offLinkReq], status := .blocked, localStatus := .complete, contract := .review "faithful" "Alice", ordinaryNative := false },
@@ -4366,9 +4364,8 @@ end TypedFrontier
     let rootL := label "chain_root"
     let rootK : Informal.Realizations.RealizationKey := ⟨rootL, `P, `lean, `statement⟩
     let rootProse : Informal.Realizations.RealizationKey := ⟨rootL, `P, `verso, `statement⟩
-    let rootCorrKey : Informal.Realizations.TranslationKey := .authored `P `root_corr
     let rootCorrLink : Informal.Frontier.RelationIncidence := {
-      key := rootCorrKey, kind := .correspondence, source := #[rootProse], target := #[rootK]
+      spec := .authored `P `root_corr .correspondence #[rootProse] #[rootK] none
       standing := .complete, coverageResult := some .complete, correspondenceResult := some .complete
       claims := #[{ name := `alignment, interpretation := "Same statement", standing := .complete }] }
     let mut nodes := #[mkRow "chain_root" (some .theorem) (some { statement := some .waiting })]

@@ -312,17 +312,14 @@
 
 /**
  * @typedef {Object} BlueprintRealizationLink
- * @property {BlueprintFrontierTranslationKey} key
- * @property {"correspondence"|"proves"|"formalization"|"informalization"} kind
- * @property {BlueprintEndpoint[]} source
- * @property {BlueprintEndpoint[]} target
+ * @property {{authored: {project: string, name: string, kind: "correspondence"|"proves"|"formalization"|"informalization", source: BlueprintEndpoint[], target: BlueprintEndpoint[], delivery: {target: BlueprintFrontierBase, slot: BlueprintObligation["slot"]} | null}} | {policy: {obligation: BlueprintObligation, roles: string[]}}} spec
  * @property {BlueprintValidationStanding} standing
  * @property {BlueprintFrontierRequirementKey[]} required
  * @property {BlueprintRealizationClaim[]} claims
  * @property {BlueprintIssue[]} issues
  * @property {BlueprintFrontierStatus|null} coverageResult
  * @property {BlueprintFrontierStatus|null} correspondenceResult
- * @property {{delivery?: {target: BlueprintFrontierBase, slot: "statement"|"proof"|"proofCoverage"}, translation?: BlueprintOpenResult, coverage?: BlueprintOpenResult, correspondence?: BlueprintOpenResult}} [openRequests]
+ * @property {{translation?: BlueprintOpenResult, coverage?: BlueprintOpenResult, correspondence?: BlueprintOpenResult}} [openRequests]
  */
 
 /**
@@ -417,7 +414,8 @@
  */
 
 /**
- * @typedef {{authored: {project: string, name: string}} | {policy: {obligation: {kind: "formalization" | "informalization", source: BlueprintFrontierKey, target: {node: string, origin: string, format: string}, slot: "proof" | "proofCoverage" | "statement"}}}} BlueprintFrontierTranslationKey
+ * @typedef {{kind: "formalization" | "informalization", source: BlueprintFrontierKey, target: BlueprintFrontierBase, slot: "proof" | "proofCoverage" | "statement"}} BlueprintObligation
+ * @typedef {{authored: {project: string, name: string}} | {policy: {obligation: BlueprintObligation}}} BlueprintFrontierTranslationKey
  */
 
 /**
@@ -463,7 +461,7 @@
  * @property {"regular" | "technical" | "auxiliary"} intent Dependency intent.
  * @property {boolean} defaultVisible Whether this source is selected for concept-level navigation.
  * @property {boolean} ordinaryNative Whether this edge is owned by an ordinary native realization.
- * @property {Array.<{target: BlueprintFrontierKey, destination: BlueprintFrontierBase, status: BlueprintFrontierStatus, outstanding: BlueprintFrontierKey[]}>} citationChecks Readiness and incomplete roles at exact policy destinations.
+ * @property {Array.<{target: BlueprintFrontierKey, status: BlueprintFrontierStatus, outstanding: BlueprintFrontierKey[]}>} citationChecks Readiness and incomplete roles at exact policy destinations.
  */
 
 /**

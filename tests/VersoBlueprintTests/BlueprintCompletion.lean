@@ -251,7 +251,8 @@ run_cmd liftTermElabM <| withOptions (·.erase `verso.blueprint.policies) do
   let .ok facts := Capture.replay plan observations | throwError "Could not replay observations"
   let .ok replay := Elaboration.assess facts policies | throwError "Could not assess replay"
   let .ok fresh ← Assessment.run | throwError "Could not assess the current inventory"
-  ensure (!policies.isEmpty && !fresh.policyOwners.isEmpty && replay.completionItems == fresh.completionItems)
+  ensure (!policies.isEmpty && fresh.completionItems.any (·.policy.isSome) &&
+      replay.completionItems == fresh.completionItems)
     "Configured replay and a fresh assessment selected different work"
 
 end BlueprintCompletion

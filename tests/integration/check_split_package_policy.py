@@ -159,7 +159,7 @@ run_cmd liftTermElabM do
         throwError "Completed foreign ancestor reported non-complete citation check: {repr edge}"
     if edge.source == ⟨proseReady, `LogicalManual, `verso, `proof⟩ && edge.authoredSelector.node == Name.mkSimple "lib-a-sorry" then
       unless edge.citationChecks.any (fun c =>
-          c.destination == ⟨Name.mkSimple "lib-a-sorry", `LogicalManual, `lean⟩ && c.status == .pending) do
+          edge.citationDestination c.target == ⟨Name.mkSimple "lib-a-sorry", `LogicalManual, `lean⟩ && c.status == .pending) do
         throwError "Expected pending proof citation check against LogicalManual destination, got {repr edge.citationChecks}"
   let assessments := snapshot.assessmentMap
   let nodes : Array Informal.PreviewManifest.NodeRow := snapshot.registry.nodes.map fun node =>

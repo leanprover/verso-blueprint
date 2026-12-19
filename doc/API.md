@@ -1473,10 +1473,21 @@ same records. The CLI fields described below belong to the resulting view.
   or claim. A separate audit may have the same subject.
 * `prerequisites` on a check records its contract. `blockedBy` records its
   current causes. A cause can name a retired check with no live row.
-* Relation `source` and `target` hold ordered endpoints. Each endpoint has
+* For an active translation, `snapshot.policyFor? key` gives its policy
+  obligation, if any. It returns `none` for a displaced generated key.
+* A relation's `spec.authored` records its project, name, kind and ordered
+  endpoints. A non-null `delivery` identifies an explicit policy override.
+  A generated `spec.policy` stores the obligation and ordered `roles`.
+  The obligation supplies the semantic source, direction and target base.
+  The slot alone cannot tell whether the target includes an implementation.
+* Lean projections `row.key`, `row.kind`, `row.delivery?`, `row.source` and
+  `row.target` work for both cases. Each endpoint has
   a `realization` key and a `role`. Both `target` and `context` place the
   link on cards. Only `target` participates in navigation. Keep the
   project relation order when grouping by node.
+* A citation check names the target whose creation it gates. For its
+  destination use `edge.citationDestination check.target`. The citation
+  supplies the node and the gated target supplies the origin and format.
 * A generated policy link with a missing or planned target is visible if it
   selects a check or carries a claim, including a claim without checks.
   Excluding a page leaves its endpoint identities available. The published

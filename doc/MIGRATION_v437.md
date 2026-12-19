@@ -661,11 +661,25 @@ once for repeated lookups. For an in-memory rendering model use
 `Informal.RealizationDisplay.Index.ofRecords model.frontier.toRecords`. The CLI
 still returns `realizations.views` in both modes.
 
+Use `snapshot.policyFor? key` to look up the obligation implemented by an
+active translation. Replace `snapshot.policyOwners.contains key` with
+`(snapshot.policyFor? key).isSome`. For all active deliveries, iterate
+`snapshot.registry.translations` and look up each key. An authored override
+can displace a generated key.
+
 Read the project records from `frontier`. Join direct `required` keys to
 `requirements`, and use `blockedBy` for current causes. The former
 `openReasons` field becomes `openCodes` with causes on the check itself.
-Relation endpoints now pair `realization` with `role`. Use
-`Informal.Frontier.semanticKeys` for navigation. On partial sites,
+Use the Lean projections `row.source` and `row.target` for ordered endpoints
+and `row.delivery?` for policy ownership. Raw readers must distinguish
+`spec.authored` from `spec.policy`. An authored relation keeps its endpoints
+and any delivery. A generated relation stores its obligation and selected
+target roles. Each endpoint pairs `realization` with `role`. Use
+`Informal.Frontier.semanticKeys` for navigation. Replace `check.destination`
+with `edge.citationDestination check.target`, including on full CLI selections.
+Rebuild any development sites from earlier revisions of schema 40.
+
+On partial sites,
 `directUses?` and `reachableActions?` now recognize every recorded realization,
 including off-site keys with no navigation edges. An isolated recorded key
 returns `some #[]`. Use `file.findNodeRow?` to check whether the site includes

@@ -56,7 +56,7 @@ structure Outstanding where
   relation? : Option Frontier.RelationIncidence := none
 
 def Outstanding.delivery? (item : Outstanding) : Option Frontier.Delivery :=
-  item.relation?.bind (·.openRequests?) |>.bind (·.delivery?)
+  item.relation?.bind (·.delivery?)
 
 def Outstanding.node? (item : Outstanding) : Option Name :=
   item.request.destination? (item.delivery?.map (·.target.node))
@@ -137,7 +137,7 @@ def Snapshot.completionItems (snapshot : Snapshot) : Array Item := Id.run do
     out := out.push { request := .requirement req.key, result := r.resultForRequirement req.key }
   for relation in r.translations do
     let key := relation.key
-    let policy := snapshot.policyOwners[key]?
+    let policy := snapshot.policyFor? key
     let subject := Subject.translation key
     unless policy.isSome || !(r.requiredFor subject).isEmpty || retired.contains subject do continue
     if relation.kind == .proves then
@@ -182,8 +182,7 @@ private def OpenIndex.add (index : OpenIndex) (item : Item) : OpenIndex :=
     status := result.status, blockedBy := result.blockedBy
     codes := result.diagnostics.map (·.code) }
   let relation (key : TranslationKey) (update : Frontier.OpenRelation → Frontier.OpenRelation) :=
-    let delivery? := item.policy.map fun p => ({ target := p.target, slot := p.slot } : Frontier.Delivery)
-    let rows := index.relations.alter key fun prior => some (update (prior.getD { delivery? }))
+    let rows := index.relations.alter key fun prior => some (update (prior.getD {}))
     { index with relations := rows }
   match item.request with
   | .subject (.realization key) =>

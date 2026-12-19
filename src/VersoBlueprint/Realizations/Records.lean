@@ -25,7 +25,6 @@ structure Resolution where
 /-- Status of this citation at the exact destination of a policy target. -/
 structure CitationCheck where
   target : RealizationKey
-  destination : RealizationBase
   status : Status
   /-- Exact destination roles whose contracts have yet to complete. -/
   outstanding : Array RealizationKey := #[]
@@ -45,6 +44,10 @@ structure UseEdge where
   ordinaryNative : Bool := false
   citationChecks : Array CitationCheck := #[]
   deriving Inhabited, Repr, ToJson, FromJson
+
+/-- A citation names a node in the edition of the gated target. -/
+def UseEdge.citationDestination (edge : UseEdge) (target : RealizationKey) : RealizationBase :=
+  { target.base with node := edge.authoredSelector.node }
 
 inductive Action where
   | createTarget (target : RealizationKey)
@@ -79,9 +82,8 @@ structure Delivery where
   deriving Inhabited, Repr, ToJson, FromJson
 
 /-- A proves relation selects the whole translation. Other relations may
-select two independent judgments, with a shared optional policy owner. -/
+select two independent judgments. Their delivery belongs to the relation. -/
 structure OpenRelation where
-  delivery? : Option Delivery := none
   translation? : Option OpenResult := none
   coverage? : Option OpenResult := none
   correspondence? : Option OpenResult := none
@@ -144,12 +146,18 @@ structure ClaimRow where
   required : Array RequirementKey := #[]
   deriving Inhabited, Repr, ToJson, FromJson
 
-/-- All endpoints in authored order. Navigation follows only semantic endpoints. -/
+/-- An explicit relation owns its ordered endpoints and may implement a
+policy delivery. For a generated relation the obligation already identifies
+the direction, source and delivery. Only the ordered target roles vary. -/
+inductive RelationSpec where
+  | authored (project name : Name) (kind : TranslationKind) (source target : Array Endpoint)
+      (delivery : Option Delivery)
+  | policy (obligation : Policies.Obligation) (roles : Array Name)
+  deriving Inhabited, Repr, ToJson, FromJson
+
+/-- Navigation follows semantic endpoints only. Display also uses context. -/
 structure RelationIncidence where
-  key : TranslationKey
-  kind : TranslationKind
-  source : Array Endpoint
-  target : Array Endpoint
+  spec : RelationSpec
   standing : Standing := .unassessed
   required : Array RequirementKey := #[]
   claims : Array ClaimRow := #[]
@@ -158,6 +166,35 @@ structure RelationIncidence where
   correspondenceResult : Option Status := none
   openRequests? : Option OpenRelation := none
   deriving Inhabited, Repr, ToJson, FromJson
+
+namespace RelationIncidence
+
+def key (row : RelationIncidence) : TranslationKey :=
+  match row.spec with
+  | .authored project name .. => .authored project name
+  | .policy o _ => o.key
+
+def kind (row : RelationIncidence) : TranslationKind :=
+  match row.spec with
+  | .authored _ _ kind .. => kind
+  | .policy o _ => o.translationKind
+
+def source (row : RelationIncidence) : Array Endpoint :=
+  match row.spec with
+  | .authored _ _ _ source .. => source
+  | .policy o _ => o.sources
+
+def target (row : RelationIncidence) : Array Endpoint :=
+  match row.spec with
+  | .authored _ _ _ _ target _ => target
+  | .policy o roles => o.targets roles
+
+def delivery? (row : RelationIncidence) : Option Delivery :=
+  match row.spec with
+  | .authored _ _ _ _ _ delivery => delivery
+  | .policy o _ => some ⟨o.target, o.slot⟩
+
+end RelationIncidence
 
 def semanticKeys (endpoints : Array Endpoint) : Array RealizationKey :=
   endpoints.filterMap fun ep => if ep.role == .semantic then some ep.realization else none
@@ -275,7 +312,8 @@ private def subjectIssues (r : Registry) (subject : Subject)
 
 /-- Capture each holder and each check once, before restricting published pages. -/
 def records (r : Registry) (docs : RealizationDocuments.Capture)
-    (specifications : Std.HashMap RealizationKey (Array Name) := {}) : Records := Id.run do
+    (specifications : Std.HashMap RealizationKey (Array Name) := {})
+    (policyOverrides : Std.HashMap TranslationKey Policies.Obligation := {}) : Records := Id.run do
   let mut evidence : Std.HashMap RequirementKey (Array EvidenceRow) := {}
   for value in r.evidence do
     let selected := (r.selectedReview value.requirement).toOption == some (some value.id)
@@ -293,7 +331,12 @@ def records (r : Registry) (docs : RealizationDocuments.Capture)
       { name := c.key.name, interpretation := c.interpretation
         assumptions := c.assumptions, standing := r.standingFor (.claim c.key), required := c.required : ClaimRow }
     let subject := Subject.translation tr.key
-    { key := tr.key, kind := tr.kind, source := tr.source, target := tr.target, required := tr.required
+    let spec : RelationSpec := match tr.key with
+      | .authored project name =>
+        let delivery : Option Delivery := policyOverrides[tr.key]?.map fun o => ⟨o.target, o.slot⟩
+        .authored project name tr.kind tr.source tr.target delivery
+      | .policy o => .policy o (tr.target.map (·.realization.role))
+    { spec, required := tr.required
       claims, standing := r.standingFor subject
       issues := subjectIssues r subject (tr.required ++ claims.flatMap (·.required))
       coverageResult := (r.coverageResult tr.key).map (·.status)

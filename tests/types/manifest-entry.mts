@@ -99,18 +99,21 @@ const row: BlueprintManifestNode = {
 };
 const proseKey = { node: "thm", origin: "P", format: "verso", role: "statement" };
 const leanKey = { ...proseKey, format: "lean" };
+const authored = { project: "P", name: "readerCorrespondence" };
 const realizedLink: BlueprintManifestFile["frontier"]["relations"][number] = {
-  key: { authored: { project: "P", name: "readerCorrespondence" } },
-  coverageResult: null, correspondenceResult: "complete", kind: "correspondence",
-  source: [{ realization: proseKey, role: "target" }],
-  target: [{ realization: leanKey, role: "target" }],
+  spec: { authored: {
+    ...authored, kind: "correspondence", delivery: null,
+    source: [{ realization: proseKey, role: "target" }],
+    target: [{ realization: leanKey, role: "target" }],
+  } },
+  coverageResult: null, correspondenceResult: "complete",
   standing: "complete", required: [], issues: [],
   claims: [{ name: "alignment", interpretation: "The statements agree", assumptions: [],
     standing: "complete", required: [] }],
 };
-if (realizedLink) {
+if ("authored" in realizedLink.spec) {
   // @ts-expect-error Endpoint roles are `target` or `context`.
-  const invalidRole: "source" = realizedLink.source[0]!.role;
+  const invalidRole: "source" = realizedLink.spec.authored.source[0]!.role;
   // @ts-expect-error Link standing is the registry's closed subject vocabulary.
   const invalidStanding: "pending" = realizedLink.standing;
   // @ts-expect-error Correspondence is a status enum rather than a result object.
@@ -129,13 +132,12 @@ const manifestFile: BlueprintManifestFile = {
       origin: "manual", intent: "regular", defaultVisible: true, ordinaryNative: false,
       citationChecks: [{
         target: leanKey, status: "pending",
-        destination: { node: leanKey.node, origin: leanKey.origin, format: leanKey.format },
         outstanding: [{ ...leanKey, role: "proof" }],
       }],
     }],
     realizations: [{
       key: proseKey, system: null, planned: false, project: "P", declarations: [],
-      documents: [], standing: "linked", required: [], issues: [], witnesses: [realizedLink.key],
+      documents: [], standing: "linked", required: [], issues: [], witnesses: [{ authored }],
     }],
     proofTargets: [],
     requirements: [{
@@ -143,7 +145,14 @@ const manifestFile: BlueprintManifestFile = {
       key: { subject: { realization: { key: leanKey } }, name: "coverage" },
       prerequisites: [], status: "pending", ordinaryNative: false,
     }],
-    relations: [realizedLink],
+    relations: [realizedLink, {
+      ...realizedLink,
+      spec: { policy: {
+        obligation: { kind: "formalization", source: proseKey,
+          target: { node: leanKey.node, origin: leanKey.origin, format: leanKey.format }, slot: "statement" },
+        roles: ["statement", "implementation"],
+      } },
+    }],
     actions: [{ anchors: [proseKey], action: { createTarget: {
       target: { node: "test", origin: "LeanPort", format: "lean", role: "statement" },
     } } }],

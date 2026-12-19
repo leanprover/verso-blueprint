@@ -56,7 +56,7 @@ structure Snapshot where
   specificationNames : Std.HashMap RealizationKey (Array Name) := {}
   uses : Array SelectedUse
   private usesByNode : Std.HashMap Name (Array SelectedUse) := indexUses uses
-  policyOwners : Std.HashMap TranslationKey Policies.Obligation := {}
+  private policyOverrides : Std.HashMap TranslationKey Policies.Obligation := {}
   private destinationRoles : Policies.DestinationRoles := {}
   private checkedByObject : Std.HashMap ObjectKey NativeLean.CheckedDeclaration := {}
   hiddenUseSources : Std.HashSet RealizationKey := {}
@@ -66,6 +66,12 @@ structure Snapshot where
   sourceDiagnostics : SourceDiagnostics := {}
   /-- Fresh native classification for inventory only; Registry remains completion authority. -/
   nativeChecks : Array NativeLean.CheckedDeclaration := #[]
+
+/-- The obligation delivered by an admitted translation, including an explicit override.
+A generated key alone does not establish that the translation is still active. -/
+def Snapshot.policyFor? (snapshot : Snapshot) (key : TranslationKey) : Option Policies.Obligation := do
+  let relation ← snapshot.registry.translation? key
+  Policies.obligation? snapshot.policyOverrides relation.key
 
 /-- Index the exact edges for both node-local queries and batched projections. -/
 def Snapshot.withUses (snapshot : Snapshot) (uses : Array SelectedUse) : Snapshot :=
@@ -222,7 +228,7 @@ def Snapshot.frontier (snapshot : Snapshot)
     intent := edge.use.intent
     defaultVisible := !snapshot.hiddenUseSources.contains edge.use.source
     ordinaryNative := snapshot.registry.isOrdinaryNativeRealization edge.use.source
-  }) snapshot.ordinaryRequirements snapshot.policyOwners snapshot.destinationRoles
+  }) snapshot.ordinaryRequirements snapshot.policyOverrides snapshot.destinationRoles
     snapshot.nodeSourceDiagnostics documents snapshot.specificationNames
 
 /-- Fold registry standings for the ordinary native realizations of one label. -/
@@ -244,7 +250,7 @@ def Snapshot.assessmentMap (snapshot : Snapshot) : Lean.NameMap NodeAssessment :
 /-- Build all derived indexes from the same admitted result. -/
 def Snapshot.ofAssessment (facts : Facts) (registry : Registry) (uses : Array SelectedUse)
     (expanded : Policies.Expanded) (diagnostics : SourceDiagnostics) : Snapshot := {
-  registry, uses, policyOwners := expanded.owners
+  registry, uses, policyOverrides := expanded.policyOverrides
   specificationNames := facts.goals.foldl (init := {}) fun names fact =>
     names.alter fact.request.target fun found => some ((found.getD #[]).push fact.request.expected)
   destinationRoles := expanded.destinationRoles

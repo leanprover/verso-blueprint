@@ -432,7 +432,11 @@ private def relationJson (row : RelationIncidence) (link? : Option Link) (full :
     | none => Json.mkObj <| [
         ("key", toJson row.key), ("kind", toJson row.kind), ("standing", toJson row.standing),
         ("source", toJson (semanticKeys row.source)), ("target", toJson (semanticKeys row.target))] ++
-        (row.openRequests?.map fun r => ("openRequests", toJson r)).toList
+        (row.openRequests?.map fun r =>
+          let detail := match row.delivery? with
+            | some delivery => (toJson r).mergeObj (Json.mkObj [("delivery", toJson delivery)])
+            | none => toJson r
+          ("openRequests", detail)).toList
   let extra := match link? with
     | none => [("key", toJson row.key), ("rendered", Json.bool false)]
     | some link =>

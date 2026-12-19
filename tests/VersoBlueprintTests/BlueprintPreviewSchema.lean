@@ -283,10 +283,11 @@ private def standingSchema (schema : Json) : Bool :=
 
 #guard_msgs in
 #eval checkObjectSchema "Informal.Frontier.RelationIncidence" #[
+  ("spec", refSchema "#/$defs/Informal.Frontier.RelationSpec"),
   ("standing", standingSchema),
   ("coverageResult", schemaHasRefNull "#/$defs/Informal.Validation.Status"),
   ("correspondenceResult", schemaHasRefNull "#/$defs/Informal.Validation.Status")
-] #["correspondenceComplete", "blockedByCount", "reviewOutOfDate"]
+] #["key", "kind", "source", "target", "correspondenceComplete", "blockedByCount", "reviewOutOfDate"]
 
 
 #guard_msgs in

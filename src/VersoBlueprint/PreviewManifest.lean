@@ -2093,7 +2093,8 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
               ("type", Json.str "string"),
               ("enum", Json.arr enumVals)
             ]
-            let payloadSchema ← if #[``Informal.Frontier.Action, ``Realizations.AuthoredTarget,
+            let payloadSchema ← if #[``Informal.Frontier.Action, ``Informal.Frontier.RelationSpec,
+                ``Realizations.AuthoredTarget,
                 ``Realizations.Subject, ``Realizations.TranslationKey, ``Realizations.RequirementKey].contains name then do
               let variants ← info.ctors.toArray.mapM fun ctorName => do
                 let ctor ← getConstInfoCtor ctorName

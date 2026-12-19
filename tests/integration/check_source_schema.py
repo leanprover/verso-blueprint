@@ -113,11 +113,20 @@ def main() -> int:
     invalid["frontier"]["actions"][0]["action"]["createTarget"]["policyDestination"] = {}
     reject("obsolete createTarget policy destination", invalid)
     invalid = deepcopy(with_frontier)
-    del invalid["frontier"]["relations"][0]["target"][0]["role"]
+    del invalid["frontier"]["relations"][0]["spec"]["authored"]["target"][0]["role"]
     reject("relation incidence without an endpoint role", invalid)
     invalid = deepcopy(with_frontier)
-    del invalid["frontier"]["relations"][0]["target"][0]["realization"]["role"]
+    del invalid["frontier"]["relations"][0]["spec"]["authored"]["target"][0]["realization"]["role"]
     reject("endpoint without an exact realization role", invalid)
+    invalid = deepcopy(with_frontier)
+    del invalid["frontier"]["relations"][1]["spec"]["policy"]["roles"]
+    reject("policy relation missing its selected target roles", invalid)
+    invalid = deepcopy(with_frontier)
+    invalid["frontier"]["relations"][1]["source"] = []
+    reject("duplicate relation endpoints", invalid)
+    invalid = deepcopy(with_frontier)
+    invalid["frontier"]["uses"][0]["citationChecks"][0]["destination"] = {}
+    reject("duplicate citation destination", invalid)
     invalid = deepcopy(with_frontier)
     invalid["frontier"]["uses"][1]["authoredSelector"]["reachedBase"]["demand"] = "proof"
     reject("unknown reached-base demand", invalid)

@@ -82,9 +82,17 @@ def effective (option : Option (Array TranslationPolicy)) (imported : Array Tran
   | projects => throw (issue DiagnosticCode.invalidTranslationPolicy projects
       "Multiple configured projects require an explicit translation policy")
 
-private def translationKind : PolicyKind → TranslationKind
+/-- Expansion and offline queries use the same ordered endpoints. The
+destination roles depend on the assessment and cannot be inferred from the slot. -/
+def Obligation.translationKind (o : Obligation) : TranslationKind :=
+  match o.kind with
   | .formalization => .formalization
   | .informalization => .informalization
+
+def Obligation.sources (o : Obligation) : Array Endpoint := #[o.source]
+
+def Obligation.targets (o : Obligation) (roles : Array Name) : Array Endpoint :=
+  roles.map fun role => ⟨o.target.keyFor role, .semantic⟩
 
 def Obligation.key (obligation : Obligation) : TranslationKey := .policy obligation
 
@@ -151,7 +159,7 @@ def destinationRoles (classified : Array (RealizationBase × Array Name))
   return { byBase, predictedByNode }
 
 private structure ObligationData where
-  targets : Array Endpoint
+  roles : Array Name
   reviews : Array (Name × Name) := #[]
   deriving Inhabited
 
@@ -173,8 +181,7 @@ private def obligations (input : Input) (policies : Array TranslationPolicy)
       (target : RealizationBase) (slot : ObligationSlot) (roles : Array Name)
       (review : Option (Name × Name)) :=
     out.alter ⟨kind, source, target, slot⟩ fun found =>
-      let targets : Array Endpoint := roles.map fun role => ⟨target.keyFor role, .semantic⟩
-      some { targets, reviews := (found.map (·.reviews)).getD #[] ++ review.toArray }
+      some { roles, reviews := (found.map (·.reviews)).getD #[] ++ review.toArray }
   let mut out := {}
   for model in models do
     let source := model.key
@@ -213,8 +220,15 @@ private def generated (id : Json) (value : α) : Contribution α :=
 structure Expanded where
   input : Input
   diagnostics : Array Diagnostic
-  owners : Std.HashMap TranslationKey Obligation := {}
+  /-- Only authored overrides need an association. Generated keys name their obligation. -/
+  policyOverrides : Std.HashMap TranslationKey Obligation := {}
   destinationRoles : DestinationRoles := {}
+
+def obligation? (overrides : Std.HashMap TranslationKey Obligation) (key : TranslationKey) :
+    Option Obligation :=
+  match key with
+  | .policy o => some o
+  | .authored .. => overrides[key]?
 
 private def quarantine (input : Input) (live : Std.HashSet TranslationKey)
     (coverageOnly : Std.HashSet TranslationKey) (reviews : Std.HashSet RequirementKey) : Expanded := Id.run do
@@ -318,24 +332,26 @@ def expand (input : Input) (policies : Array TranslationPolicy)
       | none => out
       | some key => out.alter key fun bucket => some ((bucket.getD #[]).push record)
   let mut live := {}
-  let mut owners := {}
+  let mut policyOverrides := {}
   let mut coverageOnly := {}
   let mut newRelations : Array (Contribution Translation) := #[]
   let mut newReviews : Std.HashMap TranslationKey (Array (Contribution Requirement)) := {}
   let mut reviewKeys := {}
   for (obligation, data) in obligations.toArray.qsort (fun a b => compare a.1 b.1 == .lt) do
+    let targets := obligation.targets data.roles
     let overrides := (overrides[obligation]?.getD #[]).filterMap fun candidate =>
-      if data.targets.all (candidate.value.target.contains ·) then some candidate.value.key else none
+      if targets.all (candidate.value.target.contains ·) then some candidate.value.key else none
     let overrides := canonical overrides
     if overrides.size > 1 then
       throw #[issue DiagnosticCode.ambiguousPolicyOverride obligation.key "Several explicit translations override this policy obligation"]
     let owner := overrides[0]?.getD obligation.key
-    owners := owners.insert owner obligation
     if overrides.isEmpty then
       live := live.insert owner
       if obligation.slot == .proofCoverage then coverageOnly := coverageOnly.insert owner
       newRelations := newRelations.push (generated (toJson ("policy", owner)) {
-        key := owner, kind := (translationKind obligation.kind), source := #[obligation.source], target := data.targets })
+        key := owner, kind := obligation.translationKind, source := obligation.sources, target := targets })
+    else
+      policyOverrides := policyOverrides.insert owner obligation
     for (criterion, reviewer) in canonical data.reviews do
       let key := reviewKey owner criterion reviewer
       if reviewKeys.contains key then continue
@@ -350,7 +366,7 @@ def expand (input : Input) (policies : Array TranslationPolicy)
   let reqs := newReviews.toArray.flatMap (·.2)
   let vocab : Vocab := { entries := input.vocab.entries ++ policies.flatMap fun policy =>
     #[⟨policy.sourceOrigin, policy.sourceFormat, #[]⟩, ⟨policy.targetOrigin, policy.targetFormat, #[]⟩] }
-  return { out with owners, destinationRoles := roles, input := { out.input with translations, requirements := out.input.requirements ++ reqs, vocab } }
+  return { out with policyOverrides, destinationRoles := roles, input := { out.input with translations, requirements := out.input.requirements ++ reqs, vocab } }
 
 end Policies
 end Informal.Realizations

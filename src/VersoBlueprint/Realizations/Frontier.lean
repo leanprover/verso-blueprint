@@ -127,8 +127,10 @@ private def creationTargets (r : Registry) (relation : Translation)
       relation.required.any (fun key => !(r.resultForRequirement key).complete) then return #[]
   return missing
 
-private def citationCheck (r : Registry) (roles : Policies.DestinationRoleFlags)
-    (edge : UseEdge) (target : RealizationKey) (destination : RealizationBase) : CitationCheck :=
+private def citationCheck (r : Registry) (destinations : Policies.DestinationRoles)
+    (edge : UseEdge) (target : RealizationKey) : CitationCheck :=
+  let destination := edge.citationDestination target
+  let roles := destinations.get destination
   let sameOrigin := match edge.authoredSelector with
     | .bare .. => true
     | .exact key => key.origin == edge.source.origin
@@ -144,17 +146,17 @@ private def citationCheck (r : Registry) (roles : Policies.DestinationRoleFlags)
     else if onsite || keys.any (fun key =>
       (r.realization? key).any (! ·.isPlanned) && (r.resultFor (.realization key)).status != .unassessed) then .pending
     else .unassessed
-  { target, destination, status, outstanding }
+  { target, status, outstanding }
 
 /-- Compute readiness once from admitted facts. Traversal and query code only
 follow exact keys and present these decisions. -/
 def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet RequirementKey)
-    (owners : Std.HashMap TranslationKey Policies.Obligation)
+    (policyOverrides : Std.HashMap TranslationKey Policies.Obligation)
     (roles : Policies.DestinationRoles)
     (sourceDiagnostics : Array NodeDiagnostic := #[])
     (documents : RealizationDocuments.Capture := RealizationDocuments.capture r)
     (specifications : Std.HashMap RealizationKey (Array Name) := {}) : Work := Id.run do
-  let data := records r documents specifications
+  let data := records r documents specifications policyOverrides
   let bySource := (uses.mapIdx (fun i edge => (i, edge))).foldl
     (init := ({} : Std.HashMap RealizationKey (Array (Nat × UseEdge)))) fun out (i, edge) =>
       if edge.edgePurpose == .citation then
@@ -175,8 +177,8 @@ def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet Requir
   let demands := r.proofTargets.filterMap fun request => do
     guard ((r.resultForRequirement request).status == .pending)
     request.subject.realization?
-  for (owner, obligation) in owners.toArray do
-    let some relation := r.translation? owner | continue
+  for relation in r.translations do
+    let some obligation := Policies.obligation? policyOverrides relation.key | continue
     if !demands.isEmpty then
       for endpoint in relation.target do
         if endpoint.role == .semantic then policyTargets := policyTargets.insert endpoint.realization
@@ -187,8 +189,7 @@ def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet Requir
     for target in creationTargets r relation obligation do
       let mut ready := true
       for (i, edge) in edges do
-        let destination := { obligation.target with node := edge.authoredSelector.node }
-        let check := citationCheck r (roles.get destination) edge target destination
+        let check := citationCheck r roles edge target
         uses := uses.modify i fun use => { use with citationChecks := use.citationChecks.push check }
         ready := ready && check.status == .complete
       if ready then

@@ -43,7 +43,8 @@ def main (args : List String) : IO Unit := do
     uses := selectors.map fun selector => {
       source := key, authoredSelector := selector, selectedTargets := #[key]
       edgePurpose := .validation, origin := .manual, intent := .technical, defaultVisible := true
-      resolutionOutcome := { requirements := #[requirement] } }
+      resolutionOutcome := { requirements := #[requirement] }
+      citationChecks := #[{ target := key, status := .pending, outstanding := #[key] }] }
     realizations := #[{ key, project := "Edition", standing := .unfinished, required := #[requirement] }]
     requirements := #[
       { key := claim, prerequisites := #[requirement], blockedBy := #[requirement]
@@ -51,11 +52,12 @@ def main (args : List String) : IO Unit := do
       { key := requirement, prerequisites := #[], status := .pending, localStatus := .pending
         contract := .check "lean" }]
     relations := #[{
-      key := translation, kind := .formalization
-      source := #[{ realization := { key with format := `verso } },
-        { realization := { key with format := `markdown }, role := .context }]
-      target := #[key]
-      claims := #[{ name := `claim, interpretation := "Alignment", standing := .waiting, required := #[claim] }] }]
+      spec := .authored `Edition `relation .formalization
+        #[{ realization := { key with format := `verso } },
+          { realization := { key with format := `markdown }, role := .context }] #[key] none
+      claims := #[{ name := `claim, interpretation := "Alignment", standing := .waiting, required := #[claim] }] },
+      { spec := .policy ⟨.formalization, { key with format := `verso }, key.base, .statement⟩
+          #[`statement, `implementation] }]
     actions := (#[.createTarget key, .finishNative requirement, .reviewCorrespondence claim, .reviewCorrespondence review] :
       Array Action).map (fun action => { action, anchors := #[key] }) }
   IO.FS.writeFile output <| (Json.mkObj [
