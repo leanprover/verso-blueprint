@@ -50,9 +50,16 @@ scripts/lean-low-priority lake build VersoBlueprintVirWidgetResources
 npm run check:widget-host
 node --test tests/widget_graph.test.mjs
 uv run --project tests/browser --locked --extra test python -m pytest tests/integration/test_widget_graph.py -q --browser chromium
-scripts/lean-low-priority lake build +VersoBlueprintTests.BlueprintWidget
+scripts/lean-low-priority lake build +VersoBlueprintTests.BlueprintWidget +VersoBlueprintTests.BlueprintWidgetDocument:olean
+scripts/lean-low-priority lake lean tests/WidgetStatementTargets.lean
+scripts/lean-low-priority lake env lean --run tests/WidgetDocumentRpc.lean
 scripts/check-widget-vscode.sh
 ```
+
+The statement destination test runs under Lake’s source search path so it can
+resolve imported and generated chapter links. The RPC test edits an open
+document through the Lean server and checks navigation after moving and
+deleting a directive.
 
 The Node and browser tests use `tests/WidgetGraphFixture.lean` to exercise the
 RPC encoders. The statement test renders an editor preview and a theorem and

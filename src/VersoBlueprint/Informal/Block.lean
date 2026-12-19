@@ -288,9 +288,10 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
   | cfg, contents => do
     let blockRef ← getRef
     let label := cfg.label
+    let labelLocation? ← Data.SourceLocation.ofSyntax? cfg.labelSyntax
     let hasAuthoredBody ← Source.Metadata.hasVisibleBlocks contents
     let some ((retainedContents, sourceRef), count) ←
-      Environment.withDirective
+      Environment.withDirective (labelLocation? := labelLocation?)
         (cfg.resolveForDirective kind isProof hasAuthoredBody) blockRef do
         let parsedContents ← parseDirectiveSourceMetadata cfg contents
         let (blocks, retainedContents) ←
@@ -310,7 +311,7 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
     Data.NodeInfo.save blockRef label
     let opts ← getOptions
     let sourceLocation :=
-      match ← Data.SourceLocation.ofSyntax? cfg.labelSyntax with
+      match labelLocation? with
       | some location => Data.SourceLocationResult.found location
       | none =>
         Data.SourceLocationResult.unavailable s!"label source location unavailable for {label}"

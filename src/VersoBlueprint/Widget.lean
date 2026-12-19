@@ -128,11 +128,9 @@ def sourceLocationToUri? (srcLoc : Informal.Data.SourceLocation)
   return some (← sourceLocationToUri srcLoc)
 
 def moduleFromSourceLocation? (srcLoc : Informal.Data.SourceLocation) : IO (Option Name) := do
-  let uri ← sourceLocationToUri srcLoc
-  let moduleName ← Lean.Server.moduleFromDocumentUri uri
-  if (toString moduleName).startsWith "external:" then
-    return none
-  return some moduleName
+  let path : System.FilePath := srcLoc.path
+  if path.extension != some "lean" then return none
+  Lean.searchModuleNameOfFileName path (← Lean.getSrcSearchPath)
 
 private def factSourceLocationsWithModule (state : Environment.State) :
     NameMap (Informal.Data.SourceLocation × Option Name) :=
@@ -730,8 +728,21 @@ private def declTarget? (env : Lean.Environment) (uri : Lsp.DocumentUri) (name :
     | none => pure (if env.contains name then some uri else none)
   return target?.map (·, ranges.selectionRange.toLspRange)
 
-private def statementTarget? (env : Lean.Environment) (disk? : Option DiskGraphSnapshot)
-    (label : Name) : IO (Option Target) := do
+/-- A built chapter outside the import closure can supply a statement. For the
+current file and imports only elaborated ranges are valid, even after deletion. -/
+private def externalStatementTarget? (env : Lean.Environment) (uri : Lsp.DocumentUri)
+    (disk? : Option DiskGraphSnapshot) (label : Name) : IO (Option Target) := do
+  let some loc := disk?.bind (·.locationsByKey.get? (PreviewCache.statementKey label)) | return none
+  -- Generated paths are portable. Never follow an old checkout's absolute path.
+  if SourcePath.isHostAbsoluteOrFileUri loc.path then return none
+  let some mod ← moduleFromSourceLocation? loc | return none
+  if mod == env.mainModule || (env.getModuleIdx? mod).isSome then return none
+  let some target ← sourceLocationToUri? loc (some mod) | return none
+  if target == uri then return none
+  return some (target, loc.range)
+
+private def statementTarget? (env : Lean.Environment) (uri : Lsp.DocumentUri)
+    (disk? : Option DiskGraphSnapshot) (label : Name) : IO (Option Target) := do
   let state := informalExt.getState env
   let some node := state.inventory.get? label | return none
   let source? := node.defaultCuratedSource? `statement
@@ -746,10 +757,13 @@ private def statementTarget? (env : Lean.Environment) (disk? : Option DiskGraphS
   if !(node.defaultProseCandidates `statement).isEmpty ||
       !node.attachedDocstringCandidates.isEmpty || !node.ownDocstringCandidates.isEmpty then
     return none
-  let some loc := disk?.bind (·.locationsByKey.get? (PreviewCache.statementKey label)) | return none
-  let mod? ← moduleFromSourceLocation? loc
-  if !System.FilePath.isAbsolute loc.path && mod?.isNone then return none
-  return (← sourceLocationToUri? loc mod?).map (·, loc.range)
+  let sites := state.directiveSites label `statement
+  if sites.size > 1 then return none
+  if let some target ← externalStatementTarget? env uri disk? label then return some target
+  let some site := sites[0]? | return none
+  let some loc := site.location | return none
+  if site.moduleName == env.mainModule then return some (uri, loc.range)
+  return (← sourceLocationToUri? loc (some site.moduleName)).map (·, loc.range)
 
 private def declarationLinks (env : Lean.Environment) (uri : Lsp.DocumentUri)
     (refs : Array Data.ExternalRef) (checks : ExternalDeclarationChecks) (hasErrors : Bool) :
@@ -769,7 +783,7 @@ private def declarationLinks (env : Lean.Environment) (uri : Lsp.DocumentUri)
 def statementView (env : Lean.Environment) (uri : Lsp.DocumentUri) (version : Nat)
     (statement : LocalStatement) (disk? : Option DiskGraphSnapshot) (hasErrors : Bool) : IO Json := do
   let node := statement.node
-  let source? ← if statement.blocks.isEmpty then statementTarget? env disk? node.label else pure none
+  let source? ← if statement.blocks.isEmpty then statementTarget? env uri disk? node.label else pure none
   let (decls, targets) ← declarationLinks env uri node.externalRefs node.statementExternalChecks hasErrors
   let panel : StatementData := {
     heading := { caption := toString node.kind, displayLabel := "" }

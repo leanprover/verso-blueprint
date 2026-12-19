@@ -79,6 +79,25 @@ private def checkDocument (uri : DocumentUri) (text : String) : IpcM Unit := do
       !(← IO.ofExcept (recovered.getObjVal? "panel")).isNull do
     throw <| IO.userError "Expected a new partial preview with a diagnostic warning"
 
+  -- Keep the marked declaration and edit only its informal statement.
+  let checkTarget := fun (id version : Nat) (source : String) (expected : Option Lsp.Position) => do
+    writeNotification ⟨"textDocument/didChange",
+      DidChangeTextDocumentParams.mk ⟨uri, some version⟩ #[.fullChange source]⟩
+    if let some diagnostics ← collectDiagnostics id uri version then
+      for d in diagnostics.param.diagnostics do
+        if d.severity? == some .error then throw <| IO.userError d.message
+    let response ← call (id + 1) `Informal.Widget.BlueprintWidget.statementView declPos
+    let target ← IO.ofExcept (response.getObjValAs? (Option (DocumentUri × Range)) "source")
+    unless (response.getObjValAs? Nat "docVersion").toOption == some version &&
+        target.map (fun (u, r) => (u, r.start)) == expected.map (uri, ·) do
+      throw <| IO.userError s!"Wrong statement destination at version {version}: {response}"
+  let directive := r#":::theorem "zero_add""#
+  let empty := text.replace "Adding zero on the left preserves a natural number." ""
+  let start ← atLine directive
+  let moved := empty.replace directive ("\n\n" ++ directive)
+  checkTarget 12 3 moved (some ⟨start.line + 2, ":::theorem ".length⟩)
+  checkTarget 14 4 (empty.replace (directive ++ "\n\n:::") "") none
+
 def main : IO Unit := do
   let path ← IO.FS.realPath "tests/VersoBlueprintTests/BlueprintWidgetDocument.lean"
   let text ← IO.FS.readFile path

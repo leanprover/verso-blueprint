@@ -140,6 +140,7 @@ jobs:
       - name: Check document preview against the Lean server
         run: |
           ./scripts/lean-low-priority lake build +VersoBlueprintTests.BlueprintWidgetDocument:olean
+          ./scripts/lean-low-priority lake lean tests/WidgetStatementTargets.lean
           timeout 120 ./scripts/lean-low-priority lake env lean --run tests/WidgetDocumentRpc.lean
 
   browser-regressions:
