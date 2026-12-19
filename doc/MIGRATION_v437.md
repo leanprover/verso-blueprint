@@ -358,7 +358,10 @@ sites receive the standard rebuild instruction from `lake exe vbp`.
 Rebuild generated sites and saved HTML checkpoints with the current generator.
 Custom manifest producers publishing all captured nodes should compute
 `let (index, frontier, realizationDocuments) := snapshot.completionWithFrontier`
-once. Save both `frontier` and `realizationDocuments` on the manifest. The
+once. Pass this `frontier` to `Completion.foldOutstandingM`. The earlier
+`snapshot.frontier` returns `Frontier.Work` for navigation and cannot answer
+this query. Save `index.progress` as `completion`, the matching per-node
+counts, `frontier` and `realizationDocuments` on the manifest. The
 reader verifies that each referenced body is present and matches its digest.
 For a subset of pages use the site generator, which restricts both the
 selections and the payload table to the published nodes.
@@ -655,7 +658,7 @@ the parent cache record carries just `codeOverrides`. Otherwise the record is ab
 Regenerate sites and rebuild compiled document generators. Replace
 `row.realizations` with `file.realizationIndex.node row.label`. Bind the index
 once for repeated lookups. For an in-memory rendering model use
-`Informal.RealizationDisplay.Index.ofSnapshot model.frontier`. The CLI
+`Informal.RealizationDisplay.Index.ofRecords model.frontier.toRecords`. The CLI
 still returns `realizations.views` in both modes.
 
 Read the project records from `frontier`. Join direct `required` keys to

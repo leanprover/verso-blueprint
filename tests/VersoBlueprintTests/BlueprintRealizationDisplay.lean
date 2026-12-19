@@ -438,7 +438,7 @@ private def project (keys : Array DocumentKey) (text := "other\n") :
   let .ok registry := admit (input keys text) | throwError "Document fixture rejected"
   let documents := RealizationDocuments.capture registry
   let records := Frontier.records registry documents
-  let node := (RealizationDisplay.Index.ofSnapshot records).node `X
+  let node := (RealizationDisplay.Index.ofRecords records).node `X
   let #[row] := node.realizations | throwError "Missing realization"
   let payloads := documents.payloads
   let used := records.documentDigests
@@ -480,7 +480,7 @@ run_cmd liftTermElabM do
       add `prose (account `verso verso), add `native (account `lean native)] }
     | throwError "Separately rendered document fixture rejected"
   let documents := RealizationDocuments.capture registry
-  let index := RealizationDisplay.Index.ofSnapshot (Frontier.records registry documents)
+  let index := RealizationDisplay.Index.ofRecords (Frontier.records registry documents)
   let docs := (index.node key.node).realizations.flatMap (·.documents)
   let #[payload] := documents.payloads | throwError "Expected only the Markdown payload"
   ensure (payload.text == sharedText && docs.size == 3 &&

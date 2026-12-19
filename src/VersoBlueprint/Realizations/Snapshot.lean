@@ -208,9 +208,10 @@ selections, evidence or relation records. A generated site reuses its frontier. 
 def Snapshot.actionableStageMap (snapshot : Snapshot) : NameMap String :=
   Frontier.stagesForActions (Frontier.nativeActions snapshot.registry snapshot.ordinaryRequirements)
 
-/-- Export the exact captured use rows and compute project-wide work readiness. -/
+/-- Compute navigation and readiness without selecting completion requests.
+Use `completionWithFrontier` to export counts and unfinished work together. -/
 def Snapshot.frontier (snapshot : Snapshot)
-    (documents : RealizationDocuments.Capture := RealizationDocuments.capture snapshot.registry) : Informal.Frontier.Snapshot :=
+    (documents : RealizationDocuments.Capture := RealizationDocuments.capture snapshot.registry) : Informal.Frontier.Work :=
   Informal.Frontier.capture snapshot.registry (snapshot.uses.map fun edge => {
     source := edge.use.source
     authoredSelector := edge.use.target

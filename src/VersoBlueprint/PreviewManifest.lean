@@ -1826,7 +1826,7 @@ private def checkManifestInternalSchema (json : Json) : Except String Unit := do
 
 /-- Build a reusable projection once when querying multiple nodes. -/
 def File.realizationIndex (file : File) : RealizationDisplay.Index :=
-  RealizationDisplay.Index.ofSnapshot file.frontier
+  RealizationDisplay.Index.ofRecords file.frontier.toRecords
 
 /-- Off-site endpoints still participate in relations and slug allocation.
 Their document selections and bodies are outside this site's publication. -/
@@ -1840,7 +1840,7 @@ private def restrictDocuments (data : Frontier.Snapshot) (nodes : Array NodeRow)
 def File.realizationDocumentIndex (file : File) : RealizationDocuments.Index :=
   RealizationDocuments.index file.realizationDocuments
 
-/-- Check catalog identity, preview selection and native action consistency. -/
+/-- Check catalog identity, preview selection, native actions and completion counts. -/
 private def File.validateNodes (file : File) : Except String Unit := do
   let index := file.index
   unless index.nodesByLabel.size == file.nodes.size do
@@ -1850,6 +1850,7 @@ private def File.validateNodes (file : File) : Except String Unit := do
   for entry in file.previews do
     if entry.isBlueprintNodeTarget && !((index.nodesByLabel.get? entry.label).any (·.primaryKey.isSome)) then
       throw s!"missing primary resource for Blueprint node {entry.label}"
+  let unfinished ← Realizations.Assessment.Completion.validateOutstanding file.frontier file.completion
   file.frontier.validateNativeActions
   -- Check every action role before the stage projection chooses the highest priority.
   for row in file.frontier.actions do
@@ -1868,6 +1869,9 @@ private def File.validateNodes (file : File) : Except String Unit := do
       throw s!"finishNative {realization.role} action disagrees with the native assessment for {realization.node}"
   let stageMap := file.frontier.actionableStageMap
   for row in file.nodes do
+    if let some counts := row.completion then
+      unless counts.accountsFor (unfinished.getD row.label 0) do
+        throw s!"node completion disagrees with outstanding requests for {row.label}"
     match row.primaryKey, row.bodyless with
     | some _, none =>
       unless (index.primaryEntry? row).any (·.isBlueprintNodeTarget) do

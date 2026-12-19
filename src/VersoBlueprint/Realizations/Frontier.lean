@@ -40,13 +40,13 @@ def stagesForActions (actions : Array ActionRow) : NameMap String := Id.run do
       stages := stages.insert realization.node stage
   return stages
 
-def Snapshot.actionableStageMap (snapshot : Snapshot) : NameMap String :=
+def Work.actionableStageMap (snapshot : Work) : NameMap String :=
   stagesForActions snapshot.actions
 
 /-- Join actions to pending ordinary declaration rows and their exact anchors,
 including off-site rows. The registry has already evaluated prerequisite closure
 when assigning each status. -/
-def Snapshot.validateNativeActions (snapshot : Snapshot) : Except String Unit := do
+def Work.validateNativeActions (snapshot : Work) : Except String Unit := do
   let nativeRealization (key : RequirementKey) : Except String RealizationKey := do
     let .named (.declaration realization _) name := key
       | throw s!"finishNative action must name a declaration requirement: {(toJson key).compress}"
@@ -153,7 +153,7 @@ def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet Requir
     (roles : Policies.DestinationRoles)
     (sourceDiagnostics : Array NodeDiagnostic := #[])
     (documents : RealizationDocuments.Capture := RealizationDocuments.capture r)
-    (specifications : Std.HashMap RealizationKey (Array Name) := {}) : Snapshot := Id.run do
+    (specifications : Std.HashMap RealizationKey (Array Name) := {}) : Work := Id.run do
   let data := records r documents specifications
   let bySource := (uses.mapIdx (fun i edge => (i, edge))).foldl
     (init := ({} : Std.HashMap RealizationKey (Array (Nat × UseEdge)))) fun out (i, edge) =>

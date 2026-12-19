@@ -80,6 +80,28 @@ def Outstanding.node? (item : Outstanding) : Option Name :=
       acc ← visit acc { request := .correspondence row.key, result, relation? := some row }
   return acc
 
+/-- Reconcile the sparse export with the totals a reader uses for pagination.
+Count all requests, including those without a page or a node. Only the producer
+decides which judgments to select and where to attribute them. -/
+def validateOutstanding (frontier : Frontier.Snapshot) (progress : Option Progress) :
+    Except String (Std.HashMap Name Nat) := do
+  let init : Std.HashSet Request × Std.HashMap Name Nat := ({}, {})
+  let (seen, byNode) ← foldOutstandingM frontier init fun (seen, byNode) row => do
+    if row.result.status == .complete then throw "completed judgment among outstanding requests"
+    if seen.contains row.request then throw "duplicate outstanding request"
+    let byNode := match row.node? with
+      | some label => byNode.alter label fun n => some (n.getD 0 + 1)
+      | none => byNode
+    return (seen.insert row.request, byNode)
+  if let some counts := progress then
+    unless counts.blueprint.accountsFor seen.size do
+      throw "blueprint completion disagrees with outstanding requests"
+    unless counts.nodes.accountsFor byNode.size do
+      throw "assessed node counts disagree with outstanding requests"
+  else unless seen.isEmpty do
+    throw "outstanding requests without captured completion"
+  return byNode
+
 end Completion
 
 open Completion

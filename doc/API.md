@@ -1380,11 +1380,23 @@ completion it records only unfinished judgments, attached to their existing
 requirement and relation rows or listed in `openRealizations`.
 Relation rows carry `openRequests`. A requirement counts as unfinished
 when its `openCodes` field is present, including an empty array. Its current
-causes are in `blockedBy`. The CLI checks the uniqueness of outstanding identities and reconciles
-the blueprint and node counts on load. When a relation records a policy delivery,
-the CLI also checks its direction, endpoints and slot. Matching endpoints alone
-do not establish policy ownership. The bundled browser runtime does not decode
-completion or frontier rows; read them through `vbp query` or the Lean API above.
+causes are in `blockedBy`.
+
+Lean callers can build `Frontier.Records` for display or use `snapshot.frontier`
+(`Frontier.Work`) for navigation. Only the `Frontier.Snapshot` returned by
+`completionWithFrontier` or loaded from a captured site supports
+`Completion.foldOutstandingM`. Check `file.completion` for capture before
+interpreting an empty result.
+
+On generation and load, the site checks that each outstanding request is
+unique and unfinished. Satisfied plus outstanding must equal the total for
+the blueprint and each published node with counts. The number of distinct
+nodes with outstanding work must agree with the assessed node totals.
+All project requests participate, including work outside the published pages
+and relations with no counting node. The producer owns policy selection and
+delivery. The reader uses the recorded delivery without inferring ownership
+from endpoints. The browser runtime leaves completion and frontier queries
+to `vbp query` and the Lean API.
 
 ## Lean completeness evidence
 

@@ -263,7 +263,7 @@ private def outstandingResponse (manifest : ManifestFile) (offset limit : Nat) :
     ("scope", Json.str "blueprint"),
     ("asOf", Json.str (if counts.isSome then "captured-build" else "uncaptured")),
     ("completion", toJson counts), ("outstandingCount", toJson total),
-    ("offset", toJson offset), ("nextOffset", if total.any (next < ·) then toJson next else Json.null),
+    ("offset", toJson offset), ("nextOffset", if !entries.isEmpty && total.any (next < ·) then toJson next else Json.null),
     ("outstanding", Json.arr entries)]
 
 private partial def parseProseBacklogOptions :

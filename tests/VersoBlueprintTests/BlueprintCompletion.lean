@@ -51,6 +51,14 @@ run_cmd liftCoreM do
 
 open Assessment.Completion
 
+private def outstanding (frontier : Frontier.Snapshot) : Array Outstanding :=
+  Id.run <| foldOutstandingM frontier #[] fun rows row => pure (rows.push row)
+
+-- Navigation and display data cannot answer a completion query.
+#check_failure fun (s : Assessment.Snapshot) => outstanding s.frontier
+#check_failure fun (s : Assessment.Snapshot) =>
+  outstanding (Frontier.records s.registry (RealizationDocuments.capture s.registry))
+
 private def ensure (condition : Bool) (message : String) : TermElabM Unit :=
   unless condition do throwError message
 
@@ -75,11 +83,20 @@ run_cmd liftTermElabM do
     "A blueprint-only review must stay visible even when all assessed nodes are complete"
   let request := Request.correspondence link
   let (projected, frontier, _) := snapshot.completionWithFrontier
-  let selected ← foldOutstandingM frontier (#[] : Array Outstanding) fun out row => pure (out.push row)
+  let selected := outstanding frontier
   ensure (projected.progress == index.progress && selected.size == 1 && selected.any (fun row =>
       row.request == request && row.node?.isNone && row.result.status == .pending &&
       row.result.codes.contains "no-current-review"))
     "A relation destination must not claim a project-wide review in the site projection"
+  let progress := projected.progress
+  ensure ((validateOutstanding frontier (some progress)).toOption.any (·.isEmpty))
+    "A project-only request must not contribute to any node count"
+  let repeated := { frontier with relations := frontier.relations ++ frontier.relations }
+  let twice := { progress with blueprint.total := 4 }
+  ensure ((validateOutstanding repeated (some twice)).toOption.isNone &&
+      (validateOutstanding frontier (some twice)).toOption.isNone &&
+      (validateOutstanding frontier (some { progress with nodes.satisfied := 1 })).toOption.isNone)
+    "Outstanding pages require unique requests and consistent blueprint and node counts"
   let (items, rows) ← openRequests snapshot
   ensure (items == rows && items.any (·.2.isNone))
     "Outstanding rows must match the unfinished items, including blueprint-only work"

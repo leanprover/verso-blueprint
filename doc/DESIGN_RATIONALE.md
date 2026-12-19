@@ -464,15 +464,47 @@ The same flow can be read as four contracts:
    The page bridge closes over that context. Offline tools use Lean readers
    or the CLI. Keep generator, runtime and artifacts on the same revision.
 
+### Normalization and query boundaries
+
+For a fixed project revision, **store each fact with the smallest identity
+that determines it**. Record what can vary independently. A reference
+carries the key and facts specific to the relationship, including meaningful
+order and multiplicity. Resolve shared attributes through the key. For
+example, a citation owns its intent. Its destination owns the canonical
+title. A local caption belongs to that occurrence.
+
+Keep identity, content and requested work separate. Two proofs of the same
+statement can cite the same lemma and select identical bytes. Each can have
+its own dependencies and approvals. Sharing bytes is safe. Merging subjects
+by content would change what the user asked to review.
+
+* **Construction establishes meaning.** Give distinct capabilities to
+  intermediate and finalized values. An unanswered query cannot silently
+  become an empty answer. Keep derived indexes local to one immutable input
+  and reuse them for a batch. A consumer cannot supply a replacement verdict
+  alongside its inputs.
+* **Persist decisions once.** Generate a portable projection when an offline
+  reader lacks the observations or the evaluator. Derive consumer views from
+  it. Record any additional materialization, its owner and the independent
+  use case in [Workflow Sources Of Truth](#workflow-sources-of-truth).
+  Check agreement with the owner's projection. A reader checks the
+  invariants needed by its supported operations without rerunning policy.
+* **Test growth where it originates.** Add more references to one long
+  title. Edge counts should grow while the destination record stays unique.
+  Add an independent proof and expect a new subject even if the bytes stay
+  the same. Compare live and copied-site queries by exact key, ownership,
+  order and multiplicity. Measure raw and compressed sizes separately for
+  generator input, saved data and page assets. Repeated bytes alone cannot
+  establish that two facts have the same meaning.
+
 ### Workflow Sources Of Truth
 
-The main rule is: each fact has one owning phase, and later phases project from
-that owner. A fact also has one stored form in generated data. Any other form
+Each fact has one owning phase. Later phases project from that owner.
+A fact also has one stored form in generated data. Any other form
 of the same fact is derived when it is read, or appears in the list of
 intentional projections below with the reason it exists. A change that adds
 or moves an owning phase, a persisted record family or a deliberate second form
-updates this table in the same PR. The table lists record families, not their
-fields; the Lean types are the schema for fields. The
+updates this table in the same PR. The table lists record families. Lean types define their fields. The
 [Duplication](../AGENTS.md#duplication) rules in `AGENTS.md` say how changes
 are checked against it. Known duplicate forms that still await removal are
 listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
@@ -497,7 +529,7 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Language views | `RealizationDisplay.Node.views` joins exact endpoint keys to the node’s realizations | Computed on demand | Lean readers and `vbp query realizations` |
 | Realization documents | Admission owns the ordered document keys and text. Capture shares identical UTF-8 payloads by digest. | Path-free selections on realizations and one `realizationDocuments` table in the render model, restricted to included nodes in the manifest | Offline readers and `vbp query realizations` derive byte counts and optionally inline text |
 | Original source documents | Preview-data emission from captured source provenance | `PreviewManifest.File.sourceDocuments` (`Informal.Source.Document`) | source provenance panels, grafts, browser runtime |
-| Project completion | Assessment selects requests and computes counts | Unfinished judgments on the project records and `File.completion` for totals | CLI frontier and status, generated consumers |
+| Project completion | `Assessment.Snapshot.completionItems` selects requests. `completionWithFrontier` exports counts and unfinished judgments together. | `Frontier.Snapshot` retains only unfinished judgments on the project records. `File.completion` and node counts also account for satisfied requests that offline readers cannot reconstruct. | CLI status and outstanding pages. The loader reconciles counts against the same fold used for queries. |
 | Declaration snippets | Preview-data emission | content-hashed chunks in `-verso-data/snippets/`, stored through `declSnippetStore` | browser runtime, Slides; grafts read the traversal snippet index instead |
 | Typed preview bodies | Preview-data emission | content-hashed chunks in `-verso-data/bodies/`, stored through `previewBodyStore` | browser typed popups, grafts, Slides |
 | VIR program and runtime | `VersoBlueprintVir.resources.forSite` | `-verso-data/vir/<content id>.virres` and the runtime directory `-verso-data/vir/<content id>/` | browser runtime |

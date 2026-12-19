@@ -94,6 +94,7 @@ try {
   emptyCandidate.frontier.realizations = [];
   emptyCandidate.frontier.proofTargets = [];
   emptyCandidate.frontier.relations = [];
+  emptyCandidate.completion.blueprint = { satisfied: 1, total: 2 };
   const emptyResult = query(emptyCandidate);
   assert.equal(emptyResult.status, 0, emptyResult.stderr);
 
@@ -243,7 +244,13 @@ try {
   assert.equal(response(sourceOnly, "outstanding").outstandingCount, null);
   assert.equal(response(unassessed, "outstanding").outstandingCount, 0);
 
-  // The manifest is a trusted build artifact. Only typed decoding rejects counts.
+  // Copied sites must be able to supply exactly the work their pages advertise.
+  rejectProgress(hidden, site => { site.completion.blueprint.total++; });
+  rejectProgress(hidden, (_, row) => { row.completion.total++; });
+  rejectProgress(hidden, site => {
+    site.frontier.openRealizations.push(site.frontier.openRealizations[0]);
+    site.completion.blueprint.total++;
+  });
   for (const counts of [{ satisfied: -1, total: 2 }, { satisfied: "1", total: 2 }]) {
     rejectProgress(manifest, (_, row) => { row.completion = counts; });
   }

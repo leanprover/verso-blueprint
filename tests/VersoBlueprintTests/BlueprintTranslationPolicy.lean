@@ -352,7 +352,7 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
     ((r.localResult dependency).complete && (r.resultForRequirement dependency).status == .blocked &&
       (r.resultForRequirement dependency).blockedBy == canonical #[q, judgment])
   let saved ← savedFrontier r quarantined
-  let view := (RealizationDisplay.Index.ofSnapshot saved).node main
+  let view := (RealizationDisplay.Index.ofRecords saved.toRecords).node main
   let live := (RealizationDisplay.Index.build r).node main
   let some check := saved.requirements.find? (·.key == dependency)
     | throw <| IO.userError "Lost dependent check"
@@ -613,10 +613,12 @@ run_cmd liftTermElabM do
   let witness : ObjectKey := ⟨Context.forSystem `lean sourceKey.origin, (``PolicyDependencyOwner.consumer).toString⟩
   let gate : RequirementKey := .named (.declaration sourceKey witness) `proof.dependencySelection
   let some binding := forward.registry.bindingFor gate | throwError "Missing the dependency-selection binding"
+  let (_, first, _) := forward.completionWithFrontier
+  let (_, second, _) := reverse.completionWithFrontier
   verify (selected.use == same.use && selected.targets == same.targets &&
     selected.requirements == same.requirements && selected.requirements.size == 2 &&
     forward.assessmentFor source == reverse.assessmentFor source &&
-    toJson forward.frontier == toJson reverse.frontier &&
+    toJson first == toJson second &&
     reverse.registry.bindingFor gate == some binding)
     "Equivalent selectors must publish the same edge and exact binding in either order"
 

@@ -192,34 +192,43 @@ structure NodeDiagnostic where
   diagnostic : Diagnostic
   deriving Inhabited, Repr, BEq, Ord, ToJson, FromJson
 
-/-- The project-wide incidence and requirement graph. Registry order is significant. -/
-structure Snapshot where
+/-- Shared rows in registry order. Display needs neither actions nor completion. -/
+structure Records where
   realizations : Array RealizationRow := #[]
   proofTargets : Array ProofRequest := #[]
-  uses : Array UseEdge := #[]
   requirements : Array RequirementRow := #[]
   relations : Array RelationIncidence := #[]
+  deriving Inhabited, Repr
+
+/-- Navigation has exact actions, but the requested judgments have not been selected. -/
+structure Work extends Records where
+  uses : Array UseEdge := #[]
   actions : Array ActionRow := #[]
   sourceDiagnostics : Array NodeDiagnostic := #[]
+  deriving Inhabited, Repr
+
+/-- Final site projection. Only this stage supports queries for unfinished work.
+The inherited fields stay flat on the wire. -/
+structure Snapshot extends Work where
   openRealizations? : Option (Array OpenRealization) := none
   deriving Inhabited, Repr, ToJson, FromJson
 
-def Snapshot.documentDigests (data : Frontier.Snapshot) : Std.HashSet String :=
+def Records.documentDigests (data : Records) : Std.HashSet String :=
   data.realizations.foldl (fun acc r => r.documents.foldl (fun out doc =>
     match doc.digest with
     | none => out
     | some digest => out.insert digest) acc) {}
 
 /-- One set of exact-key joins for navigation and display. The arrays in
-`snapshot` retain the order needed for projections. -/
+`records` retain the order needed for projections. -/
 structure Lookup where
-  snapshot : Snapshot
+  records : Records
   models : Std.HashMap RealizationKey RealizationRow
   requirements : Std.HashMap RequirementKey RequirementRow
   relations : Std.HashMap TranslationKey RelationIncidence
 
-def Snapshot.lookup (data : Snapshot) : Lookup := {
-  snapshot := data
+def Records.lookup (data : Records) : Lookup := {
+  records := data
   models := .ofArray (data.realizations.map fun row => (row.key, row))
   requirements := .ofArray (data.requirements.map fun row => (row.key, row))
   relations := .ofArray (data.relations.map fun row => (row.key, row)) }
@@ -266,7 +275,7 @@ private def subjectIssues (r : Registry) (subject : Subject)
 
 /-- Capture each holder and each check once, before restricting published pages. -/
 def records (r : Registry) (docs : RealizationDocuments.Capture)
-    (specifications : Std.HashMap RealizationKey (Array Name) := {}) : Snapshot := Id.run do
+    (specifications : Std.HashMap RealizationKey (Array Name) := {}) : Records := Id.run do
   let mut evidence : Std.HashMap RequirementKey (Array EvidenceRow) := {}
   for value in r.evidence do
     let selected := (r.selectedReview value.requirement).toOption == some (some value.id)

@@ -779,7 +779,8 @@ run_cmd liftTermElabM do
   let docA : DocumentKey := { context := Context.forSystem `rocq `PackageA, path := "missing.v" }
   let docB : DocumentKey := { context := Context.forSystem `rocq `PackageB, path := "missing.v" }
   let multiDocSnapshot := { snapshot with sourceDiagnostics := { documents := #[(docA, documentIssue), (docB, documentIssue)] } }
-  let decodedFrontier ← obtain (fromJson? (α := Informal.Frontier.Snapshot) (toJson multiDocSnapshot.frontier))
+  let (_, exported, _) := multiDocSnapshot.completionWithFrontier
+  let decodedFrontier ← obtain (fromJson? (α := Informal.Frontier.Snapshot) (toJson exported))
   let unattachedRows := decodedFrontier.sourceDiagnostics.filter (·.diagnostic == documentIssue)
   ensure (unattachedRows.size == 2 &&
     unattachedRows.any (fun r => r.node.isAnonymous && r.document == some docA) &&

@@ -292,7 +292,7 @@ private def Index.slug (index : Index) (key : Realizations.RealizationKey) (fall
   | none => fallback
 
 def Index.ofLookup (lookup : Frontier.Lookup) : Index := Id.run do
-  let data := lookup.snapshot
+  let data := lookup.records
   let mut byNode : NameMap (Array Frontier.RealizationRow) := {}
   for row in data.realizations do
     byNode := byNode.insert row.key.node ((byNode.getD row.key.node #[]).push row)
@@ -313,12 +313,12 @@ def Index.ofLookup (lookup : Frontier.Lookup) : Index := Id.run do
       linkedByNode := linkedByNode.insert node ((linkedByNode.getD node #[]).push link)
   return { index with linkedByNode }
 
-def Index.ofSnapshot (data : Frontier.Snapshot) : Index := ofLookup data.lookup
+def Index.ofRecords (data : Frontier.Records) : Index := ofLookup data.lookup
 
 /-- Live and offline consumers use the same projection. -/
 def Index.build (registry : Translations.Registry)
     (specificationNames : Std.HashMap Realizations.RealizationKey (Array Name) := {}) : Index :=
-  ofSnapshot (Frontier.records registry (RealizationDocuments.capture registry) specificationNames)
+  ofRecords (Frontier.records registry (RealizationDocuments.capture registry) specificationNames)
 
 private def Index.address (index : Index) (endpoint : Translations.Endpoint) : Address :=
   { key := endpoint.realization
