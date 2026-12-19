@@ -101,7 +101,8 @@
 
 - The external reference blueprints live in their own repositories:
   `ejgallego/verso-noperthedron`, `ejgallego/verso-sphere-packing`,
-  `ejgallego/verso-flt`, and `ejgallego/verso-carleson`.
+  `ejgallego/verso-flt`, `ejgallego/verso-carleson`, and
+  `ejgallego/verso-fourier`.
 - A smaller starter example, a reusable template, and `lake exe bp new` are
   planned but not landed yet.
 - Published reference-blueprint project/release targets are declared in

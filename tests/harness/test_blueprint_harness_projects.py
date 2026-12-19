@@ -287,6 +287,7 @@ class BlueprintHarnessProjectsTests(unittest.TestCase):
             "spherepackingblueprint": "https://github.com/ejgallego/verso-sphere-packing.git",
             "verso-noperthedron": "https://github.com/ejgallego/verso-noperthedron.git",
             "verso-carleson": "https://github.com/ejgallego/verso-carleson.git",
+            "verso-fourier": "https://github.com/ejgallego/verso-fourier.git",
         }
         external_release_ids: set[str] = set()
         for project in projects[1:]:
