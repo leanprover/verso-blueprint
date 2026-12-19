@@ -208,6 +208,47 @@ class TestBlueprintGroupPreview:
         expect(panel0_again).to_have_count(0)
         assert_no_runtime_errors(errors)
 
+    def test_group_retries_after_invalid_table_and_uses_a_valid_copy(
+        self, server: str, page: Page
+    ):
+        errors = record_runtime_errors(page)
+        page.goto(f"{server}/Group-Previews/")
+        wrap = page.locator(
+            '.bp_wrapper[title="group_target"] .bp_extra_slot_group .bp_relation_wrap'
+        ).first
+        chip = wrap.locator(".bp_relation_chip")
+        table = wrap.locator(":scope > script.bp-relation-table")
+        original = table.text_content()
+        assert original
+        diagnostic = "Blueprint: missing or invalid group table 'preview_group'"
+
+        # Neither a broken table nor an empty popup should survive the failed open.
+        invalid_tables = ("{", "[]", "[null]")
+        for payload in invalid_tables:
+            table.evaluate("(node, data) => { node.textContent = data; }", payload)
+            with page.expect_console_message(lambda msg: msg.text == diagnostic, timeout=5000):
+                panel = open_relation_popup(page, chip)
+            expect(chip).to_have_attribute("aria-expanded", "false")
+            expect(panel).to_have_count(0)
+
+        # Nested blocks may supply another copy. Recover on the original chip
+        # even when its own script is still broken and comes first in the DOM.
+        table.evaluate(
+            """(node, data) => {
+                const copy = node.cloneNode(false);
+                copy.textContent = data;
+                document.body.appendChild(copy);
+            }""",
+            original,
+        )
+        panel = open_relation_popup(page, chip)
+        expect(panel.locator(".bp_relation_item")).to_have_count(3)
+        expect(panel.locator(".bp_relation_preview_body")).to_contain_text(
+            "First peer in the same group."
+        )
+        assert errors.count(diagnostic) == len(invalid_tables)
+        assert_no_runtime_errors(errors)
+
     def test_group_shared_table_preserves_unavailable_preview_and_links(
         self, server: str, page: Page
     ):
