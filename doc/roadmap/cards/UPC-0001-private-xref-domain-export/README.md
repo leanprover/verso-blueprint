@@ -66,4 +66,5 @@ find page.
 
 Blueprint filters traversal domains after traversal, writes the filtered
 `xref.json`, and replaces the xref payload embedded in the generated find page
-after Verso HTML emission.
+after Verso HTML emission. Because Verso has already hashed the original script
+into the page's content security policy, the rewrite must replace that hash too.
