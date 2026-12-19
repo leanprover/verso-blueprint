@@ -1,0 +1,307 @@
+/-
+Copyright (c) 2026 Lean FRO LLC. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Author: Emilio J. Gallego Arias
+-/
+import VersoBlueprint.Realizations.Policy
+import VersoBlueprint.Informal.RealizationDocuments
+
+/-! Project-wide records shared by live and saved-site readers. Identity,
+direct contract membership, prerequisites and current blockers are independent. -/
+
+namespace Informal.Frontier
+open Lean Realizations Translations Validation
+
+inductive EdgePurpose where
+  | citation
+  | validation
+  deriving Inhabited, Repr, BEq, ToJson, FromJson
+
+structure Resolution where
+  requirements : Array RequirementKey := #[]
+  diagnostic : Option Diagnostic := none
+  deriving Inhabited, Repr, ToJson, FromJson
+
+/-- Status of this citation at the exact destination of a policy target. -/
+structure CitationCheck where
+  target : RealizationKey
+  destination : RealizationBase
+  status : Status
+  /-- Exact destination roles whose contracts have yet to complete. -/
+  outstanding : Array RealizationKey := #[]
+  deriving Inhabited, Repr, BEq, Ord, ToJson, FromJson
+
+/-- An authored incidence with its exact captured resolution. A failed
+selection can still carry individually identified prerequisite contracts. -/
+structure UseEdge where
+  source : RealizationKey
+  authoredSelector : AuthoredTarget
+  selectedTargets : Array RealizationKey
+  edgePurpose : EdgePurpose
+  resolutionOutcome : Resolution
+  origin : Data.UseOrigin
+  intent : Data.UseIntent
+  defaultVisible : Bool
+  ordinaryNative : Bool := false
+  citationChecks : Array CitationCheck := #[]
+  deriving Inhabited, Repr, ToJson, FromJson
+
+inductive Action where
+  | createTarget (target : RealizationKey)
+  | finishNative (requirement : RequirementKey)
+  | reviewCorrespondence (requirement : RequirementKey)
+  deriving Inhabited, Repr, BEq, Ord, DecidableEq, Hashable, ToJson, FromJson
+
+/-- Exact anchors keep actions reachable even for helpers without rendered rows. -/
+structure ActionRow where
+  action : Action
+  anchors : Array RealizationKey
+  deriving Inhabited, Repr, BEq, Ord, ToJson, FromJson
+
+/-- Compact evidence for a selected unfinished judgment. Preserve exact blockers
+without copying source text or diagnostic provenance into the frontier. -/
+structure Reasons where
+  codes : Array String := #[]
+  blockedBy : Array RequirementKey := #[]
+  deriving Inhabited, Repr, ToJson, FromJson
+
+structure OpenResult extends Reasons where
+  status : Status
+  deriving Inhabited, Repr, ToJson, FromJson
+
+structure OpenRealization extends OpenResult where
+  key : RealizationKey
+  deriving Inhabited, Repr, ToJson, FromJson
+
+structure Delivery where
+  target : RealizationBase
+  slot : ObligationSlot
+  deriving Inhabited, Repr, ToJson, FromJson
+
+/-- A proves relation selects the whole translation. Other relations may
+select two independent judgments, with a shared optional policy owner. -/
+structure OpenRelation where
+  delivery? : Option Delivery := none
+  translation? : Option OpenResult := none
+  coverage? : Option OpenResult := none
+  correspondence? : Option OpenResult := none
+  deriving Inhabited, Repr, ToJson, FromJson
+
+/-- A result recorded for a requirement: a native check or proof, or a review. -/
+structure EvidenceRow where
+  /-- `check`, `proof` or `review`. -/
+  kind : String
+  /-- `passed`, `failed`, `unavailable` or `notApplicable`. -/
+  outcome : String
+  /-- The reviewer of a review. -/
+  reviewer : String := ""
+  /-- It was recorded for the requirement's current content and contract. -/
+  current : Bool
+  /-- When not current, the registry's code for why, such as `stale-content`. -/
+  mismatch : String := ""
+  /-- The review the project selected for its requirement. -/
+  selected : Bool := false
+  /-- The reviewer's note on a review. -/
+  note : String := ""
+  /-- The axioms the checked declaration relies on, as Lean reports them. Listed,
+  not judged: an axiom policy is a separate requirement. -/
+  assumptions : Array String := #[]
+deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
+
+/-- The public part of an expectation. Provider goals may contain private document paths. -/
+inductive Contract where
+  | check (validator : String)
+  | review (criterion reviewer : String)
+  | proofTarget
+  | proof (witness : String)
+  | proves (witness : String)
+  deriving Inhabited, Repr, BEq, ToJson, FromJson
+
+structure Issue where
+  code : String
+  message : String
+  deriving Inhabited, Repr, ToJson, FromJson
+
+structure RequirementRow where
+  key : RequirementKey
+  prerequisites : Array RequirementKey
+  status : Status
+  contract : Contract
+  localStatus : Status
+  blockedBy : Array RequirementKey := #[]
+  issues : Array Issue := #[]
+  evidence : Array EvidenceRow := #[]
+  /-- Present exactly when this judgment counts as unfinished work. -/
+  openCodes? : Option (Array String) := none
+  ordinaryNative : Bool := false
+  deriving Inhabited, Repr, ToJson, FromJson
+
+structure ClaimRow where
+  name : Name
+  interpretation : String
+  assumptions : Array String := #[]
+  standing : Standing
+  required : Array RequirementKey := #[]
+  deriving Inhabited, Repr, ToJson, FromJson
+
+/-- All endpoints in authored order. Navigation follows only semantic endpoints. -/
+structure RelationIncidence where
+  key : TranslationKey
+  kind : TranslationKind
+  source : Array Endpoint
+  target : Array Endpoint
+  standing : Standing := .unassessed
+  required : Array RequirementKey := #[]
+  claims : Array ClaimRow := #[]
+  issues : Array Issue := #[]
+  coverageResult : Option Status := none
+  correspondenceResult : Option Status := none
+  openRequests? : Option OpenRelation := none
+  deriving Inhabited, Repr, ToJson, FromJson
+
+def semanticKeys (endpoints : Array Endpoint) : Array RealizationKey :=
+  endpoints.filterMap fun ep => if ep.role == .semantic then some ep.realization else none
+
+/-- A project can include endpoint identities outside the pages it publishes. -/
+structure RealizationRow where
+  key : RealizationKey
+  system : Option Name := none
+  /-- First source format when the node is outside the published pages. -/
+  externalFormat? : Option Name := none
+  planned : Bool := false
+  project : String
+  declarations : Array String := #[]
+  documents : Array RealizationDocuments.Selection := #[]
+  standing : Standing
+  required : Array RequirementKey := #[]
+  issues : Array Issue := #[]
+  witnesses : Array TranslationKey := #[]
+  deriving Inhabited, Repr, ToJson, FromJson
+
+structure ProofRequest where
+  key : RequirementKey
+  specifications : Array String := #[]
+  deriving Inhabited, Repr, ToJson, FromJson
+
+/-- A source or provider diagnostic associated with an admitted concept, a
+site-level policy/check (`node == .anonymous, document == none`), or an
+unattached source document (`node == .anonymous, document == some doc`). -/
+structure NodeDiagnostic where
+  node : Name
+  document : Option DocumentKey := none
+  diagnostic : Diagnostic
+  deriving Inhabited, Repr, BEq, Ord, ToJson, FromJson
+
+/-- The project-wide incidence and requirement graph. Registry order is significant. -/
+structure Snapshot where
+  realizations : Array RealizationRow := #[]
+  proofTargets : Array ProofRequest := #[]
+  uses : Array UseEdge := #[]
+  requirements : Array RequirementRow := #[]
+  relations : Array RelationIncidence := #[]
+  actions : Array ActionRow := #[]
+  sourceDiagnostics : Array NodeDiagnostic := #[]
+  openRealizations? : Option (Array OpenRealization) := none
+  deriving Inhabited, Repr, ToJson, FromJson
+
+def Snapshot.documentDigests (data : Frontier.Snapshot) : Std.HashSet String :=
+  data.realizations.foldl (fun acc r => r.documents.foldl (fun out doc =>
+    match doc.digest with
+    | none => out
+    | some digest => out.insert digest) acc) {}
+
+/-- One set of exact-key joins for navigation and display. The arrays in
+`snapshot` retain the order needed for projections. -/
+structure Lookup where
+  snapshot : Snapshot
+  models : Std.HashMap RealizationKey RealizationRow
+  requirements : Std.HashMap RequirementKey RequirementRow
+  relations : Std.HashMap TranslationKey RelationIncidence
+
+def Snapshot.lookup (data : Snapshot) : Lookup := {
+  snapshot := data
+  models := .ofArray (data.realizations.map fun row => (row.key, row))
+  requirements := .ofArray (data.requirements.map fun row => (row.key, row))
+  relations := .ofArray (data.relations.map fun row => (row.key, row)) }
+
+private def outcomeText : Validation.Outcome → String
+  | .passed => "passed"
+  | .failed => "failed"
+  | .unavailable => "unavailable"
+  | .notApplicable => "notApplicable"
+
+private def evidenceOf (registry : Translations.Registry) (value : Validation.Evidence)
+    (selected : Bool) : EvidenceRow :=
+  let suitability : Option (Option String) := do
+    let contract ← registry.requirement? value.requirement
+    let binding ← registry.bindingFor value.requirement
+    return value.mismatch? contract binding
+  let mismatch := suitability.join.getD ""
+  let current := suitability == some none
+  match value.observation with
+  | .check o =>
+    { kind := "check", outcome := outcomeText o.outcome, current, mismatch, assumptions := o.assumptions }
+  | .proof o =>
+    { kind := "proof", outcome := outcomeText o.outcome, current, mismatch, assumptions := o.assumptions }
+  | .review o =>
+    { kind := "review", outcome := outcomeText o.outcome, current, mismatch, selected
+      reviewer := o.reviewer.toString (escape := false), note := o.explanation }
+
+private def contractOf : Expectation → Contract
+  | .check n => .check (n.toString (escape := false))
+  | .review c r => .review (c.toString (escape := false)) (r.toString (escape := false))
+  | .proofTarget _ => .proofTarget
+  | .proof _ witness => .proof witness.native
+  | .proves witness => .proves witness.native
+
+private def issues (diags : Array Diagnostic) : Array Issue :=
+  diags.map fun d => ⟨d.code, d.message⟩
+
+private def subjectIssues (r : Registry) (subject : Subject)
+    (required : Array RequirementKey) : Array Issue :=
+  let result := r.resultFor subject
+  if result.complete then #[] else
+    let explained := required.flatMap fun key => (r.resultForRequirement key).diagnostics
+    issues (result.diagnostics.filter (!explained.contains ·))
+
+/-- Capture each holder and each check once, before restricting published pages. -/
+def records (r : Registry) (docs : RealizationDocuments.Capture)
+    (specifications : Std.HashMap RealizationKey (Array Name) := {}) : Snapshot := Id.run do
+  let mut evidence : Std.HashMap RequirementKey (Array EvidenceRow) := {}
+  for value in r.evidence do
+    let selected := (r.selectedReview value.requirement).toOption == some (some value.id)
+    let row := evidenceOf r value selected
+    evidence := evidence.alter value.requirement fun prior => some ((prior.getD #[]).push row)
+  let requirements := r.requirements.map fun req =>
+    let result := r.resultForRequirement req.key
+    let localResult := r.localResult req.key
+    { key := req.key, prerequisites := req.prerequisites, contract := contractOf req.expected
+      status := result.status, localStatus := localResult.status, blockedBy := result.blockedBy
+      issues := if localResult.complete then #[] else issues localResult.diagnostics
+      evidence := evidence.getD req.key #[] : RequirementRow }
+  let relations := r.translations.map fun tr =>
+    let claims := (r.claimsForTranslation tr.key).map fun c =>
+      { name := c.key.name, interpretation := c.interpretation
+        assumptions := c.assumptions, standing := r.standingFor (.claim c.key), required := c.required : ClaimRow }
+    let subject := Subject.translation tr.key
+    { key := tr.key, kind := tr.kind, source := tr.source, target := tr.target, required := tr.required
+      claims, standing := r.standingFor subject
+      issues := subjectIssues r subject (tr.required ++ claims.flatMap (·.required))
+      coverageResult := (r.coverageResult tr.key).map (·.status)
+      correspondenceResult := (r.correspondenceResult tr.key).map (·.status) : RelationIncidence }
+  let realizations := (r.realizations.qsort fun a b => compare a.key b.key == .lt).map fun model =>
+    let subject := Subject.realization model.key
+    let standing := r.standingFor subject
+    let required := model.requirements
+    { key := model.key, system := model.context.system, planned := model.isPlanned
+      project := model.context.project.toString (escape := false)
+      declarations := model.declarations.map (·.object.native)
+      documents := model.documents.map (docs.selections[·]!)
+      standing, required, issues := subjectIssues r subject required
+      witnesses := if standing == .linked then r.linkedWitnessesFor model.key else #[] : RealizationRow }
+  let proofTargets := r.proofTargets.filterMap fun key => do
+    let .realization model := key.subject | none
+    return { key, specifications := (canonical (specifications.getD model #[])).map Name.toString : ProofRequest }
+  return { requirements, relations, realizations, proofTargets }
+
+end Informal.Frontier

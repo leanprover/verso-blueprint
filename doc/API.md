@@ -769,9 +769,9 @@ complete transitive cone (including settled ancestors and completed relations)
 with full typed `PathStep` records (identifying both `source` and `target` by
 realization or requirement key, including hops through translation and claim
 reviews), full `UseEdge` `selection` objects, and full relation records
-(`RealizationDisplay.Link` for rendered relations, and `RelationIncidence` with
-`key`, `kind`, `source`, `target`, and `standing` for off-site relations without a
-display row). Similarly, `vbp query prose-backlog [--ready-only] [--full]` and
+(`RealizationDisplay.Link` for rendered relations, and a summary with
+`key`, `kind`, semantic `source` and `target` keys, `standing` and any
+`openRequests` for relations without a displayed endpoint). Similarly, `vbp query prose-backlog [--ready-only] [--full]` and
 `vbp query diagnostics [--full]` default to compact summaries (with multi-node
 list selectors `labels`, `work-queue`, default `prose-backlog`, `metadata`,
 `search`, and `code` omitting unset triage fields, redundant `authoredLabel`,
@@ -1372,8 +1372,9 @@ counts nodes with prose and no native role. Neither count bounds the other.
 The generator uses `snapshot.completionWithFrontier` to produce the completion
 index and frontier together. It stores only unfinished judgments, attached to
 their existing requirement and relation rows or listed in `openRealizations`.
-Full frontier queries may include these `openRequests` and `openReasons`
-fields. The CLI checks the uniqueness of outstanding identities and reconciles
+Relation rows carry `openRequests`. A requirement counts as unfinished
+when its `openCodes` field is present, including an empty array. Its current
+causes are in `blockedBy`. The CLI checks the uniqueness of outstanding identities and reconciles
 the blueprint and node counts on load. When a relation records a policy delivery,
 the CLI also checks its direction, endpoints and slot. Matching endpoints alone
 do not establish policy ownership. The bundled browser runtime does not decode
@@ -1427,13 +1428,41 @@ contract, and `waiting` indicates locally complete checks with open
 prerequisites. A node can have a complete proof and an unfinished
 implementation. An authored expectation on the selected proof realization
 contributes to that proof's standing. Correspondence reviews and declaration
-checks keep their detailed labeled results in `manifest.nodes[].realizations`
-and `manifest.frontier`. Source-only producer previews are uncaptured.
+checks are recorded in `manifest.frontier`. Source-only producer previews
+are uncaptured.
 
-Each manifest node row carries `realizations`, a display projection built by
-`Informal.RealizationDisplay.Index` directly from the admitted registry. It
-lists realizations and links with their exact keys, readable slugs, and
-`standing`. The registry's standing values, in order, are `missing`, `stub`,
+### Realization records and node queries
+
+The project snapshot stores `realizations`, `requirements`, `relations` and
+`proofTargets` once. A node row identifies a published page. To read the
+same node view as the CLI, build one index for the site and reuse it.
+
+```lean
+def readNode (file : Informal.PreviewManifest.File) (label : String) :
+    Option Informal.RealizationDisplay.Node := do
+  let row ← file.findNodeRow? label
+  return file.realizationIndex.node row.label
+```
+
+For a batch, bind `let index := file.realizationIndex` outside the loop.
+For a live registry, use `Informal.RealizationDisplay.Index.build registry`.
+Both paths derive slugs, link membership, views and explanations from the
+same records. The CLI fields described below belong to the resulting view.
+
+* `required` lists the ordered checks selected by a realization, relation
+  or claim. A separate audit may have the same subject.
+* `prerequisites` on a check records its contract. `blockedBy` records its
+  current causes. A cause can name a retired check with no live row.
+* Relation `source` and `target` hold ordered endpoints. Each endpoint has
+  a `realization` key and a `role`. Both `target` and `context` place the
+  link on cards. Only `target` participates in navigation. Keep the
+  project relation order when grouping by node.
+* A generated policy link with a missing or planned target is visible if it
+  selects a check or carries a claim, including a claim without checks.
+  Excluding a page leaves its endpoint identities available. The published
+  site omits off-site document selections and unreferenced text.
+
+The registry's standing values, in order, are `missing`, `stub`,
 `unfinished`, `unassessed`, `review-out-of-date`, `awaiting-review`, `waiting`,
 `linked`, and `complete`. A link also carries `coverageResult` and
 `correspondenceResult` as independent statuses, with `null` for an inapplicable
@@ -1474,7 +1503,7 @@ and status. Native standing continues to describe available native content.
 
 `realizations.prerequisites` holds the requirements elsewhere that the node's open
 requirements wait on, directly or through others, so every chain can be followed
-from the node row alone. Each requirement carries its `ref` (the node, subject
+from a single query response. Each requirement carries its `ref` (the node, subject
 and name to look it up by), its `status` with prerequisites and `localStatus` on
 its own evidence, `reviewOutOfDate` for a stale selected review, its `reasons`
 with stable diagnostic codes, the `waitsOn` references it is blocked by,
@@ -1505,7 +1534,7 @@ facet-level `explanations` list. An optional prose facet can report `no-requirem
 the node has met all requested obligations.
 
 Pages and the CLI both compute the facet list with
-`Informal.RealizationDisplay.Node.explanations` from the node row. Each explanation has the subject (`kind`, `name`), its
+`Informal.RealizationDisplay.Node.explanations` on the derived view. Each explanation has the subject (`kind`, `name`), its
 `standing`, its own `reasons`, the requirements still open in
 `blocking`, and in `causes` the requirements where the chains of what they wait
 on end: requirements whose own evidence fails or that sit in a cycle, possibly

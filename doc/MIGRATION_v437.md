@@ -649,11 +649,19 @@ the parent cache record carries just `codeOverrides`. Otherwise the record is ab
 
 ## Policy identities and manifest schema 40
 
-The saved manifest no longer stores language views. Lean callers use
-`Informal.RealizationDisplay.Node.views`. The CLI still returns `realizations.views`
-in both modes.
+Regenerate sites and rebuild compiled document generators. Replace
+`row.realizations` with `file.realizationIndex.node row.label`. Bind the index
+once for repeated lookups. For an in-memory rendering model use
+`Informal.RealizationDisplay.Index.ofSnapshot model.frontier`. The CLI
+still returns `realizations.views` in both modes.
 
-Read the realization inventory from `RenderNode` or the manifest's `NodeRow`.
+Read the project records from `frontier`. Join direct `required` keys to
+`requirements`, and use `blockedBy` for current causes. The former
+`openReasons` field becomes `openCodes` with causes on the check itself.
+Relation endpoints now pair `realization` with `role`. Use
+`Informal.Frontier.semanticKeys` for navigation. See
+[Realization records and node queries](API.md#realization-records-and-node-queries).
+
 `BlockData` and `BlockRender.RenderedContent` carry only the assessment and
 completion counts used by the heading. Drop the `realizations` argument
 to `PreviewManifest.Entry.blockData`.

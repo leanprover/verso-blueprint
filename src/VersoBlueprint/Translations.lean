@@ -286,9 +286,13 @@ private def Registry.isReviewRequirement (r : Registry) (key : RequirementKey) :
 
 /-- Whether a translation has an attached claim or an explicitly required
 review contract. A coverage-only formalization can complete without either. -/
+def hasCorrespondenceContract (owner : TranslationKey) (hasClaims : Bool)
+    (required : Array RequirementKey) (isReview : RequirementKey → Bool) : Bool :=
+  hasClaims || required.any fun key => key.subject == .translation owner && isReview key
+
 def Registry.hasCorrespondenceContract (r : Registry) (relation : Translation) : Bool :=
-  !(r.claimsForTranslation relation.key).isEmpty ||
-    relation.required.any fun key => key.subject == .translation relation.key && r.isReviewRequirement key
+  Translations.hasCorrespondenceContract relation.key (!(r.claimsForTranslation relation.key).isEmpty)
+    relation.required r.isReviewRequirement
 
 /-- Whether a translation kind can attest that its semantic endpoints say the
 same thing, given the presence or absence of its correspondence contract. -/

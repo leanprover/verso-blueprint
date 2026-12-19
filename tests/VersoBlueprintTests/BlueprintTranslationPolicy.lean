@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprint.Realizations.Completion
+import VersoBlueprint.Informal.RealizationDisplay
 import VersoBlueprintTests.BlueprintRealizations
 import VersoBlueprint.Realizations.Assessment
 import VersoBlueprintTests.BlueprintTranslationPolicy.DependencyOwner
@@ -351,6 +352,14 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
     ((r.localResult dependency).complete && (r.resultForRequirement dependency).status == .blocked &&
       (r.resultForRequirement dependency).blockedBy == canonical #[q, judgment])
   let saved ← savedFrontier r quarantined
+  let view := (RealizationDisplay.Index.ofSnapshot saved).node main
+  let live := (RealizationDisplay.Index.build r).node main
+  let some check := saved.requirements.find? (·.key == dependency)
+    | throw <| IO.userError "Lost dependent check"
+  expect "retired keys explain the surviving check without restoring its original contract"
+    (check.prerequisites.isEmpty && check.blockedBy == canonical #[q, judgment] &&
+      view == live && view.prerequisites.map (·.ref.key) == canonical #[q, judgment] &&
+      view.prerequisites.all (·.status == .unassessed))
   expect "retired checks survive as causes without becoming live requirements again"
     (!saved.requirements.any (fun row => row.key == q || row.key == judgment) &&
       (saved.openRealizations?.getD #[]).any (fun row =>

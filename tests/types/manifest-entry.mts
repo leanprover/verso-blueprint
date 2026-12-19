@@ -96,35 +96,18 @@ const visual: BlueprintGraphNodeVisual = {
 };
 const row: BlueprintManifestNode = {
   label: "code-only", primaryKey: "code-only--statement", bodyless: null, assessment: null, completion: null,
-  realizations: { realizations: [], links: [], proofTargets: [], prerequisites: [] },
 };
 const proseKey = { node: "thm", origin: "P", format: "verso", role: "statement" };
 const leanKey = { ...proseKey, format: "lean" };
-// A populated realization record checks the closed string unions end to end.
-const realizedRow: BlueprintManifestNode = {
-  label: "thm", primaryKey: "thm--statement", bodyless: null, assessment: null, completion: null,
-  realizations: {
-    realizations: [{
-      key: proseKey, system: null, planned: false,
-      slug: "verso.statement", language: "verso", project: "P", role: "statement",
-      declarations: [], documents: [], standing: "linked",
-      requirements: [], reasons: [], checkedThrough: ["readerCorrespondence"],
-    }],
-    links: [{
-      key: { authored: { project: "P", name: "readerCorrespondence" } },
-      coverageResult: null, correspondenceResult: "complete",
-      name: "readerCorrespondence", kind: "correspondence",
-      source: [{ key: proseKey, system: null, node: "thm", slug: "verso.statement", role: "target" }],
-      target: [{ key: leanKey, system: "lean", node: "thm", slug: "lean.statement", role: "context" }],
-      standing: "complete", hasCorrespondenceContract: true, reviewers: [], requirements: [], reasons: [],
-      claims: [{ name: "alignment", interpretation: "The statements agree", assumptions: [],
-        standing: "complete", reviewers: [], requirements: [] }],
-    }],
-    proofTargets: [],
-    prerequisites: [],
-  },
+const realizedLink: BlueprintManifestFile["frontier"]["relations"][number] = {
+  key: { authored: { project: "P", name: "readerCorrespondence" } },
+  coverageResult: null, correspondenceResult: "complete", kind: "correspondence",
+  source: [{ realization: proseKey, role: "target" }],
+  target: [{ realization: leanKey, role: "target" }],
+  standing: "complete", required: [], issues: [],
+  claims: [{ name: "alignment", interpretation: "The statements agree", assumptions: [],
+    standing: "complete", required: [] }],
 };
-const realizedLink = realizedRow.realizations.links[0];
 if (realizedLink) {
   // @ts-expect-error Endpoint roles are `target` or `context`.
   const invalidRole: "source" = realizedLink.source[0]!.role;
@@ -150,11 +133,17 @@ const manifestFile: BlueprintManifestFile = {
         outstanding: [{ ...leanKey, role: "proof" }],
       }],
     }],
+    realizations: [{
+      key: proseKey, system: null, planned: false, project: "P", declarations: [],
+      documents: [], standing: "linked", required: [], issues: [], witnesses: [realizedLink.key],
+    }],
+    proofTargets: [],
     requirements: [{
+      contract: { check: { validator: "check" } }, localStatus: "pending", issues: [], evidence: [], blockedBy: [],
       key: { subject: { realization: { key: leanKey } }, name: "coverage" },
       prerequisites: [], status: "pending", ordinaryNative: false,
     }],
-    relations: [{ key: { policy: { obligation: { kind: "formalization", source: proseKey, target: { node: leanKey.node, origin: leanKey.origin, format: leanKey.format }, slot: "statement" } } }, kind: "formalization", source: [proseKey], target: [leanKey], standing: "complete" }],
+    relations: [realizedLink],
     actions: [{ anchors: [proseKey], action: { createTarget: {
       target: { node: "test", origin: "LeanPort", format: "lean", role: "statement" },
     } } }],
@@ -189,4 +178,4 @@ if (rowAssessment) {
   const assignedLegacy: BlueprintNodeAssessment = { ...rowAssessment, details: null };
   void [details, assignedLegacy];
 }
-void [visual, row, realizedRow, manifestFile, rowAssessment];
+void [visual, row, realizedLink, manifestFile, rowAssessment];

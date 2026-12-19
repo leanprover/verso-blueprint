@@ -436,11 +436,12 @@ private def input (keys : Array DocumentKey) (other : String) : Input := {
 private def project (keys : Array DocumentKey) (text := "other\n") :
     TermElabM (Option ContentBinding × Array RealizationDocuments.Selection × Array RealizationDocuments.Payload) := do
   let .ok registry := admit (input keys text) | throwError "Document fixture rejected"
-  let index := RealizationDisplay.Index.build registry
-  let node := index.node `X
+  let documents := RealizationDocuments.capture registry
+  let records := Frontier.records registry documents
+  let node := (RealizationDisplay.Index.ofSnapshot records).node `X
   let #[row] := node.realizations | throwError "Missing realization"
-  let payloads := index.documents.payloads
-  let used := node.collectDocumentDigests {}
+  let payloads := documents.payloads
+  let used := records.documentDigests
   ensure (RealizationDocuments.validate payloads used).isOk "Invalid document table"
   ensure (RealizationDocuments.validate #[] used).toOption.isNone "Accepted a missing payload"
   ensure (RealizationDocuments.validate (payloads.modify 0 fun p => { p with text := "wrong" }) used).toOption.isNone
@@ -478,9 +479,10 @@ run_cmd liftTermElabM do
     realizations := base.realizations ++ #[
       add `prose (account `verso verso), add `native (account `lean native)] }
     | throwError "Separately rendered document fixture rejected"
-  let index := RealizationDisplay.Index.build registry
+  let documents := RealizationDocuments.capture registry
+  let index := RealizationDisplay.Index.ofSnapshot (Frontier.records registry documents)
   let docs := (index.node key.node).realizations.flatMap (·.documents)
-  let #[payload] := index.documents.payloads | throwError "Expected only the Markdown payload"
+  let #[payload] := documents.payloads | throwError "Expected only the Markdown payload"
   ensure (payload.text == sharedText && docs.size == 3 &&
     docs.any (fun d => d.format == `markdown && d.digest == some payload.digest) &&
     docs.any (fun d => d.format == `verso && d.digest.isNone) &&

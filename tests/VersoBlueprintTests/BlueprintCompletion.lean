@@ -148,10 +148,11 @@ run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
   unless code == 0 do throw <| IO.userError s!"Could not render the port: {messages}"
   let site ← VersoBlueprint.Vbp.readManifestForSite output
   let index := site.index
+  let displays := site.realizationIndex
   let query := VersoBlueprint.Vbp.Navigation.prepare site
   for root in #[stmt `A, stmt `B, contextKey] do
     let some row := index.nodesByLabel[root.node]? | throw <| IO.userError "Missing port node"
-    let #[shown] := row.realizations.links | throw <| IO.userError "Expected one visible link"
+    let #[shown] := (displays.node row.label).links | throw <| IO.userError "Expected one visible link"
     unless shown.key == link && shown.requirements.map (·.ref.key) == #[review] &&
         shown.source.map (fun ep => (ep.key, ep.role)) == #[(stmt `A, .semantic), (contextKey, .context)] &&
         shown.target.map (·.key) == #[stmt `B] do
@@ -164,6 +165,21 @@ run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
   let some #[route] := query.reachableActions? proof | throw <| IO.userError "Missing proof request"
   unless route.action == .createTarget proof && route.path.isEmpty do
     throw <| IO.userError "The requested proof must be reachable at its own key before a witness exists"
+
+  -- Publish the source page alone. Neither the context nor the target has
+  -- a page, but both must retain their exact addresses and endpoint roles.
+  let excerpt := { book.toPart with content := book.toPart.content.extract 0 1 }
+  let cfg := { config with destination := output / "excerpt" }
+  let (messages, code) ← IO.FS.withIsolatedStreams <|
+    PreviewManifest.blueprintMainWithPreviewData excerpt [] (by exact extension_impls%)
+      (config := cfg) (model := model)
+  unless code == 0 do throw <| IO.userError s!"Could not render the excerpt: {messages}"
+  let partialSite ← VersoBlueprint.Vbp.readManifestForSite cfg.destination
+  unless partialSite.nodes.map (·.label) == #[`A] &&
+      (partialSite.realizationIndex.node `A) == displays.node `A &&
+      partialSite.frontier.realizations.any (fun r => r.key == stmt `B && !r.planned) &&
+      partialSite.frontier.realizations.all (fun r => r.key.node == `A || r.documents.isEmpty) do
+    throw <| IO.userError s!"Off-site endpoints changed the source card: {partialSite.nodes.map (·.label)}"
 
 run_cmd liftTermElabM do
   let .ok snapshot ← Assessment.run | throwError "Could not assess the requested proof"

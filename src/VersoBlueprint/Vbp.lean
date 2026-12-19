@@ -108,7 +108,7 @@ private def nodeStatusJson (manifest : ManifestFile) (row : NodeRow)
         ("sourceSnapshotStatus", decl.provedStatus.reportJson)]
   let sourceDiagnostics := manifest.frontier.sourceDiagnostics.filterMap fun entry =>
     if entry.node == row.label then some (toJson entry.diagnostic) else none
-  let validation := Json.mkObj <| assessmentFields row actionableStage? ++
+  let validation := Json.mkObj <| assessmentFields (manifest.realizationIndex.node row.label) row actionableStage? ++
     (if assessment?.isSome then [
       ("sourceDiagnostics", Json.arr sourceDiagnostics),
       ("externalDeclarationChecks", Json.arr nativeDeclarations)]
@@ -401,7 +401,7 @@ private def querySelectors : List QuerySelector := [
     responseJson [
       ("label", nameJson row.label),
       ("asOf", Json.str (if row.assessment.isSome then "captured-build" else "uncaptured")),
-      ("realizations", realizationsJson manifest row.realizations full)
+      ("realizations", realizationsJson manifest (manifest.realizationIndex.node row.label) full)
     ],
   -- Selected work and facet-level popup details are independent projections.
   QuerySelector.oneNode "why-not-complete" fun manifest row node _ =>
@@ -414,7 +414,7 @@ private def querySelectors : List QuerySelector := [
       ("scope", Json.str "node"),
       ("outstanding", Json.arr (outstandingPage manifest (some row.label) 0
         (row.completion.map (·.total) |>.getD 0))),
-      ("explanations", toJson row.realizations.explanations)
+      ("explanations", toJson (manifest.realizationIndex.node row.label).explanations)
     ],
   QuerySelector.oneNode "uses" fun _ row node _ =>
     responseJson [

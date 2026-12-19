@@ -50,7 +50,8 @@ elab "blueprint_render_model%" : term => do
   let snapshot ← match snapshot with
     | .ok snapshot => pure snapshot
     | .error issues => throwError m!"Cannot capture Blueprint realization state: {repr issues}"
-  let (completion, frontier) := snapshot.completionWithFrontier
+  let documents := RealizationDocuments.capture snapshot.registry
+  let (completion, frontier) := snapshot.completionWithFrontier documents
   let actionableStages := frontier.actionableStageMap
   let assessments := snapshot.assessmentMap
   let assessmentFor (label : Name) :=
@@ -59,9 +60,8 @@ elab "blueprint_render_model%" : term => do
     | none => snapshot.assessmentFor label
   let projectOpts ← getOptions
   let root ← workspaceRoot
-  let realizations := RealizationDisplay.Index.build snapshot.registry snapshot.specificationNames
   let nodes ← (TraversalIndex.Nodes.capture state (some snapshot)
-    (fun label => some (assessmentFor label)) realizations.node).mapM fun node => do
+    (fun label => some (assessmentFor label))).mapM fun node => do
       let externalRefs ← liftM <| node.externalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
       let proofExternalRefs ← liftM <| node.proofExternalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
       let literateDeclarations ← match state.inventory.get? node.label with
@@ -92,7 +92,7 @@ elab "blueprint_render_model%" : term => do
   let model : RenderModel := {
     nodes, graph, summary
     frontier
-    realizationDocuments := realizations.documents.payloads
+    realizationDocuments := documents.payloads
     docstringBlocks := snapshot.renderDocstringBlocks
     externalDeclSnippets
     projectTexPreludeChunks }

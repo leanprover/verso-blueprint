@@ -239,17 +239,6 @@
  */
 
 /**
- * A realization's address: its node's label and its slug within that node.
- *
- * @typedef {Object} BlueprintRealizationAddress
- * @property {BlueprintFrontierKey} key Exact realization key.
- * @property {string | null} system Formal system of the endpoint, if any.
- * @property {string} node Node label.
- * @property {string} slug Realization slug, unique within the node.
- * @property {"target"|"context"} role A link endpoint's role: `target` for a semantic endpoint, `context` for one that only contributes content to the link's review.
- */
-
-/**
  * A document a realization selects.
  *
  * @typedef {Object} BlueprintRealizationDocument
@@ -264,44 +253,24 @@
  */
 
 /**
- * One realization of a node, as the registry evaluated it.
- *
+ * @typedef {{realization: BlueprintFrontierKey, role: "target"|"context"}} BlueprintEndpoint
+ * @typedef {{code: string, message: string}} BlueprintIssue
+ * @typedef {{check: {validator: string}} | {review: {criterion: string, reviewer: string}} | "proofTarget" | {proof: {witness: string}} | {proves: {witness: string}}} BlueprintContract
+ */
+
+/**
  * @typedef {Object} BlueprintRealization
- * @property {BlueprintFrontierKey} key Exact realization key.
- * @property {string | null} system Formal system, if any.
- * @property {boolean} planned Whether the body is planned.
- * @property {string} slug Provisional readable address within the node: `<language>.<role>`, then `-2`, `-3`… for repeats.
- * @property {string} language Realization language, such as `lean` or `verso`.
- * @property {string} project Logical project of the realization.
- * @property {string} role Mathematical role, such as `statement` or `proof`.
- * @property {string[]} declarations Native names of the selected declarations.
- * @property {BlueprintRealizationDocument[]} documents The selected documents.
- * @property {BlueprintValidationStanding} standing Registry standing.
- * @property {BlueprintRealizationRequirement[]} requirements What must hold for the realization to count.
- * @property {BlueprintRequirementReason[]} reasons Reasons on the realization itself, beyond its requirements' own.
- * @property {string[]} checkedThrough For an unchecked realization, links with complete correspondence to a complete opposite-side peer on the same node.
- */
-
-/**
- * A requirement's address: the subject it constrains and its name.
- *
- * @typedef {Object} BlueprintRequirementRef
- * @property {BlueprintFrontierRequirementKey} key Exact requirement key used for joins.
- * @property {string} node Label to look the subject up by: a realization's node, or a node at the source of a link.
- * @property {"realization"|"declaration"|"link"|"claim"} kind Kind of subject.
- * @property {string} subject The realization's slug, or the link's name.
- * @property {string} declaration Declaration of a `declaration` requirement; otherwise empty.
- * @property {string} claim Claim of a `claim` requirement; otherwise empty.
- * @property {string} name Requirement name.
- */
-
-/**
- * Why something is not met, with the registry's stable diagnostic code.
- *
- * @typedef {Object} BlueprintRequirementReason
- * @property {string} code Stable diagnostic code, such as `no-current-review`.
- * @property {string} message Readable explanation.
- * @property {string} node Node the reason concerns when it is another, such as a dependency without Lean code; otherwise empty.
+ * @property {BlueprintFrontierKey} key
+ * @property {string|null} system
+ * @property {string} [externalFormat] Source format of an off-site endpoint.
+ * @property {boolean} planned
+ * @property {string} project
+ * @property {string[]} declarations
+ * @property {BlueprintRealizationDocument[]} documents
+ * @property {BlueprintValidationStanding} standing
+ * @property {BlueprintFrontierRequirementKey[]} required Ordered direct checks.
+ * @property {BlueprintIssue[]} issues
+ * @property {BlueprintFrontierTranslationKey[]} witnesses
  */
 
 /**
@@ -319,67 +288,45 @@
  */
 
 /**
- * Something that must hold for a realization to count, with its current result.
- * Fields that do not apply to its kind are empty strings.
- *
  * @typedef {Object} BlueprintRealizationRequirement
- * @property {string[]} [specifications] Names of checked proposition definitions, present on proofTargets entries.
- * @property {BlueprintRequirementRef} ref Its address.
- * @property {string} name Requirement name.
- * @property {"check"|"review"|"proof"|"proves"} kind What satisfies it.
- * @property {string} declaration Native name of the declaration a requirement on one declaration concerns.
- * @property {string} validator Checker of a `check`.
- * @property {string} criterion Criterion of a `review`.
- * @property {string} reviewer Reviewer of a `review`.
- * @property {string} witness Declaration proving a `proof` or `proves` requirement.
- * @property {BlueprintFrontierStatus} status Registry result, with its prerequisites.
- * @property {BlueprintFrontierStatus} localStatus Result on its own evidence, whatever its prerequisites' state.
- * @property {boolean} reviewOutOfDate Whether the selected review was made for different content.
- * @property {BlueprintRequirementReason[]} reasons Why its own evidence does not meet it.
- * @property {BlueprintRequirementRef[]} waitsOn Unfinished prerequisites it waits on, and the other members of its cycle.
- * @property {boolean} inCycle Whether it sits in a cycle of requirements that require one another.
- * @property {BlueprintRequirementEvidence[]} evidence What was recorded for it: check and proof results, and every review, the selected one marked.
+ * @property {BlueprintFrontierRequirementKey} key
+ * @property {BlueprintContract} contract
+ * @property {BlueprintFrontierRequirementKey[]} prerequisites
+ * @property {BlueprintFrontierStatus} status
+ * @property {BlueprintFrontierStatus} localStatus
+ * @property {BlueprintFrontierRequirementKey[]} blockedBy Current causes, including retired checks.
+ * @property {BlueprintIssue[]} issues
+ * @property {BlueprintRequirementEvidence[]} evidence
+ * @property {string[]} [openCodes] Present when this check counts as unfinished work.
+ * @property {boolean} ordinaryNative
  */
 
 /**
- * A named claim of a link.
- *
  * @typedef {Object} BlueprintRealizationClaim
- * @property {string} name Claim name within its link.
- * @property {string} interpretation What the claim asserts.
- * @property {string[]} assumptions Stated assumptions.
- * @property {BlueprintValidationStanding} standing Registry standing.
- * @property {string[]} reviewers Reviewers named by the claim's required reviews.
- * @property {BlueprintRealizationRequirement[]} requirements The claim's requirements.
+ * @property {string} name
+ * @property {string} interpretation
+ * @property {string[]} assumptions
+ * @property {BlueprintValidationStanding} standing
+ * @property {BlueprintFrontierRequirementKey[]} required
  */
 
 /**
- * A directed relation between realizations.
- *
  * @typedef {Object} BlueprintRealizationLink
- * @property {BlueprintFrontierTranslationKey} key Exact translation key.
- * @property {BlueprintFrontierStatus | null} coverageResult Independent coverage status, when applicable.
- * @property {BlueprintFrontierStatus | null} correspondenceResult Independent correspondence status, when applicable.
- * @property {string} name Link name.
- * @property {string} kind Link kind, such as `proves` or `correspondence`.
- * @property {BlueprintRealizationAddress[]} source Source realizations.
- * @property {BlueprintRealizationAddress[]} target Target realizations.
- * @property {BlueprintValidationStanding} standing Registry standing.
- * @property {boolean} hasCorrespondenceContract Whether the link has an attached claim or a required correspondence review.
- * @property {string[]} reviewers Reviewers named by the link's own required reviews.
- * @property {BlueprintRealizationClaim[]} claims The link's claims.
- * @property {BlueprintRealizationRequirement[]} requirements The link's own requirements; its claims hold theirs.
- * @property {BlueprintRequirementReason[]} reasons Reasons on the link itself, beyond its requirements' own.
+ * @property {BlueprintFrontierTranslationKey} key
+ * @property {"correspondence"|"proves"|"formalization"|"informalization"} kind
+ * @property {BlueprintEndpoint[]} source
+ * @property {BlueprintEndpoint[]} target
+ * @property {BlueprintValidationStanding} standing
+ * @property {BlueprintFrontierRequirementKey[]} required
+ * @property {BlueprintRealizationClaim[]} claims
+ * @property {BlueprintIssue[]} issues
+ * @property {BlueprintFrontierStatus|null} coverageResult
+ * @property {BlueprintFrontierStatus|null} correspondenceResult
+ * @property {{delivery?: {target: BlueprintFrontierBase, slot: "statement"|"proof"|"proofCoverage"}, translation?: BlueprintOpenResult, coverage?: BlueprintOpenResult, correspondence?: BlueprintOpenResult}} [openRequests]
  */
 
 /**
- * A node's realizations and the links that touch them.
- *
- * @typedef {Object} BlueprintRealizationDisplay
- * @property {BlueprintRealization[]} realizations The node's realizations, in key order.
- * @property {BlueprintRealizationLink[]} links Links with an endpoint among them.
- * @property {BlueprintRealizationRequirement[]} proofTargets Explicit proof requirements without witnesses. Each entry includes its specification names.
- * @property {BlueprintRealizationRequirement[]} prerequisites Requirements elsewhere that the node's open requirements wait on, directly or through others.
+ * @typedef {{status: BlueprintFrontierStatus, codes: string[], blockedBy: BlueprintFrontierRequirementKey[]}} BlueprintOpenResult
  */
 
 /**
@@ -457,7 +404,6 @@
  * @property {string} label Canonical label, listed once per included node.
  * @property {string | null} primaryKey Manifest resource supplying the node's display metadata.
  * @property {BlueprintNodeOccurrenceMetadata | null} bodyless Display metadata when no primary resource exists.
- * @property {BlueprintRealizationDisplay} realizations The node's realizations and their links, shaped for display; empty lists when nothing was captured.
  * @property {BlueprintCompletionCounts | null} completion Requested work at this label.
  * @property {BlueprintNodeAssessment | null} assessment Captured assessment, independent of graph and preview occurrences.
  */
@@ -525,8 +471,11 @@
  *
  * @typedef {Object} BlueprintFrontierSnapshot
  * @property {BlueprintFrontierUse[]} uses Source-owned incidences.
- * @property {Array.<{key: BlueprintFrontierRequirementKey, prerequisites: BlueprintFrontierRequirementKey[], status: BlueprintFrontierStatus, ordinaryNative: boolean}>} requirements Direct validation graph with ordinary native contract membership.
- * @property {Array.<{key: BlueprintFrontierTranslationKey, kind: "correspondence" | "proves" | "formalization" | "informalization", source: BlueprintFrontierKey[], target: BlueprintFrontierKey[], standing: BlueprintValidationStanding}>} relations Exact semantic relation incidences, including off-site links.
+ * @property {BlueprintRealization[]} realizations Ordered by exact key.
+ * @property {Array.<{key: BlueprintFrontierRequirementKey, specifications: string[]}>} proofTargets
+ * @property {BlueprintRealizationRequirement[]} requirements
+ * @property {BlueprintRealizationLink[]} relations In registry order, including contextual endpoints.
+ * @property {Array.<BlueprintOpenResult & {key: BlueprintFrontierKey}>} [openRealizations]
  * @property {Array.<{action: BlueprintFrontierAction, anchors: BlueprintFrontierKey[]}>} actions Registry-computed actionable work and its exact anchors.
  * @property {Array.<{node: string, document: {context: {system: string | null, project: string}, path: string} | null, diagnostic: BlueprintFrontierDiagnostic}>} sourceDiagnostics Source and provider diagnostics associated with admitted concepts, site-level checks, or unattached source documents.
  */

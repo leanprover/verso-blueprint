@@ -44,8 +44,18 @@ def main (args : List String) : IO Unit := do
       source := key, authoredSelector := selector, selectedTargets := #[key]
       edgePurpose := .validation, origin := .manual, intent := .technical, defaultVisible := true
       resolutionOutcome := { requirements := #[requirement] } }
-    requirements := #[{ key := claim, prerequisites := #[requirement], status := .blocked }]
-    relations := #[{ key := translation, kind := .formalization, source := #[{ key with format := `verso }], target := #[key] }]
+    realizations := #[{ key, project := "Edition", standing := .unfinished, required := #[requirement] }]
+    requirements := #[
+      { key := claim, prerequisites := #[requirement], blockedBy := #[requirement]
+        status := .blocked, localStatus := .complete, contract := .review "faithful" "Alice" },
+      { key := requirement, prerequisites := #[], status := .pending, localStatus := .pending
+        contract := .check "lean" }]
+    relations := #[{
+      key := translation, kind := .formalization
+      source := #[{ realization := { key with format := `verso } },
+        { realization := { key with format := `markdown }, role := .context }]
+      target := #[key]
+      claims := #[{ name := `claim, interpretation := "Alignment", standing := .waiting, required := #[claim] }] }]
     actions := (#[.createTarget key, .finishNative requirement, .reviewCorrespondence claim, .reviewCorrespondence review] :
       Array Action).map (fun action => { action, anchors := #[key] }) }
   IO.FS.writeFile output <| (Json.mkObj [

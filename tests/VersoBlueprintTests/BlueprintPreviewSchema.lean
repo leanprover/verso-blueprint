@@ -154,7 +154,7 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         fileProps.contains "nodes" && fileProps.contains "completion" &&
         nodeRowProps?.any (·.contains "completion") &&
         fileProps.contains "frontier" && fileRequired.contains "frontier" &&
-        nodeRowHasRealizations &&
+        !nodeRowHasRealizations &&
         fileProps.contains "previews" &&
         fileProps.contains "groups" &&
         fileProps.contains "sourceDocuments" &&
@@ -271,18 +271,18 @@ private def standingSchema (schema : Json) : Bool :=
   (schema.getObjVal? "enum").toOption == some (toJson Informal.Validation.Standing.all)
 
 #guard_msgs in
-#eval checkObjectSchema "Informal.RealizationDisplay.Realization" #[
+#eval checkObjectSchema "Informal.Frontier.RealizationRow" #[
   ("key", refSchema "#/$defs/Informal.Realizations.RealizationKey"),
   ("standing", standingSchema)
 ] #["context", "status", "localComplete"]
 
 #guard_msgs in
-#eval checkObjectSchema "Informal.RealizationDisplay.RequirementRef" #[
+#eval checkObjectSchema "Informal.Frontier.RequirementRow" #[
   ("key", refSchema "#/$defs/Informal.Realizations.RequirementKey")
 ]
 
 #guard_msgs in
-#eval checkObjectSchema "Informal.RealizationDisplay.Link" #[
+#eval checkObjectSchema "Informal.Frontier.RelationIncidence" #[
   ("standing", standingSchema),
   ("coverageResult", schemaHasRefNull "#/$defs/Informal.Validation.Status"),
   ("correspondenceResult", schemaHasRefNull "#/$defs/Informal.Validation.Status")
@@ -469,24 +469,23 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
   let statement := { realization with role := `statement }
   let completed : Informal.Frontier.RequirementRow := {
     key := .named (.declaration statement declaration) `statement, prerequisites := #[],
-    status := .complete, ordinaryNative := true }
+    status := .complete, localStatus := .complete, contract := .check "lean", ordinaryNative := true }
   let requirement : Informal.Frontier.RequirementRow := {
     key := .named (.declaration realization declaration) `proof, prerequisites := #[completed.key],
-    status := .pending, ordinaryNative := true }
+    status := .pending, localStatus := .pending, contract := .check "lean", ordinaryNative := true }
   let action : Informal.Frontier.ActionRow := { action := .finishNative requirement.key, anchors := #[realization] }
-  let frontier : Informal.Frontier.Snapshot := { requirements := #[completed, requirement], actions := #[action] }
-  let realizations : Informal.RealizationDisplay.Node := { realizations := #[{
-    key := realization, system := some `lean, slug := "lean.proof", language := "lean",
-    project := "example", role := "proof", declarations := #[declaration.native], standing := .unfinished }] }
+  let frontier : Informal.Frontier.Snapshot := {
+    requirements := #[completed, requirement], actions := #[action]
+    realizations := #[{ key := realization, system := some `lean, project := "example"
+                        declarations := #[declaration.native], standing := .unfinished }] }
   let capturedState := state
     |> (Informal.TraversalIndex.RenderOverviews.saveData · `frontier frontier)
   let captured ← buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
     (PreparedPreviewState.prepare capturedState)
   -- Catalog rows for the two captured nodes, as a site with their occurrences records them.
   let bodylessRow (label : Name) (title : String) (href : String) (parent? : Option Name)
-      (assessment : Informal.Validation.NodeAssessment)
-      (realizations : Informal.RealizationDisplay.Node := {}) : NodeRow := {
-    label, assessment := some assessment, realizations, primaryKey := none
+      (assessment : Informal.Validation.NodeAssessment) : NodeRow := {
+    label, assessment := some assessment, primaryKey := none
     bodyless := some {
       label, authoredLabel := labelString label, title, href := some href, parent := parent?
       parentTitle := parent?.map fun _ => "Custom Demo Group" } }
@@ -496,7 +495,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     { label := `custom_demo_group, title := "Custom Demo Group", declared := true, entries := #[member] }
   let capturedRows := #[
     bodylessRow `custom_assessed "Custom Assessed Node" "https://example.invalid/custom"
-      (some `custom_demo_group) customAssessment realizations,
+      (some `custom_demo_group) customAssessment,
     bodylessRow `custom_prose "Custom Prose Node" "https://example.invalid/prose" none {}]
   let capturedManifest := { captured.manifest with nodes := capturedRows, groups := #[group] }
   let readyModel : Informal.Graph.GraphModel := { customModel with nodes := customModel.nodes.map fun node =>
@@ -518,7 +517,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
       readFile path
     let loaded ← readFixture capturedManifest
     unless (loaded.index.nodesByLabel.get? `custom_assessed).any (fun row =>
-        row.realizations.realizations.any (·.key == realization)) do
+        (loaded.realizationIndex.node row.label).realizations.any (·.key == realization)) do
       throw <| IO.userError "Round-tripped manifest lost the node's captured realization"
     let proseAxiom := { capturedManifest with nodes := capturedManifest.nodes.map fun row =>
       if row.label == `custom_prose then { row with assessment := some { axiomLike := true } } else row }

@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import Lean
+import VersoBlueprint.Informal.RealizationDisplay
 import Vir.Compiler.Interface.Classify.Core
 import VersoBlueprintVir.ExternalMarkup
 import VersoBlueprint.Lib.HtmlId
@@ -929,8 +930,6 @@ structure NodeRow where
   bodyless : Option NodeOccurrenceMetadata := none
   assessment : Option Validation.NodeAssessment
   completion : Option Realizations.Assessment.Completion.Counts := none
-  /-- The node's realizations and their links, shaped for display. -/
-  realizations : Informal.RealizationDisplay.Node := {}
   deriving Inhabited, Repr, ToJson, FromJson
 
 structure File where
@@ -1825,8 +1824,17 @@ private def checkManifestInternalSchema (json : Json) : Except String Unit := do
     .error <| unsupportedManifestSchemaMessage
       s!"found `{manifestInternalSchemaVersionField}` {version}, expected {manifestInternalSchemaVersion}"
 
-private def documentDigests (nodes : Array NodeRow) : Std.HashSet String :=
-  nodes.foldl (fun used row => row.realizations.collectDocumentDigests used) {}
+/-- Build a reusable projection once when querying multiple nodes. -/
+def File.realizationIndex (file : File) : RealizationDisplay.Index :=
+  RealizationDisplay.Index.ofSnapshot file.frontier
+
+/-- Off-site endpoints still participate in relations and slug allocation.
+Their document selections and bodies are outside this site's publication. -/
+private def restrictDocuments (data : Frontier.Snapshot) (nodes : Array NodeRow) : Frontier.Snapshot :=
+  let included := nodes.foldl (init := ({} : NameSet)) fun seen row => seen.insert row.label
+  { data with realizations := data.realizations.map fun row =>
+      if included.contains row.key.node then row else
+        { row with documents := #[], externalFormat? := row.documents[0]?.map (·.format) } }
 
 /-- Resolve selected bytes locally on a loaded site, including a relocated copy. -/
 def File.realizationDocumentIndex (file : File) : RealizationDocuments.Index :=
@@ -1883,7 +1891,7 @@ def readFile (path : System.FilePath) : IO File := do
     discard <| json.getObjVal? "nodes"
     let file : File ← fromJson? json
     file.validateNodes
-    RealizationDocuments.validate file.realizationDocuments (documentDigests file.nodes)
+    RealizationDocuments.validate file.realizationDocuments file.frontier.documentDigests
     return file
   match result with
   | .ok file => return file
@@ -2268,7 +2276,6 @@ private def blockCodeData?
 external markup keeps its distinct resource key. -/
 private structure SiteInput where
   canonical : BlockData
-  realizations : RealizationDisplay.Node
   markup : Array Data.ExternalMarkup
   statement? : Option (EntryKind × RenderingResolution.Facet)
   proof? : Option RenderingResolution.Facet
@@ -2349,7 +2356,7 @@ private def prepareSiteInputs (state : TraverseState) (logError : String → IO 
         | none => if markup.isEmpty then none else
             some (.externalMarkup, resolve (PreviewCache.Entry.ofBlocks label .statement #[]))
       let proof? := (facets[PreviewCache.proofKey label]?).join.map resolve
-      inputs := inputs.push { canonical, realizations := node.realizations, markup, statement?, proof? }
+      inputs := inputs.push { canonical, markup, statement?, proof? }
   for label in requested do
     logError s!"Blueprint manifest: missing rendering node for '{label}'"
   return inputs.qsort fun a b => a.canonical.traversalOrderLess b.canonical
@@ -2461,7 +2468,6 @@ private abbrev SiteEntry := Entry × Option RenderedResource
 
 private structure SiteNode where
   canonical : BlockData
-  realizations : RealizationDisplay.Node
   statement? : Option SiteEntry
   proof? : Option SiteEntry
 
@@ -2478,7 +2484,7 @@ private def SiteNode.row (state : TraverseState) (node : SiteNode) : NodeRow := 
       parentTitle := blockParentTitle? state data
       uses := buildUsesRelations state data, usedBy := buildUsedByRelations state data }
   return {
-    label := data.label, assessment := data.assessment, completion := data.completion, realizations := node.realizations
+    label := data.label, assessment := data.assessment, completion := data.completion
     primaryKey := primary.map (·.1.key), bodyless }
 
 /-- Among available facets prefer prose, then code alone, then a source witness.
@@ -2628,7 +2634,7 @@ private def buildSiteNodes (impls : ExtensionImpls) (logError : String → IO Un
     let (proof?, next) ← match input.proof? with
       | some facet => render .block facet next
       | none => pure (none, next)
-    nodes := nodes.push { canonical := input.canonical, realizations := input.realizations, statement?, proof? }
+    nodes := nodes.push { canonical := input.canonical, statement?, proof? }
     hovers := next
   return (nodes, hovers)
 
@@ -2937,14 +2943,15 @@ def buildPreviewDataFiles
       return fallback
     IO.ofExcept (TraversalIndex.RenderOverviews.required state name)
   let nodes := siteNodes.map (SiteNode.row state)
-  let used := documentDigests nodes
+  let frontier := restrictDocuments (← overview `frontier {}) nodes
+  let used := frontier.documentDigests
   let payloads : Array RealizationDocuments.Payload ← overview `realizationDocuments #[]
   let realizationDocuments := payloads.filter (used.contains ·.digest)
   unless realizationDocuments.size == used.size do
     throw (IO.userError "Blueprint render model is missing selected realization documents")
   let manifest : File := {
     completion := ← overview `completion none
-    frontier := ← overview `frontier {}
+    frontier
     nodes, previews, sourceDocuments, realizationDocuments
     texPrelude := (Informal.Math.projectPrelude? state).getD ""
     groups := buildGroupRelations state siteNodes }

@@ -297,8 +297,8 @@ realization into `Validation.NodeAssessment` by role. Graphs, summaries, and
 CLI status share these standings. `waiting` preserves local completion when
 prerequisite closure remains open. Proof and computational implementation
 standings are independent. Exact ordinary keys and readiness live in
-`manifest.frontier`. Labeled realization and link results live in
-`manifest.nodes[].realizations` and are available through `realizations <label>`
+`manifest.frontier`. The common Lean reader derives labeled results from the same
+project records for `realizations <label>`
 and `why-not-complete <label>`.
 
 The registry evaluates prerequisite cycles and transitive blockers before
