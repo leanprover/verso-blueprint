@@ -512,6 +512,7 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Fact family | Owner | Stored as | Main consumers |
 | --- | --- | --- | --- |
 | Blueprint labels, node kind, declared dependencies, parent/group, owner, tags, priority, effort, PR URL, issue URL | Elaboration | `Environment.State.inventory` compiled nodes; captured `RenderNode` records for rendering | traversal, graph, summary, manifest construction |
+| Visible dependencies | Assessment selects the visible uses. `Relation.byTarget` groups effective references by authored destination and retains metadata per facet. | Exact uses in `File.frontier.uses`. The graph and panels project them in memory. The existing expanded panel rows remain on the [roadmap](ROADMAP.md#data-model-and-status-semantics). | Graph edges and neighborhoods, traversal panels, summary counts, saved-site queries |
 | Relation and requirement identities | Authors name their own relations and checks. Policy expansion selects the active owner and generates obligation and review keys. A generated key names its obligation. Only authored overrides require a separate association. | `TranslationKey` and `RequirementKey` in the registry and captured site. Only `Validation.BindingEncoding` projects identities into the v6 hash domain. | retirement, approvals, completion, frontier actions, display joins |
 | Attribute-module ownership and first-application order | Attribute elaboration | `Environment.State.blueprintAttributeLabelsByModule`; node semantics remain in `Environment.State.inventory` | `{includeBlueprintModule}`, exact-module diagnostics |
 | Group and author declarations | Elaboration | `Environment.State.groups` and `Environment.State.authors` | block rendering, summary, graph/group panels |
@@ -929,8 +930,12 @@ For `a` HTML assets, `b` stored blocks, and `e` dependency uses, renderer-state
 preparation remains `O(a + b + e)`. Immediate and resumed emission perform one
 preparation pass; delayed generation saves checked, unpatched state and defers
 preparation until resume. The wrapper's preview-state projection is `O(1)`.
-Relation assembly consumes the cached rows; direct construction therefore
-cannot regress to the former `O(b²)` full-store fallback path.
+Reverse panels invert the same target rows used by forward panels, in
+source traversal order. An entry with no dependents has an empty cached
+row. Both prepared and unprepared traversal use the same construction.
+A graph restricts the endpoints to its selected nodes. A panel can still
+cite a target outside those nodes. Summary counts retain both facets
+while a reverse lookup lists each referring source once.
 `buildPreviewDataFiles` is the normalization point where those traversal facts
 become documented generated data. It must therefore decide from traversal
 metadata, not from whether a rendered block body is empty, whether a preview

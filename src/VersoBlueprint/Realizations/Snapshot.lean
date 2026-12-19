@@ -91,8 +91,10 @@ def Snapshot.renderDocstringBlocks (snapshot : Snapshot) : RenderDocstrings :=
 def Snapshot.defaultVisibleUses (snapshot : Snapshot) (label : Name) : Array SelectedUse :=
   (snapshot.usesByNode[label]?.getD #[]).filter fun use => !snapshot.hiddenUseSources.contains use.use.source
 
+/-- Effective references for one display axis, shared by graph and traversal.
+Merge only after filtering visibility and choosing the axis. -/
 def Snapshot.defaultGraphUses (snapshot : Snapshot) (label axis : Name) : Array Data.UseRef :=
-  (snapshot.defaultVisibleUses label).filterMap fun use =>
+  Data.UseRef.mergeByLabel #[] <| (snapshot.defaultVisibleUses label).filterMap fun use =>
     use.use.graphRef?.bind fun (useAxis, ref) => if useAxis == axis then some ref else none
 
 /-- Aggregate provider errors, including authored documents not used by a node.

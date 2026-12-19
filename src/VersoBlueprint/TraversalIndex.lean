@@ -350,7 +350,7 @@ def capture (state : Informal.Environment.State)
       (assessmentFor? label) acceptedChecks
       (verifiedDocstring := fun key => (snapshot?.bind (·.verifiedDocstringBlocks? key)).isSome)
       (usesOn := match snapshot? with
-        | some snapshot => fun axis => Informal.Data.UseRef.mergeByLabel #[] (snapshot.defaultGraphUses label axis)
+        | some snapshot => snapshot.defaultGraphUses label
         | none => node.usesOn)
 
 def install (state : TraverseState) (nodes : Array Informal.RenderNode) : TraverseState :=

@@ -44,28 +44,20 @@ deriving Inhabited
 private def UsageCounts.directUses (counts : UsageCounts) : Nat :=
   counts.statementUses + counts.proofUses
 
-private def bumpUsageCounts (acc : UsageCounts) (inStatement inProof : Bool) : UsageCounts :=
-  {
-    statementUses := acc.statementUses + (if inStatement then 1 else 0)
-    proofUses := acc.proofUses + (if inProof then 1 else 0)
-  }
-
 private def buildUsageMaps (snapshot : Realizations.Assessment.Snapshot)
-    (entries : Array (Name × Realizations.Node)) : NameMap UsageCounts × NameMap (Array Name) :=
-  entries.foldl (init := (({} : NameMap UsageCounts), ({} : NameMap (Array Name)))) fun (usageMap, reverseMap) (sourceLabel, _) =>
-    let statementDeps := Informal.Graph.capturedUses snapshot sourceLabel `statement |>.map (·.label)
-    let proofDeps := Informal.Graph.capturedUses snapshot sourceLabel `proof |>.map (·.label)
-    let usageMap :=
-      statementDeps.foldl (init := usageMap) fun acc dep =>
-        acc.insert dep (bumpUsageCounts (acc.getD dep {}) true false)
-    let usageMap :=
-      proofDeps.foldl (init := usageMap) fun acc dep =>
-        acc.insert dep (bumpUsageCounts (acc.getD dep {}) false true)
-    let reverseDeps := Informal.uniqueInOrder (statementDeps ++ proofDeps)
-    let reverseMap :=
-      reverseDeps.foldl (init := reverseMap) fun acc dep =>
-        acc.insert dep (pushUnique (acc.getD dep #[]) sourceLabel)
-    (usageMap, reverseMap)
+    (entries : Array (Name × Realizations.Node)) : NameMap UsageCounts × NameMap (Array Name) := Id.run do
+  let mut counts : NameMap UsageCounts := {}
+  let mut reverse : NameMap (Array Name) := {}
+  for (source, _) in entries do
+    let uses := snapshot.defaultGraphUses source
+    for (target, deps) in Relation.byTarget (uses `statement) (uses `proof) do
+      let usage := deps.foldl (init := counts.getD target {}) fun acc dep =>
+        match dep.facet with
+        | .statement => { acc with statementUses := acc.statementUses + 1 }
+        | .proof => { acc with proofUses := acc.proofUses + 1 }
+      counts := counts.insert target usage
+      reverse := reverse.alter target fun labels => some ((labels.getD #[]).push source)
+  return (counts, reverse)
 
 partial def downstreamUseCount (reverseMap : NameMap (Array Name))
     (pending : List Name) (visited : NameSet := {}) (count : Nat := 0) : Nat :=
@@ -568,9 +560,9 @@ private def collectCoverageSplit (ctx : SummaryBuildContext) : CoverageSplit :=
 
 private def collectDependencyLoadItems (ctx : SummaryBuildContext) : List DependencyLoadItem :=
   let items := ctx.entries.foldl (init := #[]) fun acc (label, node) =>
-    let statementDeps := (Informal.Graph.capturedUses ctx.snapshot label `statement).map (·.label)
-    let proofDeps := (Informal.Graph.capturedUses ctx.snapshot label `proof).map (·.label)
-    let totalDeps := (Informal.uniqueInOrder (statementDeps ++ proofDeps)).size
+    let statementDeps := ctx.snapshot.defaultGraphUses label `statement
+    let proofDeps := ctx.snapshot.defaultGraphUses label `proof
+    let totalDeps := (Relation.byTarget statementDeps proofDeps).size
     if totalDeps == 0 then
       acc
     else
@@ -698,8 +690,8 @@ def buildSummary (snapshot : Realizations.Assessment.Snapshot)
       coverageSplit := collectCoverageSplit ctx
       heaviestPrerequisites := collectDependencyLoadItems ctx
       noPrerequisites := collectIndexItems ctx fun label _ =>
-        (Informal.Graph.capturedUses snapshot label `statement ++
-          Informal.Graph.capturedUses snapshot label `proof).isEmpty
+        (snapshot.defaultGraphUses label `statement).isEmpty &&
+          (snapshot.defaultGraphUses label `proof).isEmpty
       noDependents := collectIndexItems ctx fun label _ =>
         (ctx.usageMap.getD label {}).directUses == 0
       proofDebtHotspots := collectProofDebtHotspots ctx

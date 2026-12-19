@@ -686,7 +686,7 @@ run_cmd liftTermElabM do
   let #[edge] := chainSnapshot.uses | throwError "Expected one intra-concept dependency"
   ensure (edge.sourceOrigin == some `holistic_pkg && edge.use.target == .reachedBase ⟨chain, `orig_pkg, `lean⟩ .complete &&
     edge.selected.toOption == some #[original] && (chainSnapshot.registry.resultForRequirement translated).complete &&
-    chainSnapshot.registry.translations.size == 2 && (Graph.capturedUses chainSnapshot chain `proof).isEmpty)
+    chainSnapshot.registry.translations.size == 2 && (chainSnapshot.defaultGraphUses chain `proof).isEmpty)
     "The translation chain lost its directed cross-origin dependency or introduced a concept self-loop"
   let input := chainSnapshot.registry.contributions
   let cycle := { input with requirements := input.requirements.map fun record =>

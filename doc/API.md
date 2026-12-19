@@ -240,8 +240,11 @@ The shared `HeaderExtras.forFacet isProof uses statementExtras` policy selects
 before building: the statement-only builder is lazy and never runs for proofs.
 Attach source/custom extras to its result explicitly. Live and manifest-backed
 shells retain empty dependency chips and the missing Lean association signal.
-`Relation.Dependency.ofUseRef` and `Relation.addUse` take `PreviewCache.Facet`
-directly; callers should pass `.statement` or `.proof` instead of booleans.
+Pass the effective statement and proof references for one source to
+`Informal.Relation.byTarget`. The result pairs each referenced label with
+its facet records. Statement targets come first, followed by proof-only
+targets in their original order. A target mentioned on both facets occurs
+once and retains both records. Panels apply traversal order separately.
 Rebuild downstream Lean consumers and regenerate manifests, traversal checkpoints,
 and bundled runtime assets together.
 Regenerate old artifacts after changes to the generated-data contract. The
@@ -971,6 +974,29 @@ def semanticGraph (snapshot : Informal.Realizations.Assessment.Snapshot) :
     Informal.Graph.GraphModel :=
   let roots := snapshot.registry.nodes.map (·.label)
   Informal.Graph.buildModel snapshot roots
+```
+
+For dependency queries alone, use `snapshot.defaultGraphUses label axis`
+on a live assessment. It selects the authored target, omits hidden and
+self references and gives manual uses precedence on that axis. The proof
+axis includes implementations. Exact roles and selectors remain available
+for assessment and navigation.
+
+For a generated site, `File.mapNodeDependencies` reads the default-visible
+uses once and visits nodes in catalog order. The second result lists
+missing labels in first-use order. A captured target outside the published
+pages remains a reference and contributes no missing label. This example
+also works on sites without a graph block.
+
+```lean
+import VersoBlueprint.PreviewManifest
+
+open Lean Informal
+
+def targetsBySource (file : PreviewManifest.File) :
+    Array (Name × Array Name) × Array Name :=
+  file.mapNodeDependencies fun row _ deps =>
+    (row.label, deps.map (·.1))
 ```
 
 `GraphModel` has one topology representation: each node's `statementUses`,
