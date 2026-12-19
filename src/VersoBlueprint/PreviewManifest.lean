@@ -2489,15 +2489,10 @@ private def reconcileCodeDeclSourceLocations (workspaceRoot : System.FilePath)
     literateDeclarations := { definedDefs, definedTheorems }
   }
 
-private def declPopupItemOfRef (state : TraverseState) (decl : Informal.Data.ExternalRef) :
-    VersoBlueprint.DeclSnippet.DeclPopupItem :=
-  Informal.ExternalCode.resolveDeclRow
-    (Informal.TraversalIndex.ExternalDeclSnippets.lookupLocator? state) decl
-
 /-- Resolve the ordered code panels once for both the popup and cached HTML.
 Inline panels rule out a Cast popup for the group, but other panels in the
 same group still need their own status, source links and diagnostics. -/
-private def renderFacetCode (state : TraverseState) (entry : Entry)
+def renderFacetCode (snippets : DeclSnippet.Lookup) (entry : Entry)
     (panels : Array Entry) (hasProse : Bool) (hovers : Verso.Code.Hover.State Output.Html) :
     Array VersoBlueprint.DeclSnippet.DeclPopupItem × Array (String × Output.Html) ×
       Verso.Code.Hover.State Output.Html := Id.run do
@@ -2511,18 +2506,19 @@ private def renderFacetCode (state : TraverseState) (entry : Entry)
     let some decl := decls.find? (·.canonical == panel.label) | do
       items := items.push canonical
       continue
-    let row := declPopupItemOfRef state decl
+    let row := ExternalCode.resolveDeclRow snippets.locator? decl
     items := items.push row
     if row != canonical || adopted == some panel.label then
       let (html, next) := ExternalCode.renderPreviewHtmlWithCacheHovers #[decl] hovers
-        (TraversalIndex.ExternalDeclSnippets.lookupSnippet? state) (adoptedDocstring? := adopted)
+        snippets.snippet? (adoptedDocstring? := adopted)
       overrides := overrides.push (panel.key, html)
       hovers := next
   return (if entry.codeOnlyPreview && items.size == panels.size then items else #[], overrides, hovers)
 
 private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO Unit)
     (workspaceRoot : System.FilePath)
-    (state : TraverseState) (markupConfig : ExternalMarkupRender.Config) (markup : Array Data.ExternalMarkup)
+    (state : TraverseState) (snippets : DeclSnippet.Lookup)
+    (markupConfig : ExternalMarkupRender.Config) (markup : Array Data.ExternalMarkup)
     (codeEntries : Std.HashMap String Entry) (kind : EntryKind) (facet : RenderingResolution.Facet)
     (hovers : Verso.Code.Hover.State Output.Html) : IO (Option SiteEntry × Verso.Code.Hover.State Output.Html) := do
   let preview := facet.preview
@@ -2565,7 +2561,7 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
       let entry := { entry with
         sourceBackedPreview := witness?.isSome
         codeOnlyPreview := !hasProse && witness?.isNone }
-      let (declPopupItems, codeOverrides, next) := renderFacetCode state entry panels hasProse hovers
+      let (declPopupItems, codeOverrides, next) := renderFacetCode snippets entry panels hasProse hovers
       return (some ({ entry with declPopupItems }, some {
         key := entry.key, html := prose? <|> witness?,
         proseBlocks := if typed then preview.blocks else #[], codeOverrides }), next)
@@ -2583,13 +2579,14 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
 
 private def buildSiteNodes (impls : ExtensionImpls) (logError : String → IO Unit)
     (workspaceRoot : System.FilePath)
-    (state : TraverseState) (inputs : Array SiteInput) (codeEntries : Std.HashMap String Entry)
+    (state : TraverseState) (snippets : DeclSnippet.Lookup)
+    (inputs : Array SiteInput) (codeEntries : Std.HashMap String Entry)
     (config : ExternalMarkupRender.Config) (hovers : Verso.Code.Hover.State Output.Html) :
     IO (Array SiteNode × Verso.Code.Hover.State Output.Html) := do
   let mut nodes := #[]
   let mut hovers := hovers
   for input in inputs do
-    let render := renderSiteFacet impls logError workspaceRoot state config input.markup codeEntries
+    let render := renderSiteFacet impls logError workspaceRoot state snippets config input.markup codeEntries
     let (statement?, next) ← match input.statement? with
       | some (kind, facet) => render kind facet hovers
       | none => pure (none, hovers)
@@ -2637,7 +2634,7 @@ private def leanCodePreviewSourceLocation (entry : Informal.LeanCodePreview.Entr
   | .inlineBlocks _ _ sourceLocation => sourceLocation
 
 private def leanCodePreviewManifestEntry
-    (state : TraverseState)
+    (state : TraverseState) (snippets : DeclSnippet.Lookup)
     (sourceRefs : Std.HashMap String (Array Informal.Source.Ref))
     (key : String)
     (panel : RenderingResolution.CodePanel) : Entry :=
@@ -2664,14 +2661,14 @@ private def leanCodePreviewManifestEntry
       | .externalDecl decl =>
         let effectiveDecl :=
           (panel.facts.displayExternalDecls.find? (·.canonical == decl.canonical)).getD decl
-        #[declPopupItemOfRef state effectiveDecl]
+        #[ExternalCode.resolveDeclRow snippets.locator? effectiveDecl]
   }
 
 private def buildLeanCodeEntries
     (impls : ExtensionImpls)
     (logError : String → IO Unit)
     (workspaceRoot : System.FilePath)
-    (state : TraverseState)
+    (state : TraverseState) (snippets : DeclSnippet.Lookup)
     (inputs : Array SiteInput)
     (hoverState : Verso.Code.Hover.State Output.Html)
     (verbose : Bool := false) :
@@ -2714,7 +2711,7 @@ private def buildLeanCodeEntries
           logError s!"Blueprint manifest: {error}"
           continue
       let start ← if verbose then IO.monoMsNow else pure 0
-      let rendered ← Informal.LeanCodePreview.renderWithState panel.preview impls state
+      let rendered ← Informal.LeanCodePreview.renderWithState panel.preview impls state snippets.snippet?
         (logError := logError) (hoverState := hoverState)
       let renderFinish ← if verbose then IO.monoMsNow else pure 0
       hoverState := rendered.hoverState
@@ -2724,7 +2721,7 @@ private def buildLeanCodeEntries
         if htmlIsEmpty then
           pure none
         else
-          let baseEntry := leanCodePreviewManifestEntry state sourceRefs key panel
+          let baseEntry := leanCodePreviewManifestEntry state snippets sourceRefs key panel
           match panel.preview.source with
           | .inlineBlocks _ _ _ =>
               let sourceLocation ←
@@ -2880,11 +2877,16 @@ def buildPreviewDataFiles
   let inputs ← withTimedBuildProgress verbose "preparing facet export inputs" <|
     prepareSiteInputs state logError
   let state := materializeExternalCodePreviews state inputs
+  let loadedChunks := TraversalIndex.ExternalDeclSnippets.loadChunks state
+  -- Reuse the chunks needed for emission. Looking them up in the traversal
+  -- state for every panel would decode the same shared JSON repeatedly.
+  let snippets := DeclSnippet.Lookup.ofChunks
+    (TraversalIndex.ExternalDeclSnippets.lookupLocator? state) loadedChunks
   let hoverState := HtmlCache.initialHoverState
   let workspaceRoot ← IO.currentDir
   let (leanCodePreviews, leanCodeHtml, hoverState) ←
     withTimedBuildProgress verbose "building Lean code preview entries" <|
-      buildLeanCodeEntries impls logError workspaceRoot state inputs hoverState (verbose := verbose)
+      buildLeanCodeEntries impls logError workspaceRoot state snippets inputs hoverState (verbose := verbose)
   let (citationPreviews, citationHtml, hoverState) ←
     withTimedBuildProgress verbose "building citation preview entries" <|
       buildCitationEntries impls logError state hoverState
@@ -2896,7 +2898,7 @@ def buildPreviewDataFiles
   let codeEntries := leanCodePreviews.foldl (init := ({} : Std.HashMap String Entry)) fun index entry =>
     index.insert entry.key entry
   let (siteNodes, hoverState) ← withTimedBuildProgress verbose "building node previews" <|
-    buildSiteNodes impls logError workspaceRoot state inputs codeEntries externalMarkupConfig hoverState
+    buildSiteNodes impls logError workspaceRoot state snippets inputs codeEntries externalMarkupConfig hoverState
   let siteEntries := siteNodes.flatMap SiteNode.entries
   let previews := (siteEntries.map (·.1) ++ leanCodePreviews ++ citationPreviews).qsort (fun a b => a.key < b.key)
   let htmlEntries := (siteEntries.filterMap (·.2) ++ leanCodeHtml ++ citationHtml).qsort (fun a b => a.key < b.key)
@@ -2972,15 +2974,11 @@ def buildPreviewDataFiles
     hoverDocs := hoverDocs.qsort (fun a b => a.id < b.id)
     texPrelude
   }
-  let loadedChunks := Informal.TraversalIndex.ExternalDeclSnippets.loadChunks state
-  let chunks := loadedChunks.foldl
-    (init := ({} : Std.HashMap String Informal.DeclSnippet.EmittedDeclChunk)) fun acc c =>
-      acc.insert c.chunkName c
   let mut referencedChunks : Std.HashSet String := {}
   for entry in previews do
     for item in entry.declPopupItems do
       let .snippet loc _ _ := item | continue
-      unless ((chunks.get? loc.chunkName).bind (·.locate? loc)).isSome do
+      unless (snippets.resolve? loc).isSome do
         throw <| IO.userError
           s!"Blueprint manifest: preview {entry.key} has a declaration popup for record {loc.recordKey} of snippet chunk {loc.chunkName} ({loc.revision}), which was not produced"
       referencedChunks := referencedChunks.insert loc.chunkName

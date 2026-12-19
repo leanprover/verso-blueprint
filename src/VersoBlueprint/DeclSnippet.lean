@@ -633,11 +633,31 @@ structure RenderExternalDeclSnippets where
   chunks : Array EmittedDeclChunk := #[]
 deriving Repr, Inhabited, BEq, ToJson, FromJson
 
-/-- The record `loc` names in this chunk, when `loc` names this chunk at this revision. -/
-def EmittedDeclChunk.locate? (emitted : EmittedDeclChunk) (loc : ChunkLocator) :
-    Option ManualDeclSnippet := do
+/-- Access to the two parts of a declaration snippet store. Rendering a single
+block can use the traversal index directly. A site build can share decoded
+chunks across all of its panels. -/
+structure Lookup where
+  locator? : Name → Option ChunkLocator
+  chunk? : String → Option EmittedDeclChunk
+
+/-- Index a batch of already decoded chunks once, preserving the supplied
+name resolution (including the original structured Lean names). -/
+def Lookup.ofChunks (locator? : Name → Option ChunkLocator)
+    (chunks : Array EmittedDeclChunk) : Lookup :=
+  let index := chunks.foldl (init := ({} : Std.HashMap String EmittedDeclChunk))
+    fun acc chunk => acc.insert chunk.chunkName chunk
+  { locator?, chunk? := index.get? }
+
+/-- Resolve exactly the revision and record selected by the popup row. -/
+def Lookup.resolve? (lookup : Lookup) (loc : ChunkLocator) :
+    Option (DenseSubVersoExport × ManualDeclSnippet) := do
+  let emitted ← lookup.chunk? loc.chunkName
   guard (emitted.chunkName == loc.chunkName && emitted.revision == loc.revision)
-  emitted.chunk.record? loc.recordKey
+  pure (emitted.chunk.exports, ← emitted.chunk.record? loc.recordKey)
+
+def Lookup.snippet? (lookup : Lookup) (decl : Name) :
+    Option (DenseSubVersoExport × ManualDeclSnippet) :=
+  (lookup.locator? decl).bind lookup.resolve?
 
 private structure ChunkMergeState where
   tokens : Array Token := #[]

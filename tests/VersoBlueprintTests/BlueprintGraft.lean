@@ -861,6 +861,19 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
     unless (cache.index.findEntry? shortKey).any (fun record =>
         record.html?.isNone && record.codeOverrides?.any (!·.isEmpty)) do
       throw <| IO.userError "A code-only occurrence did not retain just its panel override"
+    -- Replay this occurrence with only the canonical row and emitted chunks.
+    -- The facet can override a successful declaration with a diagnostic.
+    let panels := output.manifest.index.codeEntries preview
+    let #[canonical] := panels | throw <| IO.userError "Expected one canonical panel"
+    let #[.snippet loc ..] := canonical.declPopupItems
+      | throw <| IO.userError "Expected a canonical snippet"
+    let snippets := DeclSnippet.Lookup.ofChunks
+      (fun name => if name == canonical.label then some loc else none) output.declSnippetChunks
+    let (rows, overrides, _) := PreviewManifest.renderFacetCode snippets preview panels false
+      PreviewManifest.HtmlCache.initialHoverState
+    let #[(key, html)] := overrides | throw <| IO.userError "Expected one replayed override"
+    unless rows == preview.declPopupItems && key == codeKey && hasSubstr html.render expected do
+      throw <| IO.userError s!"Replayed declaration lost '{expected}'"
     let bodies := cache.codeHtmlBodies preview
     unless bodies.size == 1 && hasSubstr bodies[0]! expected do
       throw <| IO.userError s!"Occurrence override missing '{expected}'"
