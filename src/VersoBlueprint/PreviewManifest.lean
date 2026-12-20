@@ -1833,6 +1833,7 @@ def readFile (path : System.FilePath) : IO File := do
   | .error err => throw <| IO.userError s!"could not decode Blueprint manifest {path}: {err}"
 
 private structure SchemaState where
+  fieldSources? : Option (Array (Name × String × Name)) := none
   seen : Std.HashSet Name := {}
   defs : Array (String × Json) := #[]
 
@@ -1999,6 +2000,8 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
             | some docs => schemaWithDescription schema docs
             | none => schema
           properties := properties.concat (key, schema)
+          if (← get).fieldSources?.isSome then
+            modify fun state => { state with fieldSources? := state.fieldSources?.map (·.push (name, key, projection)) }
           unless isOptional do
             required := required.push (Json.str key)
         let schema := Json.mkObj [
@@ -2064,6 +2067,13 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
             throwError "Unsupported schema type: {ty}"
   | _ =>
       throwError "Unsupported schema type: {ty}"
+
+/-- Report ordinary structure fields reached by the manifest schema generator.
+Each row names the wire structure, JSON key and originating Lean projection.
+Custom codecs and constructor payloads are outside this inventory. -/
+def schemaFieldSources : MetaM (Array (Name × String × Name)) := do
+  let (_, st) ← (schemaForType (mkConst ``File)).run { fieldSources? := some #[] }
+  return st.fieldSources?.getD #[]
 
 syntax (name := previewManifestSchema) "previewManifestSchema%" : term
 

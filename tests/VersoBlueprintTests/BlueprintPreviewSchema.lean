@@ -6,6 +6,16 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSchema
 open Lean
 open Informal.PreviewManifest
 
+-- Count a flattened key once and attribute it to the original projection.
+run_meta do
+  let fields ← schemaFieldSources
+  for (record, key, projection) in #[
+      (``Informal.Frontier.Snapshot, "uses", ``Informal.Frontier.Work.uses),
+      (``Entry, "label", ``Informal.BlockMetadata.label)] do
+    let matchesKey := fields.filter fun (name, k, _) => name == record && k == key
+    unless matchesKey == #[(record, key, projection)] do
+      throwError "Unexpected field source for {record}.{key}: {repr matchesKey}"
+
 private def stringSchema (schema : Json) : Bool :=
   (schema.getObjValAs? String "type" |>.toOption) == some "string"
 
