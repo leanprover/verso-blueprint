@@ -859,9 +859,9 @@ def test_html_surface_uses_its_site_prelude(page, vir_client_site):
     rendered = page.evaluate("""async () => {
         const { createPagePreview } = await import('./-verso-data/Commands/preview-runtime-api.mjs');
         const preview = createPagePreview({
-            fetchJson: () => ({texPrelude: "site macros", entries: [{key: "x", html: "<p>x</p>"}]})
+            fetchJson: () => ({texPrelude: "site macros", previews: []})
         });
-        await preview.dataApi.loadHtmlCacheEntry("x");
+        await preview.dataApi.loadManifest();
         await preview.mountPageUi();
         const calls = [];
         window.katex = { render(input) { calls.push(input); } };
@@ -885,8 +885,7 @@ def test_code_group_uses_one_manifest_and_rejects_bad_members(page, vir_client_s
             const group = {...row('parent', 'block'), label: 'parent', codeOnlyPreview: true,
                 leanCodePreviewKeys: ['inline', 'decl']};
             const manifest = {previews: [group, row('inline', 'inlineLeanCode'), row('decl', 'leanDecl')],
-                nodes: [{label: 'unrelated', assessment: 'bad',
-                    realizations: {realizations: [], links: [], views: [], prerequisites: []}}],
+                nodes: [{label: 'unrelated', assessment: 'bad'}],
                 groups: [], sourceDocuments: []};
             const cache = {entries: [
                 {key: 'parent', codeOverrides: [['decl', '<p>override</p>']]},

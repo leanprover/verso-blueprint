@@ -7,7 +7,7 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprint.Data
 import VersoBlueprint.Lib.HtmlId
 import VersoBlueprint.Lib.PreviewKey
-import VersoBlueprint.PreviewCache
+import VersoBlueprint.Relation
 import VersoBlueprint.Realizations.Snapshot
 
 namespace Informal.Graph
@@ -539,10 +539,6 @@ private def styledNodeVisual (kind : Data.NodeKind) (label : Name)
       tooltip? := some (String.intercalate " | " tooltipParts)
     }
 
-def capturedUses (snapshot : Realizations.Assessment.Snapshot) (label role : Name) :
-    Array Data.UseRef :=
-  Data.UseRef.mergeByLabel #[] (snapshot.defaultGraphUses label role)
-
 private def expandLabels (snapshot : Realizations.Assessment.Snapshot) (roots : Array Name) : Array Name :=
   Id.run <| do
     let mut queue : Array Name := uniqueInOrder roots
@@ -562,48 +558,22 @@ private def expandLabels (snapshot : Realizations.Assessment.Snapshot) (roots : 
           enqueued := enqueued.insert dep
     return queue
 
-private def edgeAxes (isStatement isProof : Bool) : Array EdgeAxis :=
-  let axes := #[]
-  let axes := if isStatement then axes.push .statement else axes
-  if isProof then axes.push .proof else axes
-
 private def edgesForNode (node : NodeData) : Array EdgeData :=
-  let stmtDeps := uniqueInOrder (node.statementUses.map (·.label))
-  let proofDeps := uniqueInOrder (node.proofUses.map (·.label))
-  let deps := proofDeps.foldl (init := stmtDeps) fun deps dep =>
-    if deps.contains dep then deps else deps.push dep
-  deps.map fun dep => {
-    source := dep
+  (Relation.byTarget node.statementUses node.proofUses).map fun (label, deps) => {
+    source := label
     target := node.label
-    axes := edgeAxes (stmtDeps.contains dep) (proofDeps.contains dep)
+    axes := deps.map fun dep => match dep.facet with
+      | .statement => .statement
+      | .proof => .proof
   }
 
-/--
-Project the graph's semantic edges, combining duplicate dependencies and
-dropping dependencies whose source endpoint is not present in the graph.
--/
-private def edgesForGraph (nodes : Array NodeData) : Array EdgeData :=
-  let known : NameSet := nodes.foldl (init := {}) fun acc node => acc.insert node.label
-  let (_, edges) := nodes.foldl
-    (init := (({} : Std.HashMap (Name × Name) Nat), (#[] : Array EdgeData)))
-    fun (edgeIndex, edges) node =>
-      (edgesForNode node).foldl (init := (edgeIndex, edges)) fun (edgeIndex, edges) edge =>
-        if !known.contains edge.source then
-          (edgeIndex, edges)
-        else
-          let endpoints := (edge.source, edge.target)
-          match edgeIndex.get? endpoints with
-          | none => (edgeIndex.insert endpoints edges.size, edges.push edge)
-          | some index =>
-            let current := edges[index]!
-            let merged := {
-              current with
-                axes := edgeAxes
-                  (current.axes.contains .statement || edge.axes.contains .statement)
-                  (current.axes.contains .proof || edge.axes.contains .proof)
-            }
-            (edgeIndex, edges.set! index merged)
-  edges
+/-- A canonical model has one node per label. Each source has already
+grouped its references by target, so the only graph-specific step is
+restricting endpoints to the selected nodes. -/
+private def edgesForGraph (nodes : Array NodeData)
+    (known : NameSet := nodes.foldl (init := {}) fun acc node => acc.insert node.label) :
+    Array EdgeData :=
+  nodes.flatMap fun node => (edgesForNode node).filter fun edge => known.contains edge.source
 
 private def graphParentChildren (nodes : Array NodeData) : Lean.NameMap (Array Name) :=
   nodes.foldl (init := ({} : Lean.NameMap (Array Name))) fun acc node =>
@@ -752,27 +722,17 @@ def GraphModel.neighborhoodOf (model : GraphModel) (seeds : Array Name)
   let validSeeds := seeds.filter known.contains
   if validSeeds.isEmpty then
     {}
-  else
-    let (upstream, downstream) :=
-      model.nodes.foldl
-        (init := (({} : NameMap (Array Name)), ({} : NameMap (Array Name))))
-        fun (up, down) node =>
-          let pushUnique (m : NameMap (Array Name)) (k v : Name) : NameMap (Array Name) :=
-            let arr := m.getD k #[]
-            if arr.contains v then m else m.insert k (arr.push v)
-          let addDep (up : NameMap (Array Name)) (down : NameMap (Array Name)) (dep : Name) :=
-            if known.contains dep && dep != node.label then
-              (pushUnique up node.label dep, pushUnique down dep node.label)
-            else
-              (up, down)
-          let (up, down) := node.statementUses.foldl (init := (up, down)) fun (up, down) useRef =>
-            addDep up down useRef.label
-          node.proofUses.foldl (init := (up, down)) fun (up, down) useRef =>
-            addDep up down useRef.label
+  else Id.run do
+    let mut upstream : NameMap (Array Name) := {}
+    let mut downstream : NameMap (Array Name) := {}
+    for edge in edgesForGraph model.nodes known do
+      if edge.source != edge.target then
+        upstream := upstream.alter edge.target fun deps => some ((deps.getD #[]).push edge.source)
+        downstream := downstream.alter edge.source fun deps => some ((deps.getD #[]).push edge.target)
     let upSet := collectKHopCone upstream validSeeds upstreamHops
     let downSet := collectKHopCone downstream validSeeds downstreamHops
     let selected := downSet.foldl (init := upSet) fun acc label => acc.insert label
-    model.induce selected
+    return model.induce selected
 
 /-- Select the symmetric directed `hops`-hop neighborhood around a single `focus` node. -/
 def GraphModel.neighborhood (model : GraphModel) (focus : Name) (hops : Nat) : GraphModel :=
@@ -875,8 +835,8 @@ private def capturedNodeData
       (parent := node.parent)
       (href := resolveHref? label)
       (previewKey := PreviewKey.ofString? (PreviewCache.statementKey label))
-      (statementUses := capturedUses snapshot label `statement)
-      (proofUses := capturedUses snapshot label `proof)
+      (statementUses := snapshot.defaultGraphUses label `statement)
+      (proofUses := snapshot.defaultGraphUses label `proof)
       (assessment := some assessment)
       (actionableStage := actionableStages.get? label)
   | none =>
@@ -894,7 +854,7 @@ def buildModel
     (resolveTitle? : Name → Option String := fun _ => none)
     (groupTitles : Array (Name × String) := #[])
     (assessmentFor : Name → Validation.NodeAssessment := snapshot.assessmentFor)
-    (actionableStages : NameMap String := snapshot.frontier.actionableStageMap) : GraphModel :=
+    (actionableStages : NameMap String := snapshot.actionableStageMap) : GraphModel :=
   {
     nodes := (expandLabels snapshot roots).map (capturedNodeData snapshot assessmentFor actionableStages resolveHref? resolveTitle?)
     groupMetadata := groupMetadataFromTitles groupTitles

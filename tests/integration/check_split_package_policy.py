@@ -107,7 +107,7 @@ run_cmd liftTermElabM do
   let snapshot ← match ← Assessment.run with
     | .ok snapshot => pure snapshot
     | .error issues => throwError "Capture rejected split-package manual: {repr issues}"
-  let (completion, frontier) := snapshot.completionWithFrontier
+  let (completion, frontier, realizationDocuments) := snapshot.completionWithFrontier
   let created := frontier.actions.filterMap fun row =>
     match row.action with | .createTarget target => some target | _ => none
   for label in #["local-complete", "lib-a-complete", "lib-a-sorry", "lib-b-complete", "multi-origin-complete",
@@ -159,18 +159,17 @@ run_cmd liftTermElabM do
         throwError "Completed foreign ancestor reported non-complete citation check: {repr edge}"
     if edge.source == ⟨proseReady, `LogicalManual, `verso, `proof⟩ && edge.authoredSelector.node == Name.mkSimple "lib-a-sorry" then
       unless edge.citationChecks.any (fun c =>
-          c.destination == ⟨Name.mkSimple "lib-a-sorry", `LogicalManual, `lean⟩ && c.status == .pending) do
+          edge.citationDestination c.target == ⟨Name.mkSimple "lib-a-sorry", `LogicalManual, `lean⟩ && c.status == .pending) do
         throwError "Expected pending proof citation check against LogicalManual destination, got {repr edge.citationChecks}"
-  let displayIndex := Informal.RealizationDisplay.Index.build snapshot.registry
   let assessments := snapshot.assessmentMap
   let nodes : Array Informal.PreviewManifest.NodeRow := snapshot.registry.nodes.map fun node =>
     let label := node.label
     { label
       bodyless := some { label, title := node.title }
       assessment := assessments.get? label
-      completion := completion.byNode[label]?
-      realizations := displayIndex.node label }
-  let manifest : Informal.PreviewManifest.File := { nodes, frontier, completion := some completion.progress }
+      completion := completion.byNode[label]? }
+  let manifest : Informal.PreviewManifest.File := {
+    nodes, frontier, realizationDocuments, completion := some completion.progress }
   IO.FS.writeFile MANIFEST_PATH (toJson manifest).pretty
 """
 

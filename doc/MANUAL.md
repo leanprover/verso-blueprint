@@ -1778,9 +1778,9 @@ The graph uses two orthogonal status tracks:
 
 For theorem-like nodes, the statement can be formalized while the proof remains
 unfinished. These labels summarize the node's selected native Lean checks and
-dependency axes. `manifest.nodes[].realizations` (and
-`lake exe vbp query realizations <label>` / `why-not-complete <label>`) carry
-the results of other realizations, correspondence relations, and reviews.
+dependency axes. Use `lake exe vbp query realizations <label>` to inspect
+other realizations, correspondence relations and reviews. Use
+`lake exe vbp query why-not-complete <label>` to follow open checks to their causes.
 
 Read the proof fill states as:
 

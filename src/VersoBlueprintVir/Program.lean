@@ -83,42 +83,22 @@ public def VersoBlueprint.Manifest.codeGroup
     fragments := fragments.push (if ← jsIsPresent replacement then replacement else canonical)
   js%{ "fragments" := (← Js.Array.ofArray fragments) }
 
-private def readIndexedEntry? (indexObj : @& Lean.Vir.Js.Object) (key : String) :
-    Lean.Vir.RuntimeM (Option EntryMeta) := do
-  readEntryMeta? (← VersoBlueprint.Vir.PageUi.jsField indexObj key)
-
-private def readCandidateArray (indexObj : @& Lean.Vir.Js.Object) (key : String) :
-    Lean.Vir.RuntimeM (Array EntryMeta) := do
-  let raw ← VersoBlueprint.Vir.PageUi.jsField indexObj key
-  let some arr ← VersoBlueprint.Vir.PageUi.jsAsArray? raw | return #[]
+/-- Read just the host bucket requested by the shared selection policy. -/
+private def readCandidates (get : Js.Function1 Js.String Js.Any) (label : String) :
+    RuntimeM (Array EntryMeta) := do
+  let some arr ← jsAsArray? (← get.call (← jsStr label)) | return #[]
   (← arr.toLeanArray).filterMapM readEntryMeta?
 
-/-- Zero-copy lazy label resolution via Js.Object handles (0 ms VIR prep, zero JSON). -/
 @[vir_export]
 public def VersoBlueprint.Manifest.resolveLabel
-    (defaultByLabel : @& Lean.Vir.Js.Object)
-    (entry : Js.Function1 Js.String Js.Any)
-    (entriesByLabel : @& Lean.Vir.Js.Object)
-    (rawLabel rawFacet : String)
-    (explicitFacet : Bool) :
-    Lean.Vir.RuntimeM LookupResult :=
-  resolveLabelM
-    (readIndexedEntry? defaultByLabel)
-    (readByKey? entry)
-    (readCandidateArray entriesByLabel)
-    rawLabel rawFacet explicitFacet
+    (entry candidates : Js.Function1 Js.String Js.Any)
+    (rawLabel rawFacet : String) (explicitFacet : Bool) : RuntimeM LookupResult :=
+  resolveLabelM (readByKey? entry) (readCandidates candidates) rawLabel rawFacet explicitFacet
 
-/-- Zero-copy lazy declaration resolution via Js.Object handles (0 ms VIR prep, zero JSON). -/
 @[vir_export]
 public def VersoBlueprint.Manifest.resolveDeclaration
-    (entry : Js.Function1 Js.String Js.Any)
-    (declsByLabel : @& Lean.Vir.Js.Object)
-    (rawDecl : String) :
-    Lean.Vir.RuntimeM LookupResult :=
-  resolveDeclarationM
-    (readByKey? entry)
-    (readCandidateArray declsByLabel)
-    rawDecl
+    (entry candidates : Js.Function1 Js.String Js.Any) (rawDecl : String) : RuntimeM LookupResult :=
+  resolveDeclarationM (readByKey? entry) (readCandidates candidates) rawDecl
 
 /-- Source selection/reference policy via typed VIR call (zero JSON). -/
 @[vir_export]

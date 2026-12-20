@@ -69,6 +69,18 @@ def isBlockEntryForLabel (entry : EntryMeta) (label : String) : Bool :=
 def isExternalMarkupEntryForLabel (entry : EntryMeta) (label : String) : Bool :=
   entryMatchesLabel entry label && entry.targetKind == "externalMarkup" && entry.facet == some "statement"
 
+/-- Canonical defaults take precedence over authored aliases, regardless of
+manifest order. Among aliases the first default wins. -/
+private def defaultForLabel? (candidates : Array EntryMeta) (label : String) :
+    Option EntryMeta := Id.run do
+  let mut alias? := none
+  for entry in candidates do
+    unless entry.defaultPreview &&
+        (entry.targetKind == "block" || entry.targetKind == "externalMarkup") do continue
+    if entry.label == some label then return some entry
+    if entry.authoredLabel == label && alias?.isNone then alias? := some entry
+  return alias?
+
 def selectLabelFallback?
     (candidates : Array EntryMeta)
     (label facet : String) (explicitFacet : Bool) : Option EntryMeta := Id.run do
@@ -89,25 +101,20 @@ def selectLabelFallback?
     blockStatement? <|> externalStatement? <|> first?
 
 private def selectLabelM {m : Type → Type} [Monad m]
-    (getDefault : String → m (Option EntryMeta))
     (getByKey : String → m (Option EntryMeta))
     (getCandidates : String → m (Array EntryMeta))
     (label facet key : String) (hasExplicit : Bool) : m (Option EntryMeta) := do
+  let direct? := (← getByKey key).filter (isBlockEntryForLabel · label)
+  if let some entry := direct? then
+    if hasExplicit || (entry.defaultPreview && entry.label == some label) then
+      return some entry
+  let candidates ← getCandidates label
   if !hasExplicit then
-    if let some entry ← getDefault label then
-      return some entry
-  if let some entry ← getByKey key then
-    if isBlockEntryForLabel entry label then
-      return some entry
-  return selectLabelFallback? (← getCandidates label) label facet hasExplicit
+    if let some entry := defaultForLabel? candidates label then return some entry
+  return direct? <|> selectLabelFallback? candidates label facet hasExplicit
 
-/--
-Single-source label resolution parameterized over O(1) default/key probes and
-lazy candidate fallback so native (`Id`) and browser (`RuntimeM`) share exact
-normalization, short-circuiting, and fallback precedence.
--/
+/-- Native and VIR callers share a direct key probe and lazy candidate selection. -/
 def resolveLabelM {m : Type → Type} [Monad m]
-    (getDefault : String → m (Option EntryMeta))
     (getByKey : String → m (Option EntryMeta))
     (getCandidates : String → m (Array EntryMeta))
     (rawLabel rawFacet : String) (explicitFacet : Bool) : m LookupResult := do
@@ -121,7 +128,7 @@ def resolveLabelM {m : Type → Type} [Monad m]
       ok := false, key := "", reason := "missing-label", label := "", facet,
       declaration := "", href := "", sourceLocationError := "label missing"
     }
-  match ← selectLabelM getDefault getByKey getCandidates label facet key hasExplicit with
+  match ← selectLabelM getByKey getCandidates label facet key hasExplicit with
   | none =>
       return {
         ok := false, key, reason := "label-entry-missing", label, facet,

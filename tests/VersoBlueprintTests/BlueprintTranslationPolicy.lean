@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprint.Realizations.Completion
+import VersoBlueprint.Informal.RealizationDisplay
 import VersoBlueprintTests.BlueprintRealizations
 import VersoBlueprint.Realizations.Assessment
 import VersoBlueprintTests.BlueprintTranslationPolicy.DependencyOwner
@@ -12,6 +13,17 @@ namespace VersoBlueprintTests.BlueprintTranslationPolicy
 
 open Lean Informal Informal.Data Informal.Realizations Informal.Translations Informal.Validation
 open VersoBlueprintTests.BlueprintRealizations
+
+-- These equalities cover every selector and preserve role order and multiplicity.
+example (edge : Frontier.UseEdge) (key : RealizationKey) (target : RealizationBase)
+    (h : key.base = target) :
+    edge.citationDestination key = { target with node := edge.authoredSelector.node } := by
+  cases h
+  rfl
+
+example (o : Policies.Obligation) (roles : Array Name) :
+    (o.targets roles).map (·.realization.role) = roles := by
+  simp [Policies.Obligation.targets, RealizationBase.keyFor, Array.map_map, Function.comp_def]
 
 private def policy : TranslationPolicy := {
   kind := .formalization, sourceOrigin := `PolicyProject, sourceFormat := `verso
@@ -53,6 +65,30 @@ private def expand (input : Input) (policies : Array TranslationPolicy := #[poli
   | .ok result => pure result
   | .error issues => throw <| IO.userError s!"Policy expansion failed: {repr issues}"
 
+-- The compact policy record keeps only the obligation and the ordered target roles.
+-- A supplied generated translation must be recoverable from those two values.
+#eval show IO Unit from do
+  let other := `another
+  let input := addModel { base with nodes := base.nodes.push (node other) } (native other `statement)
+  let expanded ← expand input
+  let r ← registry expanded.input
+  let owner := key main .statement
+  let some live := r.translation? owner | throw <| IO.userError "Missing statement relation"
+  let (records, _) := Frontier.records r {} expanded.policyOverrides
+  let some row := records.relations.find? (·.key == owner)
+    | throw <| IO.userError "Missing policy record"
+  expect "the generated record preserves the admitted relation"
+    (row.kind == live.kind && row.source == live.source && row.target == live.target)
+  let rejects (changed : Translation) :=
+    let translations := expanded.input.translations.map fun c =>
+      if c.value.key == owner then { c with value := changed } else c
+    rejectsWith { expanded.input with translations } DiagnosticCode.invalidEndpoints
+  expect "a generated target cannot move to another admitted node"
+    (rejects { live with target := live.target.map fun e => { e with realization.node := other } })
+  expect "the policy owns the direction" (rejects { live with kind := .correspondence })
+  expect "a context source cannot disappear from a generated record"
+    (rejects { live with source := live.source.push ⟨native other `statement, .context⟩ })
+
 #eval show IO Unit from do
   let strict := "{\"kind\":\"formalization\",\"sourceOrigin\":\"PolicyProject\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"PolicyProject\",\"targetFormat\":\"lean\"}"
   let parse (s : String) := Policies.parseOption (some s)
@@ -87,8 +123,28 @@ private def expand (input : Input) (policies : Array TranslationPolicy := #[poli
 private def parseOptOut (json : String) : Except String PolicyOptOut :=
   (Json.parse json).bind fromJson?
 
+-- Baselines from 4310f313 unless noted. Site encoding alone must not invalidate a judgment.
+private def expectV6 (r : Registry) (key : RequirementKey) (digest : String) : IO Unit :=
+  expect s!"unchanged v6 binding for {(toJson key).compress}" (r.bindingFor key == some ("vbp-binding-sha256-v6:" ++ digest))
+
+-- On 13426135 the v6 atoms for ab and a sort as ks6162_ < ks61_.
+-- Model order is the reverse. Retirement must restore the set before ordering it.
+#eval show IO Unit from do
+  let reviewedBy (who : Name) := { policy with requireReview := some (`statement_correspondence, who) }
+  let check (who : Name) := Policies.reviewKey (key main .statement) `statement_correspondence who
+  let dependent : RequirementKey := .named (.realization (prose main `statement)) `twoReviews
+  let input := { base with requirements := #[contribution `dependent {
+    key := dependent, expected := .review `statement_correspondence `MockReviewer
+    prerequisites := #[check `a, check `ab] }] }
+  for reviewers in #[#[`a, `ab], #[`a]] do
+    let expanded ← expand input (reviewers.map reviewedBy)
+    let r ← registry expanded.input
+    expect "only the active reviewers remain as live prerequisites"
+      ((r.requirement? dependent).any fun req => canonical req.prerequisites == canonical (reviewers.map check))
+    expectV6 r dependent "27580f8a90bcdc09d06ad3cb312333ef6430af9ca3836c37fe2cf75ca957f613"
+
 private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) : IO Frontier.Snapshot := do
-  let (_, frontier) := (Assessment.Snapshot.ofAssessment {} registry #[] expanded {}).completionWithFrontier
+  let (_, frontier, _) := (Assessment.Snapshot.ofAssessment {} registry #[] expanded {}).completionWithFrontier
   IO.ofExcept (fromJson? (toJson frontier))
 
 #eval show IO Unit from do
@@ -105,24 +161,49 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
   expect "a misspelled target field is named in the error" (message.contains "targetOrign")
 
 #eval show IO Unit from do
+  let owner := key main .statement
+  let exact := RequirementKey.policyReview owner `a `b
+  -- Literal v6 spelling for the review of a by b. It is now an ordinary user name.
+  let named := RequirementKey.named (.translation owner) `blueprint.policy.review.ks61_.ks62_
+  expect "an authored name equal to a historical policy name cannot inherit its approval"
+    (named != exact && named.subject == exact.subject &&
+      BindingEncoding.requirementKey named != BindingEncoding.requirementKey exact)
+  let oldName := `blueprint.policy.obligation.ks666f726d616c697a6174696f6e_.ks6e_.ks70_.ks76_.ks73_.ks6e_.ks70_.ks6c_.ks70726f6f66_
+  let generated := TranslationKey.policy ⟨.formalization, ⟨`n, `p, `v, `s⟩, ⟨`n, `p, `l⟩, .proof⟩
+  let authored := TranslationKey.authored `p oldName
+  expect "a historical obligation spelling can be authored independently"
+    (authored != generated && BindingEncoding.translationKey authored != BindingEncoding.translationKey generated)
+  let large := Name.num (Name.mkSimple "n") 9007199254740993
+  let numeral := RequirementKey.policyReview owner large (Name.mkSimple "a.b")
+  let text := RequirementKey.policyReview owner (Name.str `n "9007199254740993") `a.b
+  expect "numeric and string components are lossless across JSON text"
+    (toJson numeral != toJson text && #[numeral, text].all fun k =>
+      ((Json.parse (toJson k).compress).bind (fromJson? (α := RequirementKey))).toOption == some k)
+
+#eval show IO Unit from do
   let left := Name.mkSimple "foo.bar»"
   let right := Name.str (Name.mkSimple "foo") "bar»"
   let leftKey := key left .statement
   let rightKey := key right .statement
   expect "generated identities distinguish structural names with the same displayed spelling"
-    (leftKey != rightKey && (fromJson? (toJson leftKey.name)).toOption == some leftKey.name &&
+    (leftKey != rightKey &&
       Policies.reviewKey (key main .statement) left right != Policies.reviewKey (key main .statement) right left)
-  -- Imported policies may use distinct reviewer names that print identically.
-  let policies := #[left, right].map fun reviewer => { policy with requireReview := some (`criterion, reviewer) }
   let facts : Capture.Facts := { nodes := base.nodes, documents := base.documents, realizations := base.realizations }
+  -- The public endpoint wire cannot distinguish these names. A reviewer can use either.
+  for origin in #[left, right] do
+    let .error issues := Elaboration.evaluate facts #[{ policy with targetOrigin := origin }]
+      | throw <| IO.userError "Accepted a lossy policy endpoint"
+    expect "generated endpoints must round-trip before a snapshot can be published"
+      (issues.any (·.code == DiagnosticCode.unsupportedPublicRealizationKey))
+  let policies := #[left, right].map fun reviewer => { policy with requireReview := some (`criterion, reviewer) }
   let .ok assessed := Elaboration.evaluate facts policies | throw <| IO.userError "Rejected distinct reviewers"
   let owner := key main .statement
   let a := Policies.reviewKey owner `criterion left
   let b := Policies.reviewKey owner `criterion right
-  let (_, frontier) := assessed.completionWithFrontier
+  let (_, frontier, _) := assessed.completionWithFrontier
   let saved : Frontier.Snapshot ← IO.ofExcept <| fromJson? (toJson frontier)
   expect "both reviews remain independently addressable after reload"
-    (#[a, b].all fun k => saved.actions.any (·.action == .reviewCorrespondence owner k))
+    (#[a, b].all fun k => saved.actions.any (·.action == .reviewCorrespondence k))
   let approved ← withMockEvidence assessed.registry.contributions `leftApproval a
     (.review { criterion := `criterion, reviewer := left, outcome := .passed })
   let r ← registry approved
@@ -146,6 +227,11 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
   -- Authors may reference the generated keys in evidence, but cannot define them.
   let some relation := r.translation? first | throw <| IO.userError "Missing policy relation"
   let some review := r.requirement? q | throw <| IO.userError "Missing policy review"
+  let ordinary := { input with
+    translations := #[contribution `mine { relation with key := .authored first.project `blueprint.policy.obligation.mine }]
+    requirements := #[contribution `check { review with key := .named q.subject `blueprint.policy.review.mine }] }
+  expect "authored definitions under the former prefixes pass identity admission"
+    ordinary.policyIdentityIssues.isEmpty
   let duplicate := { input with
     translations := #[contribution `myRelation relation]
     requirements := #[contribution `myReview review] }
@@ -155,6 +241,7 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
     expect "the diagnostic identifies the authored definition and the reserved key"
       (issues.any fun d => d.code == DiagnosticCode.reservedPolicyIdentity &&
         d.subject == subject.compress && d.provenance.any (·.id == site))
+  expectV6 r q "68137dadaa5f86bfd7be6242f479f10474f90c7a1e5cfff3eb9d73b7ce7c3451"
   let approved ← withMockEvidence expanded.input `approved q mockReview
   let wider := addModel { input with evidence := approved.evidence, reviewSelections := approved.reviewSelections }
     (native main `implementation)
@@ -206,22 +293,22 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
   let statement := native main `statement
   let implementation := native main `implementation
   let generated := key main .statement
-  let owner : TranslationKey := ⟨policy.targetOrigin, `narrowOverride⟩
+  let owner : TranslationKey := .authored policy.targetOrigin `narrowOverride
   let review := Policies.reviewKey owner `statement_correspondence `MockReviewer
   -- The delivery stays the same when its owner changes. A saved review
   -- must identify the active relation even without any rendered node.
   let checkSavedReview (saved : Frontier.Snapshot) (active : TranslationKey) : IO Unit := do
     let expected := Policies.reviewKey active `statement_correspondence `MockReviewer
     let reviews := saved.actions.filterMap fun row => match row.action with
-      | .reviewCorrespondence relation requirement => some (relation, requirement)
+      | .reviewCorrespondence req => req.subject.translation?.map (·, req)
       | _ => none
     expect "the saved review joins the current delivery owner and its exact check"
       (reviews == #[(active, expected)] && saved.requirements.any (·.key == expected) &&
         saved.relations.any (fun row => row.key == active &&
-          (row.openRequests?.bind (·.delivery?)).any (fun delivery =>
+          row.openRequests?.isSome && row.delivery?.any (fun delivery =>
             delivery.target == statement.base && delivery.slot == .statement)))
-  let statementCheck : RequirementKey := ⟨.realization statement, `check⟩
-  let implementationCheck : RequirementKey := ⟨.realization implementation, `check⟩
+  let statementCheck : RequirementKey := .named (.realization statement) `check
+  let implementationCheck : RequirementKey := .named (.realization implementation) `check
   let input := { base with
     realizations := base.realizations.map fun record =>
       if record.value.key == statement then { record with value.required := #[statementCheck] } else record
@@ -233,6 +320,7 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
     (.check { validator := `policyControl, outcome := .passed })
   let approved ← withMockEvidence checked `narrowApproval review mockReview
   let r ← registry approved
+  expectV6 r review "95ff4c7a570f14ac1f657753357f4b608e788a7615e63a3f502c791ab2f6dfb9"
   expect "the statement-only override is initially approved and covers the statement"
     ((r.coverageResult owner).any (·.complete) && (r.correspondenceResult owner).any (·.complete))
   let (doc, impl) := documentModel implementation "Computational body"
@@ -246,6 +334,10 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
   let observed := ({} : Std.HashMap RealizationBase (Array Name)).insert statement.base #[`implementation]
   let narrow ← expand wider #[policy] observed
   let r ← registry narrow.input
+  let generatedAssessment := Assessment.Snapshot.ofAssessment {} r #[] narrow {}
+  expect "an insufficient authored override does not own the policy"
+    ((generatedAssessment.policyFor? generated).map (·.key) == some generated &&
+      (generatedAssessment.policyFor? owner).isNone && narrow.policyOverrides.isEmpty)
   checkSavedReview (← savedFrontier r narrow) generated
   expect "a narrow override leaves the generated obligation and its pending implementation visible"
     ((r.translation? generated).any (fun relation => relation.target.map (·.realization) == #[statement, implementation]) &&
@@ -256,6 +348,10 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
     { record with value.target := #[statement, implementation] } }
   let updated ← expand updated #[policy] observed
   let r ← registry updated.input
+  let overridden := Assessment.Snapshot.ofAssessment {} r #[] updated {}
+  expect "a displaced generated key no longer owns its obligation"
+    ((overridden.policyFor? owner).map (·.key) == some generated &&
+      (overridden.policyFor? generated).isNone)
   checkSavedReview (← savedFrontier r updated) owner
   expect "an override that includes the implementation replaces the policy relation and stales its old approval"
     ((r.translation? generated).isNone &&
@@ -266,8 +362,8 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
   let proof := key main .proof
   let coverage := key main .proofCoverage
   let claim : ClaimKey := ⟨proof, `authoredClaim⟩
-  let judgment : RequirementKey := ⟨.claim claim, `review⟩
-  let dependency : RequirementKey := ⟨.realization (prose main `statement), `dependsOnReview⟩
+  let judgment : RequirementKey := .named (.claim claim) `review
+  let dependency : RequirementKey := .named (.realization (prose main `statement)) `dependsOnReview
   let q := Policies.reviewKey proof `statement_correspondence `MockReviewer
   let input := addModel base (prose main `proof)
   let input := { input with
@@ -294,10 +390,20 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
       !r.evidence.any (fun ev => ev.requirement == judgment || ev.requirement == q) &&
       !r.bindingInputs.any (fun bound => bound.subject == .claim claim) &&
       quarantined.diagnostics.any (·.code == DiagnosticCode.retiredObligation))
+  expectV6 r dependency "3db231127c4029234fe64e745e0b32bc007f4a3b7666685201c42c61f14a3a22"
   expect "retirement blocks the surviving dependent while preserving its local binding"
     ((r.localResult dependency).complete && (r.resultForRequirement dependency).status == .blocked &&
       (r.resultForRequirement dependency).blockedBy == canonical #[q, judgment])
   let saved ← savedFrontier r quarantined
+  let view := (RealizationDisplay.Index.ofRecords saved.toRecords).node main
+  let live := (RealizationDisplay.Index.build r).node main
+  let some check := saved.requirements.find? (·.key == dependency)
+    | throw <| IO.userError "Lost dependent check"
+  expect "retired keys explain the surviving check without restoring its original contract"
+    (check.prerequisites.isEmpty && check.blockedBy == canonical #[q, judgment] &&
+      view == live && view.prerequisites.map (·.ref.key) == canonical #[q, judgment] &&
+      view.prerequisites.all fun cause => cause.status == .unassessed &&
+        cause.ref.node == main.toString && cause.ref.subject == "formalization")
   expect "retired checks survive as causes without becoming live requirements again"
     (!saved.requirements.any (fun row => row.key == q || row.key == judgment) &&
       (saved.openRealizations?.getD #[]).any (fun row =>
@@ -305,6 +411,7 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
         row.blockedBy.contains q && row.blockedBy.contains judgment))
   let restored ← expand input
   let restored ← registry restored.input
+  expectV6 restored judgment "c3af05cbed7bafbec0b243e74aad8bf59e57e4a48f92e6386a602cef9a0aabd5"
   expect "restoring the exact proof re-admits the saved approval"
     ((restored.localResult judgment).complete && (restored.localResult q).complete &&
       (restored.resultForRequirement dependency).complete)
@@ -317,11 +424,11 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
 
 #eval show IO Unit from do
   let generated := key main .statement
-  let owner : TranslationKey := ⟨policy.targetOrigin, `authoredOverride⟩
+  let owner : TranslationKey := .authored policy.targetOrigin `authoredOverride
   let q := Policies.reviewKey owner `statement_correspondence `MockReviewer
   let retired := Policies.reviewKey owner `statement_correspondence `OtherReviewer
   let old := Policies.reviewKey generated `statement_correspondence `MockReviewer
-  let dependent : RequirementKey := ⟨.realization (prose main `statement), `live⟩
+  let dependent : RequirementKey := .named (.realization (prose main `statement)) `live
   let input := { base with
     translations := #[contribution `override {
       key := owner, kind := .formalization, source := #[prose main `statement], target := #[native main `statement] }]
@@ -341,7 +448,7 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
   expect "removing an implicit reviewer leaves the authored override assessable"
     ((r.correspondenceResult owner).any (·.complete) && (r.localResult q).complete &&
       (r.requirement? retired).isNone && r.reviewSelections.map (·.requirement) == #[q] &&
-      !r.contributions.retiredBlockers.any (·.requirement.isNone) &&
+      r.contributions.retiredBlockers.all (·.holder == .requirement dependent) &&
       (r.resultForRequirement dependent).blockedBy == #[old])
   let explicit := { input with translations := input.translations.map fun row => { row with value.required := #[retired] } }
   let explicit ← expand explicit
@@ -353,9 +460,9 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
 #eval show IO Unit from do
   let coverage := key main .proofCoverage
   let claim : ClaimKey := ⟨coverage, `forbidden⟩
-  let claimReview : RequirementKey := ⟨.claim claim, `review⟩
-  let direct : RequirementKey := ⟨.translation coverage, `review⟩
-  let live : RequirementKey := ⟨.realization (prose main `statement), `live⟩
+  let claimReview : RequirementKey := .named (.claim claim) `review
+  let direct : RequirementKey := .named (.translation coverage) `review
+  let live : RequirementKey := .named (.realization (prose main `statement)) `live
   let unauthorized (req : RequirementKey) : Requirement :=
     { key := req, expected := .review `statement_correspondence `MockReviewer }
   let input := { base with
@@ -374,7 +481,7 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
       (r.correspondenceResult coverage).isNone && r.evidence.isEmpty && r.reviewSelections.isEmpty &&
       r.bindingInputs.isEmpty && (r.resultForRequirement live).blockedBy == canonical #[claimReview, direct] &&
       out.diagnostics.all (·.code == DiagnosticCode.proofCoverageCorrespondenceDisallowed))
-  let unresolved : RequirementKey := ⟨.translation ⟨`PolicyProject, `typo⟩, `review⟩
+  let unresolved : RequirementKey := .named (.translation (.authored `PolicyProject `typo)) `review
   let bad ← expand { base with requirements := #[contribution `live {
     key := live, expected := .check `dependent, prerequisites := #[unresolved] }] }
   expect "the policy prepass leaves ordinary dangling references fatal"
@@ -462,7 +569,7 @@ run_cmd liftTermElabM do
       (covered.completionIndex.byNode[target]?).any (·.complete) &&
       (reviewed.completionIndex.byNode[target]?).any (fun c => c.assessed && !c.complete) &&
       rows.any (fun item => item.request == .coverage owner && item.result.complete) &&
-      judgment.policy == reviewed.policyOwners[owner]? && judgment.result.status == .pending &&
+      judgment.policy.map (·.key) == some owner && reviewed.policyFor? owner == judgment.policy && judgment.result.status == .pending &&
       (reviewed.assessmentFor target).isComplete)
     "A policy review must block delivery independently of native validity and coverage"
   verify (!facts.declarations.isEmpty && facts.realizations.all fun record =>
@@ -519,12 +626,12 @@ run_cmd liftTermElabM do
   for imported in #[forward, reverse] do
     let items := imported.completionItems
     let reviewActions := imported.frontier.actions.filter fun row => match row.action with
-      | .reviewCorrespondence relation _ => relation == owner
+      | .reviewCorrespondence req => req.subject.translation? == some owner
       | _ => false
     verify (items.countP (·.request == .correspondence owner) == 1 &&
         items.countP (·.request == .coverage owner) == 1 &&
         reviewActions.size == 2 &&
-        reviews.all (fun review => reviewActions.any (·.action == .reviewCorrespondence owner review)))
+        reviews.all (fun review => reviewActions.any (·.action == .reviewCorrespondence review)))
       "Repeated two-reviewer imports must select one correspondence, one coverage and two review actions"
   let target := Name.mkSimple "policy-import-target"
   let source := Name.mkSimple "policy-import-consumer"
@@ -548,12 +655,14 @@ run_cmd liftTermElabM do
   let #[selected] := edges forward | throwError "Equivalent selectors must deduplicate"
   let #[same] := edges reverse | throwError "Reversed selectors must deduplicate"
   let witness : ObjectKey := ⟨Context.forSystem `lean sourceKey.origin, (``PolicyDependencyOwner.consumer).toString⟩
-  let gate : RequirementKey := ⟨.declaration sourceKey witness, `proof.dependencySelection⟩
+  let gate : RequirementKey := .named (.declaration sourceKey witness) `proof.dependencySelection
   let some binding := forward.registry.bindingFor gate | throwError "Missing the dependency-selection binding"
+  let (_, first, _) := forward.completionWithFrontier
+  let (_, second, _) := reverse.completionWithFrontier
   verify (selected.use == same.use && selected.targets == same.targets &&
     selected.requirements == same.requirements && selected.requirements.size == 2 &&
     forward.assessmentFor source == reverse.assessmentFor source &&
-    toJson forward.frontier == toJson reverse.frontier &&
+    toJson first == toJson second &&
     reverse.registry.bindingFor gate == some binding)
     "Equivalent selectors must publish the same edge and exact binding in either order"
 
@@ -622,7 +731,7 @@ run_cmd liftTermElabM do
   let referenceSources := #[
     author foreignKey (Context.prose foreignKey.origin) "Other edition",
     author leanTarget (Context.forSystem `lean leanTarget.origin) "Unchecked Lean selection"]
-  let review : RequirementKey := ⟨.realization rootKey, `review⟩
+  let review : RequirementKey := .named (.realization rootKey) `review
   let record : Environment.AuthoringRecord := {
     provenance := { id := `citation, moduleName := ← getMainModule, source := "citation fixture" }
     project := policy.sourceOrigin
@@ -672,10 +781,10 @@ run_cmd liftTermElabM do
   let proseStmt := prose label `statement
   let leanStmt := native label `statement
   let leanImpl := native label `implementation
-  let overrideKey : TranslationKey := ⟨policy.targetOrigin, `narrowStageOverride⟩
+  let overrideKey : TranslationKey := .authored policy.targetOrigin `narrowStageOverride
   let overrideReview := Policies.reviewKey overrideKey `statement_correspondence `MockReviewer
   let implObj : ObjectKey := ⟨Context.forSystem `lean policy.targetOrigin, ``stagedImplWitness |>.toString⟩
-  let implCheck : RequirementKey := ⟨.declaration leanImpl implObj, `stagedImplBody⟩
+  let implCheck : RequirementKey := .named (.declaration leanImpl implObj) `stagedImplBody
   let proseSource : SourceData.SourceSelection := {
     destination := ⟨proseStmt.base, some `statement⟩
     document := ⟨Context.prose policy.sourceOrigin, "staged-override.md"⟩
@@ -737,7 +846,7 @@ run_cmd liftTermElabM do
   let axiomProseKey := prose axiomLabel `statement
   let axiomLeanProofKey := native axiomLabel `proof
   let axiomDoc : DocumentKey := ⟨Context.prose policy.sourceOrigin, "axiom-prose.md"⟩
-  let fakeProofReview : RequirementKey := ⟨.realization axiomLeanProofKey, `proseProofReview⟩
+  let fakeProofReview : RequirementKey := .named (.realization axiomLeanProofKey) `proseProofReview
   let axiomInput : Input := {
     nodes := #[node axiomLabel .theorem]
     documents := #[contribution `axiomProseDoc { key := axiomDoc, format := `verso, text := "Prose statement for axiom" }]
@@ -786,8 +895,8 @@ run_cmd liftTermElabM do
       (state1.registry.coverageResult proofCovObl).any (·.status == .blocked))
     "Prose theorem alone keeps generated statement and proof-coverage obligations blocked"
   -- State 2: Prose-context models staged on predicted lean/statement and lean/proof keys → still blocked.
-  let fakeStmtReq : RequirementKey := ⟨.realization openLeanStmt, `proseStmtReview⟩
-  let fakeProofReq : RequirementKey := ⟨.realization openLeanProof, `proseProofReview⟩
+  let fakeStmtReq : RequirementKey := .named (.realization openLeanStmt) `proseStmtReview
+  let fakeProofReq : RequirementKey := .named (.realization openLeanProof) `proseProofReview
   let stageFakeRecord : Environment.AuthoringRecord := {
     provenance := { id := `fakeProseLeanTargets, moduleName := ← getMainModule, source := "fake lean targets" }
     project := policy.sourceOrigin
@@ -807,7 +916,7 @@ run_cmd liftTermElabM do
     verify (issues.any (·.code == DiagnosticCode.wrongFormatContext))
       "Capture rejects prose supplied under a Lean key"
   rejectRaw { rawBase with authored := #[stageFakeRecord] }
-  let fakeOverrideKey : TranslationKey := ⟨policy.targetOrigin, `fakeProseOverride⟩
+  let fakeOverrideKey : TranslationKey := .authored policy.targetOrigin `fakeProseOverride
   let fakeOverrideRecord : Environment.AuthoringRecord := {
     provenance := { id := `fakeOverrideStage, moduleName := ← getMainModule, source := "fake override" }
     project := policy.targetOrigin

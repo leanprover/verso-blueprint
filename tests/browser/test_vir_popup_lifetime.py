@@ -1,5 +1,6 @@
 """Interaction between Blueprint's page lifetime and nested Cast previews."""
 
+import json
 import re
 
 import pytest
@@ -11,17 +12,38 @@ from test_vir_client import external_markup_manifest
 
 
 @pytest.fixture
-def declaration_trigger(page, external_markup_manifest):
+def declaration_page(page, external_markup_manifest):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     with serve_site(external_markup_manifest.parent.parent) as url:
         page.goto(f"{url}/Blueprint-Summary/index.html", wait_until="networkidle")
         page.evaluate("document.querySelectorAll('details').forEach(d => d.open = true)")
-        yield page.locator(
-            '.bp_inline_preview_ref[data-bp-preview-key="Informal.LeanCodePreview.'
-            'PreviewRuntimeShowcase.CodePanelDecls.previewExternalTheorem"]'
-        ).first
+        yield page
         assert not errors, errors
+
+
+def declaration_link(page, name):
+    return page.locator(
+        '.bp_inline_preview_ref[data-bp-preview-key="Informal.LeanCodePreview.'
+        f'PreviewRuntimeShowcase.CodePanelDecls.{name}"]'
+    ).first
+
+
+@pytest.fixture
+def declaration_trigger(declaration_page):
+    return declaration_link(declaration_page, "previewExternalTheorem")
+
+
+def test_typed_popup_empty_project_prelude_overrides_page(declaration_page, external_markup_manifest):
+    assert json.loads(external_markup_manifest.read_text())["texPrelude"] == ""
+    declaration_page.evaluate(r"""() => {
+        window.bpTexPreludeTable = {default: "\\def\\hostmacro{OtherSite}"};
+    }""")
+    declaration_link(declaration_page, "docstringReferenceSource").hover()
+    panel = declaration_page.locator("#bp-inline-preview-panel")
+    # KaTeX records the full input (including any injected macros) in MathML.
+    annotation = panel.locator('[data-verso-math-mode] annotation[encoding="application/x-tex"]').first
+    expect(annotation).to_have_text("n + 1", timeout=15000)
 
 
 @pytest.mark.parametrize("failure", [

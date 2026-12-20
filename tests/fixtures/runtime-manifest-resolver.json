@@ -123,8 +123,8 @@
       }
     ],
     "nodes": [
-      { "label": "alpha", "realizations": { "realizations": [], "links": [], "views": [], "proofTargets": [], "prerequisites": [] } },
-      { "label": "unsourced", "realizations": { "realizations": [], "links": [], "views": [], "proofTargets": [], "prerequisites": [] } }
+      { "label": "alpha" },
+      { "label": "unsourced" }
     ],
     "sourceDocuments": [
       {
@@ -233,19 +233,67 @@
   ],
   "parityCases": [
     {
+      "id": "duplicate-key-before-duplicate-default",
+      "manifest": {
+        "previews": [
+          { "key": "a--statement", "targetKind": "block", "label": "a", "defaultPreview": true, "sourceLocation": { "ok": false } },
+          { "key": "a--statement", "targetKind": "block", "label": "a", "defaultPreview": true, "sourceLocation": { "ok": false } }
+        ]
+      },
+      "errorIncludes": "duplicate key a--statement"
+    },
+    {
+      "id": "direct-alias-default-yields-to-canonical-default",
+      "manifest": {
+        "previews": [
+          { "key": "shared--statement", "targetKind": "block", "label": "other", "authoredLabel": "shared", "facet": "statement", "defaultPreview": true, "sourceLocation": { "ok": false } },
+          { "key": "shared--proof", "targetKind": "block", "label": "shared", "facet": "proof", "defaultPreview": true, "sourceLocation": { "ok": false } }
+        ]
+      },
+      "requests": [
+        { "id": "implicit", "kind": "label", "value": "shared" },
+        { "id": "explicit", "kind": "label", "value": "shared", "facet": "statement" }
+      ],
+      "expected": [
+        { "ok": true, "key": "shared--proof" },
+        { "ok": true, "key": "shared--statement" }
+      ]
+    },
+    {
+      "id": "canonical-default-outranks-authored-alias",
+      "manifest": {
+        "previews": [
+          { "key": "other--proof", "targetKind": "block", "label": "other", "authoredLabel": "shared", "facet": "proof", "defaultPreview": true, "sourceLocation": { "ok": false } },
+          { "key": "shared--statement", "targetKind": "block", "label": "shared", "facet": "statement", "sourceLocation": { "ok": false } },
+          { "key": "alias-decl", "targetKind": "leanDecl", "label": "shared", "sourceLocation": { "ok": false } },
+          { "key": "shared--proof", "targetKind": "block", "label": "shared", "facet": "proof", "defaultPreview": true, "sourceLocation": { "ok": false } }
+        ]
+      },
+      "requests": [
+        { "id": "canonical", "kind": "label", "value": "shared" },
+        { "id": "explicit", "kind": "label", "value": "shared", "facet": "statement" },
+        { "id": "declaration", "kind": "declaration", "value": "shared" }
+      ],
+      "expected": [
+        { "ok": true, "key": "shared--proof" },
+        { "ok": true, "key": "shared--statement" },
+        { "ok": true, "key": "alias-decl" }
+      ]
+    },
+    {
       "id": "non-ascii-blank-key",
       "manifest": { "previews": [{ "key": "\u00a0", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [] },
       "errorIncludes": "entry 0 is missing key"
     },
     {
       "id": "empty-facet",
-      "manifest": { "previews": [{ "key": "a--statement", "targetKind": "block", "label": "a", "facet": "", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [{ "label": "a", "realizations": { "realizations": [], "links": [], "views": [], "proofTargets": [], "prerequisites": [] } }] },
+      "manifest": { "previews": [{ "key": "a--statement", "targetKind": "block", "label": "a", "facet": "", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [{ "label": "a" }] },
       "requests": [{ "id": "label", "kind": "label", "value": "a" }],
       "expected": [{ "ok": true, "key": "a--statement", "facet": "" }]
     },
     {
       "id": "padded-preview-key",
-      "manifest": { "previews": [{ "key": " a--statement ", "targetKind": "block", "label": "a", "facet": "statement", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [{ "label": "a", "realizations": { "realizations": [], "links": [], "views": [], "proofTargets": [], "prerequisites": [] } }] },
+      "manifest": { "previews": [{ "key": " a--statement ", "targetKind": "block", "label": "a", "facet": "statement", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [{ "label": "a" }] },
       "requests": [{ "id": "label", "kind": "label", "value": "a" }, { "id": "preview", "kind": "preview", "value": "a--statement" }, { "id": "source", "kind": "sourceMetadata", "value": "a--statement" }],
       "expected": [{ "ok": true, "key": " a--statement " }, { "ok": true, "key": "a--statement" }, { "ok": false, "key": "a--statement", "reason": "source-missing" }]
     },
@@ -257,13 +305,13 @@
     },
     {
       "id": "missing-facet-and-label-fields",
-      "manifest": { "previews": [{ "key": "a--statement", "targetKind": "block", "label": "a", "sourceLocation": { "ok": false } }, { "key": "Informal.LeanCodePreview.Foo", "targetKind": "leanDecl", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [{ "label": "a", "realizations": { "realizations": [], "links": [], "views": [], "proofTargets": [], "prerequisites": [] } }] },
+      "manifest": { "previews": [{ "key": "a--statement", "targetKind": "block", "label": "a", "sourceLocation": { "ok": false } }, { "key": "Informal.LeanCodePreview.Foo", "targetKind": "leanDecl", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [{ "label": "a" }] },
       "requests": [{ "id": "label", "kind": "label", "value": "a" }, { "id": "decl", "kind": "declaration", "value": "Foo" }],
       "expected": [{ "ok": true, "facet": "statement" }, { "ok": true, "declaration": "Foo" }]
     },
     {
       "id": "unicode-trim-request",
-      "manifest": { "previews": [{ "key": "a--statement", "targetKind": "block", "label": "a", "facet": "statement", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [{ "label": "a", "realizations": { "realizations": [], "links": [], "views": [], "proofTargets": [], "prerequisites": [] } }] },
+      "manifest": { "previews": [{ "key": "a--statement", "targetKind": "block", "label": "a", "facet": "statement", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [{ "label": "a" }] },
       "requests": [{ "id": "label", "kind": "label", "value": "\u00a0\u202fa\ufeff", "facet": "\u3000statement\u2028" }],
       "expected": [{ "ok": true, "label": "a", "facet": "statement" }]
     },
@@ -276,7 +324,7 @@
           { "key": "externalMarkup:ext", "targetKind": "externalMarkup", "label": "ext", "authoredLabel": "Ch1:Ext", "facet": "statement", "sourceLocation": { "ok": false } }
         ],
         "groups": [],
-        "nodes": [{ "label": "real", "realizations": { "realizations": [], "links": [], "views": [], "proofTargets": [], "prerequisites": [] } }, { "label": "ext", "realizations": { "realizations": [], "links": [], "views": [], "proofTargets": [], "prerequisites": [] } }]
+        "nodes": [{ "label": "real" }, { "label": "ext" }]
       },
       "requests": [
         { "id": "default-by-label", "kind": "label", "value": "real" },

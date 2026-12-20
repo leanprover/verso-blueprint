@@ -9,7 +9,6 @@ import VersoBlueprint.Realizations.PreparedBlocks
 import Lean
 import VersoBlueprint.Data
 import VersoBlueprint.PreviewCache
-import VersoBlueprint.Informal.RealizationDisplay
 import VersoBlueprint.Source.Data
 import VersoBlueprint.Validation
 import VersoBlueprint.Realizations.Progress
@@ -375,9 +374,6 @@ structure RenderNode extends BlockMetadata where
   assessment : Option Validation.NodeAssessment := none
   /-- Requested work is independent of the native role summary. -/
   completion : Option Realizations.Assessment.Completion.Counts := none
-  /-- The node's realizations and their links, shaped for display. Empty when
-  this rendering projection has no captured snapshot. -/
-  realizations : RealizationDisplay.Node := {}
   kind : Data.NodeKind := .lemma
   hasAuthoredStatement : Bool := false
   defaultStatement : StatementBlocksRef := .none
@@ -400,9 +396,6 @@ structure BlockData extends BlockMetadata, BlockPresentation where
   assessment : Option Validation.NodeAssessment := none
   /-- Requested work is independent of the native role summary. -/
   completion : Option Realizations.Assessment.Completion.Counts := none
-  /-- The node's realizations and their links, shaped for display. Empty when
-  this rendering projection has no captured snapshot. -/
-  realizations : RealizationDisplay.Node := {}
   /-- Mathematical kind, independent of the rendered facet. -/
   kind : Data.NodeKind := .lemma
   role : OccurrenceRole := .authoredStatement
@@ -506,8 +499,7 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     (nativeChecks : Option (Std.HashMap (Realizations.RealizationKey × Realizations.ObjectKey) Data.ProvedStatus) :=
       none)
     (verifiedDocstring : Realizations.DocumentKey → Bool := fun _ => false)
-    (usesOn : Name → Array Data.UseRef := node.usesOn)
-    (realizations : RealizationDisplay.Node := {}) : RenderNode :=
+    (usesOn : Name → Array Data.UseRef := node.usesOn) : RenderNode :=
   let adoption := node.adoptedStatement?
   {
     label
@@ -536,7 +528,6 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     prUrl := node.prUrl
     issueUrl := node.issueUrl
     assessment
-    realizations
   }
 
 def BlockData.toOccurrence (data : BlockData) : BlockOccurrence := {
@@ -548,7 +539,6 @@ def BlockData.toOccurrence (data : BlockData) : BlockOccurrence := {
 def RenderNode.resolve (node : RenderNode) (occurrence : BlockOccurrence) : BlockData := {
   assessment := node.assessment
   completion := node.completion
-  realizations := node.realizations
   toBlockMetadata := node.toBlockMetadata
   kind := node.kind
   role := occurrence.role
@@ -584,7 +574,6 @@ def BlockData.foldInformalShell (data : BlockData) : Bool :=
 def RenderNode.ofBlockData (data : BlockData) : RenderNode := {
   assessment := data.assessment
   completion := data.completion
-  realizations := data.realizations
   toBlockMetadata := data.toBlockMetadata
   kind := data.kind
   hasAuthoredStatement := data.role == .authoredStatement

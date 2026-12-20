@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 // Infoview owns document events, RPC sessions and navigation. The VIR program
 // renders the graph and previews, using editor components and offline math supplied here.
 import * as React from "react";
+import { renderFormula } from "../src/VersoBlueprint/Commands/preview-runtime-hydration.mjs";
 import {
   EditorContext, importWidgetModule, mapRpcError, useClientNotificationEffect, useEvent,
   useRpcSession, useServerNotificationEffect,
@@ -267,9 +268,8 @@ function Formula({ source, children, ...attributes }) {
   const { katex, prelude } = React.useContext(MathContext);
   const displayMode = attributes["data-verso-math-mode"] === "display";
   const html = React.useMemo(() =>
-    katex.renderToString(prelude ? `${prelude}\n${source}` : source, {
-      output: "mathml", displayMode, throwOnError: false, trust: false, macros: {},
-    }), [katex, prelude, source, displayMode]);
+    renderFormula(katex, source, prelude, displayMode, "mathml"),
+    [katex, prelude, source, displayMode]);
   return e("span", { ...attributes, dangerouslySetInnerHTML: { __html: html } });
 }
 

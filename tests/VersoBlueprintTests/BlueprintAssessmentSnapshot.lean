@@ -118,8 +118,8 @@ private def hasDefaultUseSelection (snapshot : Realizations.Assessment.Snapshot)
   let some dependentProofRequirement := registry.requirement? mainDependentProofCheck | return false
   let defaultComplete := (registry.resultForRequirement proofCheck).complete
   let downstreamComplete := (registry.resultForRequirement mainDependentProofCheck).complete
-  let statementSelection : RequirementKey := ⟨mainDependentStatementCheck.subject, `statement.dependencySelection⟩
-  let proofSelection : RequirementKey := ⟨mainDependentProofCheck.subject, `proof.dependencySelection⟩
+  let statementSelection : RequirementKey := .named mainDependentStatementCheck.subject `statement.dependencySelection
+  let proofSelection : RequirementKey := .named mainDependentProofCheck.subject `proof.dependencySelection
   return selectedUses.size == 2 && selects `statement statementCheck && selects `proof proofCheck &&
     alternative.key.role == `proof &&
     alternative.required.contains unfinishedAlternativeCheck &&
@@ -640,8 +640,8 @@ run_cmd liftTermElabM do
   -- Changing an unrelated sibling review obligation does not enter Alice's
   -- assessed binding. These captures start from the same saved authored state.
   let siblingClaim : ClaimKey := ⟨correspondence, `siblingExposition⟩
-  let bobRequirement : RequirementKey := ⟨.claim siblingClaim, `expositionReview⟩
-  let carolRequirement : RequirementKey := ⟨.claim siblingClaim, `expositionReview⟩
+  let bobRequirement : RequirementKey := .named (.claim siblingClaim) `expositionReview
+  let carolRequirement : RequirementKey := .named (.claim siblingClaim) `expositionReview
   let bobClaim : Claim := {
     key := siblingClaim
     interpretation := "Review the optional exposition"

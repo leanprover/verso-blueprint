@@ -36,7 +36,7 @@ private def unsupportedAdoptions : Array (Name × Name × String) := #[
     "<strong>snippet binder marker</strong>")]
 
 private def adoptedReview (label : Name) : RequirementKey :=
-  ⟨.realization ((⟨label, project, `versodocstring, `statement⟩ : RealizationKey)), `adoptedReview⟩
+  .named (.realization ((⟨label, project, `versodocstring, `statement⟩ : RealizationKey))) `adoptedReview
 
 private def ensure (condition : Bool) (failure : String) : TermElabM Unit :=
   unless condition do throwError failure
@@ -636,7 +636,7 @@ run_cmd liftTermElabM do
     let graph := (Graph.buildModel snapshot #[root]).finish "named-uses" {}
     let rendered := RenderNode.ofNode root rootInventory (assessment := some (snapshot.assessmentFor root))
     ensure (snapshot.uses.any (fun edge => edge.source == root && edge.reference.label == target &&
-        edge.use.source == use.source) && (Graph.capturedUses snapshot root `statement).isEmpty &&
+        edge.use.source == use.source) && (snapshot.defaultGraphUses root `statement).isEmpty &&
       graph.nodes.size == 1 && graph.edges.isEmpty &&
       (rootInventory.usesOn `statement).isEmpty && rendered.statementUses.isEmpty &&
       (rootInventory.defaultProseView `statement).isNone)
@@ -654,7 +654,7 @@ run_cmd liftTermElabM do
     let mixedSnapshot ← obtain (← Assessment.run)
     let mixedGraph := (Graph.buildModel mixedSnapshot #[mixedRoles]).finish "mixed-prose-roles" {}
     ensure ((RenderNode.ofNode mixedRoles mixedInventory).statementUses.isEmpty &&
-      (Graph.capturedUses mixedSnapshot mixedRoles `statement).isEmpty &&
+      (mixedSnapshot.defaultGraphUses mixedRoles `statement).isEmpty &&
       mixedGraph.edges.isEmpty &&
       mixedSnapshot.uses.any (fun edge => edge.source == mixedRoles && edge.use.source == namedUse.source))
       "An authored proof must not expose a statement use owned only by a named docstring"
@@ -689,7 +689,7 @@ run_cmd liftTermElabM do
         snapshot.uses.any (fun edge => edge.source == mixed && edge.reference.label == target && edge.use.source == use.source) &&
         snapshot.frontier.uses.any (fun edge => edge.source == use.source &&
           edge.authoredSelector.node == target && edge.ordinaryNative == visible) &&
-        (Graph.capturedUses snapshot mixed axis).any (·.label == target) == visible &&
+        (snapshot.defaultGraphUses mixed axis).any (·.label == target) == visible &&
         (graph.nodes.size == 2) == visible && (graph.edges.size == 1) == visible &&
         (inventory.usesOn axis).any (·.label == target) == visible &&
         (if axis == `statement then preCaptureRendered.statementUses else preCaptureRendered.proofUses).any (·.label == target) == visible &&

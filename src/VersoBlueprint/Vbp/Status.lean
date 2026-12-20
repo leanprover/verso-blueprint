@@ -57,6 +57,18 @@ private def isProseToLeanCorrespondence (link : Link) : Bool :=
     (Informal.Translations.TranslationKind.ofWireName? link.kind).any
       (Informal.Translations.attestsCorrespondence · link.hasCorrespondenceContract)
 
+/-- Every relation is addressable independently of its display name and card. -/
+def relationHeader (key : TranslationKey) (kind : String) (standing : Standing) : List (String × Json) :=
+  [("key", toJson key), ("kind", toJson kind), ("standing", toJson standing)]
+
+/-- Status reports include explicit defaults. Compact frontier rows omit them. -/
+def linkSummaryFields (link : Link) (omitDefaults : Bool := false) : List (String × Json) :=
+  let judgments := [
+    ("hasCorrespondenceContract", toJson link.hasCorrespondenceContract),
+    ("coverageResult", toJson link.coverageResult), ("correspondenceResult", toJson link.correspondenceResult)]
+  relationHeader link.key link.kind link.standing ++ [("name", toJson link.name)] ++
+    if omitDefaults then judgments.filter (fun (_, j) => j != .null && j != .bool false) else judgments
+
 /-- Summarize the captured display rows without reading the verbose assessment. -/
 private def proseCorrespondenceJson (display : Informal.RealizationDisplay.Node)
     (omitCompletedLinks : Bool := false) : Json := Id.run do
@@ -90,11 +102,7 @@ private def proseCorrespondenceJson (display : Informal.RealizationDisplay.Node)
       else
         omittedCompletedOtherTranslations := omittedCompletedOtherTranslations + 1
     else
-      let row := Json.mkObj [
-        ("key", toJson link.key), ("name", toJson link.name), ("project", toJson link.key.project),
-        ("kind", toJson link.kind), ("standing", toJson link.standing),
-        ("hasCorrespondenceContract", toJson link.hasCorrespondenceContract),
-        ("coverageResult", toJson link.coverageResult), ("correspondenceResult", toJson link.correspondenceResult)]
+      let row := Json.mkObj (("project", toJson link.key.project) :: linkSummaryFields link)
       if isProseCorr then
         proseTranslations := proseTranslations.push row
       else otherTranslations := otherTranslations.push row
@@ -154,10 +162,9 @@ def progressFields (row : NodeRow) (actionableStage? : Option String) : List (St
    ("actionableStage", optionStringJson actionableStage?)]
 
 /-- The CLI status fields shared by the standalone, compact, and frontier queries. -/
-def assessmentFields (row : NodeRow) (actionableStage? : Option String)
+def assessmentFields (display : Informal.RealizationDisplay.Node) (row : NodeRow) (actionableStage? : Option String)
     (omitCompletedLinks : Bool := false) : List (String × Json) :=
   let assessment? := row.assessment
-  let display := row.realizations
   let base := progressFields row actionableStage?
   let base := if display.proofTargets.isEmpty then base else
     base ++ [("proofTargets", toJson (display.proofTargets.map fun request =>
@@ -177,9 +184,9 @@ def assessmentFields (row : NodeRow) (actionableStage? : Option String)
       ("proofStatus", Json.str proofStatus.toText),
       ("proseCorrespondence", proseCorrespondenceJson display (omitCompletedLinks := omitCompletedLinks))]
 
-def compactAssessmentJson (row : NodeRow) (stage : Option String)
+def compactAssessmentJson (display : Informal.RealizationDisplay.Node) (row : NodeRow) (stage : Option String)
     (omitCompletedLinks : Bool := false) : Json :=
-  Json.mkObj (assessmentFields row stage (omitCompletedLinks := omitCompletedLinks))
+  Json.mkObj (assessmentFields display row stage (omitCompletedLinks := omitCompletedLinks))
 
 def nodeCompactJson (manifest : ManifestFile) (row : NodeRow)
     (node : NodeOccurrenceMetadata) (entry : Option Entry) : Json := Id.run do
@@ -208,7 +215,7 @@ def nodeCompactJson (manifest : ManifestFile) (row : NodeRow)
     ("usedByLabels", Json.arr usedByLabels),
     ("declarations", Json.arr (compactDeclarationsJson manifest labelStr)),
     ("asOf", Json.str (if row.assessment.isSome then "captured-build" else "uncaptured")),
-    ("status", compactAssessmentJson row
+    ("status", compactAssessmentJson (manifest.realizationIndex.node row.label) row
       (manifest.frontier.actionableStageMap.get? row.label))
   ]
 

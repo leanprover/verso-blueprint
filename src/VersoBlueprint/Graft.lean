@@ -173,7 +173,6 @@ private def renderManualGraftNode
         let content : Informal.PreviewManifest.BlockRender.RenderedContent := {
           assessment := resolved.data.assessment
           completion := resolved.data.completion
-          realizations := resolved.data.realizations
           body
           codeBodies
           codeData := withFacetExternalChecks codeData resolved.data.codeData

@@ -6,7 +6,7 @@ import {
   chunkUrl,
 } from "../src/VersoBlueprint/Commands/preview-runtime-chunks.mjs";
 import { createPagePreview } from "../src/VersoBlueprint/Commands/preview-runtime-api.mjs";
-import { decodeBlueprintHtmlCache } from "../src/VersoBlueprint/Commands/preview-runtime-data.mjs";
+import { decodeBlueprintHtmlCache, decodeBlueprintManifestFile } from "../src/VersoBlueprint/Commands/preview-runtime-data.mjs";
 import { resolveBlueprintPreview } from "../src/VersoBlueprint/Commands/preview-runtime-render.mjs";
 
 test("normalizeChunkLocator rejects invalid and path-traversal locators", () => {
@@ -218,10 +218,11 @@ test("page preview shares one private data context for custom dataBaseUrl, fetch
     seenUrls.push(String(url));
     if (String(url).endsWith("blueprint-manifest.json")) {
       return {
-        vbpInternalSchemaVersion: 39,
+        vbpInternalSchemaVersion: 40,
         nodes: [],
         previews: [],
         groups: [],
+        realizationDocuments: [],
         sourceDocuments: [],
         texPrelude: "\\newcommand{\\R}{\\mathbb{R}}",
         frontier: { uses: [], requirements: [], relations: [], actions: [], sourceDiagnostics: [] },
@@ -323,4 +324,22 @@ test("a preview lookup leaves the node and group catalogs untouched", async () =
     }),
   });
   assert.equal(await dataApi.loadManifestEntry(entry.key), entry);
+});
+
+test("a manifest builds one label index on first fallback and keeps original entries", () => {
+  let reads = 0;
+  const entry = {
+    key: "first--proof", targetKind: "block", sourceLocation: { ok: false },
+    get label() { reads++; return "first"; },
+    authoredLabel: "__proto__",
+  };
+  const file = decodeBlueprintManifestFile({ previews: [entry] });
+  assert.equal(file.previews.get(entry.key), entry);
+  assert.equal(reads, 0);
+  assert.equal(file.candidates("__proto__")[0], entry);
+  const afterIndex = reads;
+  assert.ok(afterIndex > 0);
+  assert.equal(file.candidates("first")[0], entry);
+  assert.equal(file.candidates("absent"), undefined);
+  assert.equal(reads, afterIndex);
 });

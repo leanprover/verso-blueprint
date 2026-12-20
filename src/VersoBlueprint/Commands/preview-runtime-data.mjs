@@ -104,14 +104,6 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     const htmlStore = createBlueprintStore({
       url: coreHtmlCacheUrl(dataBaseUrl),
       decode: decodeBlueprintHtmlCache,
-      decodeFile: function (data) {
-        return {
-          texPrelude:
-            data && typeof data === "object" && typeof data.texPrelude === "string"
-              ? data.texPrelude
-              : ""
-        };
-      },
       debugLabel: "htmlCache.loadFailed",
       consoleLabel: "Blueprint HTML cache",
       unavailableTitle: "Preview HTML cache unavailable.",
@@ -124,16 +116,8 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       return store.status ?? {state: "idle", attempts: 0, url: store.url, lastError: "", entryCount: 0};
     }
 
-    function readHtmlCacheTexPrelude() {
-      const decoded = htmlStore.decodedFile;
-      if (!decoded || typeof decoded !== "object") return null;
-      return typeof decoded.texPrelude === "string" ? decoded.texPrelude : "";
-    }
-
     function readManifestTexPrelude() {
-      const decoded = manifestStore.decodedFile;
-      if (!decoded || typeof decoded !== "object") return null;
-      return typeof decoded.texPrelude === "string" ? decoded.texPrelude : "";
+      return manifestStore.decodedFile?.texPrelude ?? null;
     }
 
     function diagnosticHtml(store, previewKey) {
@@ -184,7 +168,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       store.status = {state: "loading", attempts, url, lastError: "", entryCount: 0};
       store.promise = fetchData(url).then(data => {
         const map = store.decode(data);
-        store.decodedFile = store.decodeFile(data, map);
+        store.decodedFile = store.decodeFile?.(data, map);
         store.map = map;
         store.status = {state: "ready", attempts, url, lastError: "", entryCount: map.size};
         return map;
@@ -290,7 +274,6 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       fetchJson: fetchData,
       readManifestStatus: () => ({ ...readStatus(manifestStore) }),
       readHtmlCacheStatus: () => ({ ...readStatus(htmlStore) }),
-      readHtmlCacheTexPrelude,
       readManifestTexPrelude,
       manifestDiagnosticHtml,
       htmlCacheDiagnosticHtml,
@@ -334,16 +317,27 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
   }
 
   export function decodeBlueprintManifest(data) {
-    return decodeBlueprintKeyedEntries(data, {
+    const previews = decodeBlueprintKeyedEntries(data, {
       arrayField: "previews",
       objectMessage: "Blueprint manifest must be an object with a previews array",
       missingArrayMessage: "Blueprint manifest is missing previews array",
       entryName: "Blueprint manifest entry",
       duplicateMessage: "Blueprint manifest contains duplicate key ",
-      validateEntry(entry, index) {
-        validateManifestEntrySourceLocation(entry, index);
-      }
+      validateEntry: validateManifestEntrySourceLocation
     });
+    const defaults = new Set();
+    for (const entry of previews.values()) {
+      if (entry.defaultPreview !== true) continue;
+      if (typeof entry.label !== "string" || !entry.label ||
+          (entry.targetKind !== "block" && entry.targetKind !== "externalMarkup")) {
+        throw new Error("Blueprint manifest default preview must identify a node");
+      }
+      if (defaults.has(entry.label)) {
+        throw new Error("Blueprint manifest contains duplicate default preview for " + entry.label);
+      }
+      defaults.add(entry.label);
+    }
+    return previews;
   }
 
   export function decodeBlueprintSourceDocuments(data) {
@@ -380,47 +374,29 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
   export function decodeBlueprintManifestFile(data, previews) {
     const previewMap = previews instanceof Map ? previews : decodeBlueprintManifest(data);
     const sourceData = decodeBlueprintSourceDocuments(data);
-    const canonicalDefaults = new Set();
-    const defaultByLabel = Object.create(null);
-    const entriesByLabel = Object.create(null);
-    const declsByLabel = Object.create(null);
-    function pushBucket(table, key, value) {
-      const list = table[key];
-      if (list) list.push(value);
-      else table[key] = [value];
-    }
-    for (const entry of previewMap.values()) {
-      if (entry.targetKind === "block" || entry.targetKind === "externalMarkup") {
-        if (typeof entry.label === "string" && entry.label) {
-          pushBucket(entriesByLabel, entry.label, entry);
+    // Direct key and source lookups never need a secondary index. Keep raw
+    // entries in manifest order and let Lean select the kind and default.
+    let byLabel;
+    function candidates(label) {
+      if (!byLabel) {
+        const buckets = new Map();
+        function add(name, entry) {
+          if (!name) return;
+          const bucket = buckets.get(name);
+          if (bucket) bucket.push(entry);
+          else buckets.set(name, [entry]);
         }
-        if (typeof entry.authoredLabel === "string" && entry.authoredLabel &&
-            entry.authoredLabel !== entry.label) {
-          pushBucket(entriesByLabel, entry.authoredLabel, entry);
+        for (const entry of previewMap.values()) {
+          add(entry.label, entry);
+          if (entry.authoredLabel !== entry.label) add(entry.authoredLabel, entry);
         }
-      } else if (entry.targetKind === "leanDecl") {
-        if (typeof entry.label === "string" && entry.label) {
-          pushBucket(declsByLabel, entry.label, entry);
-        }
+        byLabel = buckets;
       }
-      if (entry.defaultPreview !== true) continue;
-      if (typeof entry.label !== "string" || !entry.label ||
-          (entry.targetKind !== "block" && entry.targetKind !== "externalMarkup")) {
-        throw new Error("Blueprint manifest default preview must identify a node");
-      }
-      if (canonicalDefaults.has(entry.label)) {
-        throw new Error("Blueprint manifest contains duplicate default preview for " + entry.label);
-      }
-      canonicalDefaults.add(entry.label);
-      defaultByLabel[entry.label] = entry;
-      if (typeof entry.authoredLabel === "string" && entry.authoredLabel &&
-          entry.authoredLabel !== entry.label && !Object.hasOwn(defaultByLabel, entry.authoredLabel)) {
-        defaultByLabel[entry.authoredLabel] = entry;
-      }
+      return byLabel.get(label);
     }
     return {
       previews: previewMap,
-      virIndex: { defaultByLabel, entriesByLabel, declsByLabel },
+      candidates,
       sourceDocuments: sourceData.sourceDocuments,
       sourceDocumentsById: sourceData.sourceDocumentsById,
       texPrelude:

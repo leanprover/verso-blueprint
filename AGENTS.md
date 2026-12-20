@@ -247,6 +247,12 @@
 
 ## Duplication
 
+Apply [Normalization and query boundaries](doc/DESIGN_RATIONALE.md#normalization-and-query-boundaries)
+when adding a field, a query or a saved view. Name the key that determines a
+fact. If the answer is already determined, expose a projection and remove the
+second way to supply it. In tests, vary the number of references to a single
+object independently of the number of objects.
+
 Duplicated code and data are the main source of drift in this repository. A
 second copy of a fact or a second implementation of a job tends to go stale
 silently, and later changes then fix only one of the two. Check these rules

@@ -1,4 +1,4 @@
-// Zero-copy Js.Object lookup bridge: manifest objects stay in JavaScript and
+// Zero-copy lookup bridge: manifest objects stay in JavaScript and
 // Lean owns normalization, precedence, and fallback selection policy.
 
 function unavailableSourceLocation(message) {
@@ -35,12 +35,10 @@ function reattachLookupResult(kind, result, previews) {
 }
 
 export function resolveLabelWithVir(ready, file, rawLabel, rawFacet, explicitFacet) {
-  const index = file.virIndex;
   const result = ready.program.call(
     ready.entries.manifestResolveLabel,
-    index.defaultByLabel,
     file.previews.get.bind(file.previews),
-    index.entriesByLabel,
+    file.candidates,
     typeof rawLabel === "string" ? rawLabel : "",
     typeof rawFacet === "string" ? rawFacet : "",
     Boolean(explicitFacet)
@@ -49,11 +47,10 @@ export function resolveLabelWithVir(ready, file, rawLabel, rawFacet, explicitFac
 }
 
 export function resolveDeclarationWithVir(ready, file, rawDeclaration) {
-  const index = file.virIndex;
   const result = ready.program.call(
     ready.entries.manifestResolveDeclaration,
     file.previews.get.bind(file.previews),
-    index.declsByLabel,
+    file.candidates,
     typeof rawDeclaration === "string" ? rawDeclaration : ""
   );
   return reattachLookupResult("declaration", result, file.previews);
