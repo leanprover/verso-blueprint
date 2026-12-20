@@ -225,9 +225,6 @@ Work:
      `frontier`; a requirement on a declaration names that declaration three
      times, and obligation keys hex-encode fields stored beside them. Merge
      them into one requirement record and one relation record with typed keys
-   - the project TeX prelude is written to both the manifest and the
-     rendered-fragment cache, and the preview runtime reads both. Keep it in the
-     manifest when the cache retires
    - the dependency graph's page JSON repeats preview fields that the manifest
      stores
    - server-rendered pages repeat per-link preview attributes that the preview

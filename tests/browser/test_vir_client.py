@@ -859,9 +859,9 @@ def test_html_surface_uses_its_site_prelude(page, vir_client_site):
     rendered = page.evaluate("""async () => {
         const { createPagePreview } = await import('./-verso-data/Commands/preview-runtime-api.mjs');
         const preview = createPagePreview({
-            fetchJson: () => ({texPrelude: "site macros", entries: [{key: "x", html: "<p>x</p>"}]})
+            fetchJson: () => ({texPrelude: "site macros", previews: []})
         });
-        await preview.dataApi.loadHtmlCacheEntry("x");
+        await preview.dataApi.loadManifest();
         await preview.mountPageUi();
         const calls = [];
         window.katex = { render(input) { calls.push(input); } };

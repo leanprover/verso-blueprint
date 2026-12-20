@@ -19,8 +19,13 @@ The static page and detached previews share the DOM renderer in
 `Commands/preview-runtime-hydration.mjs`. Cast supplies formula leaves for
 the page and editor. The page renders HTML and MathML, while the editor uses
 MathML alone. Every formula gets fresh macro state. An explicit prelude,
-including the empty string, wins over a loaded manifest, then the HTML cache,
-then the enclosing page's default. Named page preludes keep their own scope.
+including the empty string, wins over a loaded manifest. Only a client with
+neither source uses the enclosing page's macro table. Named page macros
+stay local to that page.
+
+Detached consumers should load the source manifest or supply its `texPrelude`
+directly. The HTML cache no longer carries project macros. Slides uses the
+manifest to seed the deck's inline table, so offline rendering still works.
 
 After editing the shared renderer, run `npm run build:react-host` for the
 browser host and standalone `static-web/math.js` script, and

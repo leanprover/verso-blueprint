@@ -1,5 +1,6 @@
 """Interaction between Blueprint's page lifetime and nested Cast previews."""
 
+import json
 import re
 
 import pytest
@@ -517,6 +518,17 @@ def open_relation_panel(page, chip):
     panel = page.locator(f"#{chip.get_attribute('aria-controls')}")
     expect(panel).to_be_visible()
     return panel
+
+
+def test_typed_popup_empty_project_prelude_overrides_page(page, relation_chip, external_markup_manifest):
+    assert json.loads(external_markup_manifest.read_text())["texPrelude"] == ""
+    page.evaluate(r"""() => {
+        window.bpTexPreludeTable = {default: "\\def\\hostmacro{OtherSite}"};
+    }""")
+    panel = open_relation_panel(page, relation_chip)
+    # KaTeX records the full input (including any injected macros) in MathML.
+    annotation = panel.locator('.katex annotation[encoding="application/x-tex"]').first
+    expect(annotation).to_have_text("n + 1", timeout=15000)
 
 
 @pytest.mark.parametrize("interaction", ["pointer", "keyboard"])

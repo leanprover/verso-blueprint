@@ -98,8 +98,7 @@
   // A loaded project can deliberately have no macros. Only an unloaded
   // source (null) may fall back to the enclosing document's prelude.
   export function projectTexPrelude(dataApi, explicit) {
-    return explicit ?? dataApi?.readManifestTexPrelude?.()
-      ?? dataApi?.readHtmlCacheTexPrelude?.() ?? null;
+    return explicit ?? dataApi?.readManifestTexPrelude?.() ?? null;
   }
 
   export function pageTexPrelude(id = "default") {
@@ -108,7 +107,8 @@
   }
 
   function mathInput(source, prelude) {
-    return prelude ? prelude + "\n" + source : source;
+    const macros = prelude?.trim();
+    return macros ? macros + "\n" + source : source;
   }
 
   // KaTeX mutates macros for definitions, so allocate a fresh map per formula.
@@ -128,10 +128,12 @@
       for (const node of root.querySelectorAll(selector)) {
         if (node.getAttribute("data-bp-math-rendered") === "1") continue;
         const id = (node.getAttribute("data-bp-tex-prelude-id") || "").trim();
-        const prelude = (id === "default" ? project : null)
-          ?? (id ? pageTexPrelude(id) : null) ?? node.getAttribute("data-bp-tex-prelude") ?? "";
+        // Named page macros belong to the host document, never a detached project.
+        const scoped = project === null && id ? pageTexPrelude(id)
+          : id === "default" ? project : null;
+        const prelude = scoped ?? node.getAttribute("data-bp-tex-prelude") ?? "";
         try {
-          katex.render(mathInput(node.textContent || "", prelude.trim()), node,
+          katex.render(mathInput(node.textContent || "", prelude), node,
             mathOptions(displayMode, "htmlAndMathml"));
           node.setAttribute("data-bp-math-rendered", "1");
         } catch (_err) {
