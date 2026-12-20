@@ -669,7 +669,11 @@ can displace a generated key.
 
 Read the project records from `frontier`. Join direct `required` keys to
 `requirements`, and use `blockedBy` for current causes. The former
-`openReasons` field becomes `openCodes` with causes on the check itself.
+`openReasons` field on a requirement becomes `openCodes` with causes on the
+check itself. In relation records, read `coverageResult.status` and
+`correspondenceResult.status` when applicable. Their optional `openReasons`
+mark selected unfinished requests. Whole-translation requests use
+`openTranslation`. Display links still expose nullable statuses directly.
 Use the Lean projections `row.source` and `row.target` for ordered endpoints
 and `row.delivery?` for policy ownership. Raw readers must distinguish
 `spec.authored` from `spec.policy`. An authored relation keeps its endpoints

@@ -25,7 +25,7 @@ structure RenderModel where
   nodes : Array RenderNode := #[]
   graph : Graph.GraphModel := {}
   summary : Commands.Summary := {}
-  frontier : Frontier.Snapshot := {}
+  frontier : Frontier.Snapshot := default
   realizationDocuments : Array RealizationDocuments.Payload := #[]
   docstringBlocks : Realizations.Capture.RenderDocstrings := {}
   externalDeclSnippets : Informal.DeclSnippet.RenderExternalDeclSnippets := {}

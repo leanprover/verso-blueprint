@@ -87,7 +87,17 @@ structure OpenRelation where
   translation? : Option OpenResult := none
   coverage? : Option OpenResult := none
   correspondence? : Option OpenResult := none
+  deriving Inhabited, Repr, ToJson
+
+/-- One assessed status, also used by completion when the request is selected.
+An empty set of reasons still marks an outstanding request. -/
+structure RelationJudgment where
+  status : Status
+  openReasons? : Option Reasons := none
   deriving Inhabited, Repr, ToJson, FromJson
+
+def RelationJudgment.openResult? (judgment : RelationJudgment) : Option OpenResult :=
+  judgment.openReasons?.map fun reasons => { toReasons := reasons, status := judgment.status }
 
 /-- A result recorded for a requirement: a native check or proof, or a review. -/
 structure EvidenceRow where
@@ -162,12 +172,19 @@ structure RelationIncidence where
   required : Array RequirementKey := #[]
   claims : Array ClaimRow := #[]
   issues : Array Issue := #[]
-  coverageResult : Option Status := none
-  correspondenceResult : Option Status := none
-  openRequests? : Option OpenRelation := none
+  coverageResult : Option RelationJudgment := none
+  correspondenceResult : Option RelationJudgment := none
+  openTranslation? : Option OpenResult := none
   deriving Inhabited, Repr, ToJson, FromJson
 
 namespace RelationIncidence
+
+/-- Reconstruct the selected requests for the completion fold and full frontier query. -/
+def openRequests? (row : RelationIncidence) : Option OpenRelation := do
+  let coverage? := row.coverageResult.bind RelationJudgment.openResult?
+  let correspondence? := row.correspondenceResult.bind RelationJudgment.openResult?
+  guard (row.openTranslation?.isSome || coverage?.isSome || correspondence?.isSome)
+  return { translation? := row.openTranslation?, coverage?, correspondence? }
 
 def key (row : RelationIncidence) : TranslationKey :=
   match row.spec with
@@ -243,12 +260,6 @@ structure Work extends Records where
   actions : Array ActionRow := #[]
   sourceDiagnostics : Array NodeDiagnostic := #[]
   deriving Inhabited, Repr
-
-/-- Final site projection. Only this stage supports queries for unfinished work.
-The inherited fields stay flat on the wire. -/
-structure Snapshot extends Work where
-  openRealizations? : Option (Array OpenRealization) := none
-  deriving Inhabited, Repr, ToJson, FromJson
 
 def Records.documentDigests (data : Records) : Std.HashSet String :=
   data.realizations.foldl (fun acc r => r.documents.foldl (fun out doc =>
@@ -339,8 +350,8 @@ def records (r : Registry) (docs : RealizationDocuments.Capture)
     { spec, required := tr.required
       claims, standing := r.standingFor subject
       issues := subjectIssues r subject (tr.required ++ claims.flatMap (·.required))
-      coverageResult := (r.coverageResult tr.key).map (·.status)
-      correspondenceResult := (r.correspondenceResult tr.key).map (·.status) : RelationIncidence }
+      coverageResult := (r.coverageResult tr.key).map fun result => { status := result.status }
+      correspondenceResult := (r.correspondenceResult tr.key).map fun result => { status := result.status } : RelationIncidence }
   let realizations := (r.realizations.qsort fun a b => compare a.key b.key == .lt).map fun model =>
     let subject := Subject.realization model.key
     let standing := r.standingFor subject

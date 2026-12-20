@@ -1,4 +1,5 @@
 import VersoBlueprint.PreviewManifest
+import VersoBlueprintTests.FrontierFixture
 
 namespace Verso.VersoBlueprintTests.BlueprintPreviewSchema
 
@@ -42,9 +43,9 @@ private def schemaHasIntegerNull : Json → Bool := schemaHasValueNull integerSc
 private def schemaHasRefNull (expected : String) : Json → Bool :=
   schemaHasValueNull (refSchema expected)
 
-/-- Check required properties with structure- and field-specific failure messages. -/
+/-- Check property schemas and presence with structure- and field-specific failure messages. -/
 private def checkObjectSchema (name : String) (fields : Array (String × (Json → Bool)))
-    (absent : Array String := #[]) : IO Unit := do
+    (absent : Array String := #[]) (optional : Array String := #[]) : IO Unit := do
   let .ok defs := schemaJson.getObjVal? "$defs"
     | throw <| IO.userError "Schema is missing $defs"
   let .ok schema := defs.getObjVal? name
@@ -56,8 +57,8 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
   let .ok required := schema.getObjValAs? (Array String) "required"
     | throw <| IO.userError s!"{name}: missing or invalid required fields"
   for (field, predicate) in fields do
-    unless required.contains field do
-      throw <| IO.userError s!"{name}.{field}: not required"
+    unless required.contains field == !optional.contains field do
+      throw <| IO.userError s!"{name}.{field}: wrong required/optional classification"
     unless (properties.get? field).any predicate do
       throw <| IO.userError s!"{name}.{field}: missing or unexpected property schema"
   for field in absent do
@@ -285,9 +286,15 @@ private def standingSchema (schema : Json) : Bool :=
 #eval checkObjectSchema "Informal.Frontier.RelationIncidence" #[
   ("spec", refSchema "#/$defs/Informal.Frontier.RelationSpec"),
   ("standing", standingSchema),
-  ("coverageResult", schemaHasRefNull "#/$defs/Informal.Validation.Status"),
-  ("correspondenceResult", schemaHasRefNull "#/$defs/Informal.Validation.Status")
-] #["key", "kind", "source", "target", "correspondenceComplete", "blockedByCount", "reviewOutOfDate"]
+  ("coverageResult", schemaHasRefNull "#/$defs/Informal.Frontier.RelationJudgment"),
+  ("correspondenceResult", schemaHasRefNull "#/$defs/Informal.Frontier.RelationJudgment")
+] #["key", "kind", "source", "target", "correspondenceComplete", "blockedByCount", "reviewOutOfDate", "openRequests"]
+
+#guard_msgs in
+#eval checkObjectSchema "Informal.Frontier.RelationJudgment" #[
+  ("status", refSchema "#/$defs/Informal.Validation.Status"),
+  ("openReasons", refSchema "#/$defs/Informal.Frontier.Reasons")
+] (optional := #["openReasons"])
 
 
 #guard_msgs in
@@ -475,12 +482,12 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     key := .named (.declaration realization declaration) `proof, prerequisites := #[completed.key],
     status := .pending, localStatus := .pending, contract := .check "lean", ordinaryNative := true }
   let action : Informal.Frontier.ActionRow := { action := .finishNative requirement.key, anchors := #[realization] }
-  let frontier : Informal.Frontier.Snapshot := {
+  let frontier : Informal.Frontier.Work := {
     requirements := #[completed, requirement], actions := #[action]
     realizations := #[{ key := realization, system := some `lean, project := "example"
                         declarations := #[declaration.native], standing := .unfinished }] }
   let capturedState := state
-    |> (Informal.TraversalIndex.RenderOverviews.saveData · `frontier frontier)
+    |> (Informal.TraversalIndex.RenderOverviews.saveData · `frontier (fixtureSnapshot frontier))
   let captured ← buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
     (PreparedPreviewState.prepare capturedState)
   -- Catalog rows for the two captured nodes, as a site with their occurrences records them.
@@ -532,10 +539,11 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     let setAssessment (assessment : Option Informal.Validation.NodeAssessment) :=
       capturedManifest.nodes.map fun row =>
         if row.label == realization.node then { row with assessment } else row
-    let withFrontier (replacement : Informal.Frontier.Snapshot) := { capturedManifest with frontier := replacement }
+    let withFrontier (replacement : Informal.Frontier.Work) :=
+      { capturedManifest with frontier := fixtureSnapshot replacement }
     let alternative := { realization with origin := `editorial, role := `implementation }
     let alternativeKey : Informal.Realizations.RequirementKey := .named (.declaration alternative declaration) `implementation
-    let withAlternative (frontier : Informal.Frontier.Snapshot) : Informal.Frontier.Snapshot :=
+    let withAlternative (frontier : Informal.Frontier.Work) : Informal.Frontier.Work :=
       { frontier with
         requirements := frontier.requirements.push { requirement with key := alternativeKey, ordinaryNative := false }
         actions := frontier.actions.push { action := .finishNative alternativeKey, anchors := #[alternative] } }
@@ -628,7 +636,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
   let pendingStatement := { completed with status := .pending }
   let capturedNode := Informal.RenderNode.ofBlockData {
     label := `custom_assessed, count := 0, assessment := some { statement := some .unfinished } }
-  let capturedFrontier : Informal.Frontier.Snapshot := {
+  let capturedFrontier := fixtureSnapshot {
     requirements := #[pendingStatement]
     actions := #[{ action := .finishNative pendingStatement.key, anchors := #[statement] }] }
   let projectModel (graph : Informal.Graph.GraphModel) : Informal.RenderModel :=

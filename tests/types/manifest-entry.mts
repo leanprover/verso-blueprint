@@ -106,7 +106,7 @@ const realizedLink: BlueprintManifestFile["frontier"]["relations"][number] = {
     source: [{ realization: proseKey, role: "target" }],
     target: [{ realization: leanKey, role: "target" }],
   } },
-  coverageResult: null, correspondenceResult: "complete",
+  coverageResult: null, correspondenceResult: { status: "complete" },
   standing: "complete", required: [], issues: [],
   claims: [{ name: "alignment", interpretation: "The statements agree", assumptions: [],
     standing: "complete", required: [] }],
@@ -116,8 +116,10 @@ if ("authored" in realizedLink.spec) {
   const invalidRole: "source" = realizedLink.spec.authored.source[0]!.role;
   // @ts-expect-error Link standing is the registry's closed subject vocabulary.
   const invalidStanding: "pending" = realizedLink.standing;
-  // @ts-expect-error Correspondence is a status enum rather than a result object.
   void realizedLink.correspondenceResult?.status;
+  void realizedLink.coverageResult?.openReasons?.blockedBy;
+  // @ts-expect-error Coverage and correspondence have one status per judgment.
+  void realizedLink.correspondenceResult?.openReasons?.status;
   // @ts-expect-error The aggregate link status was replaced by standing.
   void realizedLink.status;
   void [invalidRole, invalidStanding];

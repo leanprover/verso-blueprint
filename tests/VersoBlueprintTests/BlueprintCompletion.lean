@@ -7,6 +7,7 @@ import VersoBlueprint
 import VersoBlueprint.Realizations.Authoring
 import VersoBlueprint.Realizations.Completion
 import VersoBlueprint.Vbp
+import VersoBlueprintTests.FrontierFixture
 
 open Lean Elab Command Term Informal Verso Genre Manual
 
@@ -55,6 +56,8 @@ private def outstanding (frontier : Frontier.Snapshot) : Array Outstanding :=
   Id.run <| foldOutstandingM frontier #[] fun rows row => pure (rows.push row)
 
 -- Navigation and display data cannot answer a completion query.
+#check_failure fun (work : Frontier.Work) => ({ toWork := work } : Frontier.Snapshot)
+#check_failure fun (site : Frontier.Snapshot) => { site with relations := #[] }
 #check_failure fun (s : Assessment.Snapshot) => outstanding s.frontier
 #check_failure fun (s : Assessment.Snapshot) =>
   outstanding (Frontier.records s.registry (RealizationDocuments.capture s.registry))
@@ -91,7 +94,8 @@ run_cmd liftTermElabM do
   let progress := projected.progress
   ensure ((validateOutstanding frontier (some progress)).toOption.any (·.isEmpty))
     "A project-only request must not contribute to any node count"
-  let repeated := { frontier with relations := frontier.relations ++ frontier.relations }
+  let repeated := Verso.VersoBlueprintTests.fixtureSnapshot
+    { frontier.toWork with relations := frontier.relations ++ frontier.relations } frontier
   let twice := { progress with blueprint.total := 4 }
   ensure ((validateOutstanding repeated (some twice)).toOption.isNone &&
       (validateOutstanding frontier (some twice)).toOption.isNone &&
@@ -197,6 +201,9 @@ run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
       partialSite.frontier.realizations.any (fun r => r.key == stmt `B && !r.planned) &&
       partialSite.frontier.realizations.all (fun r => r.key.node == `A || r.documents.isEmpty) do
     throw <| IO.userError s!"Off-site endpoints changed the source card: {partialSite.nodes.map (·.label)}"
+  let restricted := partialSite.frontier.restrictDocuments (({} : NameSet).insert `A)
+  unless toJson restricted == toJson partialSite.frontier do
+    throw <| IO.userError "Restricting the excerpt again changed off-site display metadata"
   -- C has no published page, semantic incidence, checks or work. Its record
   -- still identifies it. Context alone must not lead to the port review.
   let navigation := VersoBlueprint.Vbp.Navigation.prepare partialSite

@@ -5,6 +5,7 @@ import VersoBlueprint.Vbp
 import VersoBlueprint.VbpMain
 import VersoBlueprintTests.BlueprintRealizations
 import VersoBlueprintTests.Blueprint.Support
+import VersoBlueprintTests.FrontierFixture
 
 namespace Verso.VersoBlueprintTests.Vbp
 
@@ -264,7 +265,7 @@ private def sampleMetadataManifest : ManifestFile := withNodeRows {
       title := "Proof statement"
     }
   ]
-  frontier := { actions := #[
+  frontier := fixtureSnapshot { actions := #[
     finishNative (label "zeta_statement") `statement,
     finishNative (label "proof_statement") `proof,
     finishNative (label "unrendered_helper") `implementation
@@ -378,7 +379,7 @@ private def jsonArrayHasNullField (values : Array Json) (field : String) : Bool 
 section WhyNotComplete
 
 /-- A Lean proof whose own check passes but waits on another node's unfinished proof. -/
-private def waitingFrontier : Informal.Frontier.Snapshot :=
+private def waitingFrontier : Informal.Frontier.Work :=
   let proof : Informal.Realizations.RealizationKey := ⟨`addition_assoc, `P, `lean, `proof⟩
   let spec := { proof with node := `addition_spec }
   let check (key : Informal.Realizations.RealizationKey) (decl : String) : Informal.Realizations.RequirementKey :=
@@ -397,7 +398,7 @@ private def waitingFrontier : Informal.Frontier.Snapshot :=
 #guard_msgs in
 #eval
   show Bool from
-    let manifest := { sampleManifest with frontier := waitingFrontier }
+    let manifest := { sampleManifest with frontier := fixtureSnapshot waitingFrontier }
 
     match executeQuery manifest ["why-not-complete", "addition_assoc"] with
     | .ok json =>
@@ -540,7 +541,7 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
     let proof := finishNative node `proof
     let unknown := finishNative node (Name.mkSimple "unknown")
     let stage (actions : Array Informal.Frontier.ActionRow) :=
-      ({ actions } : Informal.Frontier.Snapshot).actionableStageMap.get? node
+      ({ actions } : Informal.Frontier.Work).actionableStageMap.get? node
     stage #[unknown] == none &&
       stage #[proof, implementation] == some "implementation" &&
       stage #[proof, implementation, statement] == some "statement" &&
@@ -1723,18 +1724,19 @@ open Verso Genre Manual in
         if key.subject.realization?.any (·.node == label "query-actionable") then some key else none
       | _ => none)
       | throw <| IO.userError "Generated site has no action for its pending implementation"
-    let frontier := manifest.frontier
+    let frontier := manifest.frontier.toWork
     unless frontier.requirements.any (fun row =>
         row.key == nativeAction && row.status == .pending && row.ordinaryNative) do
       throw <| IO.userError "Generated implementation action lacks a pending ordinary requirement"
-    let withFrontier (replacement : Informal.Frontier.Snapshot) := { manifest with frontier := replacement }
+    let withFrontier (replacement : Informal.Frontier.Work) :=
+      { manifest with frontier := fixtureSnapshot replacement manifest.frontier }
     let withAssessment (update : Informal.Validation.NodeAssessment → Informal.Validation.NodeAssessment) :=
       { manifest with nodes := manifest.nodes.map fun current =>
         if current.label == label "query-actionable" then
           { current with assessment := current.assessment.map update }
         else current }
     let withAction (key : Informal.Realizations.RequirementKey) :
-        Informal.Frontier.Snapshot := {
+        Informal.Frontier.Work := {
       frontier with
       requirements := frontier.requirements.push {
         key, prerequisites := #[], status := .pending, localStatus := .pending, contract := .check "lean", ordinaryNative := true }
@@ -1798,12 +1800,14 @@ private def typedActions (result : Json) : IO (Array Informal.Frontier.Action) :
     | throw <| IO.userError "Missing frontier actions"
   rows.mapM fun row => IO.ofExcept (row.getObjValAs? Informal.Frontier.Action "action")
 
+private def frontierNode (label : Name) (assessment : Option Informal.Validation.NodeAssessment) :
+    Informal.PreviewManifest.NodeRow :=
+  { label, bodyless := some { label, title := label.toString }, assessment }
+
 -- These navigation fixtures supply no project progress or completion selection.
 private def frontierFixture (label : Name) (frontier : Informal.Frontier.Work)
     (assessment : Option Informal.Validation.NodeAssessment := some {}) : ManifestFile :=
-  let occurrence : Informal.PreviewManifest.NodeOccurrenceMetadata := {
-    label, title := label.toString }
-  { nodes := #[{ label, bodyless := some occurrence, assessment }], frontier := { toWork := frontier } }
+  { nodes := #[frontierNode label assessment], frontier := fixtureSnapshot frontier }
 
 -- The live fixture covers ordinary native contracts, same-label editions,
 -- authored alternatives, and unrendered imported dependencies.
@@ -2121,7 +2125,7 @@ open Verso Genre Manual in
   let (out, code) ← cli VersoBlueprint.Vbp.Main.query ["work-queue"]
   unless code == 0 do throw <| IO.userError s!"The unmodified proof fixture failed its work queue: {out}"
   let actions := frontier.actions.filter (·.action != .finishNative proof)
-  writeRawManifestOnlySite site (toJson { manifest with frontier := { frontier with actions } })
+  writeRawManifestOnlySite site (toJson { manifest with frontier := fixtureSnapshot { frontier.toWork with actions } frontier })
   let (queryOut, queryCode) ← cli VersoBlueprint.Vbp.Main.query ["work-queue"]
   let diagnostic := "missing finishNative action for pending ordinary requirement"
   unless queryCode == 1 && queryOut.contains diagnostic do
@@ -2169,10 +2173,10 @@ open Verso Genre Manual in
     selections := selections.push (key, selected.documents)
     let relation : Informal.Frontier.RelationIncidence := {
       spec := .authored `P `correspondence .correspondence #[key] #[leanKey] none
-      standing := .complete, correspondenceResult := some .complete
+      standing := .complete, correspondenceResult := some { status := .complete }
       claims := #[{ name := `alignment, interpretation := "Same statement", standing := .complete }] }
     let manifest := withNodeRows fixture (fun _ => some {})
-    let manifest := { manifest with frontier := { toWork := { snapshot.frontier with relations := #[relation] } } }
+    let manifest := { manifest with frontier := fixtureSnapshot { snapshot.frontier with relations := #[relation] } }
 
     let result ← IO.ofExcept <| executeQuery manifest ["node-compact", "public_wire"]
     let correspondence? := jsonField? result "status" >>= (jsonField? · "proseCorrespondence")
@@ -2192,7 +2196,7 @@ open Verso Genre Manual in
     let model : Informal.Frontier.RealizationRow := {
       key := { key with format }, project := "P", planned := true, standing := .stub }
     let manifest := withNodeRows fixture (fun _ => some {})
-    let manifest := { manifest with frontier := { realizations := #[model] } }
+    let manifest := { manifest with frontier := fixtureSnapshot { realizations := #[model] } }
 
     let result ← IO.ofExcept <| executeQuery manifest ["node-compact", "public_wire"]
     let correspondence? := jsonField? result "status" >>= (jsonField? · "proseCorrespondence")
@@ -2271,7 +2275,7 @@ run_cmd liftTermElabM do
       | throwError "Could not register the off-site dependency visibility fixture"
     let .ok snapshot ← Assessment.run | throwError "Could not capture the off-site visibility fixture"
     let assessment := snapshot.assessmentFor root
-    let capturedFrontier := snapshot.frontier
+    let (_, capturedFrontier, _) := snapshot.completionWithFrontier
     let uses := capturedFrontier.uses.filter (·.source.node == root)
     unless uses.size == 2 &&
         uses.any (fun row => row.defaultVisible && row.resolutionOutcome.diagnostic.isNone) &&
@@ -2281,7 +2285,7 @@ run_cmd liftTermElabM do
       label := root, title := "Off-site visibility", statementUses := Graph.capturedUses snapshot root `statement }
     let manifest : ManifestFile := {
       nodes := #[{ label := root, bodyless := some occurrence, assessment := some assessment }]
-      frontier := { toWork := capturedFrontier } }
+      frontier := capturedFrontier }
     let .ok frontier := executeQuery manifest ["frontier", "visible_offsite_with_named_use"]
       | throwError "Could not query the off-site frontier"
     let .ok backlog := executeQuery manifest ["prose-backlog"]
@@ -2381,7 +2385,8 @@ open Informal.Realizations Informal.Translations
       label := node, bodyless := some occurrence
       assessment := some {}
     }
-    let manifest : ManifestFile := { nodes := #[row], frontier := { toWork := Informal.Frontier.capture r #[] {} {} {} } }
+    let (_, frontier, _) := ({ registry := r, uses := #[] } : Assessment.Snapshot).completionWithFrontier
+    let manifest : ManifestFile := { nodes := #[row], frontier }
 
     let compact := VersoBlueprint.Vbp.Internal.nodeCompactJson manifest row occurrence none
     let correspondence := jsonField? compact "status" >>= (jsonField? · "proseCorrespondence")
@@ -2401,7 +2406,8 @@ open Informal.Realizations Informal.Translations
     label := node, bodyless := some editedOccurrence
     assessment := some {}
   }
-  let editedManifest : ManifestFile := { nodes := #[editedRow], frontier := { toWork := Informal.Frontier.capture editedRegistry #[] {} {} {} } }
+  let (_, frontier, _) := ({ registry := editedRegistry, uses := #[] } : Assessment.Snapshot).completionWithFrontier
+  let editedManifest : ManifestFile := { nodes := #[editedRow], frontier }
   let editedCompact := VersoBlueprint.Vbp.Internal.nodeCompactJson editedManifest editedRow editedOccurrence none
 
   let editedCorrespondence := jsonField? editedCompact "status" >>= (jsonField? · "proseCorrespondence")
@@ -2730,7 +2736,7 @@ run_cmd liftTermElabM do
       let uses : Array AuthoredUse := demands.map fun demand => { source, target := .bare helper demand }
       let some _ ← Environment.contribute parent { uses } | throwError "Could not register the citations"
       let .ok snapshot ← Assessment.run | throwError "Could not capture the citation fixture"
-      let frontier := snapshot.frontier
+      let (_, frontier, _) := snapshot.completionWithFrontier
       let #[edge] := frontier.uses.filter (·.source == source) | throwError "Expected one coalesced citation"
       let expected := if demands.contains .complete then UseDemand.complete else .statement
       unless edge.authoredSelector.demand == expected &&
@@ -2739,14 +2745,14 @@ run_cmd liftTermElabM do
           (frontier.actions.any (·.action == .createTarget parentStatement)) == (expected == .statement) do
         throwError "Equal-authority coalescing changed the completion demand or offered premature work"
 
-      let row (node : Name) := (frontierFixture node frontier (some (snapshot.assessmentFor node))).nodes[0]!
+      let row (node : Name) := frontierNode node (some (snapshot.assessmentFor node))
       let query (nodes : Array PreviewManifest.NodeRow) : IO Json := do
-        let manifest : ManifestFile := { nodes, frontier := { toWork := frontier } }
+        let manifest : ManifestFile := { nodes, frontier }
         let decoded ← IO.ofExcept (fromJson? (α := ManifestFile) (toJson manifest))
         IO.ofExcept (executeQuery decoded ["frontier", "frontier-demand-parent"])
       -- An exact query must follow captured citations through policy targets even
       -- when the helper has no rendered row.
-      let queryGoals := VersoBlueprint.Vbp.Navigation.prepare { nodes := #[row parent], frontier := { toWork := frontier } }
+      let queryGoals := VersoBlueprint.Vbp.Navigation.prepare { nodes := #[row parent], frontier }
       unless (queryGoals.directUses? source).any (fun uses =>
           uses.size == 1 && (uses[0]?.map (·.citationChecks)) == some edge.citationChecks) do
         throwError "Direct uses lost the captured citation checks"
@@ -2775,7 +2781,7 @@ run_cmd liftTermElabM do
   let input ← withMockEvidence fixture `nativeProof proofKey mockProof
   let input ← withMockEvidence input `claimReview reviewKey mockReview
   let snapshot : Assessment.Snapshot := { registry := ← registry input, uses := #[] }
-  let query := VersoBlueprint.Vbp.Navigation.prepare { frontier := { toWork := snapshot.frontier } }
+  let query := VersoBlueprint.Vbp.Navigation.prepare { frontier := snapshot.completionWithFrontier.2.1 }
   let some routes := query.reachableActions? leanKey | throw (IO.userError "Missing the Lean endpoint")
   expect "An optional review remains reachable on a complete blueprint"
     (snapshot.completionIndex.progress.blueprint.complete && snapshot.registry.actionable.isEmpty &&
@@ -2865,7 +2871,7 @@ run_cmd liftTermElabM do
       let some _ ← Environment.contribute parent { uses := #[{ source, target := .bare helper demand }] }
         | throwError "Could not register the native-only citation"
       let .ok snapshot ← Assessment.run | throwError "Could not capture the native-only citation"
-      let frontier := snapshot.frontier
+      let (_, frontier, _) := snapshot.completionWithFrontier
       let #[edge] := frontier.uses.filter (·.source == source) | throwError "Expected one native-only citation"
       let some check := edge.citationChecks.find? (·.target == parentStatement)
         | throwError "Expected an exact check for the parent statement's policy destination"
@@ -2877,9 +2883,9 @@ run_cmd liftTermElabM do
           check.outstanding == (if blocked then #[helperBody] else #[]) do
         throwError "Wrong capture for {helperName} with demand {repr demand}: {repr check}"
 
-      let row (node : Name) := (frontierFixture node frontier (some (snapshot.assessmentFor node))).nodes[0]!
+      let row (node : Name) := frontierNode node (some (snapshot.assessmentFor node))
       for nodes in #[#[row parent], #[row parent, row helper]] do
-        let manifest : ManifestFile := { nodes, frontier := { toWork := frontier } }
+        let manifest : ManifestFile := { nodes, frontier }
         let decoded ← IO.ofExcept (fromJson? (α := ManifestFile) (toJson manifest))
         let reply ← IO.ofExcept (executeQuery decoded ["frontier", "frontier-native-only-parent"])
         let replyFull ← IO.ofExcept (executeQuery decoded ["frontier", "frontier-native-only-parent", "--full"])
@@ -3090,7 +3096,7 @@ run_cmd liftTermElabM do
     label := node
     bodyless := some { label := node, title := Informal.PreviewManifest.labelString node }
     assessment := some {} }
-  let manifest : ManifestFile := { nodes := #[mkRow leafNode, mkRow rootNode], frontier := { toWork := frontier } }
+  let manifest : ManifestFile := { nodes := #[mkRow leafNode, mkRow rootNode], frontier := fixtureSnapshot frontier }
   let full ← IO.ofExcept (executeQuery manifest ["prose-backlog"])
   let ready ← IO.ofExcept (executeQuery manifest ["prose-backlog", "--ready-only"])
   let readyFull ← IO.ofExcept (executeQuery manifest ["prose-backlog", "--ready-only", "--full"])
@@ -3181,7 +3187,7 @@ run_cmd liftTermElabM do
         label := n
         bodyless := some { label := n, title }
         assessment := some {} }
-      frontier := { toWork := frontier } }
+      frontier := fixtureSnapshot frontier }
     return (manifest, frontier)
   -- 1. Mutual 2-node prose-citation deadlock (`cycleA <-> cycleB`).
   let a := `proseCycleA
@@ -3267,7 +3273,7 @@ run_cmd liftTermElabM do
     nodes := #[
       { label := proseUser, bodyless := some { label := proseUser, title := "Prose user" }, assessment := some {} },
       { label := leanDep, bodyless := some { label := leanDep, title := "Lean dep" }, assessment := some {} }]
-    frontier := { toWork := mixedFrontier } }
+    frontier := fixtureSnapshot mixedFrontier }
   let mixedFrontierJson ← IO.ofExcept (executeQuery mixedManifest ["frontier", "mixedProseUser", "--full"])
   expect "A prose citation to unfinished Lean reaches the ready native action, held by the root's own target"
     ((jsonArrayField? mixedFrontierJson "nextActions").any (fun rows => rows.any fun row =>
@@ -3318,7 +3324,7 @@ run_cmd liftTermElabM do
       { label := crossA, bodyless := some { label := crossA, title := "Cross A" }, assessment := some {} },
       { label := crossB, bodyless := some { label := crossB, title := "Cross B" }, assessment := some {} },
       { label := crossC, bodyless := some { label := crossC, title := "Cross C" }, assessment := some {} }]
-    frontier := { toWork := crossFrontier } }
+    frontier := fixtureSnapshot crossFrontier }
   let crossFrontierJson ← IO.ofExcept (executeQuery crossManifest ["frontier", "crossCycleA"])
   let crossBacklog ← IO.ofExcept (executeQuery crossManifest ["prose-backlog"])
   let expectedCrossCycle := canonical #[crossALean, crossBLeanProof, crossCLean]
@@ -3359,7 +3365,7 @@ run_cmd liftTermElabM do
     nodes := #[
       { label := splitThm, bodyless := some { label := splitThm, title := "Split Theorem" }, assessment := some {} },
       { label := splitDep, bodyless := some { label := splitDep, title := "Split Dep" }, assessment := some {} }]
-    frontier := { toWork := splitFrontier } }
+    frontier := fixtureSnapshot splitFrontier }
   let splitBacklog ← IO.ofExcept (executeQuery splitManifest ["prose-backlog"])
   let compactKeyJson (k : RealizationKey) : Json :=
     Json.arr #[toJson k.node, toJson k.origin, toJson k.format, toJson k.role]
@@ -3476,7 +3482,7 @@ end TypedFrontier
       mkBodyless lSrcDiag (some .lemma) (some srcDiagAssessment),
       mkBodyless lUncaptured (some .theorem) none
     ]
-    frontier := {
+    frontier := fixtureSnapshot {
       uses := #[
         mkFailedEdge lHidden (label "hidden_missing_offsite") `docstring Informal.Realizations.DiagnosticCode.missingNode false false,
         mkFailedEdge lLift lHeight `lean Informal.Realizations.DiagnosticCode.missingRealization true true,
@@ -3687,7 +3693,7 @@ end TypedFrontier
       mkRow "bodyless_unknown_kind" none none
     ]
     completion := some { blueprint := ⟨2, 7⟩, nodes := ⟨1, 6⟩, unassessedNodes := 1 }
-    frontier := { actions := #[finishNative (label "actionable_thm") `proof] }
+    frontier := fixtureSnapshot { actions := #[finishNative (label "actionable_thm") `proof] }
   }
   let why ← IO.ofExcept (executeQuery filteredLabelsManifest ["why-not-complete", "prose_owned"])
   let some validation := jsonField? why "validation" | throw <| IO.userError "Missing node progress"
@@ -3911,7 +3917,7 @@ end TypedFrontier
   let accounts := #[account `markdown docs] ++ rendered.map (fun d => account d.format #[d])
   let dashManifest : ManifestFile := {
     realizationDocuments := payloads
-    frontier := { realizations := accounts }
+    frontier := fixtureSnapshot { realizations := accounts }
     nodes := #[
       mkRow "-draft" (some .theorem) none,
       mkRow "--full" (some .theorem) none,
@@ -3999,7 +4005,7 @@ end TypedFrontier
       mkRow "injective_root" (some .theorem) none,
       mkRow "injective_dep" (some .theorem) none
     ]
-    frontier := {
+    frontier := fixtureSnapshot {
       uses := #[
         { source := rootKey, authoredSelector := .exact ambigA, selectedTargets := #[ambigA],
           edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular,
@@ -4045,7 +4051,7 @@ end TypedFrontier
       mkRow "open_root" (some .theorem) none,
       mkRow "done_anc" (some .theorem) (some { statement := some .complete, proof := some .complete }),
       mkRow "open_anc" (some .theorem) (some { statement := some .complete, proof := some .unfinished }) ]
-    frontier := {
+    frontier := fixtureSnapshot {
       realizations := #[proseRow openRootKey, proseRow doneProse, leanRow doneLean .complete, leanRow openLean .unfinished]
       uses := #[
         { source := openRootKey, authoredSelector := .exact doneProse, selectedTargets := #[doneProse],
@@ -4054,8 +4060,8 @@ end TypedFrontier
           edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular, defaultVisible := true }
       ]
       relations := #[
-        { spec := .authored `P `done_formal .formalization #[doneProse] #[doneLean] none, standing := .complete, coverageResult := some .complete },
-        { spec := .authored `P `open_review .correspondence #[openRootKey] #[openLean] none, standing := .awaitingReview, correspondenceResult := some .pending }
+        { spec := .authored `P `done_formal .formalization #[doneProse] #[doneLean] none, standing := .complete, coverageResult := some { status := .complete } },
+        { spec := .authored `P `open_review .correspondence #[openRootKey] #[openLean] none, standing := .awaitingReview, correspondenceResult := some { status := .pending } }
       ]
       requirements := #[
         { key := openReq, prerequisites := #[], status := .pending, localStatus := .pending, contract := .check "lean", ordinaryNative := true }
@@ -4090,7 +4096,7 @@ end TypedFrontier
   let proseReqManifest : ManifestFile := {
     nodes := #[mkRow "prose_req_root" (some .theorem) none,
       mkRow "prose_req_anc" (some .theorem) (some { statement := some .complete, proof := some .complete })]
-    frontier := {
+    frontier := fixtureSnapshot {
       realizations := #[proseRow proseReqRoot, proseRow proseReqAnc]
       uses := #[
         { source := proseReqRoot, authoredSelector := .exact proseReqAnc, selectedTargets := #[proseReqAnc],
@@ -4111,7 +4117,7 @@ end TypedFrontier
   let proseReasonManifest : ManifestFile := {
     nodes := #[mkRow "prose_req_root" (some .theorem) none,
       mkRow "prose_req_anc" (some .theorem) (some { statement := some .complete, proof := some .complete })]
-    frontier := {
+    frontier := fixtureSnapshot {
       realizations := #[proseRow proseReqRoot, { proseRow proseReqAnc with
         issues := #[{ code := "content-unavailable", message := "Selected canonical source is empty." }] }]
 
@@ -4138,7 +4144,7 @@ end TypedFrontier
   let offLinkReq : Informal.Realizations.RequirementKey := .named (.translation offLink) `review
   let multiAnchorManifest : ManifestFile := {
     nodes := #[mkRow "multi_anchor_root" (some .theorem) none]
-    frontier := {
+    frontier := fixtureSnapshot {
       realizations := #[proseRow revRoot]
       uses := #[
         { source := revRoot, authoredSelector := .exact offA, selectedTargets := #[offA],
@@ -4167,7 +4173,7 @@ end TypedFrontier
       edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular,
       defaultVisible := true }
   let splitGoals : ManifestFile := { multiAnchorManifest with
-    frontier := { multiAnchorManifest.frontier with
+    frontier := fixtureSnapshot { multiAnchorManifest.frontier.toWork with
       uses := #[cite revRoot offA, cite proofRoot offB, cite proofRoot ambigA]
       requirements := multiAnchorManifest.frontier.requirements.push
         { key := reqA, prerequisites := #[], status := .pending, localStatus := .pending, contract := .check "lean", ordinaryNative := true }
@@ -4214,7 +4220,7 @@ end TypedFrontier
     throw <| IO.userError s!"Deduplicated review action dropped an off-site anchor: {multiRes.compress}"
   let offCheckManifest : ManifestFile := {
     multiAnchorManifest with
-    frontier := { multiAnchorManifest.frontier with actions := #[] }
+    frontier := fixtureSnapshot { multiAnchorManifest.frontier.toWork with actions := #[] }
   }
   let some #[] := (VersoBlueprint.Vbp.Navigation.prepare offCheckManifest).reachableActions? revRoot
     | throw <| IO.userError "A known root with pending checks but no action must yield an empty result"
@@ -4230,7 +4236,7 @@ end TypedFrontier
   -- identically whether both endpoints are off-site or one is rendered on-site.
   let unassessedCorrOffsite : ManifestFile := {
     nodes := #[mkRow "multi_anchor_root" (some .theorem) none]
-    frontier := {
+    frontier := fixtureSnapshot {
       realizations := #[proseRow revRoot]
       uses := #[
         { source := revRoot, authoredSelector := .exact offA, selectedTargets := #[offA],
@@ -4250,7 +4256,7 @@ end TypedFrontier
   let unassessedCorrPartial : ManifestFile := {
     unassessedCorrOffsite with
     nodes := unassessedCorrOffsite.nodes.push (mkRow "offsite_anchor_a" (some .theorem) none)
-    frontier := { unassessedCorrOffsite.frontier with realizations := #[proseRow revRoot, leanRow offA .complete] }
+    frontier := fixtureSnapshot { unassessedCorrOffsite.frontier.toWork with realizations := #[proseRow revRoot, leanRow offA .complete] }
   }
   for (layoutName, m) in [("both-offsite", unassessedCorrOffsite), ("one-rendered", unassessedCorrPartial)] do
     let .ok res := executeQuery m ["frontier", "multi_anchor_root"]
@@ -4274,7 +4280,7 @@ end TypedFrontier
   -- emitted with its captured key and standing under `--full`.
   let completeCorrOffsite : ManifestFile := {
     unassessedCorrOffsite with
-    frontier := {
+    frontier := fixtureSnapshot {
       unassessedCorrOffsite.frontier with
       relations := #[
         { spec := .authored `P `offsite_corr .correspondence #[offA] #[offB] none, standing := .complete }
@@ -4300,7 +4306,7 @@ end TypedFrontier
   let prereqRootReq : Informal.Realizations.RequirementKey := .named (.realization revRoot) `rootCheck
   let prereqOffReviewManifest : ManifestFile := {
     nodes := #[mkRow "multi_anchor_root" (some .theorem) none]
-    frontier := {
+    frontier := fixtureSnapshot {
       realizations := #[proseRow revRoot]
       relations := #[
         { spec := .authored `P `offsite_corr .correspondence #[offA] #[offB] none, standing := .awaitingReview }
@@ -4340,7 +4346,7 @@ end TypedFrontier
   -- citation or a visit to the endpoint's realization vertex.
   let viaEndpoint : ManifestFile := {
     nodes := prereqOffReviewManifest.nodes
-    frontier := {
+    frontier := fixtureSnapshot {
       relations := completeCorrOffsite.frontier.relations
       requirements := #[
         { key := prereqRootReq, prerequisites := #[offReqA], status := .complete, localStatus := .complete, contract := .check "lean", ordinaryNative := false },
@@ -4366,7 +4372,7 @@ end TypedFrontier
     let rootProse : Informal.Realizations.RealizationKey := ⟨rootL, `P, `verso, `statement⟩
     let rootCorrLink : Informal.Frontier.RelationIncidence := {
       spec := .authored `P `root_corr .correspondence #[rootProse] #[rootK] none
-      standing := .complete, coverageResult := some .complete, correspondenceResult := some .complete
+      standing := .complete, coverageResult := some { status := .complete }, correspondenceResult := some { status := .complete }
       claims := #[{ name := `alignment, interpretation := "Same statement", standing := .complete }] }
     let mut nodes := #[mkRow "chain_root" (some .theorem) (some { statement := some .waiting })]
     let mut models := #[{ proseRow rootProse with standing := .linked }, leanRow rootK .complete]
@@ -4396,7 +4402,7 @@ end TypedFrontier
     }
     return {
       nodes
-      frontier := {
+      frontier := fixtureSnapshot {
         uses, realizations := models, relations := #[rootCorrLink]
         requirements := #[{ key := openLeafReq, prerequisites := #[], status := .pending, localStatus := .pending, contract := .check "lean", ordinaryNative := true }]
         actions := #[{ action := .finishNative openLeafReq, anchors := #[openLeafK] }]

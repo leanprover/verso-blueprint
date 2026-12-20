@@ -876,8 +876,8 @@ Node responses use the readable public spelling in `label`. Non-canonical
 quoting such as `«plain»` for `plain` is rejected.
 
 Option parsing happens first. Use `«--site»` to address a node named
-`--site` with any selector. The `frontier` selector also accepts a literal
-label after `--`, as in `vbp query frontier -- --site`.
+`--site` with any selector. Both `frontier` and `realizations` also accept
+a literal label after `--`, as in `vbp query realizations --full -- --site`.
 
 In Lean, `VersoBlueprint.Vbp.QueryPlan.run` returns `Except MissingLabel Json`.
 For CLI callers, check the exit status and the output stream together.
@@ -1378,9 +1378,14 @@ The generator uses `snapshot.completionWithFrontier` to produce the completion
 index, frontier and matching `realizationDocuments` table together. For
 completion it records only unfinished judgments, attached to their existing
 requirement and relation rows or listed in `openRealizations`.
-Relation rows carry `openRequests`. A requirement counts as unfinished
-when its `openCodes` field is present, including an empty array. Its current
-causes are in `blockedBy`.
+For coverage and correspondence, a relation stores `null` when the judgment
+does not apply. Otherwise it stores `status` and, for a selected unfinished
+request, `openReasons` with `codes` and `blockedBy`. The presence of
+`openReasons` matters even when both arrays are empty. `openTranslation`
+records a selected unfinished request for a whole translation. The full
+frontier query derives `openRequests` for relations without a displayed
+endpoint. A requirement counts as unfinished when its `openCodes` field is
+present, including an empty array. Its current causes are in `blockedBy`.
 
 Lean callers can build `Frontier.Records` for display or use `snapshot.frontier`
 (`Frontier.Work`) for navigation. Only the `Frontier.Snapshot` returned by
@@ -1495,7 +1500,7 @@ same records. The CLI fields described below belong to the resulting view.
 
 The registry's standing values, in order, are `missing`, `stub`,
 `unfinished`, `unassessed`, `review-out-of-date`, `awaiting-review`, `waiting`,
-`linked`, and `complete`. A link also carries `coverageResult` and
+`linked`, and `complete`. A displayed link carries `coverageResult` and
 `correspondenceResult` as independent statuses, with `null` for an inapplicable
 projection. Claims have their own standing.
 

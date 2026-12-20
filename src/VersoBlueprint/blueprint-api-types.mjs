@@ -317,13 +317,20 @@
  * @property {BlueprintFrontierRequirementKey[]} required
  * @property {BlueprintRealizationClaim[]} claims
  * @property {BlueprintIssue[]} issues
- * @property {BlueprintFrontierStatus|null} coverageResult
- * @property {BlueprintFrontierStatus|null} correspondenceResult
- * @property {{translation?: BlueprintOpenResult, coverage?: BlueprintOpenResult, correspondence?: BlueprintOpenResult}} [openRequests]
+ * @property {BlueprintRelationJudgment|null} coverageResult
+ * @property {BlueprintRelationJudgment|null} correspondenceResult
+ * @property {BlueprintOpenResult} [openTranslation] Unfinished whole-translation request.
  */
 
 /**
- * @typedef {{status: BlueprintFrontierStatus, codes: string[], blockedBy: BlueprintFrontierRequirementKey[]}} BlueprintOpenResult
+ * @typedef {{codes: string[], blockedBy: BlueprintFrontierRequirementKey[]}} BlueprintOpenReasons
+ * @typedef {BlueprintOpenReasons & {status: BlueprintFrontierStatus}} BlueprintOpenResult
+ */
+
+/**
+ * @typedef {Object} BlueprintRelationJudgment
+ * @property {BlueprintFrontierStatus} status
+ * @property {BlueprintOpenReasons} [openReasons] Present precisely for a selected unfinished request.
  */
 
 /**

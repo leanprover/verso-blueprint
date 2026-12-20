@@ -1,4 +1,5 @@
 import VersoBlueprintTests.BlueprintSourceIdentity
+import VersoBlueprintTests.FrontierFixture
 
 open Lean Informal Frontier Realizations
 open Verso.VersoBlueprintTests.BlueprintSourceIdentity
@@ -39,7 +40,7 @@ def main (args : List String) : IO Unit := do
   let obligation := TranslationKey.policy ⟨.formalization, { key with format := `verso }, key.base, .statement⟩
   let review := RequirementKey.policyReview obligation `alignment (.num `reviewer 9007199254740993)
   let selectors : Array AuthoredTarget := #[.bare key.node, .reachedBase key.base .complete, .exact key]
-  let frontier : Frontier.Snapshot := {
+  let frontier := Verso.VersoBlueprintTests.fixtureSnapshot {
     uses := selectors.map fun selector => {
       source := key, authoredSelector := selector, selectedTargets := #[key]
       edgePurpose := .validation, origin := .manual, intent := .technical, defaultVisible := true

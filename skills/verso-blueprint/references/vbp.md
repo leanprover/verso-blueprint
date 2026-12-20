@@ -180,8 +180,8 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
 If generated data is missing, run `lake exe vbp build` first. Node selectors
 accept public labels and canonical Lean names such as the `node` field of a
 frontier action. For a label that looks like an option, use its canonical
-spelling, for example `«--site»`. The `frontier` selector also accepts the
-literal label after `--`.
+spelling, for example `«--site»`. Both `frontier` and `realizations` also
+accept the literal label after `--`, as in `vbp query realizations --full -- --site`.
 
 On exit 1, check the output stream. JSON on stdout with
 `"error":"unknown-label"` means the site has no such node. This can happen

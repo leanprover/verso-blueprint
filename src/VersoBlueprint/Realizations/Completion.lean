@@ -10,6 +10,26 @@ import VersoBlueprint.Realizations.Progress
 request selects an existing result. Counting never adds a validation
 prerequisite, creates evidence or changes a binding. -/
 
+namespace Informal.Frontier
+
+open Lean
+
+/-- Final site projection. Only this stage supports queries for unfinished work.
+The inherited fields stay flat on the wire. -/
+structure Snapshot extends Work where
+  private mk ::
+  openRealizations? : Option (Array OpenRealization) := none
+  deriving Inhabited, Repr, ToJson, FromJson
+
+/-- Off-site endpoints still participate in relations and slug allocation.
+Drop their document selections but retain the format for display. -/
+def Snapshot.restrictDocuments (data : Snapshot) (included : NameSet) : Snapshot :=
+  { data with realizations := data.realizations.map fun row =>
+      if included.contains row.key.node then row else
+        { row with documents := #[], externalFormat? := row.externalFormat? <|> row.documents[0]?.map (·.format) } }
+
+end Informal.Frontier
+
 namespace Informal.Realizations.Assessment
 
 open Lean Translations Validation
@@ -194,6 +214,18 @@ private def OpenIndex.add (index : OpenIndex) (item : Item) : OpenIndex :=
   | .correspondence key => relation key fun row => { row with correspondence? := some detail }
   | .subject _ => index -- No other subjects are selected by completionItems.
 
+private def OpenIndex.selectRelation (index : OpenIndex) (row : Frontier.RelationIncidence) :
+    Frontier.RelationIncidence :=
+  match index.relations[row.key]? with
+  | none => row
+  | some items =>
+    let select (judgment : Option Frontier.RelationJudgment) (item : Option Frontier.OpenResult) :=
+      judgment.map fun result => { result with openReasons? := item.map (·.toReasons) }
+    { row with
+      openTranslation? := items.translation?
+      coverageResult := select row.coverageResult items.coverage?
+      correspondenceResult := select row.correspondenceResult items.correspondence? }
+
 /-- Join selected results to the project-wide frontier before filtering site
 pages. Return the matching document bodies together with their selections.
 Relation and requirement keys stay on their original rows. -/
@@ -206,7 +238,6 @@ def Snapshot.completionWithFrontier (snapshot : Snapshot) :
     openRealizations? := if details.realizations.isEmpty then none else some details.realizations
     requirements := frontier.requirements.map fun row =>
       { row with openCodes? := details.requirements[row.key]? }
-    relations := frontier.relations.map fun row =>
-      { row with openRequests? := details.relations[row.key]? } }, documents.payloads)
+    relations := frontier.relations.map details.selectRelation }, documents.payloads)
 
 end Informal.Realizations.Assessment

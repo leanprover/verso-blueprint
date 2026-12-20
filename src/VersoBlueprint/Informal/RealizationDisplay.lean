@@ -450,7 +450,9 @@ private def Index.realization (index : Index) (row : Frontier.RealizationRow) : 
   checkedThrough := row.witnesses.filterMap fun key => index.relations[key]?.map displayLinkName }
 
 def Index.link (index : Index) (row : Frontier.RelationIncidence) : Link := {
-  key := row.key, coverageResult := row.coverageResult, correspondenceResult := row.correspondenceResult
+  key := row.key
+  coverageResult := row.coverageResult.map (·.status)
+  correspondenceResult := row.correspondenceResult.map (·.status)
   name := displayLinkName row, kind := row.kind.wireName
   source := row.source.map index.address, target := row.target.map index.address
   standing := row.standing

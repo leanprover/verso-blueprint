@@ -938,7 +938,7 @@ structure File where
   /-- Progress across the entire blueprint, including off-site requests. -/
   completion : Option Realizations.Assessment.Completion.Progress := none
   /-- Exact captured frontier, including helpers without a rendered row. -/
-  frontier : Informal.Frontier.Snapshot := {}
+  frontier : Informal.Frontier.Snapshot := default
   /--
   Internal generated-data schema marker for VBP tooling; not part of the public
   interface.
@@ -1827,14 +1827,6 @@ private def checkManifestInternalSchema (json : Json) : Except String Unit := do
 /-- Build a reusable projection once when querying multiple nodes. -/
 def File.realizationIndex (file : File) : RealizationDisplay.Index :=
   RealizationDisplay.Index.ofRecords file.frontier.toRecords
-
-/-- Off-site endpoints still participate in relations and slug allocation.
-Their document selections and bodies are outside this site's publication. -/
-private def restrictDocuments (data : Frontier.Snapshot) (nodes : Array NodeRow) : Frontier.Snapshot :=
-  let included := nodes.foldl (init := ({} : NameSet)) fun seen row => seen.insert row.label
-  { data with realizations := data.realizations.map fun row =>
-      if included.contains row.key.node then row else
-        { row with documents := #[], externalFormat? := row.documents[0]?.map (·.format) } }
 
 /-- Resolve selected bytes locally on a loaded site, including a relocated copy. -/
 def File.realizationDocumentIndex (file : File) : RealizationDocuments.Index :=
@@ -2948,7 +2940,8 @@ def buildPreviewDataFiles
       return fallback
     IO.ofExcept (TraversalIndex.RenderOverviews.required state name)
   let nodes := siteNodes.map (SiteNode.row state)
-  let frontier := restrictDocuments (← overview `frontier {}) nodes
+  let included := nodes.foldl (init := ({} : NameSet)) fun seen row => seen.insert row.label
+  let frontier := (← overview `frontier (default : Frontier.Snapshot)).restrictDocuments included
   let used := frontier.documentDigests
   let payloads : Array RealizationDocuments.Payload ← overview `realizationDocuments #[]
   let realizationDocuments := payloads.filter (used.contains ·.digest)

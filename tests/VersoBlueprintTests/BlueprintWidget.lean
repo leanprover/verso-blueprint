@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 
 import VersoBlueprint
 import VersoBlueprintTests.Blueprint.Support
+import VersoBlueprintTests.FrontierFixture
 
 open Lean Elab Command
 open Verso Genre Manual
@@ -408,7 +409,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
       }
     ]
     groups := #[{ label := mfGroup, title := "Manifest Group", declared := true }]
-    frontier := {
+    frontier := fixtureSnapshot {
       uses := #[
         mkFrontierEdge mfThm `statement mfDef true,
         mkFrontierEdge mfThm `proof mfMissing true,
@@ -1422,7 +1423,7 @@ Prose proof: the default preview falls back to the proof facet.
     (`edge.thm, `edge.def, `edge.missing, `edge.offsite, `edge.hidden)
   let file : PreviewManifest.File := {
     nodes := #[mkCatalogRow thm "Theorem", mkCatalogRow defn "Definition"]
-    frontier := { uses := #[
+    frontier := fixtureSnapshot { uses := #[
       mkUseEdge thm `statement defn,
       mkUseEdge thm `statement thm,
       mkUseEdge thm `proof missing (missingNode := true),

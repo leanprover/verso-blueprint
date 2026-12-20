@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,10 +34,10 @@ const manifest = {
         source: [{ realization: prose, role: "target" }], target: [{ realization: lean, role: "target" }],
       } },
       standing: "awaiting-review",
-      required: [], issues: [], coverageResult: null, correspondenceResult: "pending",
+      required: [], issues: [], coverageResult: null,
+      correspondenceResult: { status: "pending", openReasons: { codes: ["no-current-review"], blockedBy: [] } },
       claims: [{ name: "claim", interpretation: "The statements agree", assumptions: [],
         standing: "awaiting-review", required: [] }],
-      openRequests: { correspondence: { ...missing, codes: ["no-current-review"] } },
     }],
   },
   nodes: [{
@@ -67,7 +68,13 @@ try {
   }
   for (const [coverageResult, correspondenceResult] of [[null, "pending"], ["blocked", "complete"], [null, null]]) {
     const candidate = structuredClone(manifest);
-    Object.assign(candidate.frontier.relations[0], { coverageResult, correspondenceResult });
+    const row = candidate.frontier.relations[0];
+    if (coverageResult) row.coverageResult = { status: coverageResult, openReasons: { codes: [], blockedBy: [] } };
+    if (correspondenceResult === "complete") row.correspondenceResult = { status: correspondenceResult };
+    if (!correspondenceResult) {
+      row.correspondenceResult = null;
+      candidate.completion.blueprint.total--;
+    }
     const result = query(candidate);
     assert.equal(result.status, 0, result.stderr);
     const status = JSON.parse(result.stdout).status;
@@ -222,7 +229,7 @@ try {
   const relation = delivery.frontier.relations[0];
   relation.spec.authored.kind = "formalization";
   relation.spec.authored.delivery = { slot: "statement", target: { node: label, origin: "P", format: "lean" } };
-  relation.openRequests.coverage = { ...missing, status: "blocked", codes: ["missing-realization"] };
+  relation.coverageResult = { status: "blocked", openReasons: { codes: ["missing-realization"], blockedBy: [] } };
   delivery.completion.blueprint.total = delivery.nodes[0].completion.total = 4;
   const judgments = response(delivery, "why-not-complete", label).outstanding;
   assert.equal(judgments.length, 3);
@@ -256,6 +263,25 @@ try {
   assert.equal(response(sourceOnly, "outstanding").outstandingCount, null);
   assert.equal(response(unassessed, "outstanding").outstandingCount, 0);
 
+  // Full queries read the copied document table. Reject a missing or mismatched body at load.
+  const copy = structuredClone(manifest);
+  const digest = createHash("sha256").update("").digest("hex");
+  copy.frontier.realizations[0].documents[0].digest = digest;
+  const full = ["realizations", label, "--full"];
+  for (const [bodies, expected] of [
+    [[], /missing realization document/],
+    [[{ digest, text: "changed" }], /realization document digest mismatch/],
+  ]) {
+    copy.realizationDocuments = bodies;
+    const result = query(copy, full);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, expected);
+  }
+  copy.realizationDocuments = [{ digest, text: "" }];
+  const restored = query(copy, full);
+  assert.equal(restored.status, 0, restored.stderr);
+
   // Copied sites must be able to supply exactly the work their pages advertise.
   rejectProgress(hidden, site => { site.completion.blueprint.total++; });
   rejectProgress(hidden, (_, row) => { row.completion.total++; });
@@ -286,7 +312,7 @@ try {
     assert.equal(result.status, 1, `${name}: ${result.stderr}`);
     assert.match(result.stderr, /could not decode Blueprint manifest/, name);
   }
-  console.log(`Realization display contract: ${4 + validProgress} valid and ${invalidRecords.length + invalidProgress} invalid CLI fixtures passed`);
+  console.log(`Realization display contract: ${5 + validProgress} valid and ${invalidRecords.length + invalidProgress + 2} invalid CLI fixtures passed`);
 } finally {
   rmSync(site, { recursive: true, force: true });
 }
