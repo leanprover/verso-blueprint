@@ -53,36 +53,6 @@ entry, including source documents and rendered bodies. -/
 private def readByKey? (get : Js.Function1 Js.String Js.Any) (key : String) : RuntimeM (Option EntryMeta) := do
   readEntryMeta? (← get.call (← jsStr key))
 
-private def groupError (reason key detail : String) : RuntimeM Js.Object :=
-  js%{ "reason" := (← jsStr reason), "key" := (← jsStr key), "detail" := (← jsStr detail) }
-
-/-- Decode only the requested group's member keys. Every member needs a
-canonical code entry and body, even when this occurrence replaces its body.
-Keep HTML as host handles and publish the ordered fragments only on success. -/
-@[vir_export]
-public def VersoBlueprint.Manifest.codeGroup
-    (parent : String) (keys : Js.Any) (entry body overrideBody : Js.Function1 Js.String Js.Any) :
-    RuntimeM Js.Object := do
-  let invalid := groupError "manifest-entry-missing"
-  let some rows ← jsAsArray? keys | return ← invalid parent "missing code preview keys"
-  let mut fragments := #[]
-  for raw in ← rows.toLeanArray do
-    let key ← jsAsString raw
-    if (trim key).isEmpty then return ← invalid key "empty code preview key"
-    if key == parent then return ← invalid key "references itself"
-    let k ← jsStr key
-    let member ← entry.call k
-    unless ← jsIsPresent member do return ← invalid key "missing from manifest"
-    let kind ← jsStringField member "targetKind"
-    unless kind == "leanDecl" || kind == "inlineLeanCode" do
-      return ← invalid key "not a Lean code preview entry"
-    let canonical ← body.call k
-    unless ← jsIsPresent canonical do
-      return ← groupError "html-cache-entry-missing" key "missing from HTML cache"
-    let replacement ← overrideBody.call k
-    fragments := fragments.push (if ← jsIsPresent replacement then replacement else canonical)
-  js%{ "fragments" := (← Js.Array.ofArray fragments) }
-
 /-- Read just the host bucket requested by the shared selection policy. -/
 private def readCandidates (get : Js.Function1 Js.String Js.Any) (label : String) :
     RuntimeM (Array EntryMeta) := do

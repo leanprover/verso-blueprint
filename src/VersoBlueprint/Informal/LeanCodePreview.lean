@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 import Lean
 import Verso
 import VersoManual
+import VersoManual.InlineLean.Block
 import VersoBlueprint.Data
 import VersoBlueprint.Informal.LeanCodePreviewKey
 import VersoBlueprint.Informal.ExternalCode
@@ -17,7 +18,20 @@ namespace Informal.LeanCodePreview
 
 open Lean
 
+/-- Lean blocks preserved by traversal and rendered by Cast in code previews. -/
+def isLeanBlock (container : Verso.Genre.Manual.Block) : Bool :=
+  container.name == ``Verso.Genre.Manual.InlineLean.Block.lean ||
+    container.name == ``Verso.Genre.Manual.Block.lean
+
 abbrev ManualBlock := Verso.Doc.Block Verso.Genre.Manual
+
+/-- Cast reads highlighted Lean from the extension payload. Verso may also
+supply the raw source as one code child. Preserve any richer content by
+leaving that panel to the native renderer. -/
+def supportsCast (blocks : Array ManualBlock) : Bool :=
+  !blocks.isEmpty && blocks.all fun
+    | .other ext #[] | .other ext #[.code _] => isLeanBlock ext
+    | _ => false
 
 /--
 Dedicated traversal domain for Lean code previews emitted as preview data.

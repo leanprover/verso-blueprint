@@ -43,23 +43,55 @@ abbrev ManualBlock := Verso.Doc.Block Verso.Genre.Manual
 -- Generate decoders for the closed manifest types, never the loaded chunks.
 run_elab do
   Vir.Interface.JsonSafeDecoder.generateInstance
-    `VersoBlueprint.Vir.PageUi.decodePopupRows
-    (Lean.mkApp (Lean.mkConst ``Array [.zero]) (Lean.mkConst ``DeclPopupItem))
+    `VersoBlueprint.Vir.PageUi.decodePopupRow (Lean.mkConst ``DeclPopupItem)
 
 run_elab do
   Vir.Interface.JsonSafeDecoder.generateInstance
     `VersoBlueprint.Vir.PageUi.decodeChunkLocator (Lean.mkConst ``ChunkLocator)
 
-/-- Decode `declPopupItems` when present on `manifestEntry`:
-- `.ok none`: absent or empty (`[]`), so the entry uses `typedBody` or its rendered fragment;
-- `.ok (some items)`: non-empty declaration rows rendered exclusively via Cast;
-- `.error ()`: malformed rows, reported as unavailable without touching the HTML cache. -/
-private def decodeDeclPopupItems? (manifestEntry : Js.Any) :
-    DomM (Except Unit (Option (Array DeclPopupItem))) := do
-  let some raw ← jsFieldOpt manifestEntry "declPopupItems" | return .ok none
-  match ← decodePopupRows raw with
-  | .ok items => return .ok (if items.isEmpty then none else some items)
-  | .error _ => return .error ()
+/-- A rich inline extension can have a rendered fragment instead of a typed row.
+Only that member requests the HTML cache. -/
+private abbrev Panel := DeclPopupItem ⊕ String
+
+private def readRows (entry : Js.Any) : DomM (Option (Array Panel)) := do
+  let some raw ← jsFieldOpt entry "declPopupItems" | return some #[]
+  let some rows ← jsAsArray? raw | return none
+  let mut items : Array Panel := #[]
+  for row in ← rows.toLeanArray do
+    let .ok item ← decodePopupRow row | return none
+    items := items.push (.inl item)
+  return some items
+
+/-- Read group members from the same ready manifest, applying only the occurrence
+differences. A malformed member fails the whole preview. -/
+private def popupPanels? (bridge : HostBridge) (entry : Js.Any) : DomM (Option (Array Panel)) := do
+  unless ← jsBoolField entry "codeOnlyPreview" do return ← readRows entry
+  let some lookup := bridge.manifestEntry? | return none
+  let some rawKeys ← jsFieldOpt entry "leanCodePreviewKeys" | return none
+  let some keys ← jsAsArray? rawKeys | return none
+  let mut overrides := #[]
+  if let some raw ← jsFieldOpt entry "panelOverrides" then
+    let some pairs ← jsAsArray? raw | return none
+    for pair in ← pairs.toLeanArray do
+      let some fields ← jsAsArray? pair | return none
+      let #[key, value] ← fields.toLeanArray | return none
+      let .ok row ← decodePopupRow value | return none
+      overrides := overrides.push (← jsAsString key, row)
+  let mut result : Array Panel := #[]
+  for raw in ← keys.toLeanArray do
+    let key ← jsAsString raw
+    let member ← lookup.call (← jsStr key)
+    unless ← jsIsPresent member do return none
+    let kind ← jsStringField member "targetKind"
+    unless kind == "leanDecl" || kind == "inlineLeanCode" do return none
+    if let some (_, row) := overrides.find? (·.1 == key) then
+      result := result.push (.inl row)
+    else
+      match ← readRows member with
+      | some #[panel] => result := result.push panel
+      | some #[] => if kind == "inlineLeanCode" then result := result.push (.inr key) else return none
+      | _ => return none
+  return if result.isEmpty then none else some result
 
 private def decodeTypedBody? (manifestEntry : Js.Any) : DomM (Option ChunkLocator) := do
   let some raw ← jsFieldOpt manifestEntry "typedBody" | return none
@@ -96,17 +128,29 @@ private def resolveMathComponent (bridge : HostBridge) : DomM Js.Any := do
   | some fn => fn.call (← jsNull)
   | none => jsNull
 
-/-- Promise.all preserves request order. Only snippet rows consume a result.
+/-- Promise.all preserves request order. Diagnostic rows consume no result.
 Fail the whole preview on a failed or mismatched load so the popup never renders
 a partial list. -/
-private def loadedRows? (items : Array DeclPopupItem) (results : Array Js.Any) :
+private def loadedRows? (items : Array Panel) (results : Array Js.Any) :
     DomM (Option (Array LoadedDeclRow)) := do
   let mut rows : Array LoadedDeclRow := Array.mkEmpty items.size
   let mut next := 0
   for item in items do
+    let .inl item := item | do
+      let some result := results[next]? | return none
+      unless ← jsBoolField result "ok" do return none
+      rows := rows.push (.inlineCode (.inr (← jsStringField result "html")))
+      next := next + 1
+      continue
     match item with
     | .missing written => rows := rows.push (.missing written)
     | .renderError written msg href => rows := rows.push (.renderError written msg href)
+    | .inlineCode loc =>
+      let some result := results[next]? | return none
+      let some handle ← loadedHandle? result | return none
+      let some blocks := (← bodyChunkOfHandle handle).find? loc.recordKey | return none
+      rows := rows.push (.inlineCode (.inl blocks))
+      next := next + 1
     | .snippet loc badge origin =>
       let some result := results[next]? | return none
       let some handle ← loadedHandle? result | return none
@@ -116,16 +160,21 @@ private def loadedRows? (items : Array DeclPopupItem) (results : Array Js.Any) :
       next := next + 1
   return if next == results.size then some rows else none
 
-private def loadDeclRows
+private def loadDeclRows (bridge : HostBridge)
     (loadChunk : Js.Function3 Js.String Js.String Js.Any (Js.Promise Js.Any))
     (isCurrent : DomM Bool)
-    (items : Array DeclPopupItem)
+    (items : Array Panel)
     (onDone : Option (Array LoadedDeclRow) → DomM Unit) : DomM Unit := do
   -- The host cache shares concurrent requests for the same chunk.
   let mut promises : Array (Js.Promise Js.Any) := #[]
   for item in items do
-    if let .snippet loc _ _ := item then
+    match item with
+    | .inr key => promises := promises.push (← bridge.resolvePreview.call (← jsStr key))
+    | .inl (.snippet loc _ _) =>
       promises := promises.push (← requestChunk loadChunk VersoBlueprint.declSnippetStore loc)
+    | .inl (.inlineCode loc) =>
+      promises := promises.push (← requestChunk loadChunk VersoBlueprint.previewBodyStore loc)
+    | .inl (.missing ..) | .inl (.renderError ..) => pure ()
   if promises.isEmpty then
     return ← onDone (← loadedRows? items #[])
   let allProm ← Js.Promise.all (← Js.Array.ofArray promises)
@@ -240,14 +289,12 @@ def TypedPreviews.resolve
             let cast ← CastRenderState.getOrCreate castStateRef mathFn portalTarget?
             view cast
           display (.inl (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge isCurrent node onCommitted))) title
-        match ← decodeDeclPopupItems? entry with
-        | .error () => return ← showHtml "" title
-        | .ok (some items) =>
+        let some items ← popupPanels? bridge entry | return ← showHtml "" title
+        if !items.isEmpty then
           return ← whenReactHostReady ensureHost isCurrent (onFail := showHtml "" title) do
-            loadDeclRows loadChunk isCurrent items fun
+            loadDeclRows bridge loadChunk isCurrent items fun
               | some rows => render fun cast => renderDeclList cast rows panelKey
               | none => showHtml "" title
-        | .ok none => pure ()
         if let some loc ← decodeTypedBody? entry then
           return ← whenReactHostReady ensureHost isCurrent (onFail := showHtml "" title) do
             loadBody loadChunk isCurrent loc fun

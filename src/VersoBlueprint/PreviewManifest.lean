@@ -732,7 +732,6 @@ public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit :=
       ("externalMarkup", toJson (`VersoBlueprint.ExternalMarkup.selectMarkup).toString),
       ("htmlId", toJson (`VersoBlueprint.HtmlId.encode).toString),
       -- Browser-only bindings must not enter the native generator's imports.
-      ("manifestCodeGroup", toJson "VersoBlueprint.Manifest.codeGroup"),
       ("manifestResolveLabel", toJson "VersoBlueprint.Manifest.resolveLabel"),
       ("manifestResolveDeclaration", toJson "VersoBlueprint.Manifest.resolveDeclaration"),
       ("manifestInspectSource", toJson "VersoBlueprint.Manifest.inspectSource")])]
@@ -831,10 +830,11 @@ structure Entry extends NodeOccurrenceMetadata where
   defaultPreview : Bool := false
   /-- Canonical Lean code data associated with this informal node, if any. -/
   codeData : Option Informal.BlockCodeData := none
-  /-- Ordered declaration occurrences. External declaration entries have one row.
-  Code-only groups use these rows only when every member is external. Other
-  previews, including mixed groups, have no rows. -/
+  /-- A canonical code panel owns its row. Groups address panels in display order
+  through `leanCodePreviewKeys`. -/
   declPopupItems : Array VersoBlueprint.DeclSnippet.DeclPopupItem := #[]
+  /-- Sparse differences from the panels selected by a code-only facet. -/
+  panelOverrides? : Option (Array (String × VersoBlueprint.DeclSnippet.DeclPopupItem)) := none
   /-- Locator of this entry's typed prose body under `-verso-data/bodies/`, when it has
   prose that the browser renders faithfully (`PreviewBody.resolveBlocks`). Inline main and
   child popups prefer declaration rows, then this body, then the rendered fragment. -/
@@ -983,45 +983,14 @@ deriving Inhabited, Repr, ToJson, FromJson
 structure Entry where
   /-- Composite preview lookup key for this rendered fragment. -/
   key : String
-  /--
-  Opaque already-rendered HTML fragment for this preview/cache entry.
-
-  Consumers may insert and hydrate this fragment, but should not parse it to
-  recover labels, relationships, code metadata, or status facts. Those belong
-  to the semantic manifest entry with the same key.
-
-  Typed prose and code-only groups have a cache record only for `codeOverrides?`.
-  -/
-  html? : Option String := none
-  /-- Only panels whose presentation differs from the shared declaration.
-  The facet owns these fragments, each paired with its canonical code key. -/
-  codeOverrides? : Option (Array (String × String)) := none
-deriving Inhabited, Repr, ToJson
-
-/-- An omitted override list shares every canonical fragment. When present it
-must be an array of unique, nonblank key/HTML pairs, as in the browser. -/
-instance : FromJson Entry where
-  fromJson? json := do
-    let key ← json.getObjValAs? String "key"
-    let html? ← match json.getObjVal? "html" with
-      | .ok html => some <$> fromJson? html
-      | .error _ => pure none
-    let .ok raw := json.getObjVal? "codeOverrides" | return { key, html? }
-    let overrides ← (fromJson? (α := Array (String × String)) raw).mapError fun _ =>
-      s!"HTML cache entry '{key}': expected codeOverrides to be an array of string pairs"
-    let mut seen : Std.HashSet String := {}
-    for (codeKey, body) in overrides, i in [:overrides.size] do
-      if PreviewResources.textIsBlank codeKey || PreviewResources.textIsBlank body then
-        throw s!"HTML cache entry '{key}': blank key or body in codeOverrides[{i}]"
-      if seen.contains codeKey then
-        throw s!"HTML cache entry '{key}': duplicate key '{codeKey}' in codeOverrides[{i}]"
-      seen := seen.insert codeKey
-    return { key, html?, codeOverrides? := some overrides }
+  /-- Rendered fragment for content without a typed renderer. -/
+  html : String
+deriving Inhabited, Repr, ToJson, FromJson
 
 /-- Whether this record has a nonblank rendered body, as the browser decoder requires of
 every present `html`. -/
 def Entry.hasBody (entry : Entry) : Bool :=
-  entry.html?.any (!PreviewResources.textIsBlank ·)
+  !PreviewResources.textIsBlank entry.html
 
 structure File where
   /-- Opaque rendered fragments keyed by preview/cache entry key. -/
@@ -1045,7 +1014,7 @@ def Index.findEntry? (index : Index) (key : String) : Option Entry :=
   index.entriesByKey.get? key
 
 def Index.findHtml? (index : Index) (key : String) : Option String :=
-  (index.findEntry? key).bind (·.html?)
+  (index.findEntry? key).map (·.html)
 
 def File.findHtml? (file : File) (key : String) : Option String :=
   file.index.findHtml? key
@@ -1064,7 +1033,7 @@ def File.hoverDocsJson (file : File) : Json :=
 
 def File.hoverDedup (file : File) : Verso.Code.Hover.Dedup Output.Html :=
   let nextId :=
-    file.hoverDocs.foldl (init := 0) fun next doc =>
+    file.hoverDocs.foldl (init := hoverIdStart) fun next doc =>
       Nat.max next (doc.id + 1)
   let contentId :=
     file.hoverDocs.foldl (init := {}) fun content doc =>
@@ -1078,31 +1047,6 @@ def File.hoverState (file : File) : Verso.Code.Hover.State Output.Html :=
   { dedup := file.hoverDedup
     idSupply := {}
     tokenHovers := {} }
-
-/--
-Rendered Lean-code preview keys and bodies, deduplicated by preview identity.
-Keep the key with the body so a composite renderer can join its declaration facts.
--/
-def Index.codeHtmlEntries (index : Index) (entry : _root_.Informal.PreviewManifest.Entry) :
-    Array (String × String) :=
-  let overrides := ((index.findEntry? entry.key).bind (·.codeOverrides?)).getD #[]
-  entry.leanCodePreviewKeys.foldl (init := #[]) fun bodies key =>
-    if bodies.any (·.1 == key) then bodies else
-      match index.findHtml? key with
-      | some html =>
-        if PreviewResources.textIsBlank html then bodies else
-        match overrides.find? (·.1 == key) with
-        | some (_, body) => if PreviewResources.textIsBlank body then bodies else bodies.push (key, body)
-        | none => bodies.push (key, html)
-      | none => bodies
-
-def Index.codeHtmlBodies (index : Index) (entry : _root_.Informal.PreviewManifest.Entry) :
-    Array String :=
-  (index.codeHtmlEntries entry).map (·.2)
-
-def File.codeHtmlBodies (file : File) (entry : _root_.Informal.PreviewManifest.Entry) :
-    Array String :=
-  file.index.codeHtmlBodies entry
 
 def readFile (path : System.FilePath) : IO File := do
   readJsonFileAs path "Blueprint HTML cache"
@@ -1144,7 +1088,7 @@ structure Files where private mk ::
   by snippet rows in `Entry.declPopupItems`, written under `-verso-data/snippets/`.
   -/
   declSnippetChunks : Array Informal.DeclSnippet.EmittedDeclChunk := #[]
-  /-- Typed prose bodies referenced by `Entry.typedBody`, written under `-verso-data/bodies/`. -/
+  /-- Prose and inline code use separate chunks under `-verso-data/bodies/`. -/
   bodyChunks : Array PreviewBody.PackedChunk := #[]
 deriving Repr
 
@@ -1517,6 +1461,8 @@ def PreviewArtifactIndex.ofKeys
       if entry.isLeanCodePreview then keys.insert entry.key
       else keys) {}
   let bodyKeys := bodyKeys.foldl (fun (keys : Std.HashSet String) key => keys.insert key) {}
+  let bodyKeys := manifest.previews.foldl (init := bodyKeys) fun keys entry =>
+    if entry.isLeanCodePreview && !entry.declPopupItems.isEmpty then keys.insert entry.key else keys
   let hasCodePair (key : String) := codePreviewKeys.contains key && bodyKeys.contains key
   let mut previewKeys : Std.HashSet String := {}
   let mut defaultKeys : Lean.NameMap PreviewKey := {}
@@ -1891,6 +1837,9 @@ private partial def popupWireSchema (model : Vir.Interface.InterfaceType) :
     StateT SchemaState MetaM Json := do
   match model with
   | .string => return Json.mkObj [("type", Json.str "string")]
+  | .simpleEnum name constructors =>
+    let tags := constructors.map fun ctor => Json.str (Vir.Interface.constructorLabel name ctor)
+    return Json.mkObj [("type", Json.str "string"), ("enum", Json.arr tags)]
   | .structure name _ descriptor =>
     let fields ← descriptor.fields.mapM fun field => do
       return (field.name, ← popupWireSchema field.type)
@@ -2375,7 +2324,6 @@ private structure RenderedResource where
   html : Option Output.Html
   /-- Prose blocks with a typed body, resolved after availability is known. -/
   proseBlocks : Array PreviewSource.ManualBlock := #[]
-  codeOverrides : Array (String × Output.Html) := #[]
 
 /-- A metadata-only external statement has no rendered resource. Each label
 produces at most one entry for each facet. -/
@@ -2465,31 +2413,22 @@ private def reconcileCodeDeclSourceLocations (workspaceRoot : System.FilePath)
     literateDeclarations := { definedDefs, definedTheorems }
   }
 
-/-- Resolve the ordered code panels once for both the popup and cached HTML.
-Inline panels rule out a Cast popup for the group, but other panels in the
-same group still need their own status, source links and diagnostics. -/
-def renderFacetCode (snippets : DeclSnippet.Lookup) (entry : Entry)
-    (panels : Array Entry) (hasProse : Bool) (hovers : Verso.Code.Hover.State Output.Html) :
-    Array VersoBlueprint.DeclSnippet.DeclPopupItem × Array (String × Output.Html) ×
-      Verso.Code.Hover.State Output.Html := Id.run do
-  let decls := (entry.codeData.map (·.displayExternalDecls)).getD #[]
-  let adopted := if hasProse then entry.codeData.bind (·.adoptedDocstring) else none
-  let mut items := #[]
-  let mut overrides := #[]
-  let mut hovers := hovers
-  for panel in panels do
-    let #[canonical] := panel.declPopupItems | continue
-    let some decl := decls.find? (·.canonical == panel.label) | do
-      items := items.push canonical
-      continue
-    let row := ExternalCode.resolveDeclRow snippets.locator? decl
-    items := items.push row
-    if row != canonical || adopted == some panel.label then
-      let (html, next) := ExternalCode.renderPreviewHtmlWithCacheHovers #[decl] hovers
-        snippets.snippet? (adoptedDocstring? := adopted)
-      overrides := overrides.push (panel.key, html)
-      hovers := next
-  return (if entry.codeOnlyPreview && items.size == panels.size then items else #[], overrides, hovers)
+/-- Keep the shared panel unless this facet has its own declaration evidence. -/
+def Entry.declarationFor? (entry panel : Entry) : Option Data.ExternalRef := do
+  let facts ← entry.codeData
+  facts.displayExternalDecls.find? (·.canonical == panel.label)
+
+private def panelOverrides? (snippets : DeclSnippet.Lookup) (entry : Entry)
+    (panels : Array Entry) : Option (Array (String × VersoBlueprint.DeclSnippet.DeclPopupItem)) := do
+  guard entry.codeOnlyPreview
+  let changes := panels.filterMap fun panel => do
+    guard (panel.targetKind == .leanDecl)
+    let decl ← entry.declarationFor? panel
+    let row := ExternalCode.resolveDeclRow snippets.locator? decl (Inline := VersoBlueprint.ChunkLocator)
+    guard (panel.declPopupItems != #[row])
+    return (panel.key, row)
+  guard (!changes.isEmpty)
+  return changes
 
 private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO Unit)
     (workspaceRoot : System.FilePath)
@@ -2538,10 +2477,9 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
       let entry := { entry with
         sourceBackedPreview := witness?.isSome
         codeOnlyPreview := !hasProse && witness?.isNone }
-      let (declPopupItems, codeOverrides, next) := renderFacetCode snippets entry panels hasProse hovers
-      return (some ({ entry with declPopupItems }, some {
+      return (some ({ entry with panelOverrides? := panelOverrides? snippets entry panels }, some {
         key := entry.key, html := prose? <|> witness?,
-        proseBlocks := if typed then preview.blocks else #[], codeOverrides }), next)
+        proseBlocks := if typed then preview.blocks else #[] }), hovers)
   if preview.facet == .proof || markup.isEmpty then return (none, hovers)
   let entry := { entry with
     key := externalMarkupEntryKey preview.label, targetKind := .externalMarkup,
@@ -2574,24 +2512,13 @@ private def buildSiteNodes (impls : ExtensionImpls) (logError : String → IO Un
     hovers := next
   return (nodes, hovers)
 
-private def declarationRangeToLspRange (range : Lean.DeclarationRange) : Lean.Lsp.Range := {
-  start := {
-    line := range.pos.line - 1
-    character := range.charUtf16
-  }
-  «end» := {
-    line := range.endPos.line - 1
-    character := range.endCharUtf16
-  }
-}
-
 private def externalDeclSourceLocation (decl : Informal.Data.ExternalRef) :
     Informal.Data.SourceLocationResult :=
   match decl.provenance.sourcePath?, decl.range? with
   | some path, some range =>
       Informal.Data.SourceLocationResult.found {
         path
-        range := declarationRangeToLspRange range
+        range
         href := decl.sourceHref?
       }
   | none, none =>
@@ -2616,6 +2543,16 @@ private def leanCodePreviewManifestEntry
     (key : String)
     (panel : RenderingResolution.CodePanel) : Entry :=
   let entry := panel.preview
+  let sourceLocation := leanCodePreviewSourceLocation entry
+  -- On a declaration page the source location already identifies the full
+  -- declaration. Keep the name selection and any distinct occurrence span.
+  let facts := match entry.source, sourceLocation.location with
+    | .externalDecl decl, some loc =>
+      { panel.facts with externalDecls := panel.facts.externalDecls.map fun (ref : Informal.Data.ExternalRef) =>
+          if ref.canonical == decl.canonical && ref.provenance.sourcePath? == some loc.path &&
+              ref.range? == some loc.range then { ref with range? := none }
+          else ref }
+    | _, _ => panel.facts
   {
     key
     targetKind :=
@@ -2630,15 +2567,15 @@ private def leanCodePreviewManifestEntry
       | .externalDecl _ => Informal.LeanCodePreview.title entry.target
     sources := (sourceRefs.get? key).getD #[]
     href := Informal.TraversalIndex.LeanCodePreviews.href? state key
-    sourceLocation := leanCodePreviewSourceLocation entry
-    codeData := panel.facts.nonempty?
+    sourceLocation
+    codeData := facts.nonempty?
     declPopupItems :=
       match entry.source with
       | .inlineBlocks .. => #[]
       | .externalDecl decl =>
         let effectiveDecl :=
           (panel.facts.displayExternalDecls.find? (·.canonical == decl.canonical)).getD decl
-        #[ExternalCode.resolveDeclRow snippets.locator? effectiveDecl]
+        #[ExternalCode.resolveDeclRow snippets.locator? effectiveDecl (Inline := VersoBlueprint.ChunkLocator)]
   }
 
 private def buildLeanCodeEntries
@@ -2649,9 +2586,10 @@ private def buildLeanCodeEntries
     (inputs : Array SiteInput)
     (hoverState : Verso.Code.Hover.State Output.Html)
     (verbose : Bool := false) :
-    IO (Array Entry × Array RenderedResource × Verso.Code.Hover.State Output.Html) := do
-  let mut entries := #[]
-  let mut htmlEntries := #[]
+    IO (Array Entry × Array RenderedResource × Array PreviewBody.PackedChunk × Verso.Code.Hover.State Output.Html) := do
+  let mut inlineBodies := #[]
+  let mut entries : Array Entry := #[]
+  let mut htmlEntries : Array RenderedResource := #[]
   let mut hoverState := hoverState
   let mut timings := #[]
   let sourceRefs ←
@@ -2688,11 +2626,17 @@ private def buildLeanCodeEntries
           logError s!"Blueprint manifest: {error}"
           continue
       let start ← if verbose then IO.monoMsNow else pure 0
-      let rendered ← Informal.LeanCodePreview.renderWithState panel.preview impls state snippets.snippet?
-        (logError := logError) (hoverState := hoverState)
+      -- Only rich inline extensions outside Cast's subset need a fragment.
+      let fragment? ← match panel.preview.source with
+        | .externalDecl .. => pure none
+        | .inlineBlocks _ blocks _ =>
+          if LeanCodePreview.supportsCast blocks then pure none
+          else
+            some <$> LeanCodePreview.renderWithState panel.preview impls state snippets.snippet?
+              (logError := logError) (hoverState := hoverState)
       let renderFinish ← if verbose then IO.monoMsNow else pure 0
-      hoverState := rendered.hoverState
-      let htmlIsEmpty := PreviewResources.htmlIsBlank rendered.html
+      if let some rendered := fragment? then hoverState := rendered.hoverState
+      let htmlIsEmpty := fragment?.any (fun rendered => PreviewResources.htmlIsBlank rendered.html)
       let blankCheckFinish ← if verbose then IO.monoMsNow else pure 0
       let manifestEntry? ←
         if htmlIsEmpty then
@@ -2700,7 +2644,9 @@ private def buildLeanCodeEntries
         else
           let baseEntry := leanCodePreviewManifestEntry state snippets sourceRefs key panel
           match panel.preview.source with
-          | .inlineBlocks _ _ _ =>
+          | .inlineBlocks _ blocks _ =>
+              if LeanCodePreview.supportsCast blocks then
+                inlineBodies := inlineBodies.push (key, blocks)
               let sourceLocation ←
                 Informal.Data.SourceLocationResult.reconcileForModule workspaceRoot
                   panel.preview.sourceModule? baseEntry.sourceLocation
@@ -2713,7 +2659,8 @@ private def buildLeanCodeEntries
       let metadataFinish ← if verbose then IO.monoMsNow else pure 0
       if let some manifestEntry := manifestEntry? then
         entries := entries.push manifestEntry
-        htmlEntries := htmlEntries.push { key := manifestEntry.key, html := some rendered.html }
+        if let some rendered := fragment? then
+          htmlEntries := htmlEntries.push { key := manifestEntry.key, html := some rendered.html }
       if verbose then
         let storeFinish ← IO.monoMsNow
         timings := timings.push {
@@ -2729,7 +2676,14 @@ private def buildLeanCodeEntries
     logBuildProgress true <|
       s!"Lean code preview emitted {entries.size} manifest entries"
   logLeanCodePreviewTimings verbose timings
-  pure (entries, htmlEntries, hoverState)
+  -- Inline rows only come from the locators emitted here. Facets reuse the
+  -- canonical row. Unlike snippets, there is no traversal locator to reconcile.
+  let (chunks, locators) := PreviewBody.pack inlineBodies (perChunk := 8)
+  let panels := entries.map fun (entry : Entry) =>
+    match locators[entry.key]? with
+    | some loc => { entry with declPopupItems := #[.inlineCode loc] }
+    | none => entry
+  pure (panels, htmlEntries, chunks, hoverState)
 
 private def renderCitationEntryHtml
     (impls : ExtensionImpls)
@@ -2861,7 +2815,7 @@ def buildPreviewDataFiles
     (TraversalIndex.ExternalDeclSnippets.lookupLocator? state) loadedChunks
   let hoverState := HtmlCache.initialHoverState
   let workspaceRoot ← IO.currentDir
-  let (leanCodePreviews, leanCodeHtml, hoverState) ←
+  let (leanCodePreviews, leanCodeHtml, inlineChunks, hoverState) ←
     withTimedBuildProgress verbose "building Lean code preview entries" <|
       buildLeanCodeEntries impls logError workspaceRoot state snippets inputs hoverState (verbose := verbose)
   let (citationPreviews, citationHtml, hoverState) ←
@@ -2917,25 +2871,18 @@ def buildPreviewDataFiles
   let resolveGraph := Informal.Commands.resolveDeferredGraphs state graphs
   let resolve := fun html => PreviewResources.finish (fun key => index.resolves key.value) html defaultAvailable resolveGraph
   let serializeStart ← if verbose then IO.monoMsNow else pure 0
-  -- Typed prose and code-only groups keep only their panel overrides.
   let resolvedEntries ← htmlEntries.filterMapM fun entry => do
-    let serialize (key : String) (html : Output.Html) : IO String := do
-      match resolve html with
-      | .ok html => return html.render
-      | .error error => throw (IO.userError s!"Blueprint resource {key}: {error}")
-    if entry.html.isNone && entry.codeOverrides.isEmpty then return none
-    let html ← entry.html.mapM (serialize entry.key)
-    let codeOverrides? ← if entry.codeOverrides.isEmpty then pure none else
-      some <$> entry.codeOverrides.mapM fun (key, body) => do
-        return (key, ← serialize s!"{entry.key}/{key}" body)
-    pure (some ({ key := entry.key, html? := html, codeOverrides? } : HtmlCache.Entry))
+    let some body := entry.html | return none
+    match resolve body with
+    | .ok html => return some ({ key := entry.key, html := html.render } : HtmlCache.Entry)
+    | .error error => throw (IO.userError s!"Blueprint resource {entry.key}: {error}")
   -- Typed bodies select their nested previews with the same default availability as the HTML.
   let bodies ← htmlEntries.filterMapM fun entry => do
     if entry.proseBlocks.isEmpty then return none
     match PreviewBody.resolveBlocks state defaultAvailable entry.proseBlocks with
     | .ok blocks => return some (entry.key, blocks)
     | .error error => throw (IO.userError s!"Blueprint preview {entry.key}: {error}")
-  let (bodyChunks, bodyLocators) := PreviewBody.pack bodies
+  let (bodyChunks, bodyLocators) := PreviewBody.pack bodies (previous := inlineChunks)
   let manifest := { manifest with
     previews := manifest.previews.map fun (entry : Entry) => { entry with typedBody := bodyLocators[entry.key]? } }
   let hoverDocs ← hoverState.dedup.contentId.toArray.mapM fun (id, html) => do
@@ -2946,8 +2893,7 @@ def buildPreviewDataFiles
   if verbose then
     let serializeFinish ← IO.monoMsNow
     let bytes := resolvedEntries.foldl (init := 0) fun n entry =>
-      (entry.codeOverrides?.getD #[]).foldl (init := n + (entry.html?.map (·.utf8ByteSize)).getD 0) fun size (_, html) =>
-        size + html.utf8ByteSize
+      n + entry.html.utf8ByteSize
     let hoverBytes := hoverDocs.foldl (fun n doc => n + doc.html.utf8ByteSize) 0
     logBuildProgress true s!"Finalized and serialized {resolvedEntries.size} preview bodies and {hoverDocs.size} hover payloads in {elapsedMsText (serializeFinish - serializeStart)}; {bytes} body bytes, {hoverBytes} hover bytes"
   let htmlCache : HtmlCache.File := {
@@ -2956,7 +2902,7 @@ def buildPreviewDataFiles
   }
   let mut referencedChunks : Std.HashSet String := {}
   for entry in previews do
-    for item in entry.declPopupItems do
+    for item in entry.declPopupItems ++ ((entry.panelOverrides?.getD #[]).map (·.2)) do
       let .snippet loc _ _ := item | continue
       unless (snippets.resolve? loc).isSome do
         throw <| IO.userError

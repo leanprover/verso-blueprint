@@ -59,6 +59,17 @@ See {bpref "lem:typed.target"}[], the {bpref "lem:typed.target"}[target lemma] a
 {blueprint_bibliography}
 :::::::
 
+#docs (Genre.Manual) codeAndProseDoc "Prose and inline code" :=
+:::::::
+:::definition "typed_code"
+A definition with associated code.
+:::
+
+```lean "typed_code"
+def typedCode : Nat := 0
+```
+:::::::
+
 /-- Generate the preview data of a whole site, with sections and their tags, as
 `vbp build` does. Any traversal or generation error fails the test. -/
 private def buildSiteFiles (doc : Doc.VersoDoc Genre.Manual) : IO PreviewManifest.Files := do
@@ -162,34 +173,53 @@ private def openingTag (attrs : Array (String × String)) : String :=
     throw <| IO.userError "A Verso section reference reached the browser unlowered"
   IO.println "ok"
 
--- Producer invariants: each locator names its own entry's record in a written chunk,
--- records are sorted, unique and nonempty, and the manifest always carries the field.
-/-- info: ok -/
-#guard_msgs in
-#eval show IO Unit from do
-  let files ← buildSiteFiles typedBodyDoc
+-- Verso may store the raw source under the highlighter, but arbitrary children need native rendering.
+#guard Id.run do
+  let ext : Verso.Genre.Manual.Block := { name := ``Verso.Genre.Manual.Block.lean }
+  return LeanCodePreview.supportsCast #[.other ext #[]] &&
+    LeanCodePreview.supportsCast #[.other ext #[.code "x"]] &&
+    !LeanCodePreview.supportsCast #[.other ext #[.para #[.text "retain this"]]] &&
+    !LeanCodePreview.supportsCast #[]
+
+-- Check the actual records and locators without adding another reader to the generator.
+private def checkBodyLocators (files : PreviewManifest.Files) : IO Unit := do
   let mut written : Std.HashMap String (Array (String × Json)) := {}
-  for chunk in files.bodyChunks do
+  for chunk in files.bodyChunks, i in [:files.bodyChunks.size] do
     let json ← IO.ofExcept (Json.parse chunk.json)
     let records ← IO.ofExcept (chunkRecords json)
     let keys := records.map (·.1)
     unless keys == (keys.qsort (· < ·)) && keys.toList.Nodup do
       throw <| IO.userError s!"{chunk.chunkName} records are not sorted and unique"
-    unless chunk.chunkName.endsWith s!"-{chunk.revision}.json" do
-      throw <| IO.userError s!"{chunk.chunkName} does not carry its revision"
+    unless chunk.chunkName == VersoBlueprint.previewBodyStore.chunkName i chunk.revision do
+      throw <| IO.userError s!"{chunk.chunkName} has the wrong index or revision"
     written := written.insert chunk.chunkName records
+  let mut referenced : Std.HashSet String := {}
   for entry in files.manifest.previews do
     unless (toJson entry).getObjVal? "typedBody" |>.isOk do
       throw <| IO.userError s!"{entry.key} omits typedBody"
-    let some loc := entry.typedBody | continue
-    unless loc.recordKey == entry.key do
-      throw <| IO.userError s!"{entry.key} names another record {loc.recordKey}"
-    let some records := written[loc.chunkName]?
-      | throw <| IO.userError s!"{entry.key} names an unwritten chunk"
-    let some (_, .arr blocks) := records.find? (·.1 == loc.recordKey)
-      | throw <| IO.userError s!"{entry.key} has no record"
-    if blocks.isEmpty then
-      throw <| IO.userError s!"{entry.key} has an empty body"
+    unless entry.typedBody.all (·.recordKey == entry.key) do
+      throw <| IO.userError s!"{entry.key} names another prose record"
+    let inlineLocators := entry.declPopupItems.filterMap fun
+      | .inlineCode loc => some loc
+      | _ => none
+    for loc in inlineLocators do
+      unless loc.recordKey == entry.key || entry.leanCodePreviewKeys.contains loc.recordKey do
+        throw <| IO.userError s!"{entry.key} names another code record {loc.recordKey}"
+    for loc in entry.typedBody.toArray ++ inlineLocators do
+      let some records := written[loc.chunkName]?
+        | throw <| IO.userError s!"{entry.key} names an unwritten chunk"
+      let some (_, .arr blocks) := records.find? (·.1 == loc.recordKey)
+        | throw <| IO.userError s!"{entry.key} has no record"
+      if blocks.isEmpty || !loc.chunkName.endsWith s!"-{loc.revision}.json" then
+        throw <| IO.userError s!"{entry.key} has an empty body or stale locator"
+      referenced := referenced.insert loc.chunkName
+  unless referenced.size == files.bodyChunks.size do
+    throw <| IO.userError "An unreferenced body chunk was emitted"
+
+/-- info: ok -/
+#guard_msgs in
+#eval show IO Unit from do
+  checkBodyLocators (← buildSiteFiles typedBodyDoc)
   IO.println "ok"
 
 -- The native decoder reads back exactly what the generator wrote, so native readers
@@ -243,4 +273,13 @@ private def openingTag (attrs : Array (String × String)) : String :=
       !hasSubstr plain "data-bp-tex-prelude-id" &&
       hasSubstr withPrelude "data-bp-tex-prelude-id=\"default\"" do
     throw <| IO.userError s!"Native typed rendering lost its math or prelude: {plain}"
+  IO.println "ok"
+
+/-- info: ok -/
+#guard_msgs in
+#eval show IO Unit from do
+  let files ← buildSiteFiles codeAndProseDoc
+  unless files.bodyChunks.size == 2 do
+    throw <| IO.userError "Expected separate prose and inline code chunks"
+  checkBodyLocators files
   IO.println "ok"

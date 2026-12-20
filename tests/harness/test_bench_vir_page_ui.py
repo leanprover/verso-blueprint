@@ -18,9 +18,13 @@ def previews() -> dict:
     return {
         "inline": {"targetKind": "inlineLeanCode", "declPopupItems": []},
         "missing": {"targetKind": "leanDecl", "declPopupItems": [{"kind": "missing"}]},
-        "mixed": {"targetKind": "block", "declPopupItems": [snippet("A"), {"kind": "renderError"}]},
+        "mixed": {"targetKind": "block", "codeOnlyPreview": True,
+                  "leanCodePreviewKeys": ["single", "second"],
+                  "panelOverrides": [["second", {"kind": "renderError"}]]},
         "single": {"targetKind": "leanDecl", "declPopupItems": [snippet("A")]},
-        "pair": {"targetKind": "block", "declPopupItems": [snippet("A"), snippet("B")]},
+        "second": {"targetKind": "leanDecl", "declPopupItems": [snippet("B")]},
+        "pair": {"targetKind": "block", "codeOnlyPreview": True,
+                 "leanCodePreviewKeys": ["single", "second"]},
     }
 
 

@@ -420,7 +420,7 @@ private def hasCodeOnlyAttributePreview
       entry.codeOnlyPreview &&
       !entry.leanCodePreviewKeys.isEmpty &&
       entry.kind == some .definition &&
-      (files.htmlCache.codeHtmlBodies entry |>.any (·.contains declaration))
+      ((files.manifest.index.codeEntries entry).any (·.matchesCode declaration))
   | _, _ => false
 
 /- Attribute-owned, code-only nodes remain available in the manifest/cache pair

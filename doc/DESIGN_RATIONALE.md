@@ -748,15 +748,17 @@ owners in [Workflow Sources Of Truth](#workflow-sources-of-truth).
 | Declaration-level Lean status labels, classes, and symbols | `Informal.Data.ProvedStatus.presentation` | code-summary declaration rows, summary detail rows, heading status marks, heading code-entry icons, external-code rows/footers, rendered external declaration header badges | single presentation owner for declaration status; renderers still own their surrounding HTML |
 | Code-summary semantics, declaration rows, status marks, and indicators | `Informal.CodeSummary` using `ProvedStatus.presentation` for declaration-status vocabulary | node heading code extra and code-panel summary indicator | single code-summary owner; declaration status presentation is delegated to `ProvedStatus` |
 | Companion Lean/external-code panel shell | `Informal.mkCodePanel` | inline Lean panels, external declaration panels, Rust panels, manifest/cache-backed code panels | single panel-shell owner |
-| External declaration rows and rendered declaration body strategy | `Informal.ExternalCode.renderExternalDeclRowsWith` and `Informal.ExternalCode.resolveDeclRow` | external-code panels plus standalone and HTML-cache-backed Lean-code previews | shared row/status/footer and success/error-shell owners with self-contained, page-hover, and generated-cache hover-table body strategies |
+| External declaration rows and rendered declaration body strategy | `Informal.ExternalCode.renderExternalDeclRowsWith` and `Informal.ExternalCode.resolveDeclRow` | external-code panels plus standalone and grafted Lean-code previews | shared row/status/footer and success/error-shell owners with self-contained, page-hover, and generated-cache hover-table body strategies |
 | Manifest/cache-backed block shell assembly | `Informal.PreviewManifest.BlockRender.renderWithRenderedContent` | Slides, grafts, and custom generated consumers | single manifest-backed assembly owner; callers only supply config and content |
 | Graft node lookup, diagnostics, and outer graft attrs | `Informal.Graft.renderNodeFromManifestCache` / `renderNodeWithContent` | Manual grafts, Slides grafts, external generated consumers | single graft owner |
 | Browser generated-data URLs and preview keys | `blueprint-preview-core.mjs` | Page stores | Reuses the graph URL helper |
 | Browser graph data | `blueprint-graph-core.mjs` | Page and slide graph runtime | Shared graph projection |
-| Browser preview bodies | `VersoBlueprintVir.PageUi.TypedPopup` (`TypedPreviews.resolve`) for declaration rows and typed prose bodies; `Commands/preview-runtime-render.mjs` for rendered fragments | inline, relation, template and graph previews (`surface.showPreview`), on pages and slides | one selection: declaration rows, then the typed body, then the rendered fragment. A typed body has no HTML recovery path; preview hydrators run on every popup |
+| Code panel order and presentation | `Entry.leanCodePreviewKeys` orders canonical panels. `ExternalCode.resolveDeclRow` projects occurrence evidence. | Cast popups and native grafts | Each canonical row owns its locator. Only code-only facets with different presentation emit sparse `panelOverrides` for the browser. Native rendering reads the facet evidence, including docstring adoption. |
+| Highlighted inline Lean | `LeanCodePreview.supportsCast` selects leaf Lean blocks for `PreviewBody.pack` | Cast code rows and the native code panel renderer | the body store keeps these blocks separate from prose. Both consumers read the same records |
+| Browser preview bodies | `VersoBlueprintVir.PageUi.TypedPopup` (`TypedPreviews.resolve`) for code rows and typed prose bodies; `Commands/preview-runtime-render.mjs` for rendered fragments | inline, relation, template and graph previews (`surface.showPreview`), on pages and slides | one selection rule gives priority to code rows, then typed prose, then rendered fragments. A typed body has no HTML recovery path; preview hydrators run on every popup |
 | Native typed body rendering | `Informal.PreviewBody.readChunk` (the `json-safe-v1` decoder for `encodeChunk`) and `Informal.PreviewBody.renderHtml`, behind `Graft.RenderContext.bodyHtml?` | grafts, Slides and tests | renders the same blocks as the browser with the native reference and math renderers; the HTML cache holds no copy |
 | Typed prose eligibility | `VersoBlueprintRuntime.PreviewBody.typedInlineExtensions`, applied by `Informal.PreviewBody.resolveBlocks` | the generator; the VIR renderers dispatch on the same names | a body with any other extension keeps its rendered fragment |
-| Browser data chunks | `createChunkCache` in `Commands/preview-runtime-chunks.mjs`, one bounded cache per store behind the bridge's `loadChunk(directory, decoder, locator)` | declaration snippets and typed prose bodies | each store's directory and decoder are written once in `VersoBlueprint.ChunkStore` and sent with every request; `Program.lean` checks the decoders against the exports |
+| Browser data chunks | `createChunkCache` in `Commands/preview-runtime-chunks.mjs`, one bounded cache per store behind the bridge's `loadChunk(directory, decoder, locator)` | declaration snippets, highlighted inline Lean and typed prose | each store's directory and decoder are written once in `VersoBlueprint.ChunkStore` and sent with every request; `Program.lean` checks the decoders against the exports |
 | Browser preview panel behavior, shell, and lifecycle | `VersoBlueprintVir.PageUi.Surface` (`createPreviewPanel` — one-line header of eyebrow and title, whose label goes in the title's tooltip, close button, and body — `createPreviewSurface`, `hidePreviewSurfaces`, `previewMessageHtml`) and `VersoBlueprintVir.PageUi.Placement` (`bindDismissHandlers`, `bindPanelRepositioner`, `bindAnchoredPopover`, `bindPreviewTriggers`, `placeAnchoredPanel`), lazily exposed via `Commands/page-ui-vir.mjs` | every popup: code-summary, summary, inline, relation, Slides, graph, and graph-group previews | each surface owns one request generation from selection through React commit. A new selection, synchronous replacement, dismissal or teardown invalidates pending work. Hover timers and pinning stay with the interaction that controls them |
 | Browser inline-preview panel behavior, child panel, and nested hover behavior | `VersoBlueprintVir.PageUi.InlinePreview` configured with explicit host policies plus `VersoBlueprintVir.PageUi.Surface` and `Placement` | inline Lean links, bibliography links, nested previews | Lean `DomM` owner for preview lookup and nested-panel rules; pure state transitions live in `VersoBlueprintRuntime.PopupState`, while panel slots, header updates, close-button behavior, trigger lifetime, pointer checks, and resize/scroll binding share `PageUi.Surface` and `PageUi.Placement` |
 | Browser graph previews | `Commands/graph.mjs` | Graph panels | Shares the page context and VIR surface helpers; node bodies come from `surface.showPreview` |
@@ -809,10 +811,10 @@ references resolved by the generator. Browser surfaces render them with Cast;
 grafts and Slides decode the same chunks and render them natively. Prose with a
 typed body has no rendered fragment, so each body has one source. Prose that the
 browser cannot render faithfully keeps its rendered fragment until its
-extensions have typed renderers. Declaration popups and typed prose bodies
-never fall back to the HTML cache; move remaining code panels (inline code,
-mixed groups, and native graft/Slides readers) to typed inputs before retiring
-the rendered-fragment file.
+extensions have typed renderers. Inline Lean and external declaration panels use typed records in both
+renderers. A rich inline extension outside the Cast subset keeps just its own
+fragment. The native pass allocates hover IDs as it renders, and Slides uses
+that same hover table for the deck.
 Compare generation time, output size and interaction latency on a reference
 site.
 There is no planned persistent HTML cache in the target design.
@@ -975,8 +977,8 @@ The current implementation divides the work across three outputs.
 
 Code-backed facets without prose or a rendered external witness keep their
 standard statement/proof key. Their `codeOnlyPreview` manifest flag tells preview
-readers to compose the fragments named by `leanCodePreviewKeys`. The node-body
-fragment itself stays inert: grafts already render associated code panels.
+readers to compose the panels named by `leanCodePreviewKeys`. Grafts render
+those panels directly and the parent has no stored fragment.
 This keeps standalone hovers useful without duplicating code inside full nodes
 or asking JavaScript to infer semantic availability by inspecting cached HTML.
 

@@ -39,6 +39,8 @@ structure HostBridge where
   ensureReactHost? : Option (Js.Function0 (Js.Promise Js.Any)) := none
   /-- Optional `loadManifestEntry(key)` -> `Promise<ManifestEntry | null>` -/
   loadManifestEntry? : Option (Js.Function1 Js.String (Js.Promise Js.Any)) := none
+  /-- Synchronous member lookup in the already loaded manifest. -/
+  manifestEntry? : Option (Js.Function1 Js.String Js.Any) := none
   /-- Optional `resolveLabel(label, opts)` -> `Promise<BlueprintResolveLabelResult>` -/
   resolveLabel? : Option (Js.Function2 Js.String Js.Any (Js.Promise Js.Any)) := none
   /-- Optional `loadChunk(directory, decoder, locator)` -> `Promise<{ ok, value }>`, with one
@@ -190,6 +192,7 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
     hydrate := ← getFn "hydrate"
     ensureReactHost? := ← getFnOpt "ensureReactHost"
     loadManifestEntry? := ← getFnOpt "loadManifestEntry"
+    manifestEntry? := ← getFnOpt "manifestEntry"
     resolveLabel? := ← getFnOpt "resolveLabel"
     loadChunk? := ← getFnOpt "loadChunk"
     resolveMathComponent? := ← getFnOpt "resolveMathComponent"

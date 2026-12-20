@@ -218,7 +218,7 @@ test("page preview shares one private data context for custom dataBaseUrl, fetch
     seenUrls.push(String(url));
     if (String(url).endsWith("blueprint-manifest.json")) {
       return {
-        vbpInternalSchemaVersion: 41, offsiteOrder: [],
+        vbpInternalSchemaVersion: 42, offsiteOrder: [],
         nodes: [],
         previews: [],
         groups: [],
@@ -297,7 +297,7 @@ test("a synchronous provider error does not poison the next manifest load", asyn
   assert.equal(attempts, 2);
 });
 
-test("a cache record without a fragment exists only for its code overrides", () => {
+test("every cache record requires a nonempty rendered fragment", () => {
   const decode = entry => {
     try {
       decodeBlueprintHtmlCache({ entries: [entry] });
@@ -306,10 +306,9 @@ test("a cache record without a fragment exists only for its code overrides", () 
       return error.message;
     }
   };
-  // Typed prose has no fragment, but its panel overrides still live in the cache.
-  assert.equal(decode({ key: "typed", codeOverrides: [["code", "<pre>override</pre>"]] }), "accepted");
+  assert.equal(decode({ key: "rich", html: "<pre>code</pre>" }), "accepted");
   assert.equal(decode({ key: "typed" }),
-    "Blueprint HTML cache entry 0 (typed) has neither html nor codeOverrides");
+    "Blueprint HTML cache entry 0 (typed) has empty html");
   assert.equal(decode({ key: "typed", html: null }),
     "Blueprint HTML cache entry 0 (typed) has empty html");
 });

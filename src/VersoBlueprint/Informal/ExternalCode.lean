@@ -150,17 +150,15 @@ wording and CSS classification cannot drift between compact and expanded rows.
 private structure ExternalDeclStatusView where
   className : String
   panelText : String
-  headerText : String
 
 private def renderFailedStatus : ExternalDeclStatusView :=
-  { className := "bp_external_decl_error", panelText := "render failed", headerText := "render failed" }
+  { className := "bp_external_decl_error", panelText := "render failed" }
 
 private def externalDeclStatusView (decl : Data.ExternalRef) : ExternalDeclStatusView :=
   if (externalRenderFailure? decl).isSome then renderFailedStatus
   else
     let statusView := declarationStatusPresentation decl.provedStatus decl.present
-    { className := statusView.externalDeclClass, panelText := statusView.externalPanelText,
-      headerText := statusView.externalHeaderText }
+    { className := statusView.badge.className, panelText := statusView.externalPanelText }
 
 private def externalDeclNode (item : LinkedExternalDecl) : Output.Html :=
   let declTxt := html%{<code>{Lean.Html.text s!"{item.decl.written}"}</code>}
@@ -219,17 +217,12 @@ def withResolvedRenderError (hasSnippet : Name → Bool)
 /-- Compute the declaration header status badge for one external reference
 occurrence (shared by live page/panel rendering and cache-backed grafts). -/
 def headerBadgeForDecl (decl : Data.ExternalRef) : ExternalDeclHeaderBadge :=
-  let status := externalDeclStatusView decl
-  let (markSuffix, symbol) := declarationStatusMark decl.provedStatus decl.present
-  -- The mark's meaning, then the status detail when it adds something (where a `sorry` is).
-  let meaning := statusMeaning symbol
-  let title := if markSuffix == "warning" then s!"{meaning} ({status.headerText})" else meaning
-  { className := status.className, markSuffix, symbol, title }
+  Data.declarationBadge decl.provedStatus decl.present
 
 /-- Resolve an occurrence once, using a locator for the manifest or a decoded
 snippet for static output. Missing names and failures need no rendering resources. -/
-def resolveDeclRow (lookup : Name → Option α) (decl : Data.ExternalRef) :
-    VersoBlueprint.DeclSnippet.DeclRow α :=
+def resolveDeclRow (lookup : Name → Option α) (decl : Data.ExternalRef) (Inline : Type := Empty) :
+    VersoBlueprint.DeclSnippet.DeclRow α Inline :=
   if !decl.present then .missing decl.written.toString else
   match resolvePresentSnippet lookup decl with
   | .error err => .renderError decl.written.toString err.message decl.sourceHref?
@@ -263,6 +256,7 @@ private def externalDeclRowDataWith [Monad m]
     (adoptedDocstring? : Option Name)
     (item : LinkedExternalDecl) : m ExternalDeclRowData := do
   match resolveDeclRow lookupSnippet item.decl with
+  | .inlineCode impossible => nomatch impossible
   | .missing _ =>
     pure {
       liAttrs := #[("class", "bp_external_decl_item")] ++ item.anchorAttrs

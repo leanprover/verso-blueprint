@@ -18,13 +18,6 @@ open Lean
 /-- Structural ordering; display spelling is not an identity encoding for names. -/
 instance : Ord Name := ⟨Name.cmp⟩
 
-deriving instance Lean.ToJson for Lean.DeclarationRange
-deriving instance Lean.FromJson for Lean.DeclarationRange
-
-open Syntax in
-instance : Lean.Quote Lean.Position where
-  quote p := mkCApp ``Lean.Position.mk #[quote p.line, quote p.column]
-
 deriving instance DecidableEq for Lean.Lsp.Position
 deriving instance DecidableEq for Lean.Lsp.Range
 
@@ -35,11 +28,6 @@ instance : Lean.Quote Lean.Lsp.Position where
 open Syntax in
 instance : Lean.Quote Lean.Lsp.Range where
   quote r := mkCApp ``Lean.Lsp.Range.mk #[quote r.start, quote r.«end»]
-
-open Syntax in
-instance : Lean.Quote Lean.DeclarationRange where
-  quote r := mkCApp ``Lean.DeclarationRange.mk
-    #[quote r.pos, quote r.charUtf16, quote r.endPos, quote r.endCharUtf16]
 
 set_option doc.verso true
 -- set_option pp.rawOnError true

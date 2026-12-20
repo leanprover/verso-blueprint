@@ -78,7 +78,7 @@ run_cmd liftTermElabM do
     source.ranges.selectionRange == ranges.selectionRange && source.semanticContext.isSome)
     "Direct source must preserve typed identity, the environment's native ranges and current semantic inputs"
   let disagreeing ← NativeSource.prepare { request with selectionRange? := some {
-    source.ranges.selectionRange with charUtf16 := source.ranges.selectionRange.charUtf16 + 1 } }
+    source.ranges.selectionRange.toLspRange with start.character := source.ranges.selectionRange.charUtf16 + 1 } }
   ensure (!disagreeing.isOk) "A recorded snapshot range disagreeing with the environment was accepted"
   ensure (source.roles == #[`statement, `proof])
     "Undocumented theorem must retain its intrinsic statement and proof roles"
@@ -116,7 +116,7 @@ run_cmd liftTermElabM do
       ({ request with moduleName := `WrongOwner }, "source-association-unavailable"),
       ({ request with canonical := Name.str `RealizationAdapterFixture "bad»name" }, "unsupported-identity"),
       ({ request with canonical := `RealizationAdapterFixture.syntheticDoc }, "source-association-unavailable"),
-      ({ request with range? := some { source.ranges.range with charUtf16 := source.ranges.range.charUtf16 + 1 } },
+      ({ request with range? := some { source.ranges.range.toLspRange with start.character := source.ranges.range.charUtf16 + 1 } },
         "source-association-unavailable")] do
     match ← NativeSource.prepare bad with
     | .error diagnostic => ensure (diagnostic.code == code) "Direct native source rejection changed"
@@ -336,8 +336,8 @@ run_cmd liftTermElabM do
   let reconciled ← obtain (checkedSourceRanges label association.range? association.selectionRange? (some ranges))
   ensure (reconciled.range == ranges.range && reconciled.selectionRange == ranges.selectionRange)
     "Absent snapshots must use actual native ranges for the same accepted canonical theorem"
-  for (snapshot, selection) in #[(some ranges.range, none), (none, some ranges.selectionRange),
-      (some ranges.range, some ranges.selectionRange)] do
+  for (snapshot, selection) in #[(some ranges.range.toLspRange, none), (none, some ranges.selectionRange.toLspRange),
+      (some ranges.range.toLspRange, some ranges.selectionRange.toLspRange)] do
     let agreed ← obtain (checkedSourceRanges label snapshot selection (some ranges))
     ensure (agreed.range == ranges.range && agreed.selectionRange == ranges.selectionRange)
       "Present agreeing snapshots retain the same owning native ranges"
@@ -345,7 +345,7 @@ run_cmd liftTermElabM do
   -- accepted association nor its producer/environment record is modified.
   let badRange := { ranges.range with charUtf16 := ranges.range.charUtf16 + 1 }
   let badSelection := { ranges.selectionRange with endCharUtf16 := ranges.selectionRange.endCharUtf16 + 1 }
-  for (snapshot, selection) in #[(some badRange, none), (none, some badSelection)] do
+  for (snapshot, selection) in #[(some badRange.toLspRange, none), (none, some badSelection.toLspRange)] do
     match checkedSourceRanges label snapshot selection (some ranges) with
     | .error diagnostic =>
       ensure (diagnostic.code == "source-association-unavailable" && diagnostic.message.endsWith "disagree")

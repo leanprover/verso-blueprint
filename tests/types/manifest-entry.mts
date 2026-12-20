@@ -41,7 +41,7 @@ if (entry) {
         const key: string = locator.recordKey;
         // @ts-expect-error Chunk names are strings.
         const badName: number = locator.chunkName;
-        if (badge.kind === "some") badge.value.symbol.toUpperCase();
+        if (badge.kind === "some") badge.value.toUpperCase();
         if (origin.kind === "some") {
           const link = origin.value["href?"];
           if (link.kind === "some") link.value.toUpperCase();
@@ -49,6 +49,9 @@ if (entry) {
         void [key, badName];
         break;
       }
+      case "inlineCode":
+        row.value.recordKey.toUpperCase();
+        break;
       case "missing":
         row.value.toUpperCase();
         // @ts-expect-error Missing declarations have no chunk.
@@ -125,7 +128,7 @@ if ("authored" in realizedLink.spec) {
   void [invalidRole, invalidStanding];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 41, offsiteOrder: [], completion: null,
+  vbpInternalSchemaVersion: 42, offsiteOrder: [], completion: null,
   nodes: [row], previews: [], groups: [], realizationDocuments: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{

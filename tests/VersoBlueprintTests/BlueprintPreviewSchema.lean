@@ -144,7 +144,7 @@ private def checkObjectSchema (name : String) (fields : Array (String Ã— (Json â
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 41 &&
+        manifestInternalSchemaVersion == 42 &&
         fileProps.contains "nodes" && fileProps.contains "completion" &&
         nodeRowProps?.any (Â·.contains "completion") &&
         fileProps.contains "frontier" && fileRequired.contains "frontier" &&
@@ -181,6 +181,7 @@ private def checkObjectSchema (name : String) (fields : Array (String Ã— (Json â
         entryProps.contains "codeData" &&
         !entryProps.contains "declSnippet" &&
         entryRequired.contains "declPopupItems" &&
+        entryProps.contains "panelOverrides" && !entryRequired.contains "panelOverrides" &&
         (entryProps.get? "declPopupItems").any (arrayOfRef "#/$defs/VersoBlueprint.DeclSnippet.DeclPopupItem") &&
         entryProps.contains "foldProofBlock" &&
         entryProps.contains "foldCodeBlock" &&

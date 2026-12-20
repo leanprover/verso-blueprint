@@ -34,8 +34,11 @@ def withFacetExternalChecks (facts : Informal.BlockCodeData)
 public structure RenderContext where
   manifestIndex? : Option Informal.PreviewManifest.Index := none
   htmlCacheIndex : Informal.PreviewManifest.HtmlCache.Index := {}
-  /-- Typed prose bodies by preview key, as `PreviewBody.readBodies` reads them. -/
+  /-- Prose and highlighted inline code use the same body store. -/
   typedBodies : Std.HashMap String (Array Informal.PreviewSource.ManualBlock) := {}
+  snippets : DeclSnippet.Lookup := { locator? := fun _ => none, chunk? := fun _ => none }
+  /-- A render pass owns its hover table. Slides continues it after expanding the grafts. -/
+  hovers? : Option (IO.Ref (Verso.Code.Hover.State Html)) := none
   /-- Whether the generating site has a project TeX prelude. -/
   hasTexPrelude : Bool := false
   logError : String → IO Unit := fun _ => pure ()
@@ -56,33 +59,102 @@ public def ofPreviewData?
     logError
   }
 
-/-- The context of a generated site's data directory: its manifest, HTML cache and the
-typed bodies the manifest locates. -/
+open Informal.PreviewManifest
+
+private def loadTyped (manifest : File) (cache : HtmlCache.File)
+    (loadBody : String → IO String)
+    (loadSnippet : VersoBlueprint.ChunkLocator → IO DeclSnippet.EmittedDeclChunk)
+    (logError : String → IO Unit) : IO RenderContext := do
+  let mut bodies := #[]
+  let mut locators : Lean.NameMap VersoBlueprint.ChunkLocator := {}
+  let mut chunks := #[]
+  let mut seen : Std.HashSet String := {}
+  for entry in manifest.previews do
+    if let some loc := entry.typedBody then bodies := bodies.push loc
+    match entry.declPopupItems with
+    | #[.inlineCode loc] => bodies := bodies.push loc
+    | #[.snippet loc ..] =>
+      locators := locators.insert entry.label loc
+      unless seen.contains loc.chunkName do
+        chunks := chunks.push (← loadSnippet loc)
+        seen := seen.insert loc.chunkName
+    | _ => pure ()
+  let typedBodies ← PreviewBody.loadBodies bodies loadBody
+  let snippets := DeclSnippet.Lookup.ofChunks locators.find? chunks
+  let hovers ← IO.mkRef cache.hoverState
+  return { ofPreviewData? manifest cache typedBodies logError with snippets, hovers? := some hovers }
+
+/-- Read the stores next to the selected manifest, including custom Slides paths. -/
+public def ofSite (dataDir : System.FilePath) (manifest : File) (cache : HtmlCache.File)
+    (logError : String → IO Unit := fun _ => pure ()) : IO RenderContext :=
+  loadTyped manifest cache
+    (fun name => IO.FS.readFile (dataDir / VersoBlueprint.previewBodyStore.directory / name))
+    (fun loc => do
+      let path := dataDir / VersoBlueprint.declSnippetStore.directory / loc.chunkName
+      let bytes ← IO.FS.readFile path
+      let chunk ← IO.ofExcept <| (Lean.Json.parse bytes >>= VersoBlueprint.DeclSnippet.readDeclChunk).mapError
+        (s!"Blueprint declaration chunk {path}: " ++ ·)
+      IO.ofExcept <| VersoBlueprint.DeclSnippet.validateManualChunk chunk
+      return { chunkName := loc.chunkName, revision := loc.revision, chunk }) logError
+
 public def ofDataDirectory (dataDir : System.FilePath)
     (logError : String → IO Unit := fun _ => pure ()) : IO RenderContext := do
-  let manifest ← Informal.PreviewManifest.readFile (dataDir / Informal.PreviewManifest.manifestFilename)
-  let htmlCache ← Informal.PreviewManifest.HtmlCache.readFile
-    (dataDir / Informal.PreviewManifest.htmlCacheFilename)
-  let typedBodies ← Informal.PreviewBody.readBodies dataDir (manifest.previews.filterMap (·.typedBody))
-  return ofPreviewData? manifest htmlCache typedBodies logError
+  let manifest ← PreviewManifest.readFile (dataDir / manifestFilename)
+  let cache ← HtmlCache.readFile (dataDir / htmlCacheFilename)
+  ofSite dataDir manifest cache logError
 
-/-- The context of preview data generated in this process, optionally with a replaced
-manifest or HTML cache. -/
-public def ofFiles (files : Informal.PreviewManifest.Files)
-    (manifest : Informal.PreviewManifest.File := files.manifest)
-    (htmlCache : Informal.PreviewManifest.HtmlCache.File := files.htmlCache)
+/-- Reuse already decoded declaration chunks when generating and rendering in process. -/
+public def ofFiles (files : Files) (manifest : File := files.manifest)
+    (htmlCache : HtmlCache.File := files.htmlCache)
     (logError : String → IO Unit := fun _ => pure ()) : IO RenderContext := do
-  let mut typedBodies := {}
-  for chunk in files.bodyChunks do
-    let json ← IO.ofExcept (Lean.Json.parse chunk.json)
-    for (key, blocks) in (← IO.ofExcept (Informal.PreviewBody.readChunk json)).records do
-      typedBodies := typedBodies.insert key blocks
-  return ofPreviewData? manifest htmlCache typedBodies logError
+  let bodies := Std.HashMap.ofArray (files.bodyChunks.map fun c => (c.chunkName, c.json))
+  let snippets := Std.HashMap.ofArray (files.declSnippetChunks.map fun c => (c.chunkName, c))
+  loadTyped manifest htmlCache
+    (fun name => do
+      let some json := bodies[name]? | throw <| IO.userError s!"Missing Blueprint body chunk {name}"
+      return json)
+    (fun loc => do
+      let some chunk := snippets[loc.chunkName]?
+        | throw <| IO.userError s!"Missing Blueprint declaration chunk {loc.chunkName}"
+      return chunk) logError
+
+private def panelHtml? (ctx : RenderContext) (facet panel : Entry) : IO (Option String) := do
+  let some hovers := ctx.hovers? | return ctx.htmlCacheIndex.findHtml? panel.key
+  let state ← hovers.get
+  match panel.declPopupItems with
+  | #[.inlineCode loc] =>
+    let some blocks := ctx.typedBodies[loc.recordKey]? | return none
+    let impls := ({} : Verso.Genre.Manual.ExtensionImpls)
+      |>.insertBlock ``Verso.Genre.Manual.InlineLean.Block.lean Verso.Genre.Manual.InlineLean.Block.lean.descr
+      |>.insertBlock ``Verso.Genre.Manual.Block.lean Verso.Genre.Manual.Block.lean.descr
+    let rendered ← renderManualBlocksHtmlWithStateAndHovers blocks impls
+      (Verso.Genre.Manual.TraverseState.initialize {}) (logError := ctx.logError) (hoverState := state)
+    hovers.set rendered.hoverState
+    return some rendered.html.render
+  | #[] => return ctx.htmlCacheIndex.findHtml? panel.key
+  | _ =>
+    let some decl := facet.declarationFor? panel <|> panel.declarationFor? panel | return none
+    let adopted := if facet.codeOnlyPreview || facet.sourceBackedPreview then none
+      else facet.codeData.bind (·.adoptedDocstring)
+    let (html, next) := ExternalCode.renderPreviewHtmlWithCacheHovers #[decl] state
+      ctx.snippets.snippet? (adoptedDocstring? := adopted)
+    hovers.set next
+    return some html.render
+
+def codeHtmlEntries (ctx : RenderContext) (entry : Entry) : IO (Array (String × String)) := do
+  let mut result := #[]
+  for key in entry.leanCodePreviewKeys do
+    if result.any (·.1 == key) then continue
+    let some panel := ctx.manifestIndex?.bind (·.findEntry? key) | continue
+    let some html ← ctx.panelHtml? entry panel | continue
+    unless PreviewResources.textIsBlank html do result := result.push (key, html)
+  return result
 
 /-- An entry's prose or rendered body as HTML: its typed body rendered natively, else
 its rendered fragment. -/
 public def bodyHtml? (ctx : RenderContext) (entry : Informal.PreviewManifest.Entry) :
     IO (Option String) := do
+  if entry.isLeanCodePreview then return ← ctx.panelHtml? entry entry
   if entry.typedBody.isNone then return ctx.htmlCacheIndex.findHtml? entry.key
   let some blocks := ctx.typedBodies[entry.key]? | return none
   return some (← Informal.PreviewBody.renderHtml blocks ctx.hasTexPrelude).render
@@ -109,7 +181,7 @@ private def codeOnlyGroupProblem?
         | return some s!"{key} (missing from HTML cache)"
       if Informal.PreviewResources.textIsBlank body then
         return some s!"{key} (blank in HTML cache)"
-      return some s!"{key} (blank code override)"
+      return some s!"{key} (unavailable code panel)"
   return none
 
 private def resolveRenderedContent
@@ -129,7 +201,7 @@ private def resolveRenderedContent
         detail := s!"{entry.key} (blank rendered body)"
       }
     body := Informal.PreviewManifest.BlockRender.htmlFragment html
-  let codeEntries := if node.compact then #[] else ctx.htmlCacheIndex.codeHtmlEntries entry
+  let codeEntries ← if node.compact then pure #[] else ctx.codeHtmlEntries entry
   if !node.compact && entry.codeOnlyPreview then
     if let some problem := ctx.codeOnlyGroupProblem? entry codeEntries then
       ctx.logError s!"Blueprint HTML cache: incomplete code-only group for {entry.key}: {problem}"

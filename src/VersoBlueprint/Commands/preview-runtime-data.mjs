@@ -257,19 +257,8 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       return resolved;
     }
 
-    async function resolveCodeGroup(key, entry, cached) {
-      const ready = await getBlueprintProgram();
-      const entries = manifestStore.map;
-      const bodies = htmlStore.map;
-      const overrides = new Map(cached?.codeOverrides);
-      return ready.program.call(
-        ready.entries.manifestCodeGroup, key, entry.leanCodePreviewKeys,
-        entries.get.bind(entries), member => bodies.get(member)?.html, overrides.get.bind(overrides)
-      );
-    }
-
     const dataApi = Object.freeze({
-      resolveCodeGroup,
+      manifestEntry: key => manifestStore.map.get(key),
       dataUrl,
       fetchJson: fetchData,
       readManifestStatus: () => ({ ...readStatus(manifestStore) }),
@@ -415,20 +404,8 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       duplicateMessage: "Blueprint HTML cache contains duplicate key ",
       validateEntry: function (entry, index) {
         const owner = "Blueprint HTML cache entry " + index + " (" + entry.key + ")";
-        // Prose with a typed body has no fragment; its record carries only code overrides.
-        if (entry.html === undefined) {
-          if (entry.codeOverrides === undefined) {
-            throw new Error(owner + " has neither html nor codeOverrides");
-          }
-        } else if (typeof entry.html !== "string" || !entry.html.trim()) {
+        if (typeof entry.html !== "string" || !entry.html.trim()) {
           throw new Error(owner + " has empty html");
-        }
-        const overrides = entry.codeOverrides;
-        if (overrides !== undefined && (!Array.isArray(overrides) ||
-            !overrides.every(pair => Array.isArray(pair) && pair.length === 2 &&
-              pair.every(value => typeof value === "string" && value.trim())) ||
-            new Map(overrides).size !== overrides.length)) {
-          throw new Error(owner + " has invalid codeOverrides");
         }
       }
     });

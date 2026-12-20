@@ -78,10 +78,10 @@ private def renderSignatureWrap
 
 private def renderBadge? (badge? : Option DeclHeaderBadge) : ReactM (Option Node) := do
   let some badge := badge? | return none
-  let cls := s!"bp_external_status_badge bp_external_decl_header_status {badge.className} bp_code_link_status_{badge.markSuffix}"
+  let cls := badge.classes
   return some (← jsx%{
     <span key="badge" className={← JsValue.ofString cls} title={← JsValue.ofString badge.title}>
-      <span className="bp_code_status_symbol">{ProofWidgets.Html.text badge.symbol}</span>
+      <span className="bp_code_status_symbol">{ProofWidgets.Html.text badge.mark.symbol}</span>
     </span>
   })
 
@@ -245,7 +245,7 @@ def renderDeclSnippet
   jsx%{<div @props={rootProps}>{Js.Array.ofArray rootChildren}</div>}
 
 /-- A complete row ready for Cast. All chunk and record lookups have succeeded. -/
-abbrev LoadedDeclRow := DeclRow (DenseSubVersoExport × ManualDeclSnippet)
+abbrev LoadedDeclRow := DeclRow (DenseSubVersoExport × ManualDeclSnippet) (Array (Verso.Doc.Block Verso.Genre.Manual) ⊕ String)
 
 /-- Render one or more declaration rows (from `.leanDecl` or `codeOnlyPreview` statement popups)
 into a `<ul class="bp_code_hover_list bp_external_decl_list">` React tree with one hoisted
@@ -265,6 +265,16 @@ def renderDeclList
         <li key={← JsValue.ofString key} className="bp_external_decl_item bp_external_decl_item_rendered">
           <div className="bp_external_decl_rendered">{pure declNode}</div>
         </li>
+      })
+    | .inlineCode blocks =>
+      let code ← match blocks with
+        | .inl body => VersoCast.Renderer.renderBlocks cast.styles body { chrome := .bare } cast.renderers
+        | .inr html => do
+          let content ← js%{ "__html" := ← JsValue.ofString html }
+          let props ← js%{ "dangerouslySetInnerHTML" := content }
+          jsx%{<div @props={props}></div>}
+      items := items.push (← jsx%{
+        <li key={← JsValue.ofString key} className="bp_inline_code_item">{pure code}</li>
       })
     | .missing written =>
       items := items.push (← jsx%{

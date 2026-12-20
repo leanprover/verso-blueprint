@@ -2420,6 +2420,8 @@ prefixes with document-order block counts.
     Git checkout with a GitHub `origin` remote)
   - builds source links for external declarations using `{path}`, `{relpath}`,
     `{repoRelpath}`, `{module}`, `{line}`, `{column}`, `{endLine}`, and `{endColumn}`
+  - Lines in links are one-based. Columns are zero-based UTF-16 offsets, as
+    in the editor. The end position is exclusive.
   - Imported source links are resolved from the Lean source search path or the
     workspace. They use compiled declaration ranges and serve as presentation metadata.
   - `{relpath}` is relative to the Blueprint workspace when available.

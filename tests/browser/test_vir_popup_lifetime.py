@@ -437,20 +437,29 @@ def external_surface(page, server):
     return page.locator("#surface-test")
 
 
+@pytest.mark.parametrize(("key", "pending"), [
+    ("group_peer_one--statement", "/bodies/"),
+    ("panel_ordered_mixed--statement", "/bodies/"),
+    ("panel_ordered_mixed--statement", "/snippets/"),
+])
 @pytest.mark.parametrize("operation", ["show", "hide", "dispose"])
-def test_surface_supersedes_pending_preview(page, external_surface, operation):
+def test_surface_supersedes_pending_preview(page, external_surface, key, pending, operation):
     """No stale body, diagnostic or onShown after a replacement or teardown."""
-    def show():
-        page.evaluate("""() => surface.showPreview({
-            previewKey: 'group_peer_one--statement',
-            onShown: () => surface.panel.dataset.stale = 'yes'
-        })""")
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
 
-    with hold_preview_response(page, "/bodies/", show):
+    def show():
+        page.evaluate("""previewKey => surface.showPreview({
+            previewKey,
+            onShown: () => surface.panel.dataset.stale = 'yes'
+        })""", key)
+
+    with hold_preview_response(page, pending, show):
         if operation == "dispose":
             page.evaluate("async () => (await import('/-verso-data/Commands/page-ui-vir.mjs')).disposePageUi()")
         else:
             page.evaluate("op => op === 'show' ? surface.show('New', 'Replacement') : surface.hide()", operation)
+    assert not errors, errors
     assert external_surface.get_attribute("data-stale") is None
     assert external_surface.get_attribute("data-hidden-by-user") == ("yes" if operation == "hide" else None)
     if operation in ("hide", "dispose"):

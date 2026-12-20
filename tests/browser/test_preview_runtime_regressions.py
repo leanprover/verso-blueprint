@@ -584,7 +584,7 @@ class TestPreviewRuntimeRegressions:
 
         assert_no_runtime_errors(errors)
 
-    def test_blueprint_summary_decl_link_hover_loads_html_cache_backed_code_preview(
+    def test_blueprint_summary_decl_link_hover_loads_code_preview(
         self, server: str, page: Page
     ):
         errors = record_runtime_errors(page)

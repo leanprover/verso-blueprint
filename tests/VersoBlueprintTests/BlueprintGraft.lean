@@ -606,9 +606,8 @@ private def exportInBothModes (state : TraverseState) :
   unless cached.codeData.externalChecks == expectedChecks && cached.assessment.any (·.isComplete) &&
       hasSubstr cachedHtml.render headingStatus && hasSubstr cachedHtml.render panelStatus do
     throw <| IO.userError "Manifest-backed graft lost the captured heading or external panel check"
-  let blankCache := { files.htmlCache with entries := files.htmlCache.entries.map fun panel =>
-    if panel.key == codeKey then { panel with html? := some graftBlankPanelText } else panel }
-  let blankCtx ← Informal.Graft.RenderContext.ofFiles files (manifest := manifest) (htmlCache := blankCache)
+  let missing := { manifest with previews := manifest.previews.filter (·.key != codeKey) }
+  let blankCtx ← Informal.Graft.RenderContext.ofFiles files (manifest := missing)
   let some blank ← blankCtx.renderedContent? node entry
     | throw <| IO.userError "Expected the graft body even when its code fragment is blank"
   unless blank.codeBodies.isEmpty && blank.codeData.externalChecks.isEmpty do
@@ -825,19 +824,19 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
       hasSubstr uncheckedGraftStr "bp_external_decl_header_status bp_external_decl_awaiting bp_code_link_status_awaiting" &&
       !hasSubstr uncheckedGraftStr "bp_external_decl_header_status bp_external_decl_ok" do
     throw <| IO.userError "Cache-backed graft inherited another occurrence's badge or source"
-  -- Each exported document must supply every hover referenced by its own
-  -- cached panels, including occurrence-specific fragments.
-  for (output, html) in #[(files, shortCached.codeBodies[0]!.render), (unchecked, uncheckedGraftStr)] do
-    let ids := (html.splitOn "data-verso-hover=\"").drop 1
-    unless !ids.isEmpty && ids.all (fun suffix =>
-        output.htmlCache.hoverDocs.any fun doc => suffix.startsWith (toString doc.id ++ "\"")) do
-      throw <| IO.userError "Declaration panel referenced a hover outside its cache"
+  -- Hover IDs are allocated by the native render pass, never by site export.
+  let some hovers := ctx.hovers? | throw <| IO.userError "Missing graft hover state"
+  let docs := (← hovers.get).dedup.contentId
+  let ids := (shortCached.codeBodies[0]!.render.splitOn "data-verso-hover=\"").drop 1
+  unless !ids.isEmpty && ids.all (fun suffix =>
+      docs.toArray.any fun (id, _) => suffix.startsWith (toString id ++ "\"")) do
+    throw <| IO.userError "Declaration panel referenced a hover outside its render pass"
   let adopted ← exportFacet shortDecl true
   let adoptedHtml ← renderGraft adopted "def:graft.list_map.short"
   unless hasSubstr adoptedHtml "bp_external_decl_adopted_note" &&
       !(hasSubstr (← renderGraft adopted "def:graft.list_map.qualified") "bp_external_decl_adopted_note") do
     throw <| IO.userError "Docstring adoption escaped its facet"
-  unless ((files.htmlCache.index.findEntry? shortKey).bind (·.codeOverrides?)).isNone do
+  unless shortEntry.panelOverrides?.isNone do
     throw <| IO.userError "A spelling change alone duplicated the canonical fragment"
   -- A same-document graft with an empty ExternalDeclSnippets store must preserve the
   -- synthesized missing-fragment warning in its folded panel title.
@@ -855,67 +854,24 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
       (unavailable, "module unavailable for List.map"), (failed, "facet-only render error")] do
     let some preview := output.manifest.findEntry? shortKey
       | throw <| IO.userError "Missing code-only preview"
-    unless preview.codeOnlyPreview && preview.declPopupItems.size == 1 do
-      throw <| IO.userError "Expected one code-only popup row"
-    let cache ← IO.ofExcept <| Lean.fromJson? (α := PreviewManifest.HtmlCache.File) (Lean.toJson output.htmlCache)
-    unless (cache.index.findEntry? shortKey).any (fun record =>
-        record.html?.isNone && record.codeOverrides?.any (!·.isEmpty)) do
-      throw <| IO.userError "A code-only occurrence did not retain just its panel override"
-    -- Replay this occurrence with only the canonical row and emitted chunks.
-    -- The facet can override a successful declaration with a diagnostic.
-    let panels := output.manifest.index.codeEntries preview
-    let #[canonical] := panels | throw <| IO.userError "Expected one canonical panel"
-    let #[.snippet loc ..] := canonical.declPopupItems
-      | throw <| IO.userError "Expected a canonical snippet"
-    let snippets := DeclSnippet.Lookup.ofChunks
-      (fun name => if name == canonical.label then some loc else none) output.declSnippetChunks
-    let (rows, overrides, _) := PreviewManifest.renderFacetCode snippets preview panels false
-      PreviewManifest.HtmlCache.initialHoverState
-    let #[(key, html)] := overrides | throw <| IO.userError "Expected one replayed override"
-    unless rows == preview.declPopupItems && key == codeKey && hasSubstr html.render expected do
+    let some #[(key, row)] := preview.panelOverrides?
+      | throw <| IO.userError "Expected one sparse occurrence change"
+    unless preview.codeOnlyPreview && preview.declPopupItems.isEmpty && key == codeKey &&
+        (output.htmlCache.index.findEntry? shortKey).isNone &&
+        (output.htmlCache.index.findEntry? codeKey).isNone do
+      throw <| IO.userError "A declaration was stored twice"
+    let some canonical := output.manifest.findEntry? codeKey
+      | throw <| IO.userError "Missing canonical panel"
+    let some decl := preview.declarationFor? canonical | throw <| IO.userError "Missing occurrence"
+    let context ← Graft.RenderContext.ofFiles output
+    unless row == ExternalCode.resolveDeclRow context.snippets.locator? decl
+        (Inline := VersoBlueprint.ChunkLocator) do
+      throw <| IO.userError "Occurrence row disagrees with its declaration"
+    let #[(_, body)] ← context.codeHtmlEntries preview | throw <| IO.userError "Missing replayed panel"
+    unless hasSubstr body expected do
       throw <| IO.userError s!"Replayed declaration lost '{expected}'"
-    let bodies := cache.codeHtmlBodies preview
-    unless bodies.size == 1 && hasSubstr bodies[0]! expected do
-      throw <| IO.userError s!"Occurrence override missing '{expected}'"
-    let truncated := { cache with entries := cache.entries.filter (·.key != codeKey) }
-    unless (truncated.codeHtmlBodies preview).isEmpty do
-      throw <| IO.userError "Override supplied a missing canonical code panel"
 
 end CanonicalSpellingFixture
-
--- The native graft reader and the browser must agree on the same JSON,
--- including the difference between an omitted field and an explicit null.
-open Lean in
-#eval show IO Unit from do
-  let base := toJson ({ key := "facet", html? := some "body" } : PreviewManifest.HtmlCache.Entry)
-  let withOverrides := fun value => base.setObjVal! "codeOverrides" value
-  let blank := String.ofList [Char.ofNat 0xFEFF, Char.ofNat 0x00A0]
-  let valid := #[base, withOverrides (.arr #[]),
-    withOverrides (toJson #[("a", "same"), ("b", "same")])]
-  let invalid := #[
-    Json.null, .str "bad", .arr #[.arr #[.str "a"]], .arr #[.arr #[.str "a", .str "body", .str "extra"]],
-    .arr #[.arr #[.str "a", .null]], toJson #[(blank, "body")], toJson #[("a", blank)],
-    toJson #[("a", "one"), ("b", "two"), ("a", "three")]].map withOverrides
-  for entry in valid do
-    let .ok decoded := fromJson? (α := PreviewManifest.HtmlCache.Entry) entry
-      | throw <| IO.userError s!"Rejected valid cache entry {entry}"
-    unless toJson decoded == entry do
-      throw <| IO.userError s!"Cache entry changed on round trip {entry}"
-  for entry in invalid do
-    let .error message := fromJson? (α := PreviewManifest.HtmlCache.Entry) entry
-      | throw <| IO.userError s!"Accepted malformed cache entry {entry}"
-    unless message.contains "codeOverrides" && message.contains "facet" do
-      throw <| IO.userError s!"Cache diagnostic lost field or owner: {message}"
-  let js := s!"
-import assert from 'node:assert/strict';
-import \{ decodeBlueprintHtmlCache } from './src/VersoBlueprint/Commands/preview-runtime-data.mjs';
-const decode = entry => decodeBlueprintHtmlCache(\{entries: [entry]}).get(entry.key);
-for (const entry of {(toJson valid).compress}) assert.deepEqual(decode(entry), entry);
-for (const entry of {(toJson invalid).compress}) assert.throws(() => decode(entry), /facet.*codeOverrides/);
-"
-  let result ← IO.Process.output { cmd := "node", args := #["--input-type=module", "--eval", js] }
-  unless result.exitCode == 0 do
-    throw <| IO.userError s!"Browser cache override checks failed: {result.stderr}"
 
 -- Native full code-only grafts must not silently render a truncated group when
 -- bypassing PreviewArtifactIndex, while compact grafts, prose grafts, mixed
@@ -969,20 +925,16 @@ for (const entry of {(toJson invalid).compress}) assert.throws(() => decode(entr
   }
   let fullCache : PreviewManifest.HtmlCache.File := {
     entries := #[
-      {
-        key := groupKey
-        codeOverrides? := some #[(declKey, "<div class=\"override-second\">override</div>")]
-      },
-      { key := proseKey, html? := some "<p>Prose body.</p>" },
-      { key := inlineKey, html? := some "<pre>inline-first</pre>" },
-      { key := declKey, html? := some "<pre>decl-second</pre>" }
+      { key := proseKey, html := "<p>Prose body.</p>" },
+      { key := inlineKey, html := "<pre>inline-first</pre>" },
+      { key := declKey, html := "<pre>decl-second</pre>" }
     ]
   }
   let fullNode := ({ label := "code_only_group" } : Informal.Graft.BlueprintNodeConfig).toNode
   let compactNode := ({ label := "code_only_group", compact := true } : Informal.Graft.BlueprintNodeConfig).toNode
   let proseNode := ({ label := "prose_with_code" } : Informal.Graft.BlueprintNodeConfig).toNode
 
-  -- Valid mixed code-only group succeeds with both panels in order (including sparse override).
+  -- Valid mixed code-only group succeeds with both panels in order.
   let logs ← IO.mkRef (#[] : Array String)
   let logError (msg : String) : IO Unit := logs.modify (·.push msg)
   let validCtx := Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some fullCache) (logError := logError)
@@ -990,12 +942,12 @@ for (const entry of {(toJson invalid).compress}) assert.throws(() => decode(entr
     | throw <| IO.userError "Valid mixed code-only group was rejected"
   unless validContent.body.render.isEmpty && validContent.codeBodies.size == 2 &&
       validContent.codeBodies[0]!.render == "<pre>inline-first</pre>" &&
-      validContent.codeBodies[1]!.render == "<div class=\"override-second\">override</div>" &&
+      validContent.codeBodies[1]!.render == "<pre>decl-second</pre>" &&
       (← logs.get).isEmpty do
     throw <| IO.userError "Valid mixed code-only group lost panels or logged unexpected errors"
   let validRendered := (← Informal.Graft.renderNodeFromManifestCache {} validCtx fullNode).render
   unless hasSubstr validRendered "inline-first" &&
-      hasSubstr validRendered "override-second" &&
+      hasSubstr validRendered "decl-second" &&
       !hasSubstr validRendered "Blueprint code-only group incomplete" do
     throw <| IO.userError s!"Valid mixed code-only graft failed to render both panels: {validRendered}"
 
@@ -1005,9 +957,6 @@ for (const entry of {(toJson invalid).compress}) assert.throws(() => decode(entr
     fullCache with
     entries := fullCache.entries.filter (·.key != declKey)
   }
-  unless (missingSecondCache.index.codeHtmlEntries groupEntry).size == 1 &&
-      missingSecondCache.codeHtmlBodies groupEntry == #["<pre>inline-first</pre>"] do
-    throw <| IO.userError "Low-level codeHtmlEntries/codeHtmlBodies semantics changed"
   logs.set #[]
   let missingCtx :=
     Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some missingSecondCache) (logError := logError)
@@ -1050,7 +999,7 @@ for (const entry of {(toJson invalid).compress}) assert.throws(() => decode(entr
   let blankSecondCache : PreviewManifest.HtmlCache.File := {
     fullCache with
     entries := fullCache.entries.map fun e =>
-      if e.key == declKey then { e with html? := some blank } else e
+      if e.key == declKey then { e with html := blank } else e
   }
   logs.set #[]
   let blankCtx :=
@@ -1064,22 +1013,6 @@ for (const entry of {(toJson invalid).compress}) assert.throws(() => decode(entr
       hasSubstr blankRendered "blank in HTML cache" &&
       !hasSubstr blankRendered "inline-first" do
     throw <| IO.userError s!"Blank-member graft diagnostic was misleading or partial: {blankRendered}"
-
-  let blankOverrideCache : PreviewManifest.HtmlCache.File := {
-    fullCache with
-    entries := fullCache.entries.map fun e =>
-      if e.key == groupKey then { e with codeOverrides? := some #[(declKey, blank)] } else e
-  }
-  let blankOverrideCtx :=
-    Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some blankOverrideCache) (logError := logError)
-  let blankOverrideRendered :=
-    (← Informal.Graft.renderNodeFromManifestCache {} blankOverrideCtx fullNode).render
-  unless hasSubstr blankOverrideRendered "Blueprint code-only group incomplete" &&
-      hasSubstr blankOverrideRendered groupKey &&
-      hasSubstr blankOverrideRendered declKey &&
-      hasSubstr blankOverrideRendered "blank code override" &&
-      !hasSubstr blankOverrideRendered "inline-first" do
-    throw <| IO.userError s!"Blank-override graft diagnostic was misleading or partial: {blankOverrideRendered}"
 
   let emptyKeysManifest : PreviewManifest.File := {
     previews := #[{ groupEntry with leanCodePreviewKeys := #[] }, proseEntry, inlineEntry, declEntry]

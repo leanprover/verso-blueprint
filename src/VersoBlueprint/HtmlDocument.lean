@@ -13,7 +13,7 @@ open Lean Verso Doc Genre Manual
 namespace Informal.PreviewManifest
 
 /-- Internal format marker for generated manifests and saved HTML checkpoints. -/
-def manifestInternalSchemaVersion : Nat := 41
+def manifestInternalSchemaVersion : Nat := 42
 
 end Informal.PreviewManifest
 

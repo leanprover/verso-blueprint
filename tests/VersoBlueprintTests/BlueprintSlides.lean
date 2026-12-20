@@ -101,7 +101,7 @@ private def manifestCodeEntry (key : String) : Informal.PreviewManifest.Entry wh
 
 private def htmlCacheEntry (key html : String) : Informal.PreviewManifest.HtmlCache.Entry where
   key := key
-  html? := some html
+  html := html
 
 private def manifestBlockEntry (key : String) (codeKeys : Array String) :
     Informal.PreviewManifest.Entry where
@@ -317,20 +317,9 @@ private def writeSlidesPreviewDataFiles
       manifestCodeEntry "c"
     ]
   }
-  let cache : Informal.PreviewManifest.HtmlCache.File := {
-    entries := #[
-      htmlCacheEntry "a" "<pre>same</pre>",
-      htmlCacheEntry "b" "<pre>same</pre>",
-      htmlCacheEntry "c" "<pre>different</pre>"
-    ]
-  }
   let index := file.index
   index.codeEntryCount blockEntry == 3 &&
-    (index.codeEntries blockEntry).map (·.key) == #["a", "b", "c"] &&
-    cache.codeHtmlBodies blockEntry ==
-      #["<pre>same</pre>", "<pre>same</pre>", "<pre>different</pre>"] &&
-    cache.codeHtmlBodies { blockEntry with leanCodePreviewKeys := #["a", "b", "a", "c"] } ==
-      cache.codeHtmlBodies blockEntry
+    (index.codeEntries blockEntry).map (·.key) == #["a", "b", "c"]
 
 /-- info: true -/
 #guard_msgs in
@@ -378,17 +367,21 @@ private def writeSlidesPreviewDataFiles
       | return false
     let some blockHtml := (← previewBodyHtml? files blockKey)
       | return false
-    let some codeHtml := cache.findHtml? codeKey
-      | return false
-    pure <|
+    let some codeEntry := file.findEntry? codeKey | return false
+    let ctx ← Informal.Graft.RenderContext.ofFiles files
+    let some codeHtml ← ctx.bodyHtml? codeEntry | return false
+    let some ref := ctx.hovers? | return false
+    let docs := (← ref.get).dedup.contentId.toArray
+    pure <| (cache.findHtml? codeKey).isNone &&
+
         blockEntry.leanCodePreviewKeys.contains codeKey &&
         blockEntry.codeData.isSome &&
         hasSubstr blockHtml "Statement with an associated Lean declaration link" &&
         hasSubstr codeHtml "bp_external_decl_rendered" &&
         hasSubstr codeHtml "data-verso-hover=" &&
         !hasSubstr codeHtml "class=\"hover-info\"" &&
-        !cache.hoverDocs.isEmpty &&
-        cache.hoverDocs.all (fun doc => doc.id >= Informal.PreviewManifest.HtmlCache.hoverIdStart) &&
+        !docs.isEmpty &&
+        docs.all (fun doc => doc.1 >= Informal.PreviewManifest.HtmlCache.hoverIdStart) &&
         blockEntry.displayCaption == some "Definition" &&
         blockEntry.displayLabel.any (fun label => !label.trimAscii.isEmpty) &&
         file.previews.any (fun entry =>
@@ -407,14 +400,21 @@ private def writeSlidesPreviewDataFiles
         (Informal.PreviewCache.statementKey (Lean.Name.mkSimple "def:used.target"))
       | return false
     let some codeKey := owner.leanCodePreviewKeys[0]? | return false
-    let some codeHtml := cache.findHtml? codeKey
-      | return false
+    let some codeEntry := files.manifest.findEntry? codeKey | return false
+    let #[.inlineCode loc] := codeEntry.declPopupItems | return false
+    let ctx ← Informal.Graft.RenderContext.ofFiles files
+    let some codeHtml ← ctx.bodyHtml? codeEntry | return false
+    let some ref := ctx.hovers? | return false
+    let docs := (← ref.get).dedup.contentId.toArray
     pure <|
-      hasSubstr codeHtml "class=\"hl lean block\"" &&
+      loc.recordKey == codeKey && ctx.typedBodies.contains codeKey &&
+        ctx.typedBodies.contains owner.key &&
+        (cache.findHtml? codeKey).isNone &&
+        hasSubstr codeHtml "class=\"hl lean block\"" &&
         hasSubstr codeHtml "examples" &&
         hasSubstr codeHtml "data-verso-hover=" &&
-        !files.htmlCache.hoverDocs.isEmpty &&
-        files.htmlCache.hoverDocs.all (fun doc => doc.id >= Informal.PreviewManifest.HtmlCache.hoverIdStart) &&
+        !docs.isEmpty &&
+        docs.all (fun doc => doc.1 >= Informal.PreviewManifest.HtmlCache.hoverIdStart) &&
         !hasSubstr codeHtml "<pre>def "
 
 /-- info: true -/

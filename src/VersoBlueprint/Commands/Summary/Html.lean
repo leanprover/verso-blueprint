@@ -382,7 +382,7 @@ private def SummaryHtmlContext.incompleteRow (ctx : SummaryHtmlContext) (item : 
     if item.status.isProved then
       item.status.statusLabel
     else
-      view.externalHeaderText
+      view.badge.headerText
   let whereTxt :=
     if item.status.isProved then
       item.status.statusLabel

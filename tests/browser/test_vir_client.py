@@ -527,12 +527,13 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
     assert not forbidden, f"Production VIR program pulled forbidden JSON parser/Parsec modules: {forbidden}"
     # Format v14 with Vir.React.Core and Vir.Js for typed event handling,
     # PageUi, Cast declarations and typed prose, including floating token hovers,
-    # keyboard dismissal, reference decoding, diagnostics and hydration.
+    # keyboard dismissal, reference decoding, diagnostics and hydration. Mixed
+    # groups share the existing body reader and Cast renderer for inline Lean.
     assert info["memberCount"] <= 87, info
-    assert info["totalIrBytes"] <= 1_480_000, info
-    assert info["totalGzipBytes"] <= 555_000, info
-    assert info["packBytes"] <= 1_510_000, info
-    assert info["packGzipBytes"] <= 525_000, info
+    assert info["totalIrBytes"] <= 1_510_000, info
+    assert info["totalGzipBytes"] <= 570_000, info
+    assert info["packBytes"] <= 1_540_000, info
+    assert info["packGzipBytes"] <= 540_000, info
 
 
 def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page, external_markup_manifest):
@@ -650,6 +651,78 @@ def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page,
         assert not page_errors, page_errors
 
 
+@pytest.mark.parametrize("failed_store", [None, "bodies", "snippets"])
+def test_mixed_popup_uses_ordered_cast_rows(page, external_markup_manifest, failed_store):
+    key = "panel_ordered_mixed--statement"
+    previews = {e["key"]: e for e in json.loads(external_markup_manifest.read_text())["previews"]}
+    group = previews[key]
+    assert not group["declPopupItems"]
+    overrides = dict(group.get("panelOverrides", []))
+    rows = [overrides.get(k, previews[k]["declPopupItems"][0]) for k in group["leanCodePreviewKeys"]]
+    assert group["codeOnlyPreview"]
+    assert sorted(row["kind"] for row in rows) == ["inlineCode", "snippet"]
+    assert all(row != previews[k]["declPopupItems"][0] for k, row in overrides.items())
+    cache = json.loads(external_markup_manifest.with_name("blueprint-html-cache.json").read_text())
+    keys = {key, *group["leanCodePreviewKeys"]}
+    assert all(entry["key"] not in keys for entry in cache["entries"])
+
+    requests = []
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("request", lambda req: requests.append(req.url))
+    with serve_site(external_markup_manifest.parent.parent) as url:
+        page.route("**/blueprint-html-cache.json", lambda route: route.abort())
+        if failed_store:
+            page.route(f"**/{failed_store}/*.json", lambda route: route.fulfill(status=404, body="missing"))
+        page.goto(f"{url}/Code-Panels/index.html", wait_until="networkidle")
+        page.locator(f'.bp_inline_preview_ref[data-bp-preview-key="{key}"]').first.hover()
+        panel = page.locator("#bp-inline-preview-panel")
+        items = panel.locator(".bp_code_hover_list > li")
+        if failed_store:
+            expect(panel.locator('[data-bp-preview-message="error"]')).to_contain_text(key, timeout=15000)
+            expect(items).to_have_count(0)
+        else:
+            expect(items).to_have_count(2, timeout=15000)
+            names = {"inlineCode": "panelInlineInMixed", "snippet": "previewExternalTheorem"}
+            for index, row in enumerate(rows):
+                item = items.nth(index)
+                expect(item).to_contain_text(names[row["kind"]])
+                badge = item.locator(".bp_external_decl_header_status")
+                if row["kind"] == "snippet":
+                    assert row["fields"]["badge"] == {"kind": "some", "value": "proved"}
+                    expect(badge).to_have_text("✓")
+                    expect(badge).to_have_attribute("title", re.compile(r"^complete:"))
+                    link = row["fields"]["origin"]["value"]["href?"]
+                    if link["kind"] == "some":
+                        expect(item.locator("a.bp_code_origin")).to_have_attribute("href", link["value"])
+                else:
+                    expect(badge).to_have_count(0)
+                # Both rows have a type for True. The initial theorem keyword
+                # in an inline block has no tooltip.
+                token = item.locator("[data-verso-token-index]").filter(has_text="True").first
+                expect(token).to_be_visible()
+                token.focus()
+                page.keyboard.press("Enter")
+                tooltip = panel.locator(".bp_preview_panel_portal [data-verso-hover-popover]")
+                expect(tooltip).to_be_visible()
+                page.keyboard.press("Escape")
+                expect(tooltip).to_have_count(0)
+                expect(panel).to_be_visible()
+
+            # Dismissing and reopening the same group should reuse both stores.
+            page.keyboard.press("Escape")
+            expect(panel).to_be_hidden()
+            page.mouse.move(0, 0)
+            page.locator(f'.bp_inline_preview_ref[data-bp-preview-key="{key}"]').first.hover()
+            expect(items).to_have_count(2, timeout=15000)
+            for store in ("bodies", "snippets"):
+                assert len([u for u in requests if f"/{store}/" in u]) == 1, requests
+        assert any("/bodies/" in request for request in requests)
+        assert any("/snippets/" in request for request in requests)
+        assert not any("blueprint-html-cache.json" in request for request in requests)
+        assert not errors, errors
+
+
 @pytest.mark.parametrize("missing_second_record", [False, True])
 def test_code_only_preview_popup_keeps_the_whole_group(
     page, external_markup_manifest, missing_second_record
@@ -674,7 +747,10 @@ def test_code_only_preview_popup_keeps_the_whole_group(
             def break_second_record(route):
                 manifest = route.fetch().json()
                 group = next(e for e in manifest["previews"] if e["key"] == "panel_docstring_target--statement")
-                group["declPopupItems"][1]["fields"]["locator"]["recordKey"] = "MissingRecord"
+                key = group["leanCodePreviewKeys"][1]
+                panel = next(e for e in manifest["previews"] if e["key"] == key)
+                row = dict(group.get("panelOverrides", [])).get(key, panel["declPopupItems"][0])
+                row["fields"]["locator"]["recordKey"] = "MissingRecord"
                 route.fulfill(json=manifest)
 
             page.route("**/blueprint-manifest.json", break_second_record)
@@ -706,11 +782,39 @@ def test_code_only_preview_popup_keeps_the_whole_group(
         assert not page_errors, page_errors
 
 
-def test_code_only_preview_missing_member_shows_specific_diagnostic(
-    page, external_markup_manifest
-):
-    """An HTML-backed code-only group with a missing member must fail cleanly without a partial
-    popup and name both the parent preview key and the affected member key."""
+def test_code_group_uses_only_the_changed_occurrence_and_rich_fragment(page, external_markup_manifest):
+    key = "panel_ordered_mixed--statement"
+    requests = []
+    page.on("request", lambda req: requests.append(req.url))
+    inline = None
+
+    def rich_member(route):
+        nonlocal inline
+        manifest = route.fetch().json()
+        entries = {row["key"]: row for row in manifest["previews"]}
+        group = entries[key]
+        inline, decl = sorted(group["leanCodePreviewKeys"], key=lambda k: entries[k]["targetKind"])
+        entries[inline]["declPopupItems"] = []
+        group["panelOverrides"] = [[decl, {"kind": "missing", "value": "OccurrenceOnly"}]]
+        route.fulfill(json=manifest)
+
+    def fragment(route):
+        route.fulfill(json={"entries": [{"key": inline, "html": "<pre>rich panel</pre>"}]})
+
+    with serve_site(external_markup_manifest.parent.parent) as url:
+        page.route("**/blueprint-manifest.json", rich_member)
+        page.route("**/blueprint-html-cache.json", fragment)
+        page.goto(f"{url}/Code-Panels/index.html", wait_until="networkidle")
+        page.locator(f'.bp_inline_preview_ref[data-bp-preview-key="{key}"]').first.hover()
+        panel = page.locator("#bp-inline-preview-panel")
+        expect(panel.locator(".bp_inline_code_item pre")).to_have_text("rich panel", timeout=15000)
+        expect(panel.locator(".bp_external_decl_item")).to_contain_text("OccurrenceOnly")
+        assert not any("/snippets/" in u or "/bodies/" in u for u in requests), requests
+
+
+@pytest.mark.parametrize("failure", ["missing", "wrong_kind", "empty", "self", "blank", "override"])
+def test_code_only_preview_bad_member_fails_as_a_group(page, external_markup_manifest, failure):
+    """Fail before issuing any content requests for a structurally incomplete group."""
     site_root = external_markup_manifest.parent.parent
     page_errors: list[str] = []
     requests: list[str] = []
@@ -718,29 +822,30 @@ def test_code_only_preview_missing_member_shows_specific_diagnostic(
     page.on("request", lambda req: requests.append(req.url))
 
     parent_key = "panel_docstring_target--statement"
-    missing_member_key = (
-        "Informal.LeanCodePreview.PreviewRuntimeShowcase.CodePanelDecls.additionalCodeOnlyWitness"
-    )
-
     with serve_site(site_root) as base_url:
         page.goto(f"{base_url}/Code-Panels/index.html", wait_until="networkidle")
         page.wait_for_selector("body[data-bp-inline-preview-bound='1']", timeout=10000)
 
-        def clear_decl_rows(route):
+        def break_group(route):
             manifest = route.fetch().json()
-            group = next(e for e in manifest["previews"] if e["key"] == parent_key)
-            group["declPopupItems"] = []
+            entries = {entry["key"]: entry for entry in manifest["previews"]}
+            group = entries[parent_key]
+            keys = group["leanCodePreviewKeys"]
+            if failure == "missing":
+                manifest["previews"].remove(entries[keys[-1]])
+            elif failure == "wrong_kind":
+                entries[keys[-1]]["targetKind"] = "block"
+            elif failure == "empty":
+                keys.clear()
+            elif failure == "self":
+                keys.append(parent_key)
+            elif failure == "blank":
+                keys.append(" ")
+            else:
+                group["panelOverrides"] = [[keys[-1], {"kind": "invalid"}]]
             route.fulfill(json=manifest)
 
-        def drop_second_member(route):
-            cache = route.fetch().json()
-            cache["entries"] = [
-                entry for entry in cache["entries"] if entry["key"] != missing_member_key
-            ]
-            route.fulfill(json=cache)
-
-        page.route("**/blueprint-manifest.json", clear_decl_rows)
-        page.route("**/blueprint-html-cache.json", drop_second_member)
+        page.route("**/blueprint-manifest.json", break_group)
 
         trigger = page.locator(f'.bp_inline_preview_ref[data-bp-preview-key="{parent_key}"]').first
         trigger.scroll_into_view_if_needed()
@@ -748,16 +853,9 @@ def test_code_only_preview_missing_member_shows_specific_diagnostic(
 
         panel = page.locator("#bp-inline-preview-panel")
         expect(panel).to_be_visible(timeout=15000)
-        notice = panel.locator(".bp_html_cache_preview_notice")
-        expect(notice).to_be_visible(timeout=15000)
+        expect(panel.locator('[data-bp-preview-message="error"]')).to_contain_text(parent_key, timeout=15000)
         expect(panel.locator("li.bp_external_decl_item")).to_have_count(0)
-        expect(notice).to_contain_text("Code-only preview group incomplete.")
-        expect(notice).to_contain_text(parent_key)
-        expect(notice).to_contain_text(missing_member_key)
-        expect(notice).to_contain_text("missing from HTML cache")
-        expect(notice).not_to_contain_text("Preview entry missing from HTML cache")
-        assert not any("/snippets/" in u for u in requests), requests
-        assert any("blueprint-html-cache.json" in u for u in requests), requests
+        assert not any("/snippets/" in u or "blueprint-html-cache.json" in u for u in requests)
         assert not page_errors, page_errors
 
 
@@ -871,68 +969,6 @@ def test_html_surface_uses_its_site_prelude(page, vir_client_site):
         return calls;
     }""")
     assert rendered == ["site macros\nx"]
-
-
-def test_code_group_uses_one_manifest_and_rejects_bad_members(page, vir_client_site):
-    """Exercise the emitted VIR program and the page stores, including malformed inputs."""
-    page.goto(f"{vir_client_site}/client.json")
-    result = page.evaluate("""async () => {
-        const { createBlueprintDataApi } = await import('./-verso-data/Commands/preview-runtime-data.mjs');
-        const { resolveBlueprintPreview } = await import('./-verso-data/Commands/preview-runtime-render.mjs');
-        const src = {ok: false, location: null, error: "no source"};
-        const row = (key, targetKind) => ({key, targetKind, sourceLocation: src});
-        async function run(change) {
-            const group = {...row('parent', 'block'), label: 'parent', codeOnlyPreview: true,
-                leanCodePreviewKeys: ['inline', 'decl']};
-            const manifest = {previews: [group, row('inline', 'inlineLeanCode'), row('decl', 'leanDecl')],
-                nodes: [{label: 'unrelated', assessment: 'bad'}],
-                groups: [], sourceDocuments: []};
-            const cache = {entries: [
-                {key: 'parent', codeOverrides: [['decl', '<p>override</p>']]},
-                {key: 'inline', html: '<p>inline</p>'}, {key: 'decl', html: '<p>canonical</p>'}
-            ]};
-            change(manifest, cache, group);
-            const calls = [];
-            const preview = createBlueprintDataApi({fetchJson: url => {
-                calls.push(url);
-                return url.endsWith('manifest.json') ? manifest : cache;
-            }});
-            const {ok, reason, html, diagnosticHtml} = await resolveBlueprintPreview('parent', preview);
-            return {ok, reason, html, diagnosticHtml, calls: calls.length};
-        }
-        return {
-            good: await run(() => {}),
-            noManifest: await run(m => m.previews.pop()),
-            wrongKind: await run(m => m.previews[2].targetKind = 'other'),
-            noCache: await run((m, c) => c.entries.pop()),
-            noParent: await run((m, c) => c.entries.shift()),
-            noKeys: await run((m, c, g) => g.leanCodePreviewKeys = []),
-            self: await run((m, c, g) => g.leanCodePreviewKeys.push('parent')),
-            blank: await run((m, c, g) => g.leanCodePreviewKeys.push('  ')),
-            blankOverride: await run((m, c) => c.entries[0].codeOverrides[0][1] = '  '),
-            blankBody: await run((m, c) => c.entries[2].html = '  ')
-        };
-    }""")
-    assert result["good"]["ok"]
-    assert result["good"]["html"] == "<p>inline</p>\n<p>override</p>"
-    assert result["good"]["calls"] == 2
-    assert result["noParent"]["ok"]
-    assert result["noParent"]["html"] == "<p>inline</p>\n<p>canonical</p>"
-    assert result["noParent"]["calls"] == 2
-    for case, reason, detail in [
-        ("noManifest", "manifest-entry-missing", "missing from manifest"),
-        ("wrongKind", "manifest-entry-missing", "not a Lean code preview entry"),
-        ("noCache", "html-cache-entry-missing", "missing from HTML cache"),
-        ("noKeys", "semantic-preview-body-missing", "Preview body unavailable"),
-        ("self", "manifest-entry-missing", "references itself"),
-        ("blank", "manifest-entry-missing", "empty code preview key"),
-        ("blankOverride", "html-cache-entry-missing", "invalid codeOverrides"),
-        ("blankBody", "html-cache-entry-missing", "has empty html"),
-    ]:
-        failure = result[case]
-        assert not failure["ok"] and not failure["html"], case
-        assert failure["reason"] == reason, case
-        assert detail in failure["diagnosticHtml"], case
 
 
 def test_page_ui_claims_one_site_until_disposed(page, vir_client_site):
