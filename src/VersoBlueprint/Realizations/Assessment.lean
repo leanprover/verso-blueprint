@@ -47,8 +47,9 @@ def run : TermElabM (Except (Array Diagnostic) Snapshot) := do
     assess started (← ExceptT.mk (collect raw)) policies
   action.run
 
-/-- Plan and assess under the same policies. The snapshot is local to the
-render callback, which must return an elaborated term instead of evidence. -/
+/-- Plan and assess under the same policies. The trusted render callback
+must not retain the snapshot or quote its temporary bindings in the returned
+term. Use `run` for reusable evidence. -/
 def elabRender (render : Snapshot → TermElabM Expr) : TermElabM Expr := do
   let action : CaptureM Expr := do
     let (raw, policies) ← configured

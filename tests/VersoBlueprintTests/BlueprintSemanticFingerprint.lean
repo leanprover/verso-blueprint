@@ -7,6 +7,7 @@ import Lean
 import VersoBlueprint.Validation.Semantic
 import VersoBlueprint.Validation.Lean
 import VersoBlueprint.Translations
+import VersoBlueprint.Realizations.Assessment
 import VersoBlueprintTests.SorryImport.PrivateProvider
 
 /-! Structural Merkle fingerprint controls. These test deterministic structure,
@@ -90,6 +91,11 @@ run_cmd liftCoreM do
       ((asFresh (inputWithRole .semantic)).renderDemand fresh).contains object &&
       (input.renderDemand fresh).contains object)
     "Only a fresh native check without another content consumer may skip its descriptor"
+  for name in #[statementContext, sourceContext] do
+    let explicit := { localOnly with bindingInputs := #[producer `explicit {
+      subject := check.subject, name, content := "Conflicting descriptor" }] }
+    ensure ((explicit.renderDemand fresh).contains object)
+      "A supplied descriptor must still be checked against the native provider"
   let supplied := { localOnly with evidence := #[producer `prior {
     id := `old, requirement := check, binding := "old"
     observation := .check { validator := statementValidator, declaration := some object, outcome := .failed } }] }
@@ -587,6 +593,28 @@ private unsafe def withExportedPrivateProvider (action : CoreM Unit) : CoreM Uni
     -- deltas) before hitting the unavailable imported body of `hiddenName`.
     value := mkApp2 (mkConst ``Nat.add) (mkConst hiddenName) (mkConst validHelper)
     hints := .abbrev, safety := .safe }
+  -- A fresh native check can skip encoding, but must publish the same
+  -- transitive source failure as the reusable assessment.
+  withEnv ((← getEnv).setMainModule `LateRollback) <| Meta.MetaM.run' <| Term.TermElabM.run' do
+    addDeclarationRanges failingRoot { range := default, selectionRange := default }
+    let node := `hiddenDependency
+    let source : Informal.SourceData.SourceSelection := {
+      destination := ⟨⟨node, project, `lean⟩, none⟩
+      document := ⟨⟨some `lean, project⟩, "LateRollback.lean"⟩
+      source := .found { path := "LateRollback.lean", range := default }
+      payload := .leanInline { moduleName := ← getMainModule, definedDefs := #[{ kind := .defn, name := failingRoot }] } }
+    let some _ ← Informal.Environment.contribute node {
+        introduces := true, kind := some .definition, sources := #[source] }
+      | throwError "Hidden dependency registration failed"
+    let .ok eager ← Informal.Realizations.Assessment.run | throwError "Unavailable dependency rejected capture"
+    let _ ← Informal.Realizations.Assessment.elabRender fun projected => do
+      unless projected.registry.bindingInputs.size < eager.registry.bindingInputs.size &&
+          projected.sourceDiagnostics == eager.sourceDiagnostics &&
+          projected.sourceDiagnostics.nodes.any (fun (label, issue) =>
+            label == node && issue.subject == hiddenName.toString && issue.code == "semantic-context-unavailable") do
+        throwError "Rendering omitted a hidden imported dependency diagnostic"
+      return mkConst ``Unit.unit
+    pure ()
   let session ← Semantic.newSession
   let .ok _ ← session.context project #[warmBase] .implementation
     | throwError "Warm base capture failed"

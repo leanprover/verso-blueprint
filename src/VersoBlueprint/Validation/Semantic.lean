@@ -272,7 +272,7 @@ def newAvailabilityCheck : CoreM (ContentScope → Name → Array Name → CoreM
     | .error issue => return some issue
     | .ok graph =>
       if graph.entries.isEmpty then return none
-      match Merkle.checkedComponents graph.entries.keysArray Vir.nameKey
+      match Merkle.checkGraph graph.entries.keysArray Vir.nameKey
           (fun n => (graph.entries[n]!).dependencies) (graph.terminals known) with
       | .error message => return some (graphIssue message)
       | .ok _ =>

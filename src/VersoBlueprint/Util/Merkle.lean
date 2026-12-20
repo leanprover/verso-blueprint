@@ -38,11 +38,11 @@ private def uniqueArray [BEq α] [Hashable α] (values : Array α) : Array α :=
 private def duplicateIdentityError (identity : String) : String :=
   s!"Distinct Merkle vertices share identity '{identity}'"
 
-/-- Check identities and coverage even when the caller only needs availability.
-Cached terminals need only membership here, never their digest values. -/
-public def checkedComponents [BEq α] [Hashable α] (vertices : Array α)
+/-- Validate identities and coverage, returning the distinct unknown vertices.
+Availability needs no component ordering or terminal digest values. -/
+public def checkGraph [BEq α] [Hashable α] (vertices : Array α)
     (identity : α → String) (edges : α → Array α) (known : Std.HashMap α β) :
-    Except String (List (List α)) := do
+    Except String (Array α) := do
   let vertices := uniqueArray vertices
   let mut identityOwners : Std.HashMap String α := {}
   let knownEntries := known.toArray.qsort fun a b => identity a.1 < identity b.1
@@ -65,19 +65,11 @@ public def checkedComponents [BEq α] [Hashable α] (vertices : Array α)
   for vertex in vertices do
     vertexSet := vertexSet.insert vertex ()
 
-  let mut successors : Std.HashMap α (Array α) := {}
   for vertex in vertices do
-    let targets := uniqueArray (edges vertex)
-    for target in targets do
+    for target in edges vertex do
       unless vertexSet.contains target || known.contains target do
         throw s!"Missing Merkle graph successor '{identity target}' from '{identity vertex}'"
-    successors := successors.insert vertex <|
-      targets.filter vertexSet.contains
-
-  -- Lean.SCC uses Tarjan's algorithm and returns SCCs in dependency-first
-  -- order for this source-to-prerequisite edge orientation.
-  return Lean.SCC.scc vertices.toList
-    (fun vertex => (successors.getD vertex #[]).toList)
+  return vertices
 
 /-- Compute content digests for all supplied unknown vertices and retain the
 known terminal digests in the result.
@@ -93,7 +85,10 @@ public def graph [BEq α] [Hashable α]
     (payload : α → String)
     (edges : α → Array α)
     (known : Std.HashMap α String := {}) : Except String (Std.HashMap α String) := do
-  let components ← checkedComponents vertices identity edges known
+  let vertices ← checkGraph vertices identity edges known
+  -- Tarjan visits unknown prerequisites first. Known terminals are already hashed.
+  let components := Lean.SCC.scc vertices.toList fun vertex =>
+    ((uniqueArray (edges vertex)).filter fun target => !known.contains target).toList
   let mut result := known
   for component in components do
     let componentVertices := uniqueArray component.toArray

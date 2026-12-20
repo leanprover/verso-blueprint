@@ -432,7 +432,9 @@ private def publicLabelIssues (labels : Array Name) : Array Diagnostic := Id.run
 
 
 /-- Expand the selected policies before resolving use edges. Bind evidence
-only after elaborating all prerequisites and structural inputs. -/
+only after elaborating all prerequisites and structural inputs. Rendering
+runs this step before and after filling semantic descriptors. Policy expansion
+and use selection must depend only on the shared source inventory. -/
 private def prepare (facts : Facts) (policies : Array TranslationPolicy) :
     Except (Array Diagnostic) (Candidate × Array SelectedUse × Policies.Expanded) := do
   let collected := authoredContracts facts (proofRequests facts (nativeContracts facts))

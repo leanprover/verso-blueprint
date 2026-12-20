@@ -894,7 +894,6 @@ private def observeCore (p : Plan) (readFile : System.FilePath → IO String)
       -- The inventory contains all source associations, observations, and use edges.
       -- Only the private render path may defer encoding their semantic descriptors.
       let mut nativeEntries := entries (← native.get)
-      let mut documentedEntries := entries (← documented.get)
       if let some planDemand := demand? then
         let demand ← match planDemand inventory with
           | .ok demand => pure demand
@@ -909,14 +908,12 @@ private def observeCore (p : Plan) (readFile : System.FilePath → IO String)
         nativeEntries ← nativeEntries.mapM fun entry => do
           let .ok source := entry.result | return entry
           return { entry with result := .ok (← liftM (finish source)) }
-        documentedEntries ← documentedEntries.mapM fun entry => do
-          let .ok source := entry.result | return entry
-          let result ← liftM (finish source.toPrepared)
-          return { entry with result := .ok { source with toPrepared := result } }
         trace[blueprint.capture.inspection] "Native objects selected for fingerprints: {demand.size}"
       return .ok {
         documents := entries (← documents.get), native := nativeEntries
-        documented := documentedEntries
+        -- Replay consumes the compiled comment and owner here. Native
+        -- contracts select their declarations through nativeEntries.
+        documented := entries (← documented.get)
         checks := entries (← checks.get), specifications := entries (← specifications.get)
         goals := entries (← goals.get), expected := entries (← expected.get) }
 
@@ -929,9 +926,9 @@ def observe (p : Plan) (readFile : System.FilePath → IO String := IO.FS.readFi
     TermElabM (Except (Array Diagnostic) Observations) :=
   observeCore p readFile none
 
-/-- Consume the observations in the render elaborator. Only the elaborated
-term can be returned here. Replayable observations and standalone inventories
-always use full descriptors. -/
+/-- Internal render hook. Both callbacks are trusted. They must not save the
+facts or embed transient bindings in the term. Use `observe` or `collect` for
+reusable observations or standalone inventories with full descriptors. -/
 def elabProjection (raw : Raw)
     (demand : Facts → Except (Array Diagnostic) (Std.HashSet ObjectKey))
     (render : Facts → CaptureM Expr) : CaptureM Expr := do
