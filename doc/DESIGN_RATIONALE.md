@@ -536,6 +536,7 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Declaration snippets | Preview-data emission | content-hashed chunks in `-verso-data/snippets/`, stored through `declSnippetStore` | browser runtime and deck export. During generation, native panels and manifest validation share an index of the decoded chunks. Same-document grafts can look up individual chunks in the traversal state |
 | Typed preview bodies | Preview-data emission | content-hashed chunks in `-verso-data/bodies/`, stored through `previewBodyStore` | browser typed popups, grafts, Slides |
 | VIR program and runtime | `VersoBlueprintVir.resources.forSite` | `-verso-data/vir/<content id>.virres` and the runtime directory `-verso-data/vir/<content id>/` | browser runtime |
+| Manifest lookup precedence | `VersoBlueprint.Runtime.ManifestPolicy` | Derived at lookup from preview keys, labels, facets and defaults. Both resolvers index references by canonical and authored label in manifest order. The browser defers this until the first fallback. | VIR page clients and the native resolver |
 | Interaction state | Browser runtime | DOM state, plus runtime references for behaviour, React roots and request generations | previews, panels, graph controls, custom wrappers |
 
 Intentional projections, each kept for the reason given:
