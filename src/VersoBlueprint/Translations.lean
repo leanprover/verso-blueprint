@@ -761,13 +761,14 @@ private structure BindingDemand where
 
 -- Availability always follows every selection. This index controls only the
 -- structural parts and digests needed to bind an admitted requirement.
-private def Registry.bindingDemand (r : Registry) : BindingDemand := Id.run do
+private def bindingDemand (requirements : Array Requirement) (relationsIn : Array Translation)
+    (models : Array Realization) (objects : Std.HashMap ObjectKey ObjectObservation) : BindingDemand := Id.run do
   let mut subjects := {}
   let mut documents := {}
   let mut relations := {}
   let objectDocument? (key : ObjectKey) : Option DocumentKey :=
-    if key.context.system == some `lean then none else (r.objectIndex[key]?).bind (·.document)
-  for requirement in r.requirements do
+    if key.context.system == some `lean then none else (objects[key]?).bind (·.document)
+  for requirement in requirements do
     let subject := requirement.key.subject
     subjects := subjects.insert subject
     if let some relation := subject.translation? then
@@ -777,11 +778,11 @@ private def Registry.bindingDemand (r : Registry) : BindingDemand := Id.run do
         if document.context.system != some `lean then documents := documents.insert document
       if subject.realization?.isNone then
         if let some document := objectDocument? witness then documents := documents.insert document
-  for relation in r.translations do
+  for relation in relationsIn do
     if relations.contains relation.key then
       for endpoint in relation.source ++ relation.target do
         subjects := subjects.insert (.realization endpoint.realization)
-  for model in r.realizations do
+  for model in models do
     if model.isPlanned then continue
     let wholeModel := subjects.contains (.realization model.key)
     if wholeModel then
@@ -793,6 +794,31 @@ private def Registry.bindingDemand (r : Registry) : BindingDemand := Id.run do
       if subjects.contains subject then
         if let some document := objectDocument? declaration.object then documents := documents.insert document
   return { subjects, documents, relations }
+
+/-- The render projection consumes fresh native checks immediately. All other
+contracts, including dependency selections and reviews of entire endpoints,
+need the same semantic inputs as replay. A supplied observation always wins
+over the optimization, even when a fresh check is also available. -/
+def Input.renderDemand (input : Input) (fresh : Std.HashSet RequirementKey) :
+    Std.HashSet ObjectKey := Id.run do
+  let supplied := Std.HashSet.ofArray (input.evidence.map (·.value.requirement))
+  let required := input.requirements.filterMap fun record =>
+    let req := record.value
+    if record.provenance.generated && req.expected.isNativeDeclarationCheck &&
+        fresh.contains req.key && !supplied.contains req.key then none else some req
+  let demand := bindingDemand required (input.translations.map (·.value))
+    (input.realizations.map (·.value)) (indexBy (·.key) (input.objects.map (·.value)))
+  let mut objects : Std.HashSet ObjectKey := {}
+  for subject in demand.subjects do
+    if let .declaration _ object := subject then objects := objects.insert object
+  -- Never suppress a conflicting descriptor supplied by another producer.
+  for record in input.bindingInputs do
+    if let .declaration _ object := record.value.subject then
+      if record.value.name == NativeLean.statementContext || record.value.name == NativeLean.sourceContext then
+        objects := objects.insert object
+  -- A review can also select foreign endpoints. Their providers own their
+  -- content and they never require a Lean semantic descriptor.
+  return objects.filter (·.context.system == some `lean)
 
 /-- Resolve an owned declaration or document once for both its binding parts
 and availability. Role projections and endpoint order remain structural. -/
@@ -931,7 +957,8 @@ private def Registry.selectRequirementContent (r : Registry)
 /-- Prerequisite identities are in the requirement encoding. Their contents
 and evidence do not become selections of this contract. -/
 private def Registry.deriveBindings (r : Registry) (demandDriven : Bool) : Registry := Id.run do
-  let demand := if demandDriven then some r.bindingDemand else none
+  let demand := if demandDriven then
+    some (bindingDemand r.requirements r.translations r.realizations r.objectIndex) else none
   let documents := r.documents.foldl (fun out document =>
     out.insert document.key {
       parts := if demand.all (fun d => d.documents.contains document.key) then

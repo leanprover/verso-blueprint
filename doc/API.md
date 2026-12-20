@@ -1431,10 +1431,21 @@ dependency. `Snapshot.diagnostics` is the aggregate view, including unused
 authored-document errors. Node assessments select errors by the originating
 node or complete document identity (system, project and path), never by
 matching diagnostic text. These diagnostics do not change completion policy.
+
+Use `Assessment.run` or `Capture.observe` for reusable evidence. During
+`blueprint_render_model%`, capture can consume a fresh native check immediately
+and skip its fingerprint. It still checks dependency availability and computes
+full fingerprints for supplied evidence, reviews and dependency selections.
+The render model publishes the resulting judgments. Temporary bindings from
+the render callback must stay local to that evaluation.
+
 For bounded performance diagnosis, `set_option trace.blueprint.capture.semantic true`
-reports each semantic request's roots, content scope, elapsed time, raw heartbeat delta and
+reports each fingerprint request's roots, content scope, elapsed time, raw heartbeat delta and
 committed cache sizes, with progress after the first and every 1,024 collected
 declarations. Progress counts are temporary work, not published evidence.
+Availability-only walks do not appear in this trace. During rendering,
+`trace.blueprint.capture.inspection` reports how many Lean objects were
+selected for fingerprinting alongside the declaration inspection counts.
 Raw heartbeats use Lean's internal units (1,000 per user-facing heartbeat).
 This trace is independently opt-in; `trace.blueprint.capture` alone does not
 enable it. Tracing changes neither the budget nor rollback behavior.

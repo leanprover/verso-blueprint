@@ -38,20 +38,11 @@ private def uniqueArray [BEq α] [Hashable α] (values : Array α) : Array α :=
 private def duplicateIdentityError (identity : String) : String :=
   s!"Distinct Merkle vertices share identity '{identity}'"
 
-/-- Compute content digests for all supplied unknown vertices and retain the
-known terminal digests in the result.
-
-The graph must contain every reachable unknown successor; an edge may instead
-end at a key in `known`. Identities must be unique across both maps and the
-unknown vertex array. Supplying a known key again as an unknown vertex is an
-error, so cached values cannot silently override newly supplied content.
--/
-public def graph [BEq α] [Hashable α]
-    (vertices : Array α)
-    (identity : α → String)
-    (payload : α → String)
-    (edges : α → Array α)
-    (known : Std.HashMap α String := {}) : Except String (Std.HashMap α String) := do
+/-- Check identities and coverage even when the caller only needs availability.
+Cached terminals need only membership here, never their digest values. -/
+public def checkedComponents [BEq α] [Hashable α] (vertices : Array α)
+    (identity : α → String) (edges : α → Array α) (known : Std.HashMap α β) :
+    Except String (List (List α)) := do
   let vertices := uniqueArray vertices
   let mut identityOwners : Std.HashMap String α := {}
   let knownEntries := known.toArray.qsort fun a b => identity a.1 < identity b.1
@@ -85,8 +76,24 @@ public def graph [BEq α] [Hashable α]
 
   -- Lean.SCC uses Tarjan's algorithm and returns SCCs in dependency-first
   -- order for this source-to-prerequisite edge orientation.
-  let components := Lean.SCC.scc vertices.toList
+  return Lean.SCC.scc vertices.toList
     (fun vertex => (successors.getD vertex #[]).toList)
+
+/-- Compute content digests for all supplied unknown vertices and retain the
+known terminal digests in the result.
+
+The graph must contain every reachable unknown successor; an edge may instead
+end at a key in `known`. Identities must be unique across both maps and the
+unknown vertex array. Supplying a known key again as an unknown vertex is an
+error, so cached values cannot silently override newly supplied content.
+-/
+public def graph [BEq α] [Hashable α]
+    (vertices : Array α)
+    (identity : α → String)
+    (payload : α → String)
+    (edges : α → Array α)
+    (known : Std.HashMap α String := {}) : Except String (Std.HashMap α String) := do
+  let components ← checkedComponents vertices identity edges known
   let mut result := known
   for component in components do
     let componentVertices := uniqueArray component.toArray

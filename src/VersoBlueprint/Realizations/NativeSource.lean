@@ -116,26 +116,23 @@ private def ownDocstringMetadata (name : Name) : CoreM (Except Diagnostic (Strin
     return .error <| issue DiagnosticCode.inheritedDocstring name
       "Compiled docstring is inherited from another declaration"
 
-private def preparedAt (request : Request) (ranges : DeclarationRanges) (info : ConstantInfo)
-    (semantics : NativeLean.SemanticContext) : CoreM Prepared := do
-  let context : Context := ⟨some `lean, request.project⟩
-  let roles ← NativeLean.declarationRoles info
-  let statement ← semantics .statement request.project #[request.canonical]
-  let semantics ← semantics .implementation request.project #[request.canonical]
-  return {
-    canonical := request.canonical, declaration := ⟨context, request.canonical.toString⟩
-    roles := roles.map NativeLean.NativeRole.toName, moduleName := request.moduleName, ranges
-    semanticContext := semantics.toOption, statementContext := statement.toOption
-    semanticDiagnostics := canonical ((match semantics with | .ok _ => #[] | .error issue => #[issue]) ++
+/-- Fingerprint both projections of an already verified source association. -/
+def Prepared.withSemantics (source : Prepared) (semantics : NativeLean.SemanticContext) :
+    CoreM Prepared := do
+  let project := source.declaration.context.project
+  let statement ← semantics .statement project #[source.canonical]
+  let implementation ← semantics .implementation project #[source.canonical]
+  return { source with
+    semanticContext := implementation.toOption, statementContext := statement.toOption
+    semanticDiagnostics := Realizations.canonical ((match implementation with | .ok _ => #[] | .error issue => #[issue]) ++
       (match statement with | .ok _ => #[] | .error issue => #[issue])) }
 
 private def environmentRanges (request : Request) : CoreM (Except Diagnostic DeclarationRanges) := do
   return checkedSourceRanges request.canonical request.range? request.selectionRange?
     (← findDeclarationRanges? request.canonical)
 
-/-- Prepare an owned declaration from compiled identity, ranges and semantics. -/
-def prepare (request : Request)
-    (semantics : NativeLean.SemanticContext := NativeLean.semanticContext) :
+/-- Verify ownership and ranges before planning which descriptors are needed. -/
+def identify (request : Request) :
     CoreM (Except Diagnostic Prepared) := do
   let info ← match ← checkOwner request with
     | .ok info => pure info
@@ -143,7 +140,19 @@ def prepare (request : Request)
   let ranges ← match ← environmentRanges request with
     | .ok ranges => pure ranges
     | .error diagnostic => return .error diagnostic
-  return .ok (← preparedAt request ranges info semantics)
+  let roles ← NativeLean.declarationRoles info
+  return .ok {
+    canonical := request.canonical
+    declaration := ⟨⟨some `lean, request.project⟩, request.canonical.toString⟩
+    roles := roles.map NativeLean.NativeRole.toName, moduleName := request.moduleName, ranges }
+
+/-- Prepare an owned declaration from compiled identity, ranges and semantics. -/
+def prepare (request : Request)
+    (semantics : NativeLean.SemanticContext := NativeLean.semanticContext) :
+    CoreM (Except Diagnostic Prepared) := do
+  match ← identify request with
+  | .error d => return .error d
+  | .ok source => return .ok (← source.withSemantics semantics)
 
 /-- Compile the selected comment independently of the selection's owner and package checks. -/
 def compileDocstring (name : Name) (doc : String ⊕ Lean.VersoDocString) :
@@ -159,15 +168,12 @@ def compileDocstring (name : Name) (doc : String ⊕ Lean.VersoDocString) :
     directUses := Docstring.directUses doc }
 
 /-- Verify this request before using the capture's shared docstring conversion. -/
-def prepareDocumented (request : Request)
-    (semantics : NativeLean.SemanticContext := NativeLean.semanticContext)
-    (compile : Name → (String ⊕ Lean.VersoDocString) → CoreM CompiledDocstring := compileDocstring) :
+def identifyDocumented (request : Request)
+    (compile : Name → (String ⊕ Lean.VersoDocString) → CoreM CompiledDocstring)
+    (finish : Prepared → CoreM Prepared := pure) :
     CoreM (Except Diagnostic Documented) := do
-  let info ← match ← checkOwner request with
-    | .ok info => pure info
-    | .error diagnostic => return .error diagnostic
-  let ranges ← match ← environmentRanges request with
-    | .ok ranges => pure ranges
+  let source ← match ← identify request with
+    | .ok source => pure source
     | .error diagnostic => return .error diagnostic
   let doc ← match ← ownDocstringMetadata request.canonical with
     | .ok doc => pure doc
@@ -175,7 +181,14 @@ def prepareDocumented (request : Request)
   unless Docstring.isNonEmpty doc do
     return .error <| issue DiagnosticCode.missingDocstring request.canonical "Empty compiled docstring"
   return .ok {
-    toPrepared := ← preparedAt request ranges info semantics
+    toPrepared := ← finish source
     toCompiledDocstring := ← compile request.canonical doc }
+
+/-- Include the exact descriptors when returning a reusable documented source. -/
+def prepareDocumented (request : Request)
+    (semantics : NativeLean.SemanticContext := NativeLean.semanticContext)
+    (compile : Name → (String ⊕ Lean.VersoDocString) → CoreM CompiledDocstring := compileDocstring) :
+    CoreM (Except Diagnostic Documented) :=
+  identifyDocumented request compile (·.withSemantics semantics)
 
 end Informal.Realizations.NativeSource

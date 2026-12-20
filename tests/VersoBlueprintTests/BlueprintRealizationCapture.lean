@@ -21,6 +21,10 @@ namespace RealizationCaptureFixture
 -- Recipe steps are projections of raw registrations, never independent inputs.
 #check_failure (fun (p : Informal.Realizations.Capture.Plan) => { p with ordinary := #[] })
 
+-- Neither render helper can be used as a shortcut to replayable evidence.
+#check_failure (Assessment.elabRender fun snapshot => pure snapshot)
+#check_failure (fun raw => Capture.elabProjection raw (fun _ => .ok {}) fun facts => pure facts)
+
 /-- Native validity does not require an independent restatement. -/
 @[blueprint "capture.complete"]
 theorem complete : True := True.intro
@@ -116,6 +120,24 @@ run_cmd liftTermElabM do
   let nativeInventory (s : Assessment.Snapshot) := s.nativeChecks.map fun c =>
     (c.declaration, c.kind, c.statement, c.body, c.status)
   ensure (nativeInventory snapshot == nativeInventory replay) "Observation order changed native inventory"
+  let published (s : Assessment.Snapshot) :=
+    let (counts, frontier, documents) := s.completionWithFrontier
+    toJson (counts.progress, frontier, documents)
+  let _ ← Assessment.elabRender fun projected => do
+    ensure (nativeInventory snapshot == nativeInventory projected &&
+        snapshot.sourceDiagnostics == projected.sourceDiagnostics &&
+        published snapshot == published projected &&
+        snapshot.registry.nodes.all fun node =>
+          snapshot.assessmentFor node.label == projected.assessmentFor node.label)
+      "Fresh render projection changed validation, diagnostics or the published frontier"
+    ensure (projected.registry.bindingInputs.size < snapshot.registry.bindingInputs.size)
+      "The fresh render fixture must exercise deferred native fingerprints"
+    let selections := snapshot.registry.requirements.filter (·.expected == .check dependencySelectionValidator)
+    ensure (!selections.isEmpty && selections.all fun r =>
+        (snapshot.registry.bindingFor r.key).isSome &&
+        projected.registry.bindingFor r.key == snapshot.registry.bindingFor r.key)
+      "Dependency selections lost their exact bindings during render"
+    return mkConst ``Unit.unit
   -- Answers are identified by the request they answer, not by a plan position.
   -- A separately built plan of the same source state, whose requests sit at
   -- different positions, accepts the same answers and yields the same snapshot.

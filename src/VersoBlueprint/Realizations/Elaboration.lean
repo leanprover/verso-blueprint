@@ -433,7 +433,8 @@ private def publicLabelIssues (labels : Array Name) : Array Diagnostic := Id.run
 
 /-- Expand the selected policies before resolving use edges. Bind evidence
 only after elaborating all prerequisites and structural inputs. -/
-def assess (facts : Facts) (policies : Array TranslationPolicy) : Except (Array Diagnostic) Snapshot := do
+private def prepare (facts : Facts) (policies : Array TranslationPolicy) :
+    Except (Array Diagnostic) (Candidate × Array SelectedUse × Policies.Expanded) := do
   let collected := authoredContracts facts (proofRequests facts (nativeContracts facts))
   let labels := collected.input.nodes.map (·.value.label) ++ collected.uses.map (fun use => use.target.node)
   let groups := collected.input.nodes.filterMap fun record =>
@@ -458,6 +459,19 @@ def assess (facts : Facts) (policies : Array TranslationPolicy) : Except (Array 
     else diagnostics
   let collected := connectUses { collected with sourceDiagnostics } uses
   let collected := attachOwnTypeObservations collected
+  return (collected, uses, expanded)
+
+/-- Plan from the resolved inventory before binding evidence. Expanding the actual
+policies and use edges here avoids guessing demand from source syntax. -/
+def renderDemand (facts : Facts) (policies : Array TranslationPolicy) :
+    Except (Array Diagnostic) (Std.HashSet ObjectKey) := do
+  let (candidate, _, _) ← prepare facts policies
+  let fresh := candidate.observations.foldl (init := {}) fun out (_, key, _) => out.insert key
+  return candidate.input.renderDemand fresh
+
+/-- Bind only after all prerequisites and structural inputs have been elaborated. -/
+def assess (facts : Facts) (policies : Array TranslationPolicy) : Except (Array Diagnostic) Snapshot := do
+  let (collected, uses, expanded) ← prepare facts policies
   let registry ← admitWithEvidence collected.input fun bindingFor =>
     collected.observations.mapM fun (provenance, key, observation) => do
       let some binding := bindingFor key

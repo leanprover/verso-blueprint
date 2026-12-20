@@ -90,41 +90,48 @@ open terms. This descriptor never substitutes for kernel/definitional checks. -/
 def fingerprint (expression : Expr) : String :=
   (expressionDigest {} expression).run' {}
 
-private def shape (committed : @& Expressions) (info : ConstantInfo) : StateM Expressions (String × Array Name) := do
-  let (tag, parts, extra) ← match info with
-    | .axiomInfo _ => pure ("axiom", #[], #[])
-    | .thmInfo value => pure ("theorem", #[namesDigest "lean.names.all.v1" value.all], value.all.toArray)
-    | .opaqueInfo value => pure ("opaque", #[namesDigest "lean.names.all.v1" value.all], value.all.toArray)
+private def shapeDependencies : ConstantInfo → Array Name
+  | .thmInfo v => v.all.toArray
+  | .defnInfo v => v.all.toArray
+  | .opaqueInfo v => v.all.toArray
+  | .inductInfo v => v.all.toArray ++ v.ctors.toArray
+  | .ctorInfo v => #[v.induct]
+  | .recInfo v => v.all.toArray ++ v.rules.toArray.flatMap (fun rule => #[rule.ctor] ++ rule.rhs.getUsedConstants)
+  | .axiomInfo _ | .quotInfo _ => #[]
+
+private def shape (committed : @& Expressions) (info : ConstantInfo) : StateM Expressions String := do
+  let (tag, parts) ← match info with
+    | .axiomInfo _ => pure ("axiom", #[])
+    | .thmInfo value => pure ("theorem", #[namesDigest "lean.names.all.v1" value.all])
+    | .opaqueInfo value => pure ("opaque", #[namesDigest "lean.names.all.v1" value.all])
     | .defnInfo value =>
       let hints := match value.hints with
         | .abbrev => "abbrev"
         | .opaque => "opaque"
         | .regular height => "regular:" ++ toString height
-      pure ("definition", #[hints, safetyTag value.safety, namesDigest "lean.names.all.v1" value.all], value.all.toArray)
+      pure ("definition", #[hints, safetyTag value.safety, namesDigest "lean.names.all.v1" value.all])
     | .inductInfo value => pure ("inductive", #[
         namesDigest "lean.names.all.v1" value.all,
         namesDigest "lean.names.ctors.v1" value.ctors,
         toString value.numParams, toString value.numIndices, toString value.numNested,
-        boolTag value.isRec, boolTag value.isReflexive],
-        value.all.toArray ++ value.ctors.toArray)
+        boolTag value.isRec, boolTag value.isReflexive])
     | .ctorInfo value => pure ("constructor", #[Vir.nameKey value.induct,
-        toString value.cidx, toString value.numParams, toString value.numFields], #[value.induct])
+        toString value.cidx, toString value.numParams, toString value.numFields])
     | .recInfo value => do
       let rules ← value.rules.toArray.mapM fun rule => do
         pure <| SHA256.tagged "lean.recursor.rule.v1" #[Vir.nameKey rule.ctor, toString rule.nfields,
           ← expressionDigest committed rule.rhs]
       pure ("recursor", #[namesDigest "lean.names.all.v1" value.all,
         toString value.numParams, toString value.numIndices, toString value.numMotives,
-        toString value.numMinors, boolTag value.k] ++ rules,
-        value.all.toArray ++ value.rules.toArray.flatMap (fun rule => #[rule.ctor] ++ rule.rhs.getUsedConstants))
+        toString value.numMinors, boolTag value.k] ++ rules)
     | .quotInfo value =>
       let kind := match value.kind with
         | .type => "type"
         | .ctor => "constructor"
         | .lift => "lift"
         | .ind => "induction"
-      pure ("quotient", #[kind], #[])
-  return (SHA256.tagged ("lean.declaration.shape.v1." ++ tag) parts, extra)
+      pure ("quotient", #[kind])
+  return SHA256.tagged ("lean.declaration.shape.v1." ++ tag) parts
 
 private structure State where
   expressions : Expressions := {}
@@ -152,15 +159,23 @@ private def unavailable (name : Name) (message : String) : Diagnostic :=
 
 initialize registerTraceClass `blueprint.capture.semantic
 
-private def computeDelta (env : Environment) (committed : @& State) (project : Name)
+private structure Entry where
+  info : ConstantInfo
+  proofValued : Bool
+  body : Option Expr
+  dependencies : Array Name
+  deriving Inhabited
+
+private structure Reachable where
+  typeRoots : Std.HashMap Name ConstantInfo
+  ownBodies : Array (Name × Expr)
+  entries : Std.HashMap Name Entry
+
+/-- Both source diagnostics and fingerprints inspect the same checked graph.
+Only previously successful walks in the same immutable environment are terminals. -/
+private def discover (env : Environment) (known : Name → Bool)
     (roots : Array Name) (scope : ContentScope) (tracing : Bool) :
-    CoreM (Except Diagnostic (String × Expressions × Std.HashMap Name String)) := do
-  -- Read committed memo tables without mutating them, accumulating only newly
-  -- discovered entries in request-local deltas. The caller drops its reference
-  -- to `committed` before merging the deltas in place on success, avoiding both
-  -- copy-on-write duplication of the committed tables and partial writes on error.
-  let mut deltaExpressions : Expressions := {}
-  let mut deltaDeclarations : Std.HashMap Name String := {}
+    CoreM (Except Diagnostic Reachable) := do
   let mut todo : Array Name := #[]
   let mut typeRoots : Std.HashMap Name ConstantInfo := {}
   for name in roots do
@@ -192,13 +207,11 @@ private def computeDelta (env : Environment) (committed : @& State) (project : N
           return .error <| unavailable name "Selected implementation contains unresolved variables"
         ownBodies := ownBodies.push (name, body)
         todo := todo ++ body.getUsedConstants
-  let mut seen : NameSet := {}
-  let mut entries : Std.HashMap Name (String × Array Name) := {}
+  let mut entries : Std.HashMap Name Entry := {}
   while !todo.isEmpty do
     let name := todo.back!
     todo := todo.pop
-    if seen.contains name || committed.declarations.contains name then continue
-    seen := seen.insert name
+    if entries.contains name || known name then continue
     let some info := env.checked.get.find? name
       | return .error <| unavailable name "Semantic dependency is not in the current checked environment"
     -- Proof-valued definitions/opaque constants have the same statement boundary
@@ -214,35 +227,92 @@ private def computeDelta (env : Environment) (committed : @& State) (project : N
     if info.type.hasFVar || info.type.hasMVar || info.type.hasLevelMVar ||
         body.any (fun value => value.hasFVar || value.hasMVar || value.hasLevelMVar) then
       return .error <| unavailable name "Checked semantic declaration contains unresolved variables"
-    let encode : StateM Expressions (String × Array Name) := do
-      let (kind, extra) ← if proofValued then pure ("proof-type-v2", #[]) else shape committed.expressions info
+    let extra := if proofValued then #[] else shapeDependencies info
+    let dependencies := info.type.getUsedConstants ++
+      (body.map Expr.getUsedConstants).getD #[] ++ extra
+    entries := entries.insert name { info, proofValued, body, dependencies }
+    todo := todo ++ dependencies
+    if tracing && (entries.size == 1 || entries.size % 1024 == 0) then
+      trace[blueprint.capture.semantic]
+        "collected={entries.size} pending={todo.size} last={name}"
+  return .ok { typeRoots, ownBodies, entries }
+
+private def Reachable.terminals (graph : Reachable) (known : Std.HashMap Name α) : Std.HashMap Name α :=
+  graph.entries.fold (init := {}) fun out _ entry =>
+    entry.dependencies.foldl (fun out name => match known[name]? with
+      | some value => out.insert name value
+      | none => out) out
+
+private def graphIssue (message : String) : Diagnostic :=
+  { code := "invalid-semantic-graph", subject := "native", message }
+
+private def checkSession (env : Environment) (project : Name) (roots : Array Name) :
+    CoreM (Except Diagnostic Unit) := do
+  if project.isAnonymous || roots.isEmpty then
+    return .error {
+      code := "invalid-semantic-context"
+      subject := "native"
+      message := "Semantic capture requires explicit project and declaration roots" }
+  unless unsafe ptrEq (← getEnv) env do
+    return .error {
+      code := "semantic-session-mismatch"
+      subject := "native"
+      message := "Semantic session belongs to another environment snapshot; create a fresh session" }
+  return .ok ()
+
+/-- Validate the context without encoding expressions. A checked terminal never
+supplies a digest. The two memo tables are deliberately disjoint. -/
+def newAvailabilityCheck : CoreM (ContentScope → Name → Array Name → CoreM (Option Diagnostic)) := do
+  let env ← getEnv
+  let checked ← IO.mkRef ({} : Std.HashMap Name Unit)
+  return fun scope project roots => do
+    if let .error issue ← checkSession env project roots then return some issue
+    let known ← checked.get
+    match ← discover env known.contains roots scope false with
+    | .error issue => return some issue
+    | .ok graph =>
+      if graph.entries.isEmpty then return none
+      match Merkle.checkedComponents graph.entries.keysArray Vir.nameKey
+          (fun n => (graph.entries[n]!).dependencies) (graph.terminals known) with
+      | .error message => return some (graphIssue message)
+      | .ok _ =>
+        checked.modify fun all => graph.entries.fold (init := all) fun out name _ => out.insert name ()
+        return none
+
+private def computeDelta (env : Environment) (committed : @& State) (project : Name)
+    (roots : Array Name) (scope : ContentScope) (tracing : Bool) :
+    CoreM (Except Diagnostic (String × Expressions × Std.HashMap Name String)) := do
+  -- Read committed memo tables without mutating them, accumulating only newly
+  -- discovered entries in request-local deltas. The caller drops its reference
+  -- to `committed` before merging the deltas in place on success, avoiding both
+  -- copy-on-write duplication of the committed tables and partial writes on error.
+  let mut deltaExpressions : Expressions := {}
+  let mut deltaDeclarations : Std.HashMap Name String := {}
+  let graph ← match ← discover env committed.declarations.contains roots scope tracing with
+    | .ok graph => pure graph
+    | .error issue => return .error issue
+  let { typeRoots, ownBodies, entries } := graph
+  let mut payloads : Std.HashMap Name String := {}
+  for (name, entry) in entries do
+    let { info, proofValued, body, .. } := entry
+    let encode : StateM Expressions String := do
+      let kind ← if proofValued then pure "proof-type-v2" else shape committed.expressions info
       let type ← expressionDigest committed.expressions info.type
       let value ← match body with
         | some value => pure <| SHA256.tagged "lean.body.present.v1" #[← expressionDigest committed.expressions value]
         | none => pure <| SHA256.tagged "lean.body.absent.v1" #[]
-      return (SHA256.tagged "lean.statement.v2"
+      return SHA256.tagged "lean.statement.v2"
         #[Vir.nameKey name, namesDigest "lean.names.levelParams.v1" info.levelParams,
-          type, value, boolTag info.isUnsafe, kind], extra)
-    let ((payload, extra), updatedExpressions) := encode.run deltaExpressions
+          type, value, boolTag info.isUnsafe, kind]
+    let (payload, updatedExpressions) := encode.run deltaExpressions
     deltaExpressions := updatedExpressions
-    let dependencies := info.type.getUsedConstants ++
-      (body.map Expr.getUsedConstants).getD #[] ++ extra
-    entries := entries.insert name (payload, dependencies)
-    todo := todo ++ dependencies
-    if tracing && (entries.size == 1 || entries.size % 1024 == 0) then
-      trace[blueprint.capture.semantic]
-        "collected={entries.size} expressions={committed.expressions.expressions.size + deltaExpressions.expressions.size} pending={todo.size} last={name}"
+    payloads := payloads.insert name payload
   if !entries.isEmpty then
-    -- Pass only touched cached terminals, not the whole accumulated session.
-    let terminals := entries.fold (init := {}) fun out _ (_, dependencies) =>
-      dependencies.foldl (fun out name => match committed.declarations[name]? with
-        | some digest => out.insert name digest
-        | none => out) out
-    let graph := Merkle.graph entries.keysArray Vir.nameKey
-      (fun name => (entries[name]!).1) (fun name => (entries[name]!).2) terminals
-    let computed ← match graph with
+    let computed ← match Merkle.graph entries.keysArray Vir.nameKey
+        (fun name => payloads[name]!) (fun name => (entries[name]!).dependencies)
+        (graph.terminals committed.declarations) with
       | .ok digests => pure digests
-      | .error message => return .error { code := "invalid-semantic-graph", subject := "native", message }
+      | .error message => return .error (graphIssue message)
     deltaDeclarations := entries.fold (init := deltaDeclarations) fun out name _ =>
       out.insert name computed[name]!
   let declarationDigest! (name : Name) : String :=
@@ -311,16 +381,7 @@ private def commitDelta (ref : IO.Ref State)
 private def Session.collectContext (session : Session) (project : Name) (roots : Array Name)
     (scope : ContentScope) (tracing : Bool) :
     CoreM (Except Diagnostic String) := do
-  if project.isAnonymous || roots.isEmpty then
-    return .error {
-      code := "invalid-semantic-context"
-      subject := "native"
-      message := "Semantic capture requires explicit project and declaration roots" }
-  unless unsafe ptrEq (← getEnv) session.environment do
-    return .error {
-      code := "semantic-session-mismatch"
-      subject := "native"
-      message := "Semantic session belongs to another environment snapshot; create a fresh session" }
+  if let .error issue ← checkSession session.environment project roots then return .error issue
   match ← computeRequest session project roots scope tracing with
   | .error err => return .error err
   | .ok (digest, deltaExpressions, deltaDeclarations) =>

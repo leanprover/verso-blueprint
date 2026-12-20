@@ -19,27 +19,45 @@ def evaluate (p : Plan) (observations : Observations) : Except (Array Diagnostic
 
 initialize registerTraceClass `blueprint.capture
 
-/-- Collect fresh facts and elaborate them under the configured policies.
-Collection timings include both source providers and replay. -/
-def run : TermElabM (Except (Array Diagnostic) Snapshot) := do
+private def configured : CaptureM (Raw × Array TranslationPolicy) := do
   let state ← match ← Environment.resolveInventory.run with
     | .ok state => pure state
-    | .error issue => return .error #[issue]
-  let selected ← match ← Environment.configuredPolicies state with
+    | .error issue => throwThe (Array Diagnostic) #[issue]
+  let policies ← match ← Environment.configuredPolicies state with
     | .ok selected => pure selected
-    | .error issue => return .error #[issue]
-  let started ← IO.monoMsNow
-  let observed ← collect (Raw.ofState state)
+    | .error issue => throwThe (Array Diagnostic) #[issue]
+  return (Raw.ofState state, policies)
+
+private def assess (started : Nat) (facts : Facts) (policies : Array TranslationPolicy) :
+    CaptureM Snapshot := do
   let observedAt ← IO.monoMsNow
   trace[blueprint.capture] "collect: {observedAt - started} ms"
-  match observed with
-  | .error issues => return .error issues
-  | .ok facts =>
-    let result := Elaboration.assess facts selected
-    -- Force pure evaluation before sampling the end of the phase.
-    let ok := result.isOk
-    let evaluatedAt ← IO.monoMsNow
-    trace[blueprint.capture] "elaborate: {evaluatedAt - observedAt} ms (success: {ok})"
-    return result
+  let result := Elaboration.assess facts policies
+  -- Force pure evaluation before sampling the end of the phase.
+  let ok := result.isOk
+  let evaluatedAt ← IO.monoMsNow
+  trace[blueprint.capture] "elaborate: {evaluatedAt - observedAt} ms (success: {ok})"
+  ExceptT.mk (pure result)
+
+/-- Standalone snapshots always carry the complete content bindings. -/
+def run : TermElabM (Except (Array Diagnostic) Snapshot) := do
+  let action : CaptureM Snapshot := do
+    let (raw, policies) ← configured
+    let started ← IO.monoMsNow
+    assess started (← ExceptT.mk (collect raw)) policies
+  action.run
+
+/-- Plan and assess under the same policies. The snapshot is local to the
+render callback, which must return an elaborated term instead of evidence. -/
+def elabRender (render : Snapshot → TermElabM Expr) : TermElabM Expr := do
+  let action : CaptureM Expr := do
+    let (raw, policies) ← configured
+    let started ← IO.monoMsNow
+    elabProjection raw (Elaboration.renderDemand · policies) fun facts => do
+      let snapshot ← assess started facts policies
+      liftM (render snapshot)
+  match ← action.run with
+  | .ok term => return term
+  | .error issues => throwError m!"Cannot capture Blueprint realization state: {repr issues}"
 
 end Informal.Realizations.Assessment
