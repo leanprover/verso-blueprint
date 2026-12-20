@@ -1308,8 +1308,11 @@ def Index.findEntry? (index : Index) (key : String) : Option Entry :=
 over-quoting) or by the literal simple-name public spelling (`Label.publicString`). -/
 private def lookupNode? {α : Type} (find? : Name → Option α) (label : String) : Option α :=
   let parsed := label.toName
-  let canonical := if !parsed.isAnonymous && parsed.toString == label then find? parsed else none
-  canonical <|> find? (Name.mkSimple label)
+  let literal := Name.mkSimple label
+  if parsed == literal || parsed.isAnonymous || parsed.toString != label then
+    find? literal
+  else
+    find? parsed <|> find? literal
 
 def Index.findNodeRow? (index : Index) (label : String) : Option NodeRow :=
   lookupNode? index.nodesByLabel.get? label

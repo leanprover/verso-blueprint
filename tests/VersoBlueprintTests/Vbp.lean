@@ -3944,16 +3944,17 @@ end TypedFrontier
       unless code == 0 &&
           parsed.toOption.any (fun j => (jsonField? j "error").isNone && (jsonField? j "target").isSome) do
         throw <| IO.userError s!"CLI frontier failed for {cliArgs}: code={code}, out={out}"
-    -- Ensure `--` escape stays scoped to `frontier` and does not break `node -- --site <dir>`.
-    for nodeArgs in [
-      ["query", "--site", siteDir.toString, "node", "--"],
-      ["query", "node", "--", "--site", siteDir.toString]
+    -- A literal `--` is a node label here. Quoting protects a label named `--site`.
+    for (nodeArgs, expectedLabel) in [
+      (["query", "--site", siteDir.toString, "node", "--"], "--"),
+      (["query", "node", "--", "--site", siteDir.toString], "--"),
+      (["query", "status", "«--site»", "--site", siteDir.toString], "--site")
     ] do
       let (out, code) ← IO.FS.withIsolatedStreams (VersoBlueprint.Vbp.Main.main nodeArgs)
       let parsed := Json.parse out
       unless code == 0 &&
-          parsed.toOption.any (fun j => (jsonField? j "error").isNone && jsonStringField? j "label" == some "--") do
-        throw <| IO.userError s!"CLI node '--' failed for {nodeArgs}: code={code}, out={out}"
+          parsed.toOption.any (fun j => (jsonField? j "error").isNone && jsonStringField? j "label" == some expectedLabel) do
+        throw <| IO.userError s!"CLI lookup of '{expectedLabel}' failed for {nodeArgs}: code={code}, out={out}"
   -- Compact references must distinguish dot-colliding format/role pairs and distinct ObjectKey contexts.
   let rootKey : Informal.Realizations.RealizationKey := ⟨label "injective_root", `P, `verso, `statement⟩
   let ambigA : Informal.Realizations.RealizationKey := ⟨label "injective_dep", `P, `custom.lang, `proof⟩
