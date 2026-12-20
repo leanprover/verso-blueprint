@@ -334,8 +334,7 @@ export function disposePageUi() {
     hashListenerBound = false;
   }
   bootstrapBound = false;
-  // Strict LIFO teardown: unmount React roots and cancel controller state
-  // before releasing cached JSL snippet chunk handles.
+  // Unmount React roots and cancel controller work before clearing chunk caches.
   if (mountedController) {
     const ctrl = mountedController;
     mountedController = null;

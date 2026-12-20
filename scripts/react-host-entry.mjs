@@ -7,7 +7,6 @@
 
 import * as React from "react";
 import { renderFormula } from "../src/VersoBlueprint/Commands/preview-runtime-hydration.mjs";
-import { createRoot } from "react-dom/client";
 
 import { createHostLifecycle } from "../.lake/packages/lean_vir/web/src/host/vir-active-host-bindings.js";
 import { createBrowserReactHostBindings } from "../.lake/packages/lean_vir/web/src/vir-react-host-bindings.js";
@@ -42,5 +41,3 @@ export function createMathComponent(katex, { prelude = "" } = {}) {
     });
   };
 }
-
-export { React, createRoot };
