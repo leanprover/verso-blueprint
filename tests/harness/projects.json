@@ -68,7 +68,7 @@
           "release": "v4.37.0",
           "ref": "bc8f671ce105ac4aa231784e37b7dd24d690fbd1",
           "reference_toolchain": "v4.37.0-rc2",
-          "publish_reference": true
+          "publish_reference": false
         }
       ],
       "generate_command": [
