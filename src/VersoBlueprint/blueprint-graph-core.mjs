@@ -129,8 +129,7 @@ export function readGraphJsonScript(root, selector) {
 }
 
 /**
- * Read an embedded JSON descriptor. Catch native SyntaxError here because
- * host exceptions can bypass a VIR caller's Lean exception handler.
+ * Read a graph descriptor, returning null for missing or malformed JSON.
  * @param {Element | null} node
  * @returns {unknown | null}
  */

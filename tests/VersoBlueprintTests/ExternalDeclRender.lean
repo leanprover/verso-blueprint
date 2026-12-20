@@ -955,26 +955,6 @@ including with three contributors (`A` and `C` identical, `B` differing). -/
     conflictBCA.conflicts == #[expectedConflict] &&
     conflictCBA.conflicts == #[expectedConflict]
 
-/- `ExternalDeclSnippets.install` replaces its traversal domain cleanly, including
-when installing an empty model after a populated one. -/
-/-- info: true -/
-#guard_msgs in
-#eval
-  show CoreM Bool from do
-    let env ← getEnv
-    let some cinfo := env.find? `Nat.add | return false
-    let .ok payload ← (Informal.DeclSnippet.captureDeclPayload `Nat.add cinfo).run'
-      | return false
-    let .ok storeA := Informal.DeclSnippet.RenderExternalDeclSnippets.ofPayloads #[(`Nat.add, payload)]
-      | return false
-    let initial : Verso.Genre.Manual.TraverseState := Verso.Genre.Manual.TraverseState.initialize {}
-    let withA := Informal.TraversalIndex.ExternalDeclSnippets.install initial storeA
-    let withEmpty := Informal.TraversalIndex.ExternalDeclSnippets.install withA {}
-    return Informal.TraversalIndex.ExternalDeclSnippets.hasSnippet withA `Nat.add &&
-      (Informal.TraversalIndex.ExternalDeclSnippets.lookupSnippet? withA `Nat.add).isSome &&
-      !Informal.TraversalIndex.ExternalDeclSnippets.hasSnippet withEmpty `Nat.add &&
-      (Informal.TraversalIndex.ExternalDeclSnippets.lookupSnippet? withEmpty `Nat.add).isNone
-
 /-- Project-owned `refreshExternalRefSourceHref` + `externalDeclHeaderSourceOfRef?`
 passes the resolved origin link directly when rendering, while `present = false` and
 explicit `renderError?` always take precedence over stored canonical snippets. -/

@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+import Vir.Compiler.Interface.JsonSafeReader
 import VersoBlueprint.Cite
 import VersoBlueprint.DeclSnippet
 import VersoBlueprint.Informal.Reference
@@ -35,8 +36,9 @@ deriving instance Lean.ToJson, Lean.FromJson for ResolvedReference
 abbrev ManualBodyChunk := BodyChunk PreviewSource.ManualBlock
 
 run_elab do
-  Vir.Interface.JsonSafeWriter.generate `Informal.PreviewBody.encodeChunk
-    (Lean.mkConst ``Informal.PreviewBody.ManualBodyChunk)
+  let chunk := Lean.mkConst ``Informal.PreviewBody.ManualBodyChunk
+  Vir.Interface.JsonSafeWriter.generate `Informal.PreviewBody.encodeChunk chunk
+  Vir.Interface.JsonSafeReader.generate `Informal.PreviewBody.readChunk chunk
 
 /-- Resolve an authored reference as `informalReferenceToHtml` does: the checked
 reference, and the trigger of its first candidate preview that `available` admits.
@@ -131,95 +133,8 @@ def pack (bodies : Array (String × Array PreviewSource.ManualBlock)) (perChunk 
 
 /-! ## Native reading and rendering
 
-Slides render Blueprint nodes at build time from a site's generated data, without its
-traversal state. They read typed bodies with this decoder, which mirrors the
-`json-safe-v1` encoding `encodeChunk` writes, and render them with the native
-renderers of exactly the extensions a typed body may contain. -/
-
-namespace Read
-
-private def kind (json : Json) : Except String String := json.getObjValAs? String "kind"
-private def value (json : Json) : Except String Json := json.getObjVal? "value"
-private def field (json : Json) (name : String) : Except String Json := do
-  (← json.getObjVal? "fields").getObjVal? name
-
-private def array (read : Json → Except String α) : Json → Except String (Array α)
-  | .arr items => items.mapM read
-  | json => throw s!"expected an array, got {json.compress}"
-
-private def nat (json : Json) : Except String Nat := do
-  let text ← json.getStr?
-  match text.toNat? with
-  | some n => pure n
-  | none => throw s!"expected a natural number, got {text}"
-
-private def int (json : Json) : Except String Int := do
-  let text ← json.getStr?
-  match text.toInt? with
-  | some n => pure n
-  | none => throw s!"expected an integer, got {text}"
-
-private partial def name (json : Json) : Except String Name := do
-  match ← kind json with
-  | "anonymous" => pure .anonymous
-  | "str" => return .str (← name (← field json "pre")) (← (← field json "str").getStr?)
-  | "num" => return .num (← name (← field json "pre")) (← nat (← field json "i"))
-  | other => throw s!"unknown name constructor {other}"
-
-private def option (read : Json → Except String α) (json : Json) : Except String (Option α) := do
-  match ← kind json with
-  | "none" => pure none
-  | "some" => some <$> read (← value json)
-  | other => throw s!"unknown option constructor {other}"
-
-private def internalId (json : Json) : Except String Verso.Multi.InternalId := do
-  fromJson? (Json.num (← nat (← json.getObjVal? "id")))
-
-private def manualInline (json : Json) : Except String Verso.Genre.Manual.Inline := do
-  return { name := ← name (← json.getObjVal? "name"), id := ← option internalId (← json.getObjVal? "id"),
-           data := ← json.getObjVal? "data" }
-
-partial def inline (json : Json) : Except String (Verso.Doc.Inline Genre.Manual) := do
-  let inlines := fun json => array inline json
-  match ← kind json with
-  | "text" => return .text (← (← value json).getStr?)
-  | "emph" => return .emph (← inlines (← value json))
-  | "bold" => return .bold (← inlines (← value json))
-  | "code" => return .code (← (← value json).getStr?)
-  | "math" => return .math (← fromJson? (← field json "mode")) (← (← field json "string").getStr?)
-  | "linebreak" => return .linebreak (← (← value json).getStr?)
-  | "link" => return .link (← inlines (← field json "content")) (← (← field json "url").getStr?)
-  | "footnote" => return .footnote (← (← field json "name").getStr?) (← inlines (← field json "content"))
-  | "image" => return .image (← (← field json "alt").getStr?) (← (← field json "url").getStr?)
-  | "concat" => return .concat (← inlines (← value json))
-  | "other" => return .other (← manualInline (← field json "container")) (← inlines (← field json "content"))
-  | other => throw s!"unknown inline constructor {other}"
-
-partial def block (json : Json) : Except String (Verso.Doc.Block Genre.Manual) := do
-  let blocks := fun json => array block json
-  let listItem := fun (json : Json) => do
-    return ({ contents := ← blocks (← json.getObjVal? "contents") } : Lean.Doc.ListItem _)
-  let descItem := fun (json : Json) => do
-    return ({ term := ← array inline (← json.getObjVal? "term"),
-              desc := ← blocks (← json.getObjVal? "desc") } : Lean.Doc.DescItem _ _)
-  match ← kind json with
-  | "para" => return .para (← array inline (← value json))
-  | "code" => return .code (← (← value json).getStr?)
-  | "ul" => return .ul (← array listItem (← value json))
-  | "ol" => return .ol (← int (← field json "start")) (← array listItem (← field json "items"))
-  | "dl" => return .dl (← array descItem (← value json))
-  | "blockquote" => return .blockquote (← blocks (← value json))
-  | "concat" => return .concat (← blocks (← value json))
-  | other => throw s!"a typed body has no {other} block"
-
-end Read
-
-/-- Read a body chunk written by `encodeChunk`. -/
-def readChunk (json : Json) : Except String (BodyChunk PreviewSource.ManualBlock) := do
-  let records ← Read.array (fun record => do
-      return (← record.getObjValAs? String "fst", ← Read.array Read.block (← record.getObjVal? "snd")))
-    (← json.getObjVal? "records")
-  return { records }
+Slides and grafts use the generated reader for the same Manual blocks that Cast
+receives in the browser. Reading a saved site requires no traversal state. -/
 
 /-- Typed bodies by record key, from the chunk files of a generated data directory. -/
 def readBodies (dataDir : System.FilePath) (locators : Array ChunkLocator) :

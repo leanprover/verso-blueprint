@@ -331,8 +331,7 @@ Without a capture, checks are absent and adopted statement bodies stay hidden. -
 def capture (state : Informal.Environment.State)
     (snapshot? : Option Informal.Realizations.Assessment.Snapshot := none)
     (assessmentFor? : Name → Option Informal.Validation.NodeAssessment :=
-      fun label => snapshot?.map (·.assessmentFor label))
-    (realizationsFor : Name → Informal.RealizationDisplay.Node := fun _ => {}) :
+      fun label => snapshot?.map (·.assessmentFor label)) :
     Array Informal.RenderNode :=
   let nativeChecks : Std.HashMap Informal.Realizations.ObjectKey
       Informal.Validation.NativeLean.CheckedDeclaration :=
@@ -351,9 +350,8 @@ def capture (state : Informal.Environment.State)
       (assessmentFor? label) acceptedChecks
       (verifiedDocstring := fun key => (snapshot?.bind (·.verifiedDocstringBlocks? key)).isSome)
       (usesOn := match snapshot? with
-        | some snapshot => fun axis => Informal.Data.UseRef.mergeByLabel #[] (snapshot.defaultGraphUses label axis)
+        | some snapshot => snapshot.defaultGraphUses label
         | none => node.usesOn)
-      (realizations := realizationsFor label)
 
 def install (state : TraverseState) (nodes : Array Informal.RenderNode) : TraverseState :=
   nodes.foldl saveNode state
@@ -415,15 +413,12 @@ end DocstringBlocks
 namespace ExternalDeclSnippets
 
 def locatorsStateKey : Name := `Informal.externalDeclSnippetLocators
-def locatorListStateKey : Name := `Informal.externalDeclSnippetLocatorList
 def chunksStateKey : Name := `Informal.externalDeclSnippetChunks
 def chunkOrderStateKey : Name := `Informal.externalDeclSnippetChunkOrder
 
-/-- Replace the `ExternalDeclSnippets` state entries with `store`, clearing any
-entries left by a prior model (including when `store` is empty). Storing locators
-and chunks in keyed JSON maps keeps per-declaration lookups O(1) without decoding
-the entire store, while `locatorListStateKey` preserves exact `Lean.Name` keys
-across `load` without lossy `String.toName` reconstruction. -/
+/-- Replace the snippet store, including when the new model is empty. Keyed
+lookups decode only the requested locator or chunk. Keep the packer's chunk
+order for deterministic batch emission. -/
 def install (state : TraverseState) (store : Informal.DeclSnippet.RenderExternalDeclSnippets) :
     TraverseState :=
   let locObj := store.locators.foldl (init := Lean.Json.mkObj []) fun acc (decl, loc) =>
@@ -432,7 +427,6 @@ def install (state : TraverseState) (store : Informal.DeclSnippet.RenderExternal
     acc.setObjVal! emitted.chunkName (toJson emitted)
   let order := toJson (store.chunks.map (·.chunkName))
   let state := state.set locatorsStateKey locObj (by decide)
-  let state := state.set locatorListStateKey (toJson store.locators) (by decide)
   let state := state.set chunksStateKey chunkObj (by decide)
   state.set chunkOrderStateKey order (by decide)
 
@@ -453,9 +447,8 @@ def lookupChunk? (state : TraverseState) (chunkName : String) :
 
 def lookupSnippet? (state : TraverseState) (decl : Name) :
     Option (VersoBlueprint.DeclSnippet.DenseSubVersoExport × VersoBlueprint.DeclSnippet.ManualDeclSnippet) := do
-  let loc ← lookupLocator? state decl
-  let emitted ← lookupChunk? state loc.chunkName
-  pure (emitted.chunk.exports, ← emitted.locate? loc)
+  let lookup : Informal.DeclSnippet.Lookup := { locator? := lookupLocator? state, chunk? := lookupChunk? state }
+  lookup.snippet? decl
 
 def loadChunks (state : TraverseState) : Array Informal.DeclSnippet.EmittedDeclChunk :=
   match (state.get? (α := Lean.Json) chunkOrderStateKey).bind Except.toOption with
@@ -464,17 +457,6 @@ def loadChunks (state : TraverseState) : Array Informal.DeclSnippet.EmittedDeclC
     match (fromJson? (α := Array String) orderJson).toOption with
     | none => #[]
     | some names => names.filterMap (lookupChunk? state)
-
-def load (state : TraverseState) : Informal.DeclSnippet.RenderExternalDeclSnippets :=
-  let chunks := loadChunks state
-  let locators : Array (Name × VersoBlueprint.ChunkLocator) :=
-    match (state.get? (α := Lean.Json) locatorListStateKey).bind Except.toOption with
-    | some raw => (fromJson? raw).toOption.getD #[]
-    | none =>
-      chunks.flatMap fun emitted =>
-        emitted.chunk.records.map fun (recordKey, _) =>
-          (recordKey.toName, { chunkName := emitted.chunkName, revision := emitted.revision, recordKey })
-  { locators, chunks }
 
 end ExternalDeclSnippets
 
@@ -809,8 +791,8 @@ def spec : StoreSpec := {
   name := Resolve.bibliographyDomainName
   kind := .semanticDomain
   key := "citation label"
-  value := "bibliography entry anchor ids"
-  summary := "Semantic index for bibliography entry anchors keyed by citation label."
+  value := "bibliography block anchor ids"
+  summary := "Each citation label identifies the bibliography block containing its entry."
 }
 
 def domainName : Name := spec.name

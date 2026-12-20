@@ -6,12 +6,34 @@ also publish a Lake-prepared Blueprint client program and its
 matching runtime. Reading a static page does not require VIR. Interactive
 features such as graph controls and popups start the program on demand.
 Lean manages the page UI through `DomM`. Declaration previews load the React
-host lazily and use verso-cast to render Lean content.
+host lazily and use verso-cast to render Lean content. The browser and
+Infoview hosts use the React bindings from the same pinned VIR dependency.
+Run `lake build` before `npm run build:react-host` and `npm run build:widget-host`
+to make that dependency available locally.
 
 The small example below calls a pure Lean function from JavaScript.
 Use the package's pinned Lean toolchain; VIR source and runtime compatibility
 must match. Lake acquires the exact precompiled runtime over HTTPS, requiring
 `curl`. There is no local Wasm build or fallback runtime.
+
+## Math rendering
+
+The static page and detached previews share the DOM renderer in
+`Commands/preview-runtime-hydration.mjs`. Cast supplies formula leaves for
+the page and editor. The page renders HTML and MathML, while the editor uses
+MathML alone. Every formula gets fresh macro state. An explicit prelude,
+including the empty string, wins over a loaded manifest. Only a client with
+neither source uses the enclosing page's macro table. Named page macros
+stay local to that page.
+
+Detached consumers should load the source manifest or supply its `texPrelude`
+directly. The HTML cache no longer carries project macros. Slides uses the
+manifest to seed the deck's inline table, so offline rendering still works.
+
+After editing the shared renderer, run `npm run build:react-host` for the
+browser host and standalone `static-web/math.js` script, and
+`npm run build:widget-host` for the editor. Static pages still render math
+without starting VIR or downloading React.
 
 ## Runtime regression
 
@@ -54,8 +76,19 @@ recovery and disposal. The same fixture also publishes the application example
 below. It uses the repository's existing Playwright dependencies and a Chromium
 browser; no widget, React or npm dependencies are involved.
 
+## Native readers for published chunks
+
+Blueprint derives the native `json-safe-v1` reader beside its writer from the
+same Lean type. Use `Informal.PreviewBody.readChunk` for prose and
+`VersoBlueprint.DeclSnippet.readDeclChunk` for declarations. Apply
+`validateManualChunk` before indexing declarations. The ordinary JSON instances
+used by checkpoints describe a different representation. Browser programs
+continue to decode the published chunks with `Js.FromJsonSafe`.
+
+## Resource ownership
+
 Applications own their published resources and call `dispose()` when finished.
-The [VIR client guide](https://github.com/leanprover/lean-vir/blob/v4.37.0-rc2/docs/guides/EMBEDDED_RESOURCES.md)
+The [VIR client guide](https://github.com/leanprover/lean-vir/blob/v4.37.1/docs/guides/EMBEDDED_RESOURCES.md)
 describes the upstream API. This example is a repository fixture, not a document
 generator or a replacement for `lake exe vbp build`.
 
@@ -70,9 +103,12 @@ the Wasm interpreter.
 
 The private preview store invokes this policy for label and declaration lookups
 through the shared VIR program. Lean queries the host Map directly by key
-and reads label buckets from `Js.Object` handles. No
-manifest JSON is serialized or copied into Wasm linear memory up front; Lean reads
-only the candidate entries for the requested label or declaration and returns a
+and asks for candidates only when that key is insufficient. The first such
+request indexes canonical and authored labels together for that manifest.
+Lean selects the target kind and gives a canonical default priority over the
+first matching authored alias. The loader still rejects duplicate canonical
+defaults. Lean reads only the candidates for the requested label or
+declaration and returns a
 typed lookup result whose `key` reattaches the original host entry and
 source-location objects without cloning.
 

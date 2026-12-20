@@ -624,8 +624,6 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
     let definition23Refs := entryExternalDeclNames definition23Entry
     let proposition24Refs := entryExternalDeclNames proposition24Entry
     let rewriteRefs := entryExternalDeclNames rewriteEntry
-    let showcaseLosses :=
-      Informal.PreviewManifest.previewMetadataLosses showcaseState manifest
     let selectedMarkup? :=
       Informal.ExternalMarkupRender.selected?
         ({} : Informal.ExternalMarkupRender.Config)
@@ -739,8 +737,7 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
       ("rewrite use preview key",
         rewriteEntry.uses.any (fun entry =>
           entry.label == Name.mkSimple "ImportedPaper:Theorem2.1" &&
-            entry.previewKey == theorem21PreviewKey)),
-      ("metadata losses", showcaseLosses.isEmpty)
+            entry.previewKey == theorem21PreviewKey))
     ]
     pure <| failedCheckLabels <|
       narrativeChecks ++ nativeChecks ++ theorem21Checks ++ selectedMarkdownChecks ++ theorem22Checks ++
@@ -908,21 +905,6 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
     let punctuationKey := Informal.PreviewCache.statementKey punctuationLabel
     let some punctuationEntry := punctuationFiles.manifest.previews.find? (fun entry => entry.key == punctuationKey)
       | return false
-    let bodylessLosses :=
-      Informal.PreviewManifest.previewMetadataLosses bodylessState bodylessFiles.manifest
-    let collidingLeanEntry : Informal.PreviewManifest.Entry := {
-      bodylessEntry with
-      key := "Informal.LeanCodePreview.external.bodyless.lean"
-      targetKind := .leanDecl
-      leanCodePreviewKeys := #[]
-      codeData := none
-    }
-    let bodylessWithCollidingLeanEntry : Informal.PreviewManifest.File := {
-      bodylessFiles.manifest with
-      previews := #[collidingLeanEntry] ++ bodylessFiles.manifest.previews
-    }
-    let collidingBodylessLosses :=
-      Informal.PreviewManifest.previewMetadataLosses bodylessState bodylessWithCollidingLeanEntry
     let bodylessExternalRefs : Array Name :=
       match bodylessEntry.codeData with
       | some code => code.externalDecls.map (·.canonical)
@@ -931,19 +913,6 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
       match punctuationEntry.codeData with
       | some code => code.externalDecls.map (·.canonical)
       | _ => #[]
-    let brokenBodylessManifest : Informal.PreviewManifest.File := {
-      bodylessFiles.manifest with
-      previews := bodylessFiles.manifest.previews.map fun entry =>
-        if entry.key == bodylessKey then
-          { entry with leanCodePreviewKeys := #[], codeData := none }
-        else
-          entry
-    }
-    let brokenBodylessLosses :=
-      Informal.PreviewManifest.previewMetadataLosses bodylessState brokenBodylessManifest
-    let some brokenBodylessLoss := brokenBodylessLosses[0]?
-      | return false
-    let brokenBodylessLossMessage := brokenBodylessLoss.warningMessage
     let (_sourcedWitnessOut, sourcedWitnessState) ← renderManualDocHtmlStringAndState extension_impls% sourcedExternalMarkupWitnessDoc (model := model)
     let sourcedWitnessFiles ← Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ())
       (preparePreviewState sourcedWitnessState)
@@ -1000,14 +969,8 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
       punctuationEntry.authoredLabel == "Chapter4:Theorem4.2.1" &&
       punctuationEntry.leanCodePreviewKeys.any (hasSubstr · "Nat.add") &&
       punctuationExternalRefs.contains `Nat.add &&
-      bodylessLosses.isEmpty &&
-      collidingBodylessLosses.isEmpty &&
-      brokenBodylessLosses.size == 1 &&
-      brokenBodylessLoss.manifestEntryKey? == some bodylessKey &&
-      brokenBodylessLoss.missingLeanCodePreviewKeys.any (hasSubstr · "Nat.add") &&
-      brokenBodylessLoss.missingLeanCodePreviewKeys.any (hasSubstr · "Nat.mul") &&
-      hasSubstr brokenBodylessLossMessage "lost Lean preview keys" &&
-      hasSubstr brokenBodylessLossMessage s!"manifest entry {bodylessKey}" &&
+      bodylessEntry.leanCodePreviewKeys.any (hasSubstr · "Nat.add") &&
+      bodylessEntry.leanCodePreviewKeys.any (hasSubstr · "Nat.mul") &&
       hasSubstr bodylessHtml "Bodyless Lean-backed witness" &&
       hasSubstr bodylessShell "bp_external_markup_badge_markdown" &&
       isSolePlacedStatement sourcedWitnessFiles sourcedWitnessEntry &&

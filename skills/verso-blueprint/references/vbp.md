@@ -23,7 +23,7 @@ node-compact <label>
 status <label>
 frontier <label> [--full]
 outstanding [--offset <n>] [--limit <n>]
-realizations <label>
+realizations <label> [--full]
 why-not-complete <label>
 uses <label>
 used-by <label>
@@ -115,13 +115,39 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
   policy citations, and `cycles[*].requirements` for validation cycles.
   `nextActions[*].action` carries a typed `createTarget` with its exact target,
   `finishNative` with its requirement, or `reviewCorrespondence` with its
-  translation and requirement. The corresponding `kind` values are
+  requirement. Read `policyReview.owner` for policy reviews, or the named
+  subject's translation or claim owner for other correspondence reviews.
+  The corresponding `kind` values are
   `create-target`, `finish-native`, and `review-correspondence`.
   Treat `nextActions` as navigation. A review can be optional even on a
   complete blueprint, or blocked by a prerequisite. Check the selected
   obligations, readiness and project holds before assigning work.
-  By default, `frontier` returns the open frontier in compact form: the walk still traverses all reachable prerequisites internally so `nextActions`, `unresolvedPrerequisites`, and `cycles` stay exact, while settled/completed ancestor realizations and completed relations are omitted and summarized in `counts.omittedCompletedAncestors` and `counts.omittedCompletedRelations`. Emitted `dependencies` record compact `[origin, format, role]` `realization` tuples, `depth`, `via` vertex tuples, and `edgePurpose` (omitting default `rendered: true` and `planned: false`); `relations` emit open relations without internal keys, null/false defaults, or empty evidence arrays; `unresolvedPrerequisites` record origins, diagnostics, and compact `[node, origin, format, role]` `outstanding` tuples without repeating the dependency tree `path`; `nextActions` and `cycles` `path` steps carry compact `to` vertex tuples and `edgePurpose` fields (collapsing runs of `>= 2` settled intermediate steps into `skippedCompleted`), and `target.assessment.proseCorrespondence` summarizes completed root links in `omittedCompletedTranslations` / `omittedCompletedOtherTranslations`. Pass `--full` to include the complete transitive cone (all completed ancestors, root links, and relations) with full typed `PathStep` (`source`, `target`, `edgePurpose`), `UseEdge` `selection`, and full relation records (`RealizationDisplay.Link` for rendered relations, and `RelationIncidence` with `key`, `kind`, `source`, `target`, `standing` for off-site relations without a display row; use `--` before labels starting with `--`).
-- `realizations <label>`: the node's realizations in each language, the links relating them with their claims, and each requirement's result, reasons and evidence (review outcomes, the axioms a checked proof relies on).
+  Compact and `--full` responses use the same structural `relations[].key`.
+  Join on this key. Two cards can share a name, project and target.
+  Read the project from `key.authored.project` or
+  `key.policy.obligation.target.origin`.
+  - **Compact** is the default. The walk still visits every reachable
+    prerequisite. `counts.omittedCompletedAncestors` and
+    `counts.omittedCompletedRelations` count settled rows left out of the
+    response. `target.assessment.proseCorrespondence` counts completed root
+    links in `omittedCompletedTranslations` and `omittedCompletedOtherTranslations`.
+  - Compact `dependencies` use `[origin, format, role]` realization tuples,
+    `depth`, `via` vertex tuples and `edgePurpose`. The defaults are
+    `rendered: true` and `planned: false`. `unresolvedPrerequisites` includes
+    origins, diagnostics and `[node, origin, format, role]` outstanding tuples.
+    For `nextActions` and `cycles`, each path step has `to` and `edgePurpose`.
+    `skippedCompleted` counts runs of at least two settled intermediate steps.
+  - **`--full`** includes completed ancestors, root links and relations,
+    typed `PathStep` records (`source`, `target`, `edgePurpose`) and `UseEdge`
+    selections. A citation's destination combines the selector's node with
+    the gated target's origin and format. Rendered relations use
+    `RealizationDisplay.Link`. A row without a card includes `key`, `kind`,
+    `source`, `target`, `standing` and any `openRequests`.
+  - Use `--` before labels starting with `--`.
+  For an off-site dependency, `rendered: false` describes page availability.
+  Read the captured `standing` on the compact dependency or under
+  `realization` in full mode when present.
+- `realizations <label> [--full]`: the node's realizations in each language, the links relating them with their claims, and each requirement's result, reasons and evidence (review outcomes, the axioms a checked proof relies on). Start with the compact metadata. Use `--full` for exact external document text. A zero-byte document then has `text: ""`. Use `realizations --full -- <label>` for flag-like labels.
 - `outstanding [--offset <n>] [--limit <n>]` lists unfinished requests for the whole blueprint, including work outside site pages. Follow `nextOffset` until null (default page size 50). Use `kind` and `key` together for identity. A missing `node` means project-only work. Read `codes` and `blockedBy` when present. A single repair may resolve several requests.
 - `why-not-complete <label>` includes the node's full `outstanding` subset and returns `tags` and a brief `validation` with the same node progress as `status`. Optional facets can have explanations even on a complete node. Read `explanations` for each realization or link of the node that is not complete, the open requirements, where the chains of what they wait on end (possibly on other nodes), and `start`, the requirement to act on first.
 - `uses <label>`: statement/proof dependencies and resolved related entries for one label.
@@ -175,7 +201,17 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
 - `code <decl>`: statement-level entries with Lean preview keys or code data containing the declaration text.
 - `stats`: site-wide census of distinct included node labels, including `statements`, `capturedNodeCount`, `uncapturedNodeCount`, `actionableCount` (matching `work-queue`), `proseOnlyCount` and `readyProseCount` (matching `prose-backlog.readyCount`), `unresolvedReferenceCount` (matching `prose-backlog.unresolvedReferenceCount`), `failedSelectionCount` (total captured dependency selections with an error across included nodes, including non-native/prose and hidden selections), `failedNativeSelectionCount` (subset selected by ordinary native Lean realizations), `failedSelectionsByCode` (counts by selection diagnostic code such as `missing-realization`, `planned-realization`, or `missing-node`), `sourceDiagnosticCount` (matching `diagnostics.sourceDiagnosticCount`), `byCompletionState` (requested work), `byNativeState` (`complete`, `locally-complete-blocked`, `native-actionable`, `native-blocked`, `prose-only`, `uncaptured`), `byKind`, `byOwner`, and `byTag`. The separate `completion` totals include the entire admitted blueprint, even work outside the site. Prefer `stats` over sweeping `node-compact` across every label when summarizing site progress; check `failedSelectionCount`, `failedNativeSelectionCount`, and `sourceDiagnosticCount` alongside `actionableCount` and `unresolvedReferenceCount`, and drill into them with `diagnostics` because on-site cross-package selection failures, hidden/non-visible selection failures, and source diagnostics do not appear in `work-queue` or off-site `unresolvedReferenceCount`.
 
-If generated data is missing, run `lake exe vbp build` first. If a label is unknown, `query` returns JSON with `"error":"unknown-label"`.
+If generated data is missing, run `lake exe vbp build` first. Node selectors
+accept public labels and canonical Lean names such as the `node` field of a
+frontier action. For a label that looks like an option, use its canonical
+spelling, for example `«--site»`. Both `frontier` and `realizations` also
+accept the literal label after `--`, as in `vbp query realizations --full -- --site`.
+
+On exit 1, check the output stream. JSON on stdout with
+`"error":"unknown-label"` means the site has no such node. This can happen
+for an off-site dependency. A diagnostic on stderr means the site could
+not be read. Invalid arguments exit 2 with a diagnostic on stderr.
+A successful query with an empty result exits 0.
 
 ## Completeness evidence
 

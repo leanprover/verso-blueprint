@@ -19,7 +19,7 @@
     },
     {
       "id": "v4.37.0",
-      "toolchain": "v4.37.0",
+      "toolchain": "v4.37.1",
       "verso_ref": "v4.37.0",
       "branch": "v4.37.0",
       "deploy_pages": false

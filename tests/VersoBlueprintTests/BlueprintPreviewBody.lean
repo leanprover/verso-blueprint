@@ -203,6 +203,10 @@ private def openingTag (attrs : Array (String × String)) : String :=
     let decoded ← IO.ofExcept (PreviewBody.readChunk json)
     unless PreviewBody.encodeChunk decoded == chunk.json do
       throw <| IO.userError s!"{chunk.chunkName} changed in a decode and encode round trip"
+  let .error reason := PreviewBody.readChunk (Json.mkObj [("records", .arr #[.null])])
+    | throw <| IO.userError "Expected an invalid body record to fail"
+  unless reason.startsWith "$.records[0]:" do
+    throw <| IO.userError s!"Missing body record path in {reason}"
   IO.println "ok"
 
 -- Standard Manual math uses a string for MathMode. Authored Blueprint math

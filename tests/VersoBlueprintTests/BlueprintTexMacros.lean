@@ -206,7 +206,7 @@ private def usesSharedMathNode (json : String) : Bool :=
 private def checkMathRenderingJs : String := r#"
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { renderBlueprintMath } from './src/VersoBlueprint/Commands/preview-runtime-hydration.mjs';
+import { renderBlueprintMath, renderFormula } from './src/VersoBlueprint/Commands/preview-runtime-hydration.mjs';
 
 const fixture = JSON.parse(readFileSync(0, 'utf8'));
 const katexModule = { exports: {} };
@@ -257,6 +257,16 @@ class Element {
   setAttribute(name, value) { this.attrs[name] = value; }
 }
 const renderToHtml = input => katex.renderToString(input, { output: 'html' });
+// The web host emits HTML with a MathML alternative. The editor needs MathML
+// alone, without depending on page fonts. A local definition stays local.
+for (const output of ['htmlAndMathml', 'mathml']) {
+  const formula = source => renderFormula(katex, source, fixture.projectMacros, true, output);
+  const visible = source => formula(source).split('<annotation')[0].replace(/<[^>]+>/g, '');
+  assert.equal(visible('\\chapterconflict'), 'Second');
+  assert.equal(visible('\\gdef\\thisformula{42}\\thisformula'), '42');
+  assert.doesNotMatch(visible('\\thisformula'), /42/);
+  assert.equal(formula('x').includes('class="katex-html"'), output === 'htmlAndMathml');
+}
 const renderer = { render(input, node) { node.html = renderToHtml(input); } };
 globalThis.Element = Element;
 globalThis.window = window;
@@ -268,43 +278,48 @@ const checkPage = (render, attrs, expected) => {
   render(root);
   assert.deepEqual(formulas.map(node => node.html), formulas.map(() => renderToHtml(expected)));
 };
-const pageMath = root => Function('document', 'window', 'katex', fixture.mathJs)({
-  addEventListener(_event, run) { run(); },
-  querySelectorAll: root.querySelectorAll
-}, window, renderer);
+const pageMath = root => {
+  root.addEventListener = (_event, run) => run();
+  Function('document', 'window', 'katex', fixture.mathJs)(root, window, renderer);
+};
 for (const render of [pageMath, renderBlueprintMath]) checkPage(render, math, 'Second');
-// Detached consumers (slide grafts, standalone cache clients) supply the source
-// project's prelude via `htmlCache.texPrelude`, even when `window.bpTexPreludeTable`
-// is absent or holds another site's table.
+// Detached consumers use the manifest even when the host defines conflicting macros.
 delete window.bpTexPreludeTable;
-checkPage(root => renderBlueprintMath(root, { texPrelude: fixture.htmlCacheTexPrelude }), [panel], 'Second');
-window.bpTexPreludeTable = { default: '\\def\\chapterconflict{OtherSite}' };
+checkPage(root => renderBlueprintMath(root, { texPrelude: fixture.projectMacros }), [panel], 'Second');
+window.bpTexPreludeTable = { default: '\\def\\chapterconflict{OtherSite}', named: '\\def\\chapterconflict{Named}' };
 checkPage(root => renderBlueprintMath(root, {
-  dataApi: { readHtmlCacheTexPrelude: () => fixture.htmlCacheTexPrelude }
+  dataApi: { readManifestTexPrelude: () => fixture.projectMacros }
 }), [panel], 'Second');
-// An authoritative empty project prelude (explicit `""` or loaded cache returning `""`)
-// must NOT inherit the host site's `window.bpTexPreludeTable`, whereas `null` (unloaded) does.
-const checkRawMathInput = (render, expectedInput) => {
+const named = { ...panel, 'data-bp-tex-prelude-id': 'named' };
+checkPage(pageMath, [named], 'Named');
+assert.equal(renderFormula({ renderToString: input => input }, 'x', '  \t ', false, 'mathml'), 'x');
+// Empty project preludes suppress the host. Unloaded projects use the page.
+const checkRawMathInput = (render, expectedInput, attrs = panel) => {
   const seen = [];
   const captureRenderer = { render(input, node) { seen.push(input); node.html = input; } };
   const prevKatex = globalThis.katex;
   globalThis.katex = captureRenderer;
   try {
-    const formula = new Element(panel, '\\chapterconflict');
+    const formula = new Element(attrs, '\\chapterconflict');
     const root = new Element({}, '');
     root.querySelectorAll = selector => selector === '.bp_math.inline' ? [formula] : [];
+    render(root);
     render(root);
     assert.deepEqual(seen, [expectedInput]);
   } finally {
     globalThis.katex = prevKatex;
   }
 };
-checkRawMathInput(root => renderBlueprintMath(root, { texPrelude: '' }), '\\chapterconflict');
 checkRawMathInput(root => renderBlueprintMath(root, {
-  dataApi: { readHtmlCacheTexPrelude: () => '' }
+  dataApi: { readManifestTexPrelude: () => '' }
 }), '\\chapterconflict');
 checkRawMathInput(root => renderBlueprintMath(root, {
-  dataApi: { readHtmlCacheTexPrelude: () => null }
+  texPrelude: '', dataApi: { readManifestTexPrelude: () => fixture.projectMacros }
+}), '\\chapterconflict');
+checkRawMathInput(root => renderBlueprintMath(root, { texPrelude: '  \t ' }), '\\chapterconflict');
+checkRawMathInput(root => renderBlueprintMath(root, { texPrelude: fixture.projectMacros }), '\\chapterconflict', named);
+checkRawMathInput(root => renderBlueprintMath(root, {
+  dataApi: { readManifestTexPrelude: () => null }
 }), '\\def\\chapterconflict{OtherSite}\n\\chapterconflict');
 "#
 
@@ -322,8 +337,8 @@ checkRawMathInput(root => renderBlueprintMath(root, {
   let (chapterHtml, state) ← renderManualDocHtmlStringAndState extension_impls% chapterA (model := model)
   let previewFiles ← PreviewManifest.buildPreviewDataFiles extension_impls%
     (fun msg => throw <| IO.userError msg) (PreviewManifest.PreparedPreviewState.prepare state)
-  unless previewFiles.htmlCache.texPrelude == model.projectTexPrelude do
-    throwError "HTML cache must carry the assembled project TeX prelude for detached consumers"
+  unless previewFiles.manifest.texPrelude == model.projectTexPrelude do
+    throwError "Manifest must carry the assembled project TeX prelude for detached consumers"
   let tableJs := Macros.texPreludeTableJs model.projectTexPrelude
   unless state.extraJs.toArray.any (·.js == tableJs) &&
       countSubstr chapterHtml "data-bp-tex-prelude-id=\"default\"" == 2 do
@@ -334,8 +349,7 @@ checkRawMathInput(root => renderBlueprintMath(root, {
       ("imageHtml", toJson imageHtml), ("rowHtml", toJson rowHtml),
       ("markdownHtml", toJson markdownHtml), ("chapterHtml", toJson chapterHtml),
       ("rawHtml", toJson (Lean.Html.raw "<em>raw widget markup</em>").render),
-      ("projectMacros", toJson model.projectTexPrelude),
-      ("htmlCacheTexPrelude", toJson previewFiles.htmlCache.texPrelude),
+      ("projectMacros", toJson previewFiles.manifest.texPrelude),
       ("tableJs", toJson tableJs),
       ("mathJs", toJson Macros.blueprintMathJs),
       ("katexSource", toJson Output.Html.katex.js)]).compress)

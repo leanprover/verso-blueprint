@@ -2,6 +2,14 @@
 
 This guide covers upgrading an existing Verso Blueprint project from the `v4.36.0` line to the `v4.37` realization model.
 
+## Lean and the browser runtime
+
+Use `leanprover/lean4:v4.37.1` for the v4.37.0 branch. Update your Lake
+dependencies together, including any direct overrides of `lean_vir` and
+`verso-cast`. Match the revisions in Blueprint's `lakefile.lean`. Regenerate
+your site with `lake exe vbp build` to publish the matching VIR runtime and
+program packs together. The new native readers use the existing chunk format.
+
 ## Generated output directories
 
 On your first rebuild after adopting generated directory markers, use a new
@@ -169,11 +177,11 @@ After upgrading, `lake exe vbp query work-queue` can shrink even when the same t
 - **Blocked native nodes** whose prerequisites lack complete native contracts (for example, a prose-only prerequisite or an unfinished proof-axis dependency) are omitted from `query work-queue` when no sibling native check is ready. The blocker remains visible on the node's own status report.
 - **Missing or unusable external declarations** appear in `frontier.sourceDiagnostics` and no longer create a ready queue step. Summary group health and coverage count these unfinished checks as blocked when the node has no other ready native work.
 
-The current internal manifest schema is **39** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
+The current internal manifest schema is **40** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
 Saved `--delay-html` and `--delay-html-multi` checkpoints now use version 4 and bind the manifest and graph schema versions. Regenerate older checkpoints before resuming.
 
 `vbp query frontier` review paths now reach the review requirement itself.
-Use the action's typed translation and requirement keys for identity. The
+Use the action's requirement key for identity. Its subject supplies the relation. The
 review's `label` names the endpoint traversed by a final `relation` step.
 It is null when a prerequisite reaches the check directly. The label does
 not assign responsibility for completion. Use `--full` for exact sources.
@@ -240,6 +248,13 @@ Projects with custom styles or popup scripts should also check these changes.
   meaning as the tooltip, instead of a word such as `contains sorry`.
 
 ### Graph data for custom clients
+
+Replace `Informal.Graph.capturedUses snapshot label axis` with
+`snapshot.defaultGraphUses label axis`. The latter now returns effective
+references with manual priority. Remove any surrounding
+`Data.UseRef.mergeByLabel #[]`. Use `snapshot.defaultVisibleUses label` for
+the individual selected uses before grouping. The manifest and graph
+formats are unchanged by this projection.
 
 For the project graph, use Lean's `Informal.PreviewManifest.File.toGraphModel`.
 The bundled browser runtime reads each rendered graph from its own block.
@@ -356,9 +371,15 @@ sites receive the standard rebuild instruction from `lake exe vbp`.
 ## Requested work and native checks
 
 Rebuild generated sites and saved HTML checkpoints with the current generator.
-Custom manifest producers should compute
-`let (index, frontier) := snapshot.completionWithFrontier` once. Save that
-frontier with the manifest so the CLI can account for each unfinished result.
+Custom manifest producers publishing all captured nodes should compute
+`let (index, frontier, realizationDocuments) := snapshot.completionWithFrontier`
+once. Pass this `frontier` to `Completion.foldOutstandingM`. The earlier
+`snapshot.frontier` returns `Frontier.Work` for navigation and cannot answer
+this query. Save `index.progress` as `completion`, the matching per-node
+counts, `frontier` and `realizationDocuments` on the manifest. The
+reader verifies that each referenced body is present and matches its digest.
+For a subset of pages use the site generator, which restricts both the
+selections and the payload table to the published nodes.
 Set the file's `completion` to `some index.progress` and each captured
 row's `completion` to `index.byNode[label]?`. Leave both `assessment` and
 `completion` absent for uncaptured rows. Rebuild any earlier schema 35
@@ -591,6 +612,17 @@ markup should use `HtmlCache.File.codeHtmlBodies` with the selected facet.
 The bundled preview runtime resolves code-only groups in display order.
 See the [cache lookup rules](API.md#lean-graft-and-render-apis).
 
+If you call `Informal.LeanCodePreview.renderWithState` directly, pass a
+snippet lookup after the traversal state. For a single preview use
+`Informal.TraversalIndex.ExternalDeclSnippets.lookupSnippet? state`.
+For a batch, build `Informal.DeclSnippet.Lookup.ofChunks` once from the
+name lookup and decoded chunks, and pass `lookup.snippet?`. For an existing
+locator, use `lookup.resolve? loc` in place of `EmittedDeclChunk.locate?`.
+It returns the export table together with the selected record after checking
+the chunk name and revision. If you used `TraversalIndex.ExternalDeclSnippets.load`,
+use `loadChunks` for ordered emission and `lookupLocator?` for individual names.
+Sites and slide decks need no changes.
+
 ## Graph selections replace custom graph models
 
 A graph block now selects nodes from the one captured project graph instead
@@ -646,3 +678,76 @@ Use `PreviewArtifactIndex.resolves` to decide whether a preview can open.
 A code-only group requires its ordered Lean panels and has no body of its own.
 If a panel needs an occurrence-specific badge, source link or docstring policy,
 the parent cache record carries just `codeOverrides`. Otherwise the record is absent.
+
+## Policy identities and manifest schema 40
+
+Regenerate sites and rebuild compiled document generators. Replace
+`row.realizations` with `file.realizationIndex.node row.label`. Bind the index
+once for repeated lookups. For an in-memory rendering model use
+`Informal.RealizationDisplay.Index.ofRecords model.frontier.toRecords`. The CLI
+still returns `realizations.views` in both modes.
+
+`Frontier.records registry specifications policyOverrides` and
+`Frontier.capture` return a pair of the requested records or work and their
+document bodies. Drop any separately supplied document capture. For a live
+assessment, `snapshot.frontier` returns navigation alone and
+`snapshot.frontierWithDocuments` returns the matching pair. Use
+`snapshot.completionWithFrontier` to export finalized counts and work.
+
+Use `snapshot.policyFor? key` to look up the obligation implemented by an
+active translation. Replace `snapshot.policyOwners.contains key` with
+`(snapshot.policyFor? key).isSome`. For all active deliveries, iterate
+`snapshot.registry.translations` and look up each key. An authored override
+can displace a generated key.
+
+Read the project records from `frontier`. Join direct `required` keys to
+`requirements`, and use `blockedBy` for current causes. The former
+`openReasons` field on a requirement becomes `openCodes` with causes on the
+check itself. In relation records, read `coverageResult.status` and
+`correspondenceResult.status` when applicable. Their optional `openReasons`
+mark selected unfinished requests. Whole-translation requests use
+`openTranslation`. Display links still expose nullable statuses directly.
+Use the Lean projections `row.source` and `row.target` for ordered endpoints
+and `row.delivery?` for policy ownership. Raw readers must distinguish
+`spec.authored` from `spec.policy`. An authored relation keeps its endpoints
+and any delivery. A generated relation stores its obligation and selected
+target roles. Each endpoint pairs `realization` with `role`. Use
+`Informal.Frontier.semanticKeys` for navigation. Replace `check.destination`
+with `edge.citationDestination check.target`, including on full CLI selections.
+Rebuild any development sites from earlier revisions of schema 40.
+
+On partial sites,
+`directUses?` and `reachableActions?` now recognize every recorded realization,
+including off-site keys with no navigation edges. An isolated recorded key
+returns `some #[]`. Use `file.findNodeRow?` to check whether the site includes
+a page for the label. See [Realization records and node queries](API.md#realization-records-and-node-queries).
+
+`BlockData` and `BlockRender.RenderedContent` carry only the assessment and
+completion counts used by the heading. Drop the `realizations` argument
+to `PreviewManifest.Entry.blockData`.
+
+The default `vbp query realizations <label>` response omits document text.
+Pass `--full` to read it. In a generated manifest, follow each selected
+document's `digest` into `realizationDocuments`. Keep selections in authored
+order even when they share a digest. A null digest denotes content rendered
+separately. Existing saved sites need regeneration.
+
+Rebuild the site and update Lean clients. For authored relations use
+`TranslationKey.authored project name`. For named checks use
+`RequirementKey.named subject name`. Generated identities are
+`TranslationKey.policy obligation` and
+`RequirementKey.policyReview owner criterion reviewer`. You can reference these
+keys from evidence, selections and prerequisites. Only policy expansion can
+define them. A name beginning with `blueprint.policy` has no special meaning.
+
+Match `.reviewCorrespondence requirement` and read
+`requirement.subject.translation?` for its owner. Consumers of generated sites
+should follow the [CLI key contract](API.md#keyed-source-and-realization-data) and replace any joins
+on names with joins on the typed keys. In compact `frontier` output, read
+`relations[].key` for every relation. In place of the separate `project`
+field use `key.authored.project` or `key.policy.obligation.target.origin`
+(`TranslationKey.project` in Lean). A retired policy check now reports
+the source node in `node` and the relation kind in `subject`.
+
+Preserve existing v6 review fingerprints.
+Changing the content covered by the review still requires reassessment.

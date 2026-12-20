@@ -525,13 +525,13 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
         if m == "Lean.Data.Json.Parser" or m.startswith("Std.Internal.Parsec")
     ]
     assert not forbidden, f"Production VIR program pulled forbidden JSON parser/Parsec modules: {forbidden}"
-    # Format v13 interning/varints + single-file .virres delivery covering
+    # Format v14 with Vir.React.Core and Vir.Js for typed event handling,
     # PageUi, Cast declarations and typed prose, including floating token hovers,
     # keyboard dismissal, reference decoding, diagnostics and hydration.
-    assert info["memberCount"] <= 85, info
-    assert info["totalIrBytes"] <= 1_460_000, info
+    assert info["memberCount"] <= 87, info
+    assert info["totalIrBytes"] <= 1_480_000, info
     assert info["totalGzipBytes"] <= 555_000, info
-    assert info["packBytes"] <= 1_500_000, info
+    assert info["packBytes"] <= 1_510_000, info
     assert info["packGzipBytes"] <= 525_000, info
 
 
@@ -859,9 +859,9 @@ def test_html_surface_uses_its_site_prelude(page, vir_client_site):
     rendered = page.evaluate("""async () => {
         const { createPagePreview } = await import('./-verso-data/Commands/preview-runtime-api.mjs');
         const preview = createPagePreview({
-            fetchJson: () => ({texPrelude: "site macros", entries: [{key: "x", html: "<p>x</p>"}]})
+            fetchJson: () => ({texPrelude: "site macros", previews: []})
         });
-        await preview.dataApi.loadHtmlCacheEntry("x");
+        await preview.dataApi.loadManifest();
         await preview.mountPageUi();
         const calls = [];
         window.katex = { render(input) { calls.push(input); } };
@@ -885,8 +885,7 @@ def test_code_group_uses_one_manifest_and_rejects_bad_members(page, vir_client_s
             const group = {...row('parent', 'block'), label: 'parent', codeOnlyPreview: true,
                 leanCodePreviewKeys: ['inline', 'decl']};
             const manifest = {previews: [group, row('inline', 'inlineLeanCode'), row('decl', 'leanDecl')],
-                nodes: [{label: 'unrelated', assessment: 'bad',
-                    realizations: {realizations: [], links: [], views: [], prerequisites: []}}],
+                nodes: [{label: 'unrelated', assessment: 'bad'}],
                 groups: [], sourceDocuments: []};
             const cache = {entries: [
                 {key: 'parent', codeOverrides: [['decl', '<p>override</p>']]},

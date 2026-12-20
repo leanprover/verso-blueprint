@@ -179,80 +179,20 @@ def groupPanelConfig (groupLabel : Data.Label) (groupTitle : String) (declared :
   emptyChipClass := groupEmptyChipClass declared
 }
 
-private structure UsedByEntry where
-  source : BlockData
-  dependencies : Array Relation.Dependency := #[]
-
-private def UsedByEntry.toCacheEntry (entry : UsedByEntry) :
-    Informal.TraversalIndex.RelatedPanelUsedByCache.Entry := {
-  sourceLabel := entry.source.label
-  dependencies := entry.dependencies
-}
-
-private def UsedByEntry.ofCacheEntry?
-    (state : TraverseState)
-    (entry : Informal.TraversalIndex.RelatedPanelUsedByCache.Entry) : Option UsedByEntry := do
-  let source ← Informal.TraversalIndex.Nodes.capturedData? state entry.sourceLabel
-  return {
-    source
-    dependencies := entry.dependencies
-  }
-
-private structure UsesEntry where
-  label : Data.Label
-  target? : Option BlockData := none
-  dependencies : Array Relation.Dependency := #[]
-
-private def sortUsedByEntries (entries : Array UsedByEntry) : Array UsedByEntry :=
-  entries.qsort fun a b =>
-    BlockData.traversalOrderLess a.source b.source
-
-private def mergeUsedByEntry (existing : UsedByEntry) (useRef : Data.UseRef) (facet : PreviewCache.Facet) :
-    UsedByEntry :=
-  {
-    existing with
-      dependencies := Relation.addUse existing.dependencies useRef facet
-  }
-
-private def addUsedByEntry
-    (acc : Array UsedByEntry) (source : BlockData) (useRef : Data.UseRef) (facet : PreviewCache.Facet)
-    (target : Data.Label) : Array UsedByEntry :=
-  if useRef.label != target then
-    acc
-  else if acc.any (·.source.label == source.label) then
-    acc.map fun entry =>
-      if entry.source.label == source.label then
-        mergeUsedByEntry entry useRef facet
-      else
-        entry
-  else
-    acc.push <| mergeUsedByEntry { source } useRef facet
-
-private def addUsedByCacheEntry
-    (cache : Data.LabelMap (Array UsedByEntry)) (source : BlockData)
-    (useRef : Data.UseRef) (facet : PreviewCache.Facet) : Data.LabelMap (Array UsedByEntry) :=
-  if source.label == useRef.label then
-    cache
-  else
-    let entries := cache.find? useRef.label |>.getD #[]
-    cache.insert useRef.label (addUsedByEntry entries source useRef facet useRef.label)
-
+/-- Reverse one row per target, in the traversal order of the sources.
+The registered blocks are unique by label. Seed empty rows too, so a
+negative lookup does not need a scan during rendering. -/
 private def buildUsedByCache (blocks : Array BlockData) :
-    Data.LabelMap (Array UsedByEntry) :=
-  let seeded := blocks.foldl
-      (init := (Std.TreeMap.empty : Data.LabelMap (Array UsedByEntry))) fun cache block =>
-    match block.isProof with
-    | false => cache.insert block.label #[]
-    | true => cache
-  let unsorted := blocks.foldl
-      (init := seeded) fun cache source =>
-    let cache := source.statementUses.foldl (init := cache) fun cache useRef =>
-      addUsedByCacheEntry cache source useRef .statement
-    source.proofUses.foldl (init := cache) fun cache useRef =>
-      addUsedByCacheEntry cache source useRef .proof
-  unsorted.foldl
-      (init := (Std.TreeMap.empty : Data.LabelMap (Array UsedByEntry))) fun cache label entries =>
-    cache.insert label (sortUsedByEntries entries)
+    Lean.NameMap (Array TraversalIndex.RelatedPanelUsedByCache.Entry) := Id.run do
+  let mut cache : Lean.NameMap (Array TraversalIndex.RelatedPanelUsedByCache.Entry) := {}
+  for source in blocks do
+    if !cache.contains source.label then
+      cache := cache.insert source.label #[]
+    for (target, dependencies) in Relation.byTarget source.statementUses source.proofUses do
+      if source.label != target then
+        cache := cache.alter target fun entries =>
+          some ((entries.getD #[]).push { sourceLabel := source.label, dependencies })
+  return cache
 
 private def buildGroupMembersCache (blocks : Array BlockData) :
     Data.LabelMap (Array Data.Label) :=
@@ -277,47 +217,14 @@ def patchRelationCaches (state : TraverseState) : TraverseState :=
   let groupMembersCache := buildGroupMembersCache blocks
   let state :=
     usedByCache.foldl (init := state) fun state label entries =>
-      Informal.TraversalIndex.RelatedPanelUsedByCache.saveData state label
-        (entries.map fun entry => entry.toCacheEntry)
+      TraversalIndex.RelatedPanelUsedByCache.saveData state label entries
   groupMembersCache.foldl (init := state) fun state label entries =>
     Informal.TraversalIndex.RelatedPanelGroupMembersCache.saveData state label entries
 
-private def collectUsedByEntries
-    (state : TraverseState) (target : Data.Label) : Array UsedByEntry :=
-  match Informal.TraversalIndex.RelatedPanelUsedByCache.data? state target with
-  | some entries => entries.filterMap (UsedByEntry.ofCacheEntry? state)
-  | none =>
-      sortUsedByEntries <| collectStoredBlocks state |>.foldl (init := #[]) fun acc source =>
-        if source.label == target then
-          acc
-        else
-          let acc :=
-            source.statementUses.foldl (init := acc) fun acc useRef =>
-              addUsedByEntry acc source useRef .statement target
-          source.proofUses.foldl (init := acc) fun acc useRef =>
-            addUsedByEntry acc source useRef .proof target
-
-private def mergeUsesEntry (existing : UsesEntry) (useRef : Data.UseRef) (facet : PreviewCache.Facet) :
-    UsesEntry :=
-  {
-    existing with
-      dependencies := Relation.addUse existing.dependencies useRef facet
-  }
-
-private def addUsesEntry
-    (state : TraverseState) (acc : Array UsesEntry) (useRef : Data.UseRef) (facet : PreviewCache.Facet) :
-    Array UsesEntry :=
-  if acc.any (·.label == useRef.label) then
-    acc.map fun entry =>
-      if entry.label == useRef.label then
-        mergeUsesEntry entry useRef facet
-      else
-        entry
-  else
-    acc.push <| mergeUsesEntry {
-      label := useRef.label
-      target? := Informal.TraversalIndex.Nodes.capturedData? state useRef.label
-    } useRef facet
+private structure UsesEntry where
+  label : Data.Label
+  target? : Option BlockData
+  dependencies : Array Relation.Dependency
 
 private def usesEntryLess (a b : UsesEntry) : Bool :=
   match a.target?, b.target? with
@@ -331,9 +238,9 @@ private def collectUsesEntries
   let source := (Informal.TraversalIndex.Nodes.capturedData? state data.label).getD data
   let statement := if facet? == some .proof then #[] else source.statementUses
   let proof := if facet? == some .statement then #[] else source.proofUses
-  let entries := statement.foldl (fun acc useRef => addUsesEntry state acc useRef .statement) #[]
-  proof.foldl (fun acc useRef => addUsesEntry state acc useRef .proof) entries
-    |>.qsort usesEntryLess
+  let entries : Array UsesEntry := (Relation.byTarget statement proof).map fun (label, dependencies) =>
+    { label, dependencies, target? := TraversalIndex.Nodes.capturedData? state label }
+  entries.qsort usesEntryLess
 
 /-- Group members in traversal order, including the block itself. -/
 private def collectGroupEntries
@@ -508,8 +415,12 @@ private def blockOwner (state : TraverseState) (data : BlockData) : PanelOwner :
 
 /-- Shared reverse-relation projection, independent of HTML and resource availability. -/
 def usedByEntries (state : TraverseState) (data : BlockData) : Array PanelEntry :=
-  (collectUsedByEntries state data.label).map fun entry =>
-    mkBlockEntry state entry.source (usedByPreviewId data.label entry.source.label) entry.dependencies
+  let entries := match TraversalIndex.RelatedPanelUsedByCache.data? state data.label with
+    | some entries => entries
+    | none => (buildUsedByCache (collectStoredBlocks state)).getD data.label #[]
+  entries.filterMap fun entry => do
+    let source ← TraversalIndex.Nodes.capturedData? state entry.sourceLabel
+    return mkBlockEntry state source (usedByPreviewId data.label source.label) entry.dependencies
 
 /-- Shared forward-relation projection. `none` retains both facets for export;
 renderers select a facet before deriving badges. -/

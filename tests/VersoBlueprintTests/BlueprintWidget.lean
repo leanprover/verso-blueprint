@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 
 import VersoBlueprint
 import VersoBlueprintTests.Blueprint.Support
+import VersoBlueprintTests.FrontierFixture
 
 open Lean Elab Command
 open Verso Genre Manual
@@ -408,7 +409,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
       }
     ]
     groups := #[{ label := mfGroup, title := "Manifest Group", declared := true }]
-    frontier := {
+    frontier := fixtureSnapshot {
       uses := #[
         mkFrontierEdge mfThm `statement mfDef true,
         mkFrontierEdge mfThm `proof mfMissing true,
@@ -1422,7 +1423,7 @@ Prose proof: the default preview falls back to the proof facet.
     (`edge.thm, `edge.def, `edge.missing, `edge.offsite, `edge.hidden)
   let file : PreviewManifest.File := {
     nodes := #[mkCatalogRow thm "Theorem", mkCatalogRow defn "Definition"]
-    frontier := { uses := #[
+    frontier := fixtureSnapshot { uses := #[
       mkUseEdge thm `statement defn,
       mkUseEdge thm `statement thm,
       mkUseEdge thm `proof missing (missingNode := true),
@@ -1439,6 +1440,33 @@ Prose proof: the default preview falls back to the proof facet.
   ensure (model.nodes.size == 3 && #[defn, thm, missing].all (model.nodes.map (·.label)).contains &&
       (model.nodes.find? (·.label == missing)).any (·.warnings.unknownRef))
     s!"Only the missing target may become a placeholder; got {model.nodes.map (·.label)}"
+
+-- Use metadata belongs to its facet. Proof order can disagree with statement
+-- order, and manual priority is independent of arrival order on each axis.
+#eval show IO Unit from do
+  let src := `caller
+  let auto (role target : Name) :=
+    { mkUseEdge src role target with origin := .automatic, intent := .auxiliary }
+  let manual (role target : Name) :=
+    { mkUseEdge src role target with intent := .technical }
+  let file : PreviewManifest.File := {
+    nodes := #[mkCatalogRow src "Caller", mkCatalogRow `b "B", mkCatalogRow `a "A"]
+    frontier := fixtureSnapshot { uses := #[
+      auto `proof `a, auto `statement `b, manual `statement `a, manual `statement `b,
+      auto `statement `a, manual `implementation `c, mkUseEdge src `statement src,
+      mkUseEdge `outside `proof `skipped (missingNode := true)] } }
+  let (rows, missing) := file.mapNodeDependencies fun row _ deps => (row.label, deps)
+  let stmt : Relation.Dependency := { facet := .statement, intent := .technical }
+  let automatic : Relation.Dependency := { facet := .proof, origin := .automatic, intent := .auxiliary }
+  ensure (missing.isEmpty && rows == #[
+      (src, #[(`b, #[stmt]), (`a, #[stmt, automatic]), (`c, #[{ facet := .proof, intent := .technical }])]),
+      (`b, #[]), (`a, #[])])
+    "Visible targets lost their order, axis, origin or intent"
+  let graph := file.toGraphModel.finish "shared" {}
+  ensure (graph.edges == #[
+      { source := `b, target := src, axes := #[.statement] },
+      { source := `a, target := src, axes := #[.statement, .proof] }])
+    "Only the graph drops the off-site reference"
 
 private partial def partBlocks (part : Doc.Part Genre.Manual) : Array (Doc.Block Genre.Manual) :=
   part.content ++ part.subParts.foldl (init := #[]) fun acc child => acc ++ partBlocks child
@@ -1516,6 +1544,14 @@ private def sortedEdges (edges : Array Graph.EdgeData) : Array (String × String
         s!"[{k} blocks] copied manifest differs from the in-memory project"
       check (modelJson (Widget.DiskGraphSnapshot.ofFile file).model == reader0)
         s!"[{k} blocks] widget disk snapshot differs from the in-memory project"
+      -- Compare each copied node's live panels with the projection of exact uses.
+      -- Panels have their own traversal order and can include off-site targets.
+      let (catalog, _) := file.mapNodeDependencies fun row meta? deps =>
+        (row.label, (meta?.map (·.uses)).getD #[], deps)
+      for (source, entries, targets) in catalog do
+        check (entries.size == targets.size && targets.all fun (target, deps) =>
+          entries.any fun entry => entry.label == target && entry.dependencies == deps)
+          s!"[{k} blocks] visible references for {source} differ from generated uses"
       -- Producer vs reader, for every prepared project graph.
       let projected := manifest.toGraphModel
       for graph in graphs do

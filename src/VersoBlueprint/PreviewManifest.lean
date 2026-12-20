@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import Lean
+import VersoBlueprint.Informal.RealizationDisplay
 import Vir.Compiler.Interface.Classify.Core
 import VersoBlueprintVir.ExternalMarkup
 import VersoBlueprint.Lib.HtmlId
@@ -886,11 +887,9 @@ def Entry.primarySource? (entry : Entry) : Option Informal.Source.Ref :=
 
 /-- Convert manifest entry metadata to the shared informal block model. -/
 def Entry.blockData (entry : Entry) (assessment : Option Validation.NodeAssessment := none)
-    (realizations : Informal.RealizationDisplay.Node := {})
     (completion : Option Realizations.Assessment.Completion.Counts := none) : Informal.BlockData := {
   completion
   assessment
-  realizations
   toBlockMetadata := entry.toBlockMetadata
   kind := entry.kind.getD .theorem
   role := if entry.facet == .proof then .proof else .authoredStatement
@@ -929,8 +928,6 @@ structure NodeRow where
   bodyless : Option NodeOccurrenceMetadata := none
   assessment : Option Validation.NodeAssessment
   completion : Option Realizations.Assessment.Completion.Counts := none
-  /-- The node's realizations and their links, shaped for display. -/
-  realizations : Informal.RealizationDisplay.Node := {}
   deriving Inhabited, Repr, ToJson, FromJson
 
 structure File where
@@ -939,7 +936,7 @@ structure File where
   /-- Progress across the entire blueprint, including off-site requests. -/
   completion : Option Realizations.Assessment.Completion.Progress := none
   /-- Exact captured frontier, including helpers without a rendered row. -/
-  frontier : Informal.Frontier.Snapshot := {}
+  frontier : Informal.Frontier.Snapshot := default
   /--
   Internal generated-data schema marker for VBP tooling; not part of the public
   interface.
@@ -955,6 +952,8 @@ structure File where
   through `Entry.parent`; each group stores its statement members once.
   -/
   groups : Array GroupRelation := #[]
+  /-- Unique document bodies for selections on the included realization rows. -/
+  realizationDocuments : Array RealizationDocuments.Payload := #[]
   /-- Original source documents referenced by source provenance entries. -/
   sourceDocuments : Array Informal.Source.Document := #[]
   /-- Project-wide TeX macro prelude shared by math formulas in this site. -/
@@ -1037,8 +1036,6 @@ structure File where
   entries : Array Entry := #[]
   /-- Verso hover payloads referenced by the rendered fragments. -/
   hoverDocs : Array HoverDoc := #[]
-  /-- Project-wide TeX macro prelude used by detached consumers hydrating math fragments. -/
-  texPrelude : String := ""
 deriving Inhabited, Repr, ToJson, FromJson
 
 structure Index where
@@ -1285,7 +1282,6 @@ def emitBuildMetadata (metadata : BuildMetadata) : BlueprintExtraStep := fun pre
 structure Index where
   entriesByKey : Std.HashMap String Entry := {}
   nodesByLabel : Std.HashMap Name NodeRow := {}
-  nodesBySpelling : Std.HashMap String NodeRow := {}
   groupsByLabel : Std.HashMap Name GroupRelation := {}
   sourceDocuments : Array Informal.Source.Document := #[]
 deriving Inhabited
@@ -1294,9 +1290,6 @@ def Index.ofFile (file : File) : Index := {
   sourceDocuments := file.sourceDocuments
   entriesByKey := file.previews.foldl (fun entries entry => entries.insert entry.key entry) {}
   nodesByLabel := file.nodes.foldl (fun nodes row => nodes.insert row.label row) {}
-  nodesBySpelling := file.nodes.foldl (fun nodes row =>
-    let spelling := labelString row.label
-    if nodes.contains spelling then nodes else nodes.insert spelling row) {}
   groupsByLabel := file.groups.foldl (fun groups group => groups.insert group.label group) {}
 }
 
@@ -1306,8 +1299,18 @@ def File.index (file : File) : Index :=
 def Index.findEntry? (index : Index) (key : String) : Option Entry :=
   index.entriesByKey.get? key
 
+/-- Resolve a node by canonical serialized Lean `Name` (rejecting non-canonical
+over-quoting) or by the literal simple-name public spelling (`Label.publicString`). -/
+private def lookupNode? {α : Type} (find? : Name → Option α) (label : String) : Option α :=
+  let parsed := label.toName
+  let literal := Name.mkSimple label
+  if parsed == literal || parsed.isAnonymous || parsed.toString != label then
+    find? literal
+  else
+    find? parsed <|> find? literal
+
 def Index.findNodeRow? (index : Index) (label : String) : Option NodeRow :=
-  index.nodesBySpelling.get? label
+  lookupNode? index.nodesByLabel.get? label
 
 def File.findEntry? (file : File) (key : String) : Option Entry :=
   file.index.findEntry? key
@@ -1315,8 +1318,12 @@ def File.findEntry? (file : File) (key : String) : Option Entry :=
 def Index.findGroup? (index : Index) (label : Name) : Option GroupRelation :=
   index.groupsByLabel.get? label
 
+private def primaryEntryWith?
+    (findEntry? : String → Option Entry) (row : NodeRow) : Option Entry :=
+  (row.primaryKey.bind findEntry?).filter (·.label == row.label)
+
 def Index.primaryEntry? (index : Index) (row : NodeRow) : Option Entry :=
-  (row.primaryKey.bind index.findEntry?).filter (·.label == row.label)
+  primaryEntryWith? index.findEntry? row
 
 def Index.nodeMetadata? (index : Index) (row : NodeRow) : Option NodeOccurrenceMetadata :=
   (index.primaryEntry? row).map Entry.toNodeOccurrenceMetadata <|> row.bodyless
@@ -1344,22 +1351,14 @@ def File.groupForEntry? (file : File) (entry : Entry) : Option GroupRelation := 
   let group ← file.groups.find? (fun group => group.label == parent)
   pure (group.withoutMember entry.label)
 
-/--
-Derive the project-wide semantic `GraphModel` directly from manifest nodes,
-groups, and default-visible `frontier.uses` edges. Edges follow the live
-`AuthoredUse.graphRef?` rule over the authored target.
-
-This projection is independent of rendered `{blueprint_graph}` blocks, so
-consumers such as the editor Infoview widget and CLI tooling can reconstruct
-the full project graph even when a Blueprint has zero or multiple graph blocks.
--/
-def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
+/-- Select visible authored uses once, preserving each axis's order.
+Graph canonicalization and the relation projection each apply manual
+priority at their own boundary. -/
+private def File.mapNodeUses (file : File)
+    (project : NodeRow → Option NodeOccurrenceMetadata →
+      Array Data.UseRef → Array Data.UseRef → α) : Array α × Array Name := Id.run do
   let index := file.index
-  let stageMap := file.frontier.actionableStageMap
-  let defaultEntries : Std.HashMap Name Entry := file.previews.foldl (init := {}) fun acc entry =>
-    if entry.defaultPreview && !acc.contains entry.label then acc.insert entry.label entry else acc
-  let mut stmtUses : Std.HashMap Name (List Informal.Data.UseRef) := {}
-  let mut proofUses : Std.HashMap Name (List Informal.Data.UseRef) := {}
+  let mut uses : Std.HashMap (Name × Name) (Array Data.UseRef) := {}
   let mut unknownTargets : Array Name := #[]
   let mut unknownSeen : NameSet := {}
   for edge in file.frontier.uses do
@@ -1375,13 +1374,39 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
         edge.resolutionOutcome.diagnostic.any (·.code == Realizations.DiagnosticCode.missingNode) then
       unknownTargets := unknownTargets.push target
       unknownSeen := unknownSeen.insert target
-    if axis == `statement then
-      stmtUses := stmtUses.alter edge.source.node (fun uses => some (useRef :: uses.getD []))
-    else if axis == `proof then
-      proofUses := proofUses.alter edge.source.node (fun uses => some (useRef :: uses.getD []))
+    if axis == `statement || axis == `proof then
+      uses := uses.alter (edge.source.node, axis) fun refs => some ((refs.getD #[]).push useRef)
   let nodes := file.nodes.map fun row =>
+    let refs axis := uses.getD (row.label, axis) #[]
+    project row (index.nodeMetadata? row) (refs `statement) (refs `proof)
+  return (nodes, unknownTargets)
+
+/-- Visit the node catalog in site order, with the effective dependencies
+of each node grouped by target. The second result lists missing labels in
+first-use order. A captured off-site target remains a reference without
+being classified as missing. No graph, native actions or styling are built. -/
+def File.mapNodeDependencies (file : File)
+    (project : NodeRow → Option NodeOccurrenceMetadata →
+      Array (Data.Label × Array Relation.Dependency) → α) : Array α × Array Name :=
+  file.mapNodeUses fun row meta? statement proof =>
+    project row meta? (Relation.byTarget (Data.UseRef.mergeByLabel #[] statement)
+      (Data.UseRef.mergeByLabel #[] proof))
+
+/--
+Derive the project-wide semantic `GraphModel` directly from manifest nodes,
+groups, and default-visible `frontier.uses` edges. Edges follow the live
+`AuthoredUse.graphRef?` rule over the authored target.
+
+This projection is independent of rendered `{blueprint_graph}` blocks, so
+consumers such as the editor Infoview widget and CLI tooling can reconstruct
+the full project graph even when a Blueprint has zero or multiple graph blocks.
+-/
+def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
+  let stageMap := file.frontier.actionableStageMap
+  let defaultEntries : Std.HashMap Name Entry := file.previews.foldl (init := {}) fun acc entry =>
+    if entry.defaultPreview && !acc.contains entry.label then acc.insert entry.label entry else acc
+  let (nodes, unknownTargets) := file.mapNodeUses fun row nodeMeta? statementUses proofUses =>
     let default? := defaultEntries[row.label]?
-    let nodeMeta? := index.nodeMetadata? row
     let rawTitle := ((nodeMeta?.map (·.title)).getD "").trimAscii.toString
     let title := if rawTitle.isEmpty then labelString row.label else rawTitle
     Informal.Graph.NodeData.ofMetadata row.label title
@@ -1390,8 +1415,8 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
       (parent := nodeMeta?.bind (·.parent))
       (href := (default?.bind (·.href)) <|> nodeMeta?.bind (·.href))
       (previewKey := default?.bind (PreviewKey.ofString? ·.key))
-      (statementUses := (stmtUses[row.label]?.getD []).reverse.toArray)
-      (proofUses := (proofUses[row.label]?.getD []).reverse.toArray)
+      (statementUses := statementUses)
+      (proofUses := proofUses)
       (assessment := row.assessment)
       (actionableStage := if row.assessment.isSome then stageMap.get? row.label else none)
   let unknownNodes := unknownTargets.map fun label =>
@@ -1576,20 +1601,6 @@ def File.finalizePreviewReferences
       groups
   }
 
-/-- Manifest metadata that was present during traversal but is absent from export. -/
-structure PreviewMetadataLoss where
-  /-- Traversal-preview cache key whose metadata was not fully represented. -/
-  traversalPreviewKey : Informal.PreviewKey
-  /-- Blueprint label recorded by traversal. -/
-  label : Name
-  /-- Preview facet recorded by traversal. -/
-  facet : PreviewCache.Facet
-  /-- Matching manifest entry key, if the manifest contains one. -/
-  manifestEntryKey? : Option String := none
-  /-- Lean code preview keys present during traversal but missing from the manifest entry. -/
-  missingLeanCodePreviewKeys : Array String := #[]
-deriving Repr, ToJson, FromJson
-
 /-- Whether this manifest entry represents an informal Blueprint block. -/
 def Entry.isBlock (entry : Entry) : Bool :=
   match entry.targetKind with
@@ -1613,69 +1624,6 @@ def Entry.isQueryableStatement (entry : Entry) : Bool :=
 /-- Whether this manifest entry's authored public label matches `label`. -/
 def Entry.matchesAuthoredLabel (entry : Entry) (label : String) : Bool :=
   entry.authoredLabel == label
-
-/--
-Find the manifest entry that should carry metadata for a traversal preview.
-
-Bodyless source-backed nodes may export as `targetKind: "externalMarkup"` rather
-than as ordinary block entries, but the label/facet provenance is still the same.
--/
-def File.findPreviewMetadataEntry? (file : File) (metadata : PreviewCache.Metadata) :
-    Option Entry :=
-  file.previews.find? fun entry =>
-    entry.isBlueprintNodeTarget &&
-      entry.label == metadata.label && entry.facet == metadata.facet
-
-private def missingPreviewLeanCodeKeys (entry? : Option Entry)
-    (metadata : PreviewCache.Metadata) : Array String :=
-  metadata.leanCodePreviewKeys.filter fun key =>
-    match entry? with
-    | some entry => !entry.leanCodePreviewKeys.contains key
-    | none => true
-
-/--
-Return traversal-preview metadata that was lost while constructing the manifest.
-
-This is intentionally a queryable invariant rather than an unconditional build
-error so tests and downstream tooling can opt into stricter checks without
-changing existing generation behavior.
--/
-def previewMetadataLosses (state : TraverseState) (file : File) : Array PreviewMetadataLoss :=
-  Id.run do
-    let mut losses := #[]
-    for decoded in Informal.TraversalIndex.TraversalPreviews.entries state do
-      match decoded with
-      | .error _ => pure ()
-      | .ok stored =>
-          let metadata := stored.data.metadata
-          if !metadata.leanCodePreviewKeys.isEmpty then
-            if let some traversalPreviewKey := Informal.PreviewKey.ofString? stored.canonicalName then
-              let manifestEntry? := file.findPreviewMetadataEntry? metadata
-              let missing := missingPreviewLeanCodeKeys manifestEntry? metadata
-              if !missing.isEmpty then
-                losses := losses.push {
-                  traversalPreviewKey
-                  label := metadata.label
-                  facet := metadata.facet
-                  manifestEntryKey? := manifestEntry?.map (·.key)
-                  missingLeanCodePreviewKeys := missing
-                }
-    losses
-
-/-- Human-facing warning text for one manifest metadata-loss audit result. -/
-def PreviewMetadataLoss.warningMessage (loss : PreviewMetadataLoss) : String :=
-  let manifestEntry :=
-    match loss.manifestEntryKey? with
-    | some key => s!"manifest entry {key}"
-    | none => "no matching manifest entry"
-  let missing := String.intercalate ", " loss.missingLeanCodePreviewKeys.toList
-  s!"Blueprint manifest: traversal preview {loss.traversalPreviewKey} for {loss.label} ({loss.facet.suffix}) lost Lean preview keys [{missing}] while exporting {manifestEntry}"
-
-/-- Report non-fatal generator warnings for traversal metadata lost during manifest export. -/
-def reportPreviewMetadataLossWarnings
-    (logger : Verso.Logger IO) (state : TraverseState) (file : File) : IO Unit := do
-  for loss in previewMetadataLosses state file do
-    logger.reportWarning loss.warningMessage
 
 /-- Declared source document with the given id, if present. -/
 def File.sourceDocument? (file : File) (id : String) : Option Informal.Source.Document :=
@@ -1703,7 +1651,7 @@ def File.nodeEntries (file : File) : Array Entry :=
   file.nodes.filterMap index.primaryEntry?
 
 def File.findNodeRow? (file : File) (label : String) : Option NodeRow :=
-  file.nodes.find? fun row => labelString row.label == label
+  lookupNode? (fun target => file.nodes.find? (·.label == target)) label
 
 private def File.nodeMetadata (file : File) : Array NodeOccurrenceMetadata :=
   let index := file.index
@@ -1742,9 +1690,8 @@ Statement entries are primary because most clients ask for node metadata rather
 than a proof-only rendered facet. Bodyless source-backed nodes are represented
 by statement-facet external-markup entries and participate in the same lookup.
 -/
-def File.findPrimaryQueryableEntry? (file : File) (label : String) : Option Entry := do
-  let row ← file.findNodeRow? label
-  file.index.primaryEntry? row
+def File.findPrimaryQueryableEntry? (file : File) (label : String) : Option Entry :=
+  (file.findNodeRow? label).bind (primaryEntryWith? fun key => file.previews.find? (·.key == key))
 
 /-- Sorted owner names present on queryable statement entries. -/
 def File.ownerValues (file : File) : Array String :=
@@ -1818,7 +1765,15 @@ private def checkManifestInternalSchema (json : Json) : Except String Unit := do
     .error <| unsupportedManifestSchemaMessage
       s!"found `{manifestInternalSchemaVersionField}` {version}, expected {manifestInternalSchemaVersion}"
 
-/-- Check catalog identity, preview selection and native action consistency. -/
+/-- Build a reusable projection once when querying multiple nodes. -/
+def File.realizationIndex (file : File) : RealizationDisplay.Index :=
+  RealizationDisplay.Index.ofRecords file.frontier.toRecords
+
+/-- Resolve selected bytes locally on a loaded site, including a relocated copy. -/
+def File.realizationDocumentIndex (file : File) : RealizationDocuments.Index :=
+  RealizationDocuments.index file.realizationDocuments
+
+/-- Check catalog identity, preview selection, native actions and completion counts. -/
 private def File.validateNodes (file : File) : Except String Unit := do
   let index := file.index
   unless index.nodesByLabel.size == file.nodes.size do
@@ -1828,6 +1783,7 @@ private def File.validateNodes (file : File) : Except String Unit := do
   for entry in file.previews do
     if entry.isBlueprintNodeTarget && !((index.nodesByLabel.get? entry.label).any (·.primaryKey.isSome)) then
       throw s!"missing primary resource for Blueprint node {entry.label}"
+  let unfinished ← Realizations.Assessment.Completion.validateOutstanding file.frontier file.completion
   file.frontier.validateNativeActions
   -- Check every action role before the stage projection chooses the highest priority.
   for row in file.frontier.actions do
@@ -1846,6 +1802,9 @@ private def File.validateNodes (file : File) : Except String Unit := do
       throw s!"finishNative {realization.role} action disagrees with the native assessment for {realization.node}"
   let stageMap := file.frontier.actionableStageMap
   for row in file.nodes do
+    if let some counts := row.completion then
+      unless counts.accountsFor (unfinished.getD row.label 0) do
+        throw s!"node completion disagrees with outstanding requests for {row.label}"
     match row.primaryKey, row.bodyless with
     | some _, none =>
       unless (index.primaryEntry? row).any (·.isBlueprintNodeTarget) do
@@ -1869,6 +1828,7 @@ def readFile (path : System.FilePath) : IO File := do
     discard <| json.getObjVal? "nodes"
     let file : File ← fromJson? json
     file.validateNodes
+    RealizationDocuments.validate file.realizationDocuments file.frontier.documentDigests
     return file
   match result with
   | .ok file => return file
@@ -1938,6 +1898,13 @@ private partial def popupWireSchema (model : Vir.Interface.InterfaceType) :
         return requiredObjectSchema #[kind, ("fields", requiredObjectSchema props)]
     return Json.mkObj [("oneOf", Json.arr variants)]
   | _ => throwError "Unsupported declaration popup wire type: {model.label}"
+
+/-- The component array used by policy review names in `RequirementKey`. -/
+private def reviewNameSchema : Json :=
+  let numeral := requiredObjectSchema #[("num", Json.mkObj
+    [("type", Json.str "string"), ("pattern", Json.str "^(0|[1-9][0-9]*)$")])]
+  let component := Json.mkObj [("oneOf", Json.arr #[Json.mkObj [("type", Json.str "string")], numeral])]
+  Json.mkObj [("type", Json.str "array"), ("items", component)]
 
 private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json := do
   let ty ← Meta.whnf ty
@@ -2059,15 +2026,22 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
               ("type", Json.str "string"),
               ("enum", Json.arr enumVals)
             ]
-            let payloadSchema ← if #[``Informal.Frontier.Action, ``Realizations.AuthoredTarget, ``Realizations.Subject].contains name then do
+            let payloadSchema ← if #[``Informal.Frontier.Action, ``Informal.Frontier.RelationSpec,
+                ``Realizations.AuthoredTarget,
+                ``Realizations.Subject, ``Realizations.TranslationKey, ``Realizations.RequirementKey].contains name then do
               let variants ← info.ctors.toArray.mapM fun ctorName => do
                 let ctor ← getConstInfoCtor ctorName
                 let fields ← Meta.forallTelescopeReducing ctor.type fun binders _ =>
                   binders.mapM fun binder => do
                     let decl ← binder.fvarId!.getDecl
                     pure (decl.userName.getString!, decl.type)
-                let properties ← fields.mapM fun (key, ty) => return (key, ← schemaForType ty)
-                return requiredObjectSchema #[(ctorName.getString!, requiredObjectSchema properties)]
+                let properties ← fields.mapM fun (key, ty) => do
+                  if ctorName == ``Realizations.RequirementKey.policyReview && ty.isConstOf ``Name then
+                    return (key, reviewNameSchema)
+                  return (key, ← schemaForType ty)
+                let payload := requiredObjectSchema properties
+                if ctorName == ``Realizations.RequirementKey.named then return payload
+                return requiredObjectSchema #[(ctorName.getString!, payload)]
               pure <| Json.mkObj [("oneOf", Json.arr variants)]
             else if name == ``Data.ProvedStatus then do
               -- Match the actual one-field constructor serializer and recursively
@@ -2154,54 +2128,10 @@ private def publicXrefDomains (state : TraverseState) :
 def buildPublicXrefJson (state : TraverseState) : Json :=
   Verso.Multi.xrefJson (publicXrefDomains state) state.externalTags
 
-/-- The text before and after the first occurrence of `sep`. -/
-private def splitAtFirst? (text sep : String) : Option (String × String) := do
-  let pos ← text.find? sep
-  return ((text.sliceTo pos).copy, ((text.sliceFrom pos).dropPrefix sep).copy)
-
-/-- Replace one inline script hash in a rendered content security policy, keeping the hashes
-sorted as `ContentSecurityPolicy.Policy.render` emits them. A page without a policy is
-returned unchanged. -/
-private def replacePolicyScriptHash (html oldScript newScript : String) : Except String String := do
-  let openPolicy := "<meta http-equiv=\"Content-Security-Policy\" content=\""
-  let some (beforePolicy, policyAndRest) := splitAtFirst? html openPolicy | return html
-  let some (policy, afterPolicy) := splitAtFirst? policyAndRest "\"" |
-    throw "unterminated content security policy"
-  let some (scriptSources, otherDirectives) := splitAtFirst? policy ";" |
-    throw "content security policy without a script-src directive"
-  let oldHash := Verso.Output.Html.ContentSecurityPolicy.scriptHash oldScript
-  let newHash := Verso.Output.Html.ContentSecurityPolicy.scriptHash newScript
-  let sources := scriptSources.splitOn " "
-  unless sources.contains oldHash do
-    throw "the content security policy does not authorize the find script"
-  let isHash (source : String) := source.startsWith "'sha256-"
-  let hashes := ((sources.filter isHash).erase oldHash |>.insert newHash).toArray.qsort (· < ·)
-  let policy := " ".intercalate (sources.filter (!isHash ·) ++ hashes.toList) ++ ";" ++ otherDirectives
-  return beforePolicy ++ openPolicy ++ policy ++ "\"" ++ afterPolicy
-
-/-- Replace the xref payload of Verso's find script, `window.xref = <json>;` followed by
-`find.js`, and that script's hash in the page's content security policy. -/
-private def replaceFindPageXref (html xrefJson : String) : Except String String := do
-  let marker := "window.xref = "
-  let findJs := Verso.Genre.Manual.find.js
-  let some (before, afterMarker) := splitAtFirst? html marker |
-    throw "could not find the embedded xref payload"
-  let some (oldPayload, after) := splitAtFirst? afterMarker findJs |
-    throw "could not find the find script after the xref payload"
-  let oldScript := marker ++ oldPayload ++ findJs
-  let newScript := marker ++ xrefJson ++ ";\n" ++ findJs
-  replacePolicyScriptHash (before ++ newScript ++ after) oldScript newScript
-
-def emitPublicXref (mode : Mode) (logError : String → IO Unit) (cfg : Verso.Genre.Manual.Config)
-    (state : TraverseState) : IO Unit := do
-  let outDir := outDirForMode cfg mode
-  let json := (buildPublicXrefJson state).compress
-  IO.FS.writeFile (outDir / "xref.json") json
-  let findIndex := outDir / "find" / "index.html"
-  if ← findIndex.pathExists then
-    match replaceFindPageXref (← IO.FS.readFile findIndex) json with
-    | .ok html => IO.FS.writeFile findIndex html
-    | .error err => logError s!"Blueprint xref filter: {err} in {findIndex}"
+/-- The find page fetches this file. Restrict the export to public domains
+without modifying Verso's page or its content security policy. -/
+def emitPublicXref (outDir : System.FilePath) (state : TraverseState) : IO Unit :=
+  IO.FS.writeFile (outDir / "xref.json") (buildPublicXrefJson state).compress
 
 private def externalMarkupArray (state : TraverseState) (label : Name) :
     Array Informal.Data.ExternalMarkup :=
@@ -2443,7 +2373,7 @@ private def SiteNode.row (state : TraverseState) (node : SiteNode) : NodeRow := 
       kind := some data.kind, title := reference.title, href := reference.href
       uses := buildUsesRelations state data, usedBy := buildUsedByRelations state data }
   return {
-    label := data.label, assessment := data.assessment, completion := data.completion, realizations := data.realizations
+    label := data.label, assessment := data.assessment, completion := data.completion
     primaryKey := primary.map (·.1.key), bodyless }
 
 /-- Among available facets prefer prose, then code alone, then a source witness.
@@ -2486,15 +2416,10 @@ private def reconcileCodeDeclSourceLocations (workspaceRoot : System.FilePath)
     literateDeclarations := { definedDefs, definedTheorems }
   }
 
-private def declPopupItemOfRef (state : TraverseState) (decl : Informal.Data.ExternalRef) :
-    VersoBlueprint.DeclSnippet.DeclPopupItem :=
-  Informal.ExternalCode.resolveDeclRow
-    (Informal.TraversalIndex.ExternalDeclSnippets.lookupLocator? state) decl
-
 /-- Resolve the ordered code panels once for both the popup and cached HTML.
 Inline panels rule out a Cast popup for the group, but other panels in the
 same group still need their own status, source links and diagnostics. -/
-private def renderFacetCode (state : TraverseState) (entry : Entry)
+def renderFacetCode (snippets : DeclSnippet.Lookup) (entry : Entry)
     (panels : Array Entry) (hasProse : Bool) (hovers : Verso.Code.Hover.State Output.Html) :
     Array VersoBlueprint.DeclSnippet.DeclPopupItem × Array (String × Output.Html) ×
       Verso.Code.Hover.State Output.Html := Id.run do
@@ -2508,24 +2433,26 @@ private def renderFacetCode (state : TraverseState) (entry : Entry)
     let some decl := decls.find? (·.canonical == panel.label) | do
       items := items.push canonical
       continue
-    let row := declPopupItemOfRef state decl
+    let row := ExternalCode.resolveDeclRow snippets.locator? decl
     items := items.push row
     if row != canonical || adopted == some panel.label then
       let (html, next) := ExternalCode.renderPreviewHtmlWithCacheHovers #[decl] hovers
-        (TraversalIndex.ExternalDeclSnippets.lookupSnippet? state) (adoptedDocstring? := adopted)
+        snippets.snippet? (adoptedDocstring? := adopted)
       overrides := overrides.push (panel.key, html)
       hovers := next
   return (if entry.codeOnlyPreview && items.size == panels.size then items else #[], overrides, hovers)
 
 private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO Unit)
     (workspaceRoot : System.FilePath)
-    (state : TraverseState) (markupConfig : ExternalMarkupRender.Config) (markup : Array Data.ExternalMarkup)
+    (state : TraverseState) (snippets : DeclSnippet.Lookup)
+    (markupConfig : ExternalMarkupRender.Config) (markup : Array Data.ExternalMarkup)
     (codeEntries : Std.HashMap String Entry) (kind : EntryKind) (facet : RenderingResolution.Facet)
     (hovers : Verso.Code.Hover.State Output.Html) : IO (Option SiteEntry × Verso.Code.Hover.State Output.Html) := do
   let preview := facet.preview
   -- `buildLeanCodeEntries` owns every stored panel: it reports invalid ones and
-  -- omits blank ones by design. A required key with no stored panel at all would
-  -- otherwise vanish here, so report it through the same resolver.
+  -- omits blank ones by design. Only inline code panels can be blank: a
+  -- declaration panel always renders a row. A required key with no stored panel
+  -- at all would otherwise vanish here, so report it through the same resolver.
   let mut panels := #[]
   for key in RenderingResolution.codePreviewKeys state facet do
     if let some panel := codeEntries.get? key then
@@ -2562,7 +2489,7 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
       let entry := { entry with
         sourceBackedPreview := witness?.isSome
         codeOnlyPreview := !hasProse && witness?.isNone }
-      let (declPopupItems, codeOverrides, next) := renderFacetCode state entry panels hasProse hovers
+      let (declPopupItems, codeOverrides, next) := renderFacetCode snippets entry panels hasProse hovers
       return (some ({ entry with declPopupItems }, some {
         key := entry.key, html := prose? <|> witness?,
         proseBlocks := if typed then preview.blocks else #[], codeOverrides }), next)
@@ -2580,13 +2507,14 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
 
 private def buildSiteNodes (impls : ExtensionImpls) (logError : String → IO Unit)
     (workspaceRoot : System.FilePath)
-    (state : TraverseState) (inputs : Array SiteInput) (codeEntries : Std.HashMap String Entry)
+    (state : TraverseState) (snippets : DeclSnippet.Lookup)
+    (inputs : Array SiteInput) (codeEntries : Std.HashMap String Entry)
     (config : ExternalMarkupRender.Config) (hovers : Verso.Code.Hover.State Output.Html) :
     IO (Array SiteNode × Verso.Code.Hover.State Output.Html) := do
   let mut nodes := #[]
   let mut hovers := hovers
   for input in inputs do
-    let render := renderSiteFacet impls logError workspaceRoot state config input.markup codeEntries
+    let render := renderSiteFacet impls logError workspaceRoot state snippets config input.markup codeEntries
     let (statement?, next) ← match input.statement? with
       | some (kind, facet) => render kind facet hovers
       | none => pure (none, hovers)
@@ -2634,7 +2562,7 @@ private def leanCodePreviewSourceLocation (entry : Informal.LeanCodePreview.Entr
   | .inlineBlocks _ _ sourceLocation => sourceLocation
 
 private def leanCodePreviewManifestEntry
-    (state : TraverseState)
+    (state : TraverseState) (snippets : DeclSnippet.Lookup)
     (sourceRefs : Std.HashMap String (Array Informal.Source.Ref))
     (key : String)
     (panel : RenderingResolution.CodePanel) : Entry :=
@@ -2661,14 +2589,14 @@ private def leanCodePreviewManifestEntry
       | .externalDecl decl =>
         let effectiveDecl :=
           (panel.facts.displayExternalDecls.find? (·.canonical == decl.canonical)).getD decl
-        #[declPopupItemOfRef state effectiveDecl]
+        #[ExternalCode.resolveDeclRow snippets.locator? effectiveDecl]
   }
 
 private def buildLeanCodeEntries
     (impls : ExtensionImpls)
     (logError : String → IO Unit)
     (workspaceRoot : System.FilePath)
-    (state : TraverseState)
+    (state : TraverseState) (snippets : DeclSnippet.Lookup)
     (inputs : Array SiteInput)
     (hoverState : Verso.Code.Hover.State Output.Html)
     (verbose : Bool := false) :
@@ -2711,7 +2639,7 @@ private def buildLeanCodeEntries
           logError s!"Blueprint manifest: {error}"
           continue
       let start ← if verbose then IO.monoMsNow else pure 0
-      let rendered ← Informal.LeanCodePreview.renderWithState panel.preview impls state
+      let rendered ← Informal.LeanCodePreview.renderWithState panel.preview impls state snippets.snippet?
         (logError := logError) (hoverState := hoverState)
       let renderFinish ← if verbose then IO.monoMsNow else pure 0
       hoverState := rendered.hoverState
@@ -2721,7 +2649,7 @@ private def buildLeanCodeEntries
         if htmlIsEmpty then
           pure none
         else
-          let baseEntry := leanCodePreviewManifestEntry state sourceRefs key panel
+          let baseEntry := leanCodePreviewManifestEntry state snippets sourceRefs key panel
           match panel.preview.source with
           | .inlineBlocks _ _ _ =>
               let sourceLocation ←
@@ -2877,11 +2805,16 @@ def buildPreviewDataFiles
   let inputs ← withTimedBuildProgress verbose "preparing facet export inputs" <|
     prepareSiteInputs state logError
   let state := materializeExternalCodePreviews state inputs
+  let loadedChunks := TraversalIndex.ExternalDeclSnippets.loadChunks state
+  -- Reuse the chunks needed for emission. Looking them up in the traversal
+  -- state for every panel would decode the same shared JSON repeatedly.
+  let snippets := DeclSnippet.Lookup.ofChunks
+    (TraversalIndex.ExternalDeclSnippets.lookupLocator? state) loadedChunks
   let hoverState := HtmlCache.initialHoverState
   let workspaceRoot ← IO.currentDir
   let (leanCodePreviews, leanCodeHtml, hoverState) ←
     withTimedBuildProgress verbose "building Lean code preview entries" <|
-      buildLeanCodeEntries impls logError workspaceRoot state inputs hoverState (verbose := verbose)
+      buildLeanCodeEntries impls logError workspaceRoot state snippets inputs hoverState (verbose := verbose)
   let (citationPreviews, citationHtml, hoverState) ←
     withTimedBuildProgress verbose "building citation preview entries" <|
       buildCitationEntries impls logError state hoverState
@@ -2893,24 +2826,27 @@ def buildPreviewDataFiles
   let codeEntries := leanCodePreviews.foldl (init := ({} : Std.HashMap String Entry)) fun index entry =>
     index.insert entry.key entry
   let (siteNodes, hoverState) ← withTimedBuildProgress verbose "building node previews" <|
-    buildSiteNodes impls logError workspaceRoot state inputs codeEntries externalMarkupConfig hoverState
+    buildSiteNodes impls logError workspaceRoot state snippets inputs codeEntries externalMarkupConfig hoverState
   let siteEntries := siteNodes.flatMap SiteNode.entries
   let previews := (siteEntries.map (·.1) ++ leanCodePreviews ++ citationPreviews).qsort (fun a b => a.key < b.key)
   let htmlEntries := (siteEntries.filterMap (·.2) ++ leanCodeHtml ++ citationHtml).qsort (fun a b => a.key < b.key)
-  let frontier : Informal.Frontier.Snapshot ←
-    if (state.getDomainObject? TraversalIndex.RenderOverviews.spec.name "frontier").isNone then pure {}
-    else match TraversalIndex.RenderOverviews.required state `frontier with
-      | .ok frontier => pure frontier
-      | .error message => throw (IO.userError message)
-  let texPrelude := (Informal.Math.projectPrelude? state).getD ""
-  let completion : Option Realizations.Assessment.Completion.Progress ←
-    if (state.getDomainObject? TraversalIndex.RenderOverviews.spec.name "completion").isNone then pure none
-    else match TraversalIndex.RenderOverviews.required state `completion with
-      | .ok value => pure value
-      | .error message => throw (IO.userError message)
+  let overview {α : Type} [FromJson α] (name : Name) (fallback : α) : IO α := do
+    if (state.getDomainObject? TraversalIndex.RenderOverviews.spec.name name.toString).isNone then
+      return fallback
+    IO.ofExcept (TraversalIndex.RenderOverviews.required state name)
+  let nodes := siteNodes.map (SiteNode.row state)
+  let included := nodes.foldl (init := ({} : NameSet)) fun seen row => seen.insert row.label
+  let frontier := (← overview `frontier (default : Frontier.Snapshot)).restrictDocuments included
+  let used := frontier.documentDigests
+  let payloads : Array RealizationDocuments.Payload ← overview `realizationDocuments #[]
+  let realizationDocuments := payloads.filter (used.contains ·.digest)
+  unless realizationDocuments.size == used.size do
+    throw (IO.userError "Blueprint render model is missing selected realization documents")
   let manifest : File := {
-    completion
-    nodes := siteNodes.map (SiteNode.row state), previews, sourceDocuments, frontier, texPrelude
+    completion := ← overview `completion none
+    frontier
+    nodes, previews, sourceDocuments, realizationDocuments
+    texPrelude := (Informal.Math.projectPrelude? state).getD ""
     groups := buildGroupRelations state siteNodes }
   let defaultKeys := siteNodes.foldl (init := ({} : Lean.NameMap PreviewKey)) fun keys node =>
     match node.defaultKey? with
@@ -2967,17 +2903,12 @@ def buildPreviewDataFiles
   let htmlCache : HtmlCache.File := {
     entries := resolvedEntries
     hoverDocs := hoverDocs.qsort (fun a b => a.id < b.id)
-    texPrelude
   }
-  let loadedChunks := Informal.TraversalIndex.ExternalDeclSnippets.loadChunks state
-  let chunks := loadedChunks.foldl
-    (init := ({} : Std.HashMap String Informal.DeclSnippet.EmittedDeclChunk)) fun acc c =>
-      acc.insert c.chunkName c
   let mut referencedChunks : Std.HashSet String := {}
   for entry in previews do
     for item in entry.declPopupItems do
       let .snippet loc _ _ := item | continue
-      unless ((chunks.get? loc.chunkName).bind (·.locate? loc)).isSome do
+      unless (snippets.resolve? loc).isSome do
         throw <| IO.userError
           s!"Blueprint manifest: preview {entry.key} has a declaration popup for record {loc.recordKey} of snippet chunk {loc.chunkName} ({loc.revision}), which was not produced"
       referencedChunks := referencedChunks.insert loc.chunkName
@@ -3010,14 +2941,11 @@ private def dumpPreviewDataJson
       |>.run (callbackLogger logError)
     | return 1
   let preparedState := PreparedPreviewState.prepare document.state
-  let traverseState := preparedState.state
   let files ← buildPreviewDataFiles extensionImpls logError preparedState externalMarkupConfig
     (verbose := cfg.verbose)
   if let .error err := files.manifest.validateNodes then
     logError s!"Invalid Blueprint manifest: {err}"
     return 1
-  let logger := callbackLogger logError
-  reportPreviewMetadataLossWarnings logger traverseState files.manifest
   IO.println <| jsonPretty <| select files
   if (← errorCount.get) == 0 then pure 0 else pure 1
 
@@ -3087,12 +3015,10 @@ def emitBlueprintPreviewData : BlueprintExtraStep := fun preparedState => do
   let mode := preparedState.mode
   let cfg := preparedState.config.toConfig
   let logger : Verso.Logger IO ← read
-  let logError := fun msg => logger.reportError msg
   let modeDescription := htmlModeDescription mode
   let state := preparedState.state
   let some files := preparedState.previewFiles?
     | Verso.reportError "Blueprint preview export requires prepared resources"; return
-  reportPreviewMetadataLossWarnings logger state files.manifest
   let countSummary :=
     s!"{files.manifest.previews.size} previews, " ++
     s!"{files.htmlCache.entries.size} HTML cache entries, " ++
@@ -3110,7 +3036,7 @@ def emitBlueprintPreviewData : BlueprintExtraStep := fun preparedState => do
   withTimedBuildProgress cfg.verbose s!"merging {modeDescription} hover docs" <|
     mergeHtmlCacheHoverDocsIntoVersoDocs (outDir / "-verso-docs.json") files.htmlCache
   withTimedBuildProgress cfg.verbose s!"writing {modeDescription} public xref" <|
-    emitPublicXref mode logError cfg state
+    emitPublicXref outDir state
 
 def handleDumpSchemaFlag (args : List String) : IO (Option UInt32 × List String) := do
   if args.contains dumpSchemaFlag then

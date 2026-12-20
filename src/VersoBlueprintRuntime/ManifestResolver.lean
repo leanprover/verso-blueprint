@@ -168,9 +168,8 @@ private structure SourceDocument where
 deriving Inhabited
 
 private structure Index where
-  entries : Array Entry := #[]
+  entriesByLabel : Std.HashMap String (Array Entry) := {}
   entriesByKey : Std.HashMap String Entry := {}
-  defaultPreviewsByLabel : Std.HashMap String Entry := {}
   sourceDocumentsById : Std.HashMap String SourceDocument := {}
 deriving Inhabited
 
@@ -246,11 +245,16 @@ private def decodeSourceDocuments (manifest : Json) :
     sourceDocumentsById := sourceDocumentsById.insert id { raw }
   pure sourceDocumentsById
 
-private def decodeDefaultPreviews (entries : Array Entry) :
-    Except String (Std.HashMap String Entry) := do
-  let mut defaultPreviewsByLabel : Std.HashMap String Entry := {}
+/-- Index references in manifest order. Selection, including alias precedence,
+belongs to ManifestPolicy. -/
+private def indexLabels (entries : Array Entry) : Except String (Std.HashMap String (Array Entry)) := do
+  let mut buckets : Std.HashMap String (Array Entry) := {}
   let mut canonicalDefaults : Std.HashSet String := {}
   for entry in entries do
+    if !entry.label.isEmpty then
+      buckets := buckets.alter entry.label fun es => some ((es.getD #[]).push entry)
+    if !entry.authoredLabel.isEmpty && entry.authoredLabel != entry.label then
+      buckets := buckets.alter entry.authoredLabel fun es => some ((es.getD #[]).push entry)
     if !entry.defaultPreview then continue
     if entry.label.isEmpty ||
         (entry.targetKind != "block" && entry.targetKind != "externalMarkup") then
@@ -258,17 +262,13 @@ private def decodeDefaultPreviews (entries : Array Entry) :
     if canonicalDefaults.contains entry.label then
       throw s!"Blueprint manifest contains duplicate default preview for {entry.label}"
     canonicalDefaults := canonicalDefaults.insert entry.label
-    defaultPreviewsByLabel := defaultPreviewsByLabel.insert entry.label entry
-    if !entry.authoredLabel.isEmpty && entry.authoredLabel != entry.label &&
-        !defaultPreviewsByLabel.contains entry.authoredLabel then
-      defaultPreviewsByLabel := defaultPreviewsByLabel.insert entry.authoredLabel entry
-  pure defaultPreviewsByLabel
+  return buckets
 
 private def Index.decode (manifest : Json) : Except String Index := do
   let (entries, entriesByKey) ← decodeEntries manifest
   let sourceDocumentsById ← decodeSourceDocuments manifest
-  let defaultPreviewsByLabel ← decodeDefaultPreviews entries
-  pure { entries, entriesByKey, defaultPreviewsByLabel, sourceDocumentsById }
+  let entriesByLabel ← indexLabels entries
+  pure { entriesByLabel, entriesByKey, sourceDocumentsById }
 
 private def Entry.toMeta (entry : Entry) : ManifestPolicy.EntryMeta := {
   key := entry.key
@@ -286,18 +286,20 @@ private def previewKey (label facet : String) : String :=
 private def declarationPreviewKey (declaration : String) : String :=
   ManifestPolicy.declarationPreviewKey declaration
 
+private def Index.candidates (index : Index) (label : String) : Array ManifestPolicy.EntryMeta :=
+  (index.entriesByLabel.getD label #[]).map Entry.toMeta
+
 private def entryForLabel? (index : Index) (label facet : String) (explicitFacet : Bool) : Option Entry :=
   let resolved := ManifestPolicy.resolveLabelM (m := Id)
-    (fun l => index.defaultPreviewsByLabel.get? l |>.map Entry.toMeta)
     (fun k => index.entriesByKey.get? k |>.map Entry.toMeta)
-    (fun _ => index.entries.map Entry.toMeta)
+    index.candidates
     label facet explicitFacet
   if resolved.ok then index.entriesByKey.get? resolved.key else none
 
 private def entryForDeclaration? (index : Index) (declaration : String) : Option Entry :=
   let resolved := ManifestPolicy.resolveDeclarationM (m := Id)
     (fun k => index.entriesByKey.get? k |>.map Entry.toMeta)
-    (fun _ => index.entries.map Entry.toMeta)
+    index.candidates
     declaration
   if resolved.ok then index.entriesByKey.get? resolved.key else none
 

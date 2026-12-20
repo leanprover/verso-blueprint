@@ -207,18 +207,6 @@ class BlueprintHarnessProjectsTests(unittest.TestCase):
             if expected_ref is not None:
                 self.assertEqual(project.ref, expected_ref)
 
-    def assert_single_maintained_release_target(
-        self,
-        project: HarnessProject,
-        release_ids: set[str],
-        *,
-        publish_reference: bool | None = None,
-    ) -> None:
-        self.assertEqual(len(project.targets), 1)
-        self.assertIn(project.targets[0].release, release_ids)
-        if publish_reference is not None:
-            self.assertEqual(project.targets[0].publish_reference, publish_reference)
-
     def assert_checkout_manifest_invariants(self, package_root: Path) -> None:
         manifest = default_project_manifest(package_root)
         manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -288,15 +276,22 @@ class BlueprintHarnessProjectsTests(unittest.TestCase):
             "verso-noperthedron": "https://github.com/ejgallego/verso-noperthedron.git",
             "verso-carleson": "https://github.com/ejgallego/verso-carleson.git",
         }
-        external_release_ids: set[str] = set()
-        for project in projects[1:]:
+        published_releases: set[str] = set()
+        for index, project in enumerate(projects[1:], start=1):
             self.assertIn(project.project_id, expected_external_repositories)
             self.assertTrue(project.git_checkout)
             self.assertEqual(project.repository, expected_external_repositories[project.project_id])
-            self.assert_single_maintained_release_target(
-                project, release_id_set, publish_reference=True
-            )
-            external_release_ids.update(target.release for target in project.targets)
+            self.assertEqual(len(project.targets), 1)
+            target = project.targets[0]
+            self.assertIn(target.release, release_id_set)
+            if target.publish_reference:
+                published_releases.add(target.release)
+            else:
+                # Require a deliberate pause, not an accidentally omitted flag.
+                raw_target = manifest_data["projects"][index]["targets"][0]
+                self.assertIs(raw_target.get("publish_reference"), False)
+                selected = resolve_projects_for_release(catalog, target.release, [project.project_id])
+                self.assertEqual([item.project_id for item in selected], [project.project_id])
             self.assertIsNone(project.build_command)
             self.assertEqual(project.generate_command, VBP_BUILD_OUTPUT_COMMAND)
         # Reference CI also exercises releases whose Pages deployment is disabled.
@@ -304,9 +299,8 @@ class BlueprintHarnessProjectsTests(unittest.TestCase):
         # belong to a supported release.
         self.assertTrue(
             {target.release_id for target in catalog.release_targets if target.deploy_pages}
-            .issubset(external_release_ids)
+            .issubset(published_releases)
         )
-        self.assertTrue(external_release_ids.issubset(release_id_set))
 
     def test_default_manifest_contains_release_projects(self) -> None:
         self.assert_checkout_manifest_invariants(PACKAGE_ROOT)

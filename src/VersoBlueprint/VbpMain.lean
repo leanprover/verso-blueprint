@@ -396,11 +396,6 @@ partial def parseQuerySiteOptions (args : List String) (opts : SiteOptions := {}
     (valueOptions : List String := []) : Except String SiteOptions :=
   match args with
   | [] => .ok { opts with rest := opts.rest.reverse }
-  | "--" :: label :: rest =>
-      if opts.rest.getLast? == some "frontier" then
-        parseQuerySiteOptions rest { opts with rest := label :: "--" :: opts.rest } valueOptions
-      else
-        parseQuerySiteOptions (label :: rest) { opts with rest := "--" :: opts.rest } valueOptions
   | "--site" :: dir :: rest => do
       let site ← parsePathOption "--site" dir
       parseQuerySiteOptions rest { opts with site } valueOptions
@@ -587,8 +582,13 @@ def query (args : List String) : IO UInt32 := do
         | .ok (some plan) =>
             try
               let manifest ← VersoBlueprint.Vbp.readManifestForSite opts.site
-              printJson (plan.run manifest)
-              pure 0
+              match plan.run manifest with
+              | .ok json =>
+                  printJson json
+                  pure 0
+              | .error missing =>
+                  printJson missing.toJson
+                  pure 1
             catch err =>
               IO.eprintln err.toString
               pure 1

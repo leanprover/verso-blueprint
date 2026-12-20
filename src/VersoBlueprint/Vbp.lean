@@ -108,7 +108,7 @@ private def nodeStatusJson (manifest : ManifestFile) (row : NodeRow)
         ("sourceSnapshotStatus", decl.provedStatus.reportJson)]
   let sourceDiagnostics := manifest.frontier.sourceDiagnostics.filterMap fun entry =>
     if entry.node == row.label then some (toJson entry.diagnostic) else none
-  let validation := Json.mkObj <| assessmentFields row actionableStage? ++
+  let validation := Json.mkObj <| assessmentFields (manifest.realizationIndex.node row.label) row actionableStage? ++
     (if assessment?.isSome then [
       ("sourceDiagnostics", Json.arr sourceDiagnostics),
       ("externalDeclarationChecks", Json.arr nativeDeclarations)]
@@ -150,19 +150,28 @@ private def statsJson (manifest : ManifestFile) : Json :=
     ("byTag", countsJson byTag)
   ]
 
-private def missingLabelJson (label : String) : Json :=
+/-- Typed failure when a node-scoped query addresses a label absent from the manifest. -/
+structure MissingLabel where
+  label : String
+deriving Repr, BEq
+
+/-- Canonical structured JSON response for a missing label. -/
+def MissingLabel.toJson (missing : MissingLabel) : Json :=
   responseJson [
     ("error", Json.str "unknown-label"),
-    ("label", Json.str label)
+    ("label", Json.str missing.label)
   ]
 
 private def withNode (manifest : ManifestFile) (label : String)
-    (mkJson : NodeRow → NodeOccurrenceMetadata → Option Entry → Json) : Json :=
+    (mkJson : NodeRow → NodeOccurrenceMetadata → Option Entry → Json) :
+    Except MissingLabel Json :=
   let index := manifest.index
-  (do
+  match (do
     let row ← index.findNodeRow? label
     let node ← index.nodeMetadata? row
-    return mkJson row node (index.primaryEntry? row)).getD (missingLabelJson label)
+    return mkJson row node (index.primaryEntry? row)) with
+  | some json => .ok json
+  | none => .error { label }
 
 private structure LabelFilter where
   completionState? : Option String := none
@@ -254,7 +263,7 @@ private def outstandingResponse (manifest : ManifestFile) (offset limit : Nat) :
     ("scope", Json.str "blueprint"),
     ("asOf", Json.str (if counts.isSome then "captured-build" else "uncaptured")),
     ("completion", toJson counts), ("outstandingCount", toJson total),
-    ("offset", toJson offset), ("nextOffset", if total.any (next < ·) then toJson next else Json.null),
+    ("offset", toJson offset), ("nextOffset", if !entries.isEmpty && total.any (next < ·) then toJson next else Json.null),
     ("outstanding", Json.arr entries)]
 
 private partial def parseProseBacklogOptions :
@@ -274,7 +283,7 @@ private partial def parseProseBacklogOptions :
 
 /-- A validated query of the semantic manifest. -/
 structure QueryPlan where
-  run : ManifestFile → Json
+  run : ManifestFile → Except MissingLabel Json
 
 private structure QuerySelector where
   name : String
@@ -287,12 +296,13 @@ private def QuerySelector.noArg
   name
   usage := name
   parse := fun
-    | [] => .ok { run }
+    | [] => .ok { run := fun manifest => .ok (run manifest) }
     | _ => .error s!"invalid arguments for query selector '{name}'; expected '{name}'"
 }
 
 private def QuerySelector.oneArg
-    (name argumentName : String) (run : String → ManifestFile → Json) : QuerySelector :=
+    (name argumentName : String) (run : String → ManifestFile → Except MissingLabel Json) :
+    QuerySelector :=
   let usage := s!"{name} <{argumentName}>"
   {
     name
@@ -302,26 +312,56 @@ private def QuerySelector.oneArg
       | _ => .error s!"invalid arguments for query selector '{name}'; expected '{usage}'"
   }
 
+private def QuerySelector.oneNode
+    (name : String)
+    (run : ManifestFile → NodeRow → NodeOccurrenceMetadata → Option Entry → Json) :
+    QuerySelector :=
+  QuerySelector.oneArg name "label" fun label manifest =>
+    withNode manifest label (run manifest)
+
+/-- Reader metadata stays the same in compact and full responses. -/
+private def documentJson (bodies : Informal.RealizationDocuments.Index) (full : Bool)
+    (doc : Informal.RealizationDocuments.Selection) : Json := Id.run do
+  let result := toJson doc
+  let some digest := doc.digest | return result
+  let text := bodies[digest]!
+  let result := result.setObjVal! "byteCount" (toJson text.utf8ByteSize)
+  return if full then result.setObjVal! "text" (.str text) else result
+
+/-- Add language choices and expand the selected documents for this query. -/
+private def realizationsJson (manifest : ManifestFile) (node : Informal.RealizationDisplay.Node)
+    (full : Bool) : Json :=
+  let bodies := manifest.realizationDocumentIndex
+  let rows := node.realizations.map fun r =>
+    (toJson { r with documents := #[] }).setObjVal! "documents" (.arr (r.documents.map (documentJson bodies full)))
+  let result := (toJson { node with realizations := #[] }).setObjVal! "realizations" (.arr rows)
+  result.setObjVal! "views" (toJson node.views)
+
 private def parseOptionalFullFlag (name : String) : List String → Except String Bool
   | [] => .ok false
   | ["--full"] => .ok true
   | _ => .error s!"invalid arguments for query selector '{name}'; expected '{name} [--full]'"
 
-private def parseFrontierArgs : List String → Except String (String × Bool)
-  | ["--", label] => .ok (label, false)
-  | ["--full", "--", label] | ["--", label, "--full"] => .ok (label, true)
-  | [label] =>
-      if label.startsWith "--" then
-        .error "invalid arguments for query selector 'frontier'; expected 'frontier <label> [--full]' (use '--' before labels starting with '--')"
-      else
-        .ok (label, false)
-  | [label, "--full"] | ["--full", label] =>
-      if label.startsWith "--" then
-        .error "invalid arguments for query selector 'frontier'; expected 'frontier <label> [--full]' (use '--' before labels starting with '--')"
-      else
-        .ok (label, true)
-  | _ =>
-      .error "invalid arguments for query selector 'frontier'; expected 'frontier <label> [--full]'"
+/-- Both selectors accept one exact label. Register the separator as consuming
+the following argument so the global site parser leaves even `--site` alone. -/
+private def QuerySelector.oneNodeWithFull (name : String)
+    (run : ManifestFile → NodeRow → NodeOccurrenceMetadata → Option Entry → Bool → Json) :
+    QuerySelector :=
+  let usage := s!"{name} <label> [--full]"
+  let invalid := s!"invalid arguments for query selector '{name}'; expected '{usage}'"
+  let plan (label : String) (full : Bool) : Except String QueryPlan :=
+    .ok { run := fun manifest =>
+      withNode manifest label fun row node entry => run manifest row node entry full }
+  let plain (label : String) (full : Bool) :=
+    if label.startsWith "--" then .error (invalid ++ " (use '--' before labels starting with '--')")
+    else plan label full
+  { name, usage, valueOptions := ["--"]
+    parse := fun
+      | ["--", label] => plan label false
+      | ["--full", "--", label] | ["--", label, "--full"] => plan label true
+      | [label] => plain label false
+      | [label, "--full"] | ["--full", label] => plain label true
+      | _ => .error invalid }
 
 private def QuerySelector.custom
     (name usage : String) (valueOptions : List String := [])
@@ -337,73 +377,62 @@ private def querySelectors : List QuerySelector := [
       return {
         run := fun manifest =>
           let stageMap := if filter.nativeState?.isSome then manifest.frontier.actionableStageMap else {}
-          responseJson [
+          .ok <| responseJson [
             ("labels", Json.arr (nodeSummaries manifest fun row node _ =>
               filter.matches row node (stageMap.get? row.label)))
           ]
       },
-  QuerySelector.oneArg "node" "label" fun label manifest =>
-    withNode manifest label fun _ node entry =>
-      match entry with
-      | some resource => entryResponseJson manifest resource
-      | none => bodylessResponseJson manifest node,
-  QuerySelector.oneArg "node-compact" "label" fun label manifest =>
-    withNode manifest label fun row node entry => nodeCompactJson manifest row node entry,
-  QuerySelector.oneArg "status" "label" fun label manifest =>
-    withNode manifest label fun row _ _ =>
-      nodeStatusJson manifest row (manifest.frontier.actionableStageMap.get? row.label),
-  QuerySelector.custom "frontier" "frontier <label> [--full]" [] fun args => do
-    let (label, full) ← parseFrontierArgs args
-    return {
-      run := fun manifest =>
-        withNode manifest label fun row node entry => frontierJson manifest row node entry (full := full)
-    },
+  QuerySelector.oneNode "node" fun manifest _ node entry =>
+    match entry with
+    | some resource => entryResponseJson manifest resource
+    | none => bodylessResponseJson manifest node,
+  QuerySelector.oneNode "node-compact" fun manifest row node entry =>
+    nodeCompactJson manifest row node entry,
+  QuerySelector.oneNode "status" fun manifest row _ _ =>
+    nodeStatusJson manifest row (manifest.frontier.actionableStageMap.get? row.label),
+  QuerySelector.oneNodeWithFull "frontier" fun manifest row node entry full =>
+    frontierJson manifest row node entry (full := full),
   QuerySelector.custom "outstanding" "outstanding [--offset <n>] [--limit <n>]" ["--offset", "--limit"]
     fun args => do
       let (offset, limit) ← parseOutstandingPage args
-      return { run := fun manifest => outstandingResponse manifest offset limit },
+      return { run := fun manifest => .ok (outstandingResponse manifest offset limit) },
   -- The records a card's realizations section, popups and link pages render.
-  QuerySelector.oneArg "realizations" "label" fun label manifest =>
-    withNode manifest label fun row _ _ =>
-      responseJson [
-        ("label", nameJson row.label),
-        ("asOf", Json.str (if row.assessment.isSome then "captured-build" else "uncaptured")),
-        ("realizations", toJson row.realizations)
-      ],
+  QuerySelector.oneNodeWithFull "realizations" fun manifest row _ _ full =>
+    responseJson [
+      ("label", nameJson row.label),
+      ("asOf", Json.str (if row.assessment.isSome then "captured-build" else "uncaptured")),
+      ("realizations", realizationsJson manifest (manifest.realizationIndex.node row.label) full)
+    ],
   -- Selected work and facet-level popup details are independent projections.
-  QuerySelector.oneArg "why-not-complete" "label" fun label manifest =>
-    withNode manifest label fun row node _ =>
-      let stage := manifest.frontier.actionableStageMap.get? row.label
-      responseJson [
-        ("label", nameJson row.label),
-        ("tags", stringArrayJson node.tags),
-        ("validation", Json.mkObj (progressFields row stage)),
-        ("asOf", Json.str (if row.assessment.isSome then "captured-build" else "uncaptured")),
-        ("scope", Json.str "node"),
-        ("outstanding", Json.arr (outstandingPage manifest (some row.label) 0
-          (row.completion.map (·.total) |>.getD 0))),
-        ("explanations", toJson row.realizations.explanations)
-      ],
-  QuerySelector.oneArg "uses" "label" fun label manifest =>
-    withNode manifest label fun _ node _ =>
-      responseJson [
-        ("label", Json.str label),
-        ("statementUses", Json.arr (node.statementUses.map useRefJson)),
-        ("proofUses", Json.arr (node.proofUses.map useRefJson)),
-        ("uses", Json.arr (node.uses.map relatedEntryJson))
-      ],
-  QuerySelector.oneArg "used-by" "label" fun label manifest =>
-    withNode manifest label fun _ node _ =>
-      responseJson [
-        ("label", Json.str label),
-        ("usedBy", Json.arr (node.usedBy.map relatedEntryJson))
-      ],
-  QuerySelector.oneArg "group" "label" fun label manifest =>
-    withNode manifest label fun _ node _ =>
-      responseJson [
-        ("label", Json.str label),
-        ("group", nodeGroupJson manifest node)
-      ],
+  QuerySelector.oneNode "why-not-complete" fun manifest row node _ =>
+    let stage := manifest.frontier.actionableStageMap.get? row.label
+    responseJson [
+      ("label", nameJson row.label),
+      ("tags", stringArrayJson node.tags),
+      ("validation", Json.mkObj (progressFields row stage)),
+      ("asOf", Json.str (if row.assessment.isSome then "captured-build" else "uncaptured")),
+      ("scope", Json.str "node"),
+      ("outstanding", Json.arr (outstandingPage manifest (some row.label) 0
+        (row.completion.map (·.total) |>.getD 0))),
+      ("explanations", toJson (manifest.realizationIndex.node row.label).explanations)
+    ],
+  QuerySelector.oneNode "uses" fun _ row node _ =>
+    responseJson [
+      ("label", nameJson row.label),
+      ("statementUses", Json.arr (node.statementUses.map useRefJson)),
+      ("proofUses", Json.arr (node.proofUses.map useRefJson)),
+      ("uses", Json.arr (node.uses.map relatedEntryJson))
+    ],
+  QuerySelector.oneNode "used-by" fun _ row node _ =>
+    responseJson [
+      ("label", nameJson row.label),
+      ("usedBy", Json.arr (node.usedBy.map relatedEntryJson))
+    ],
+  QuerySelector.oneNode "group" fun manifest row node _ =>
+    responseJson [
+      ("label", nameJson row.label),
+      ("group", nodeGroupJson manifest node)
+    ],
   QuerySelector.noArg "owners" fun manifest =>
     responseJson [("owners", stringArrayJson manifest.ownerValues)],
   QuerySelector.noArg "tags" fun manifest =>
@@ -425,21 +454,21 @@ private def querySelectors : List QuerySelector := [
     []
     fun args => do
       let opts ← parseProseBacklogOptions args {}
-      return { run := fun manifest => proseBacklogJson manifest opts },
+      return { run := fun manifest => .ok (proseBacklogJson manifest opts) },
   QuerySelector.custom "diagnostics" "diagnostics [--full]" [] fun args => do
     let full ← parseOptionalFullFlag "diagnostics" args
-    return { run := fun manifest => diagnosticsJson manifest (full := full) },
+    return { run := fun manifest => .ok (diagnosticsJson manifest (full := full)) },
   QuerySelector.noArg "metadata" fun manifest =>
     responseJson [
       ("entries", Json.arr (nodeSummaries manifest fun _ node _ => node.hasTriageMetadata))
     ],
   QuerySelector.oneArg "search" "text" fun text manifest =>
-    responseJson [
+    .ok <| responseJson [
       ("query", Json.str text),
       ("labels", Json.arr (nodeSummaries manifest fun _ node _ => manifest.index.nodeMatchesText node text))
     ],
   QuerySelector.oneArg "code" "decl" fun decl manifest =>
-    responseJson [
+    .ok <| responseJson [
       ("query", Json.str decl),
       ("labels", Json.arr (nodeSummaries manifest fun _ node entry =>
         entry.any (·.matchesCode decl) || (manifest.findBlockEntriesByLabel node.authoredLabel).any

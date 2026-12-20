@@ -1,7 +1,6 @@
-import { readJsonScript } from "../blueprint-graph-core.mjs";
 import { ensureBlueprintReactHost, getBlueprintProgram, registerBeforeProgramDispose } from "./blueprint-vir-client.mjs";
 import { escapeHtml, previewDebug } from "./preview-runtime-base.mjs";
-import { hydrateRenderedPreview, setTemplatePreviewDescriptorBinder } from "./preview-runtime-hydration.mjs";
+import { hydrateRenderedPreview, pageTexPrelude, projectTexPrelude, setTemplatePreviewDescriptorBinder } from "./preview-runtime-hydration.mjs";
 import { renderHtmlInto, resolveBlueprintPreview } from "./preview-runtime-render.mjs";
 import { createChunkCache } from "./preview-runtime-chunks.mjs";
 
@@ -64,22 +63,12 @@ function bindPageLifecycle() {
   }
 }
 
-function resolveProjectTexPrelude(preview) {
-  const { dataApi } = preview;
-  const prelude = dataApi.readManifestTexPrelude() || dataApi.readHtmlCacheTexPrelude();
-  if (prelude) return prelude;
-  if (typeof window !== "undefined" && window.bpTexPreludeTable && typeof window.bpTexPreludeTable.default === "string") {
-    return window.bpTexPreludeTable.default;
-  }
-  return "";
-}
-
 function resolveMathComponentForPrelude(preview, explicitPrelude) {
   if (typeof mountedCreateMathComponent !== "function") return null;
   if (typeof katex !== "object" || katex === null || typeof katex.renderToString !== "function") {
     return null;
   }
-  const prelude = typeof explicitPrelude === "string" ? explicitPrelude : resolveProjectTexPrelude(preview);
+  const prelude = projectTexPrelude(preview.dataApi, explicitPrelude) ?? pageTexPrelude() ?? "";
   if (cachedMathComponent && cachedMathPrelude === prelude) {
     return cachedMathComponent;
   }
@@ -103,7 +92,6 @@ function buildHostBridge(preview, expectedGen) {
   }
 
   return {
-    readJsonScript,
     ensureReactHost: ensureReactHostReady,
     loadManifestEntry: dataApi.loadManifestEntry,
     resolveLabel: dataApi.resolveLabel,
@@ -346,8 +334,7 @@ export function disposePageUi() {
     hashListenerBound = false;
   }
   bootstrapBound = false;
-  // Strict LIFO teardown: unmount React roots and cancel controller state
-  // before releasing cached JSL snippet chunk handles.
+  // Unmount React roots and cancel controller work before clearing chunk caches.
   if (mountedController) {
     const ctrl = mountedController;
     mountedController = null;

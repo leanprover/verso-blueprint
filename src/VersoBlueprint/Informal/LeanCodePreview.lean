@@ -94,6 +94,7 @@ def renderWithState
     (entry : Entry)
     (impls : Verso.Genre.Manual.ExtensionImpls)
     (state : Verso.Genre.Manual.TraverseState)
+    (lookupSnippet : ExternalCode.DeclSnippetLookup)
     (logError : String → IO Unit := fun _ => pure ())
     (hoverState : Verso.Code.Hover.State Verso.Output.Html := {}) :
     IO Informal.RenderedManualHtml := do
@@ -103,7 +104,7 @@ def renderWithState
       (logError := logError) (hoverState := hoverState)
   | .externalDecl decl =>
     let (html, hoverState) := Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[decl] hoverState
-      (Informal.TraversalIndex.ExternalDeclSnippets.lookupSnippet? state)
+      lookupSnippet
     pure { html, hoverState }
 
 end Informal.LeanCodePreview

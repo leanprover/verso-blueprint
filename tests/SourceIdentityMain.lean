@@ -1,4 +1,5 @@
 import VersoBlueprintTests.BlueprintSourceIdentity
+import VersoBlueprintTests.FrontierFixture
 
 open Lean Informal Frontier Realizations
 open Verso.VersoBlueprintTests.BlueprintSourceIdentity
@@ -33,18 +34,32 @@ def main (args : List String) : IO Unit := do
                     { location := .proof, origin := .dependency }] }
   ]
   let key : RealizationKey := ⟨`schemaFixture, `Edition, `lean, `statement⟩
-  let translation : TranslationKey := ⟨`Edition, `relation⟩
-  let requirement : RequirementKey := ⟨.realization key, `check⟩
-  let claim : RequirementKey := ⟨.claim ⟨translation, `claim⟩, `review⟩
+  let translation : TranslationKey := .authored `Edition `relation
+  let requirement : RequirementKey := .named (.realization key) `check
+  let claim : RequirementKey := .named (.claim ⟨translation, `claim⟩) `review
+  let obligation := TranslationKey.policy ⟨.formalization, { key with format := `verso }, key.base, .statement⟩
+  let review := RequirementKey.policyReview obligation `alignment (.num `reviewer 9007199254740993)
   let selectors : Array AuthoredTarget := #[.bare key.node, .reachedBase key.base .complete, .exact key]
-  let frontier : Frontier.Snapshot := {
+  let frontier := Verso.VersoBlueprintTests.fixtureSnapshot {
     uses := selectors.map fun selector => {
       source := key, authoredSelector := selector, selectedTargets := #[key]
       edgePurpose := .validation, origin := .manual, intent := .technical, defaultVisible := true
-      resolutionOutcome := { requirements := #[requirement] } }
-    requirements := #[{ key := claim, prerequisites := #[requirement], status := .blocked }]
-    relations := #[{ key := translation, kind := .formalization, source := #[{ key with format := `verso }], target := #[key] }]
-    actions := (#[.createTarget key, .finishNative requirement, .reviewCorrespondence translation claim] :
+      resolutionOutcome := { requirements := #[requirement] }
+      citationChecks := #[{ target := key, status := .pending, outstanding := #[key] }] }
+    realizations := #[{ key, project := "Edition", standing := .unfinished, required := #[requirement] }]
+    requirements := #[
+      { key := claim, prerequisites := #[requirement], blockedBy := #[requirement]
+        status := .blocked, localStatus := .complete, contract := .review "faithful" "Alice" },
+      { key := requirement, prerequisites := #[], status := .pending, localStatus := .pending
+        contract := .check "lean" }]
+    relations := #[{
+      spec := .authored `Edition `relation .formalization
+        #[{ realization := { key with format := `verso } },
+          { realization := { key with format := `markdown }, role := .context }] #[key] none
+      claims := #[{ name := `claim, interpretation := "Alignment", standing := .waiting, required := #[claim] }] },
+      { spec := .policy ⟨.formalization, { key with format := `verso }, key.base, .statement⟩
+          #[`statement, `implementation] }]
+    actions := (#[.createTarget key, .finishNative requirement, .reviewCorrespondence claim, .reviewCorrespondence review] :
       Array Action).map (fun action => { action, anchors := #[key] }) }
   IO.FS.writeFile output <| (Json.mkObj [
     ("schema", PreviewManifest.schemaJson), ("cases", toJson cases),

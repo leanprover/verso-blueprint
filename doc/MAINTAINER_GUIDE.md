@@ -145,6 +145,12 @@ projects never select the VBP/Verso ref: their `reference_toolchain` controls
 only the effective compiler, while the release target continues to control
 VBP/Verso.
 
+To pause automatic builds of one reference during a toolchain migration,
+set its target's `publish_reference` to `false`. Keep its pin so the project
+remains selectable with `--project`. Once the new pin builds and validates
+with the release toolchain, remove any obsolete `reference_toolchain`
+override and restore `publish_reference` to `true` in the same change.
+
 ## Everyday Workflows
 
 ### Start Implementation Work

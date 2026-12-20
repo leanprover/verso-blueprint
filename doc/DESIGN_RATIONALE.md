@@ -464,15 +464,47 @@ The same flow can be read as four contracts:
    The page bridge closes over that context. Offline tools use Lean readers
    or the CLI. Keep generator, runtime and artifacts on the same revision.
 
+### Normalization and query boundaries
+
+For a fixed project revision, **store each fact with the smallest identity
+that determines it**. Record what can vary independently. A reference
+carries the key and facts specific to the relationship, including meaningful
+order and multiplicity. Resolve shared attributes through the key. For
+example, a citation owns its intent. Its destination owns the canonical
+title. A local caption belongs to that occurrence.
+
+Keep identity, content and requested work separate. Two proofs of the same
+statement can cite the same lemma and select identical bytes. Each can have
+its own dependencies and approvals. Sharing bytes is safe. Merging subjects
+by content would change what the user asked to review.
+
+* **Construction establishes meaning.** Give distinct capabilities to
+  intermediate and finalized values. An unanswered query cannot silently
+  become an empty answer. Keep derived indexes local to one immutable input
+  and reuse them for a batch. A consumer cannot supply a replacement verdict
+  alongside its inputs.
+* **Persist decisions once.** Generate a portable projection when an offline
+  reader lacks the observations or the evaluator. Derive consumer views from
+  it. Record any additional materialization, its owner and the independent
+  use case in [Workflow Sources Of Truth](#workflow-sources-of-truth).
+  Check agreement with the owner's projection. A reader checks the
+  invariants needed by its supported operations without rerunning policy.
+* **Test growth where it originates.** Add more references to one long
+  title. Edge counts should grow while the destination record stays unique.
+  Add an independent proof and expect a new subject even if the bytes stay
+  the same. Compare live and copied-site queries by exact key, ownership,
+  order and multiplicity. Measure raw and compressed sizes separately for
+  generator input, saved data and page assets. Repeated bytes alone cannot
+  establish that two facts have the same meaning.
+
 ### Workflow Sources Of Truth
 
-The main rule is: each fact has one owning phase, and later phases project from
-that owner. A fact also has one stored form in generated data. Any other form
+Each fact has one owning phase. Later phases project from that owner.
+A fact also has one stored form in generated data. Any other form
 of the same fact is derived when it is read, or appears in the list of
 intentional projections below with the reason it exists. A change that adds
 or moves an owning phase, a persisted record family or a deliberate second form
-updates this table in the same PR. The table lists record families, not their
-fields; the Lean types are the schema for fields. The
+updates this table in the same PR. The table lists record families. Lean types define their fields. The
 [Duplication](../AGENTS.md#duplication) rules in `AGENTS.md` say how changes
 are checked against it. Known duplicate forms that still await removal are
 listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
@@ -480,6 +512,8 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Fact family | Owner | Stored as | Main consumers |
 | --- | --- | --- | --- |
 | Blueprint labels, node kind, declared dependencies, parent/group, owner, tags, priority, effort, PR URL, issue URL | Elaboration | `Environment.State.inventory` compiled nodes; captured `RenderNode` records for rendering | traversal, graph, summary, manifest construction |
+| Visible dependencies | Assessment selects the visible uses. `Relation.byTarget` groups effective references by authored destination and retains metadata per facet. | Exact uses in `File.frontier.uses`. The graph and panels project them in memory. The existing expanded panel rows remain on the [roadmap](ROADMAP.md#data-model-and-status-semantics). | Graph edges and neighborhoods, traversal panels, summary counts, saved-site queries |
+| Relation and requirement identities | Authors name their own relations and checks. Policy expansion selects the active owner and generates obligation and review keys. A generated key names its obligation. Only authored overrides require a separate association. | `TranslationKey` and `RequirementKey` in the registry and captured site. Only `Validation.BindingEncoding` projects identities into the v6 hash domain. | retirement, approvals, completion, frontier actions, display joins |
 | Attribute-module ownership and first-application order | Attribute elaboration | `Environment.State.blueprintAttributeLabelsByModule`; node semantics remain in `Environment.State.inventory` | `{includeBlueprintModule}`, exact-module diagnostics |
 | Group and author declarations | Elaboration | `Environment.State.groups` and `Environment.State.authors` | block rendering, summary, graph/group panels |
 | Inline Lean and foreign attachments | Elaboration plus traversal | semantic code refs in environment; render-time code-panel indexes in `TraversalIndex.InlineCode` and `TraversalIndex.ForeignInlineCode` | block renderers, code panels, manifest entries |
@@ -488,15 +522,21 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Statement/proof preview source blocks | Traversal | `TraversalIndex.TraversalPreviews` | manifest/cache emission, same-document manual grafts |
 | Public graph data | Elaboration plus completed traversal | shared captured `Informal.Graph.GraphModel` plus occurrence label selection/options in `TraversalIndex.Graphs`, then finalized once through `Informal.GraphApi.finishData` into private-constructor `GraphData`, after the artifact index has resolved each node's default preview | graph command rendering, browser runtime, custom graph consumers |
 | Lean code preview fragments | Traversal | `TraversalIndex.LeanCodePreviews` | Lean links, manifest/cache emission |
+| Project TeX macros | `RenderModel.projectTexPrelude` | `PreviewManifest.File.texPrelude` for detached consumers. Static pages and Slides inline the prelude so math renders without a manifest fetch. | KaTeX in pages, previews and Slides |
+| Formula rendering and project macro precedence | `Commands/preview-runtime-hydration.mjs` | Bundled into the standalone Manual script and React hosts so each can load independently | static pages, hydrated previews, Cast and Infoview |
 | Rendered preview bodies | Preview-data emission | `blueprint-html-cache.json` | browser runtime, Slides, custom generated consumers |
 | Semantic preview/catalog entries | Preview-data emission | `blueprint-manifest.json` | browser runtime, Slides, audit/custom UIs |
 | Included node rows | Preview-data emission | `PreviewManifest.File.nodes` (`NodeRow`) | CLI queries and status |
 | Group catalog | Preview-data emission, from the parents of included nodes; a group declaration supplies the title when there is one, and an undeclared group gets `declared = false` | `PreviewManifest.File.groups` (`GroupRelation`); entries refer to it through `Entry.parent` | CLI queries, browser runtime |
+| Realization, requirement and relation facts | Registry assessment, exported by `Frontier.records`. Admission checks that each generated relation is recoverable from its obligation and target roles. | `Frontier.Snapshot` in the render model and `File.frontier` in the site, including authored endpoints or generated obligations with their ordered target roles, direct selections, evidence and blockers | `RealizationDisplay.Index` derives node results and explanations. Navigation follows semantic endpoints only. |
+| Language views | `RealizationDisplay.Node.views` joins exact endpoint keys to the node’s realizations | Computed on demand | Lean readers and `vbp query realizations` |
+| Realization documents | Admission owns the ordered document keys and text. `Frontier.records` derives selections and shared UTF-8 payloads together from that registry. | Path-free selections on realizations and one `realizationDocuments` table in the render model, restricted to included nodes in the manifest | Offline readers and `vbp query realizations` derive byte counts and optionally inline text |
 | Original source documents | Preview-data emission from captured source provenance | `PreviewManifest.File.sourceDocuments` (`Informal.Source.Document`) | source provenance panels, grafts, browser runtime |
-| Realization frontier and project completion | Realization capture and assessment | `Informal.Frontier.Snapshot` and `Informal.Realizations.Assessment.Completion.Progress`, stored as `File.frontier` and `File.completion` | CLI frontier and status, generated consumers |
-| Declaration snippets | Preview-data emission | content-hashed chunks in `-verso-data/snippets/`, stored through `declSnippetStore` | browser runtime, Slides; grafts read the traversal snippet index instead |
+| Project completion | `Assessment.Snapshot.completionItems` selects requests. `completionWithFrontier` exports counts and unfinished judgments together. | `Frontier.Snapshot` marks selected unfinished judgments on the project records. Coverage and correspondence each store one status shared by display and completion. `File.completion` and node counts also account for satisfied requests that offline readers cannot reconstruct. | CLI status and outstanding pages. The loader reconciles counts against the same fold used for queries. |
+| Declaration snippets | Preview-data emission | content-hashed chunks in `-verso-data/snippets/`, stored through `declSnippetStore` | browser runtime and deck export. During generation, native panels and manifest validation share an index of the decoded chunks. Same-document grafts can look up individual chunks in the traversal state |
 | Typed preview bodies | Preview-data emission | content-hashed chunks in `-verso-data/bodies/`, stored through `previewBodyStore` | browser typed popups, grafts, Slides |
 | VIR program and runtime | `VersoBlueprintVir.resources.forSite` | `-verso-data/vir/<content id>.virres` and the runtime directory `-verso-data/vir/<content id>/` | browser runtime |
+| Manifest lookup precedence | `VersoBlueprint.Runtime.ManifestPolicy` | Derived at lookup from preview keys, labels, facets and defaults. Both resolvers index references by canonical and authored label in manifest order. The browser defers this until the first fallback. | VIR page clients and the native resolver |
 | Interaction state | Browser runtime | DOM state, plus runtime references for behaviour, React roots and request generations | previews, panels, graph controls, custom wrappers |
 
 Intentional projections, each kept for the reason given:
@@ -892,8 +932,12 @@ For `a` HTML assets, `b` stored blocks, and `e` dependency uses, renderer-state
 preparation remains `O(a + b + e)`. Immediate and resumed emission perform one
 preparation pass; delayed generation saves checked, unpatched state and defers
 preparation until resume. The wrapper's preview-state projection is `O(1)`.
-Relation assembly consumes the cached rows; direct construction therefore
-cannot regress to the former `O(b²)` full-store fallback path.
+Reverse panels invert the same target rows used by forward panels, in
+source traversal order. An entry with no dependents has an empty cached
+row. Both prepared and unprepared traversal use the same construction.
+A graph restricts the endpoints to its selected nodes. A panel can still
+cite a target outside those nodes. Summary counts retain both facets
+while a reverse lookup lists each referring source once.
 `buildPreviewDataFiles` is the normalization point where those traversal facts
 become documented generated data. It must therefore decide from traversal
 metadata, not from whether a rendered block body is empty, whether a preview
@@ -1097,11 +1141,10 @@ local upstream workarounds, such as the highlighted-code docstring
 `textContent` asset rewrite, on structured assets rather than on generated
 HTML files.
 
-The current public-xref filter still has a post-emit component: upstream Verso's
-find-page writer embeds the full xref payload while emitting HTML, so Blueprint
-rewrites `xref.json` and the find page after the Verso emitter runs. A future
-upstream xref-emission hook would let this move into the same structured
-pre-emit boundary as the asset normalization.
+Verso's find page fetches `xref.json`. After HTML emission Blueprint replaces
+that file with the public projection of traversal data. Verso retains ownership
+of the page and its content security policy. An upstream hook could apply the
+filter before serialization.
 
 ### Current diagnostic policy
 
@@ -1227,13 +1270,8 @@ Finished manifest files also own the reusable query helpers for downstream
 Lean clients. `Informal.PreviewManifest.File` provides block-entry filtering,
 primary label lookup, owner/tag/metadata extraction, graph-status-backed work
 queues, and entry search
-predicates. `Informal.PreviewManifest.previewMetadataLosses` audits whether
-traversal-preview Lean metadata, including bodyless `(lean := ...)` payloads,
-survived manifest construction. Preview-data generation reports non-empty audit
-results as warnings while traversal state is still available. Generated-data
-tools such as `VersoBlueprint.Vbp` operate after that boundary and only query the
-written files; they do not reconstruct traversal-only audits, and neither layer
-should own a parallel selector model.
+predicates. Generated-data tools such as `VersoBlueprint.Vbp` only query the
+written files, and neither layer should own a parallel selector model.
 
 The work queue joins frontier actions with the captured node catalog and
 assessment. A graph block can select a subset of nodes without changing the
@@ -1327,7 +1365,7 @@ the operational detail that is easier to read in prose.
 | `LeanCodePreviews` | runtime cache | external Lean declaration name or source code-block identity -> `LeanCodePreview.Entry` plus code-preview anchor ids | Preview payloads for external Lean declaration links and inline code blocks. Inline declarations inherit row-level identity from `(code-block identity, declaration index)` inside the owning block metadata. |
 | `ExternalDeclAnchors` | internal index | `(statement occurrence, canonical external declaration)` -> rendered declaration row anchor ids | Row-level destinations for rendered external declaration snippets, so summary and graph links can jump to the specific rendered occurrence. |
 | `CitationPreviews` | runtime cache | `(citation label, citation style, locator kind, locator index)` -> `CitationPreviewData` | Bibliography hover payloads captured during citation traversal and rendered into preview data. |
-| `Bibliography` | semantic domain | citation label -> bibliography entry anchor ids | Linkable bibliography entry destinations. |
+| `Bibliography` | semantic domain | citation label -> bibliography block anchor ids | Public cross-references target the block. Inline citations link to individual rows using `Cite.bibliographyEntryId`. |
 | `CitationUsages` | accumulator | citation label -> `CitationUsageData` plus citation use-site ids | Backlink data accumulated from citation inlines, including rendered use-site destinations and human-readable location summaries. |
 | `RelatedPanelUsedByCache` | internal index | informal label -> ordered reverse-dependency metadata keyed by source label | Compact reverse-dependency facts grouped by target label so used-by panels and manifest entries avoid a full node scan; canonical source-node data remains in `Nodes`. |
 | `RelatedPanelGroupMembersCache` | internal index | group label -> ordered statement labels | Group-member labels collected once by parent label so group panels and same-document grafts avoid a full node scan; canonical member data remains in `Nodes`. |

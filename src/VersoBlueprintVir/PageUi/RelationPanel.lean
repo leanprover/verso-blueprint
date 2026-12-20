@@ -113,8 +113,13 @@ private def createRelationRow (doc : @& Document) (idx : Nat) (entry : Js.Array 
 private abbrev RelationTable := Array (Js.Array Js.Any)
 private abbrev RelationTables := Array (String × RelationTable)
 
-private def readRelationScript (bridge : HostBridge) (script : @& Element) : DomM RelationTable := do
-  let some rows ← jsAsArray? (← bridge.readJsonScript.call script) | return #[]
+private def readRelationScript (script : @& Element) : DomM RelationTable := do
+  let text ← script.getTextContent
+  let value ← try
+    Js.JSON.parse text
+  catch _ : Js.Exception =>
+    return #[]
+  let some rows ← jsAsArray? value | return #[]
   let mut table := #[]
   for entry in ← rows.toLeanArray do
     -- Dropping a malformed row would shift every subsequent chip index.
@@ -123,7 +128,7 @@ private def readRelationScript (bridge : HostBridge) (script : @& Element) : Dom
     table := table.push row
   return table
 
-private def readSharedRelationTable (bridge : HostBridge) (tablesRef : RuntimeRef RelationTables)
+private def readSharedRelationTable (tablesRef : RuntimeRef RelationTables)
     (wrap : @& Element) (tableId : String) : DomM RelationTable := do
   for (cachedId, cachedRows) in ← tablesRef.get do
     if cachedId == tableId then
@@ -131,7 +136,7 @@ private def readSharedRelationTable (bridge : HostBridge) (tablesRef : RuntimeRe
   -- A malformed copy must not mask a usable table or poison later opens.
   let tryTable (script : Element) : DomM (Option RelationTable) := do
     unless (← getAttr script "data-bp-relation-table") == tableId do return none
-    let items ← readRelationScript bridge script
+    let items ← readRelationScript script
     if items.isEmpty then return none
     tablesRef.modify (·.push (tableId, items))
     return some items
@@ -146,13 +151,13 @@ private def readSharedRelationTable (bridge : HostBridge) (tablesRef : RuntimeRe
   (← Console.current).error (← jsStr s!"Blueprint: missing or invalid group table '{tableId}'")
   return #[]
 
-private def readRelationEntries (bridge : HostBridge) (tablesRef : RuntimeRef RelationTables)
+private def readRelationEntries (tablesRef : RuntimeRef RelationTables)
     (wrap : @& Element) :
     DomM (Array RelationRow) := do
   let doc ← Document.current
   let tableId ← getAttr wrap "data-bp-relation-table"
   if !tableId.isEmpty then
-    let items ← readSharedRelationTable bridge tablesRef wrap tableId
+    let items ← readSharedRelationTable tablesRef wrap tableId
     if items.isEmpty then return #[]
     let currentIndex? := (← getAttr wrap "data-bp-relation-current-index").toNat?
     let firstOtherIndex? : Option Nat :=
@@ -170,7 +175,7 @@ private def readRelationEntries (bridge : HostBridge) (tablesRef : RuntimeRef Re
     return rows
   let some script ← querySel wrap ":scope > script.bp-relation-entries"
     | return #[]
-  let items ← readRelationScript bridge script
+  let items ← readRelationScript script
   let mut rows := Array.mkEmpty items.size
   for h : i in [:items.size] do
     rows := rows.push (← createRelationRow doc i items[i])
@@ -320,7 +325,7 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
     fun content title => v.surface.replace (if title.isEmpty then row.title else title) content
 
 private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationView) := do
-  let rows ← readRelationEntries ctx.typed.bridge ctx.tablesRef ctx.wrap
+  let rows ← readRelationEntries ctx.tablesRef ctx.wrap
   -- Keep the chip retryable if its descriptor was missing or malformed.
   if rows.isEmpty then return none
   let single := rows.size == 1

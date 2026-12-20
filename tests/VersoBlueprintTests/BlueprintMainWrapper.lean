@@ -339,7 +339,7 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
     throw <| IO.userError "Checkpoint round trip changed the completed document/state"
   let overview := Informal.TraversalIndex.RenderOverviews.spec.name
   unless (restored.state.getDomainObject? overview "frontier").any (fun row =>
-      row.data == Lean.toJson ({} : Informal.Frontier.Snapshot)) do
+      row.data == Lean.toJson (default : Informal.Frontier.Snapshot)) do
     throw <| IO.userError "Round-tripped checkpoint did not preserve the explicit empty frontier"
   for maxTraversals in #[0, 1, cfg.maxTraversals + 1] do
     let (some resumed, errors) ← runHtmlCheck
