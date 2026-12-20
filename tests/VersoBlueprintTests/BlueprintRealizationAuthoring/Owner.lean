@@ -21,12 +21,12 @@ def leanProofKey : RealizationKey := leanKey.keyFor `proof
 def proseKey : RealizationKey := (⟨node, projectName, `versodocstring, `statement⟩ : RealizationKey)
 def rocqKey : RealizationKey := ⟨node, `«rocq-reference», `rocq, `statement⟩
 def native : ObjectKey := ⟨⟨some `lean, projectName⟩, "VersoBlueprintTests.BlueprintRealizationAuthoring.Owner.involutive"⟩
-def proof : RequirementKey := ⟨.declaration leanProofKey native, `proof⟩
-def expectedProof : RequirementKey := ⟨.realization leanProofKey, `expectedProof⟩
-def versoLink : TranslationKey := ⟨projectName, `versoToLean⟩
-def rocqLink : TranslationKey := ⟨projectName, `rocqToLean⟩
-def versoReview : RequirementKey := ⟨.claim ⟨versoLink, `statement⟩, `correspondence⟩
-def rocqReview : RequirementKey := ⟨.claim ⟨rocqLink, `statement⟩, `correspondence⟩
+def proof : RequirementKey := .named (.declaration leanProofKey native) `proof
+def expectedProof : RequirementKey := .named (.realization leanProofKey) `expectedProof
+def versoLink : TranslationKey := .authored projectName `versoToLean
+def rocqLink : TranslationKey := .authored projectName `rocqToLean
+def versoReview : RequirementKey := .named (.claim ⟨versoLink, `statement⟩) `correspondence
+def rocqReview : RequirementKey := .named (.claim ⟨rocqLink, `statement⟩) `correspondence
 
 run_cmd liftCoreM <| Realizations.Authoring.configureProject projectName
 

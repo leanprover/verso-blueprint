@@ -9,8 +9,8 @@ import VersoBlueprint.Util.QSortLaws
 namespace Informal.Realizations
 open Lean
 
-deriving instance ReflBEq, LawfulBEq for Context, ObjectKey, TranslationKey, ClaimKey,
-  Subject, RequirementKey
+deriving instance ReflBEq, LawfulBEq for Context, ObjectKey, Policies.Obligation,
+  TranslationKey, ClaimKey, Subject, RequirementKey
 
 private theorem mem_dedupStep [BEq α] [LawfulBEq α] (acc : Array α) (next value : α) :
     value ∈ (if acc.back? != some next then acc.push next else acc) ↔

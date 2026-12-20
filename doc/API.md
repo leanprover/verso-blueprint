@@ -654,7 +654,7 @@ When neither facet has a resource, `primaryKey` is null and `bodyless` supplies
 the occurrence metadata and canonical link. The node still participates in
 status, counts and the work queue.
 
-The internal manifest schema is version 39. Lean/VBP manifest readers check the
+The internal manifest schema is version 40. Lean/VBP manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 
@@ -716,9 +716,10 @@ the same source filtering and search predicates used by the `lake exe vbp query`
 interface.
 
 The manifest’s `frontier` contains exact-key `uses`, the direct requirement
-graph (`key`, `prerequisites`, `status`, and `ordinaryNative`), minimal semantic relation
-incidences, and typed `actions` with exact anchors. The existing display rows
-carry the independent `coverageResult` and `correspondenceResult` projections.
+graph (`key`, `prerequisites`, `status`, and `ordinaryNative`), relation records
+and typed `actions` with exact anchors. Each relation owns its independent
+`coverageResult` and `correspondenceResult` judgments. Display links project
+their statuses from that record.
 `vbp query frontier <label> [--full]` follows these identities across rendered and
 off-site nodes. From each reached target it also follows the pending, visible
 citation checks owned by that exact target, so a chain of prose citations reaches
@@ -739,25 +740,42 @@ directly or through a requirement on that realization. An empty path means
 the root already holds the creation action. Identify work by its typed
 `action` independently of the order in which the walk discovered it.
 
+A `reviewCorrespondence` action carries one `requirement`. In Lean,
+`requirement.subject.translation?` identifies the active relation. On the
+wire, `policyReview.owner` is the relation for a generated review. A named
+review refers to `subject.translation.key` or `subject.claim.key.translation`.
+The relation may be an authored override in either case. Generated review
+criteria and reviewers use arrays of name components. Strings keep their
+exact spelling and `{"num":"9007199254740993"}` represents a numeric component.
+Join on the structural key even when two display names coincide.
+
 By default, the query returns the **open frontier**. The walk traverses
 all reachable prerequisites internally so `nextActions`, `unresolvedPrerequisites`,
 and `cycles` stay exact, while settled/completed ancestor realizations and
 completed relations are omitted from `dependencies` and `relations` and summarized
 in `counts.omittedCompletedAncestors` and `counts.omittedCompletedRelations`.
+A relation's captured standing determines whether to omit it, including
+when none of its endpoints has a rendered card. Reaching an endpoint's
+check through a prerequisite also reaches its incident relations.
 Emitted `dependencies` record compact `[origin, format, role]` realization tuples
 with `depth`, `via` vertex tuples, and `edgePurpose`; `nextActions` and `cycles`
 `path` steps expose `to` (vertex tuple) and `edgePurpose`, collapsing contiguous
 runs of `>= 2` settled intermediate hops into `{skippedCompleted, to, edgePurpose}`;
 `target.assessment.proseCorrespondence` summarizes completed root links in
 `omittedCompletedTranslations` / `omittedCompletedOtherTranslations`; `relations`
-and `unresolvedPrerequisites` emit compact summaries. Pass `--full` to include the
+and `unresolvedPrerequisites` emit compact summaries. Every relation carries
+the same structural `key` in compact and full output, whether or not it has a
+card. Use that key to join relations. Two policies can share a project,
+display name and target while selecting different sources. A translation or
+claim requirement in a compact path
+uses `["req", requirementKey]`. Pass `--full` to include the
 complete transitive cone (including settled ancestors and completed relations)
 with full typed `PathStep` records (identifying both `source` and `target` by
 realization or requirement key, including hops through translation and claim
 reviews), full `UseEdge` `selection` objects, and full relation records
-(`RealizationDisplay.Link` for rendered relations, and `RelationIncidence` with
-`key`, `kind`, `source`, `target`, and `standing` for off-site relations without a
-display row). Similarly, `vbp query prose-backlog [--ready-only] [--full]` and
+(`RealizationDisplay.Link` for rendered relations, and a summary with
+`key`, `kind`, semantic `source` and `target` keys, `standing` and any
+`openRequests` for relations without a displayed endpoint). Similarly, `vbp query prose-backlog [--ready-only] [--full]` and
 `vbp query diagnostics [--full]` default to compact summaries (with multi-node
 list selectors `labels`, `work-queue`, default `prose-backlog`, `metadata`,
 `search`, and `code` omitting unset triage fields, redundant `authoredLabel`,
@@ -826,8 +844,13 @@ def inspectGoals (site : Informal.PreviewManifest.File)
   the endpoint key from the final `relation` step with `ActionPath.reviewAnchor?`.
   A review reached directly as a prerequisite ends in a `validation` step and
   has no such anchor.
-- Both methods return `none` for keys absent from the site's navigation index.
-  A known key can yield `some #[]` even with a failed check.
+- Both methods return `none` for keys absent from the navigation index.
+  The index includes every realization in the project snapshot, even when
+  only a subset of pages is published. It also includes keys introduced by
+  uses, checks, action anchors and semantic endpoints. A known key can
+  yield `some #[]` even with a failed check. For example, a context-only
+  realization on an omitted page is known, but context alone offers no
+  route to a review. Use `file.findNodeRow?` to check page membership.
 
 The node-wide `vbp query frontier` starts from all the node's keys and keeps
 one path to shared work. Filtering that path by role can lose other routes.
@@ -857,8 +880,8 @@ Node responses use the readable public spelling in `label`. Non-canonical
 quoting such as `«plain»` for `plain` is rejected.
 
 Option parsing happens first. Use `«--site»` to address a node named
-`--site` with any selector. The `frontier` selector also accepts a literal
-label after `--`, as in `vbp query frontier -- --site`.
+`--site` with any selector. Both `frontier` and `realizations` also accept
+a literal label after `--`, as in `vbp query realizations --full -- --site`.
 
 In Lean, `VersoBlueprint.Vbp.QueryPlan.run` returns `Except MissingLabel Json`.
 For CLI callers, check the exit status and the output stream together.
@@ -920,13 +943,11 @@ their own `previewKey` field. That field is either a non-empty key that resolves
 (`PreviewArtifactIndex.resolves`), or `null` when the related node has no
 preview by design. Fresh generated data does not use an empty string as a no-preview sentinel.
 
-Use `Informal.PreviewManifest.previewMetadataLosses state manifest` to audit
-whether traversal-preview metadata survived manifest construction. A non-empty
-result means a traversal preview, such as a bodyless directive carrying
-`(lean := ...)`, had Lean preview keys that were not represented by the matching
-manifest entry. The standard preview-data generator reports the same condition
-as a non-fatal warning so source-backed import issues are visible without blocking
-site generation.
+A manifest entry's `leanCodePreviewKeys` come from the same resolver that
+traversal uses to record a node's Lean code, including a bodyless directive's
+`(lean := ...)` declarations. A key is left out only when its panel is not
+stored: an invalid or missing panel fails generation, and only an inline code
+panel can be dropped as blank, since a declaration panel always renders a row.
 
 Three common workflows consume that same model:
 
@@ -1356,14 +1377,33 @@ a node with a Lean statement ready for a proof. `proseOnlyCount` instead
 counts nodes with prose and no native role. Neither count bounds the other.
 
 The generator uses `snapshot.completionWithFrontier` to produce the completion
-index and frontier together. It stores only unfinished judgments, attached to
-their existing requirement and relation rows or listed in `openRealizations`.
-Full frontier queries may include these `openRequests` and `openReasons`
-fields. The CLI checks the uniqueness of outstanding identities and reconciles
-the blueprint and node counts on load. When a relation records a policy delivery,
-the CLI also checks its direction, endpoints and slot. Matching endpoints alone
-do not establish policy ownership. The bundled browser runtime does not decode
-completion or frontier rows; read them through `vbp query` or the Lean API above.
+index, frontier and matching `realizationDocuments` table together. For
+completion it records only unfinished judgments, attached to their existing
+requirement and relation rows or listed in `openRealizations`.
+For coverage and correspondence, a relation stores `null` when the judgment
+does not apply. Otherwise it stores `status` and, for a selected unfinished
+request, `openReasons` with `codes` and `blockedBy`. The presence of
+`openReasons` matters even when both arrays are empty. `openTranslation`
+records a selected unfinished request for a whole translation. The full
+frontier query derives `openRequests` for relations without a displayed
+endpoint. A requirement counts as unfinished when its `openCodes` field is
+present, including an empty array. Its current causes are in `blockedBy`.
+
+Lean callers can build `Frontier.Records` for display or use `snapshot.frontier`
+(`Frontier.Work`) for navigation. Only the `Frontier.Snapshot` returned by
+`completionWithFrontier` or loaded from a captured site supports
+`Completion.foldOutstandingM`. Check `file.completion` for capture before
+interpreting an empty result.
+
+On generation and load, the site checks that each outstanding request is
+unique and unfinished. Satisfied plus outstanding must equal the total for
+the blueprint and each published node with counts. The number of distinct
+nodes with outstanding work must agree with the assessed node totals.
+All project requests participate, including work outside the published pages
+and relations with no counting node. The producer owns policy selection and
+delivery. The reader uses the recorded delivery without inferring ownership
+from endpoints. The browser runtime leaves completion and frontier queries
+to `vbp query` and the Lean API.
 
 ## Lean completeness evidence
 
@@ -1413,18 +1453,90 @@ contract, and `waiting` indicates locally complete checks with open
 prerequisites. A node can have a complete proof and an unfinished
 implementation. An authored expectation on the selected proof realization
 contributes to that proof's standing. Correspondence reviews and declaration
-checks keep their detailed labeled results in `manifest.nodes[].realizations`
-and `manifest.frontier`. Source-only producer previews are uncaptured.
+checks are recorded in `manifest.frontier`. Source-only producer previews
+are uncaptured.
 
-Each manifest node row carries `realizations`, a display projection built by
-`Informal.RealizationDisplay.Index` directly from the admitted registry. It
-lists realizations and links with their exact keys, readable slugs, and
-`standing`. The registry's standing values, in order, are `missing`, `stub`,
+### Realization records and node queries
+
+The project snapshot stores `realizations`, `requirements`, `relations` and
+`proofTargets` once. A node row identifies a published page. Excluding a
+page restricts the realization documents published for it. Project records
+can still disclose declaration names, claims, evidence and diagnostics for
+that node. Do not use page selection as a confidentiality boundary.
+
+To read the same node view as the CLI, build one index for the site and reuse it.
+
+```lean
+def readNode (file : Informal.PreviewManifest.File) (label : String) :
+    Option Informal.RealizationDisplay.Node := do
+  let row ← file.findNodeRow? label
+  return file.realizationIndex.node row.label
+```
+
+For repeated Lean lookups, bind `let index := file.realizationIndex` outside
+the loop and call `index.node` for each label. Running a separate CLI query
+plan per label rebuilds the index. For a live registry, use
+`Informal.RealizationDisplay.Index.build registry`.
+Both paths derive slugs, link membership, views and explanations from the
+same records. The CLI fields described below belong to the resulting view.
+
+* `required` lists the ordered checks selected by a realization, relation
+  or claim. A separate audit may have the same subject.
+* `prerequisites` on a check records its contract. `blockedBy` records its
+  current causes. A cause can name a retired check with no live row.
+  A reference to a retired policy check keeps the exact key, names the
+  source node and uses the relation kind as its subject. This address
+  does not imply that the page or relation still exists.
+* For an active translation, `snapshot.policyFor? key` gives its policy
+  obligation, if any. It returns `none` for a displaced generated key.
+* A relation's `spec.authored` records its project, name, kind and ordered
+  endpoints. A non-null `delivery` identifies an explicit policy override.
+  A generated `spec.policy` stores the obligation and ordered `roles`.
+  The obligation supplies the semantic source, direction and target base.
+  Admission checks that it and the ordered roles reproduce the supplied
+  kind and endpoints. The slot alone cannot tell whether the target includes
+  an implementation.
+* Lean projections `row.key`, `row.kind`, `row.delivery?`, `row.source` and
+  `row.target` work for both cases. Each endpoint has
+  a `realization` key and a `role`. Both `target` and `context` place the
+  link on cards. Only `target` participates in navigation. Keep the
+  project relation order when grouping by node.
+* A citation check names the target whose creation it gates. For its
+  destination use `edge.citationDestination check.target`. The citation
+  supplies the node and the gated target supplies the origin and format.
+* A generated policy link with a missing or planned target is visible if it
+  selects a check or carries a claim, including a claim without checks.
+  Excluding a page leaves its endpoint identities available. The published
+  site omits off-site document selections and unreferenced text.
+
+The registry's standing values, in order, are `missing`, `stub`,
 `unfinished`, `unassessed`, `review-out-of-date`, `awaiting-review`, `waiting`,
-`linked`, and `complete`. A link also carries `coverageResult` and
+`linked`, and `complete`. A displayed link carries `coverageResult` and
 `correspondenceResult` as independent statuses, with `null` for an inapplicable
-projection. Claims have their own standing. External document rows can carry
-captured text for content without a native preview.
+projection. Claims have their own standing.
+
+The ordered `documents` array on a realization keeps each selection's `format`,
+basename (`name`), opaque `selection` and `digest`. Inline sources may have an
+empty basename. The selection identifies the document key, including its
+context and any fragment. Its content may change without changing that key.
+Neither a basename nor a digest identifies a realization or a review subject.
+
+Treat `selection` as an opaque token within a site. It hashes the document
+key using `Validation.BindingEncoding.documentKey`, so a change to that
+encoding can change the token. The full path is omitted, but someone who
+knows the context can check a guessed path against the hash.
+
+For external text, look up `digest` in the top-level `realizationDocuments`
+array of `{digest, text}` records. Each digest is the lowercase SHA-256 of the
+exact UTF-8 text. Equal text shares one record, even across distinct selections.
+Separately rendered Lean and Verso sources have `digest: null`. Both CLI
+modes omit `text` and `byteCount` for these selections. A copied site needs
+no original files.
+
+Load a saved manifest with `Informal.PreviewManifest.readFile` before running
+a query plan. The reader checks document references and digests. Query plans
+assume those checks have passed. Use `file.realizationDocumentIndex` for
+repeated lookups.
 
 `realizations.proofTargets` lists independent Lean proof requirements awaiting
 witnesses. Each entry carries a requirement, including its exact `ref.key`,
@@ -1438,7 +1550,7 @@ and status. Native standing continues to describe available native content.
 
 `realizations.prerequisites` holds the requirements elsewhere that the node's open
 requirements wait on, directly or through others, so every chain can be followed
-from the node row alone. Each requirement carries its `ref` (the node, subject
+from a single query response. Each requirement carries its `ref` (the node, subject
 and name to look it up by), its `status` with prerequisites and `localStatus` on
 its own evidence, `reviewOutOfDate` for a stale selected review, its `reasons`
 with stable diagnostic codes, the `waitsOn` references it is blocked by,
@@ -1450,9 +1562,13 @@ reviewer's `note`, and marks the `selected` one; a native check or proof lists t
 `assumptions` (axioms) the checked declaration relies on, as Lean reports them,
 without judging them.
 
-`lake exe vbp query realizations <label>` returns the node's whole `realizations`
-record. Both queries report `asOf`: `captured-build` when the row has a captured
-assessment, else `uncaptured`.
+`lake exe vbp query realizations <label> [--full]` returns the node's
+realizations, links, checks and explanations. The default omits document
+bodies. Each selection with a digest includes `byteCount`. Use `--full` to
+include its exact `text`, including `""` for an empty document. For a label
+starting with `--` use `realizations --full -- <label>`. Both queries report
+`asOf` as `captured-build` when the row has a captured assessment and
+`uncaptured` otherwise.
 
 ### Why not complete?
 
@@ -1465,7 +1581,7 @@ facet-level `explanations` list. An optional prose facet can report `no-requirem
 the node has met all requested obligations.
 
 Pages and the CLI both compute the facet list with
-`Informal.RealizationDisplay.Node.explanations` from the node row. Each explanation has the subject (`kind`, `name`), its
+`Informal.RealizationDisplay.Node.explanations` on the derived view. Each explanation has the subject (`kind`, `name`), its
 `standing`, its own `reasons`, the requirements still open in
 `blocking`, and in `causes` the requirements where the chains of what they wait
 on end: requirements whose own evidence fails or that sit in a cycle, possibly
@@ -1478,7 +1594,9 @@ are read back into separate reasons, with the `node` they concern. This reading
 is temporary: once checkers record these details as data, the reasons come from
 that data instead.
 
-`realizations.views` lists ways to read the node, Lean first. Informal text is a
+Use `Informal.RealizationDisplay.Node.views` to derive the available languages
+from the node's realizations and exact link endpoints. The CLI includes this
+result in `realizations.views`, Lean first. The saved site omits it. Informal text is a
 view when a link touches it, and a node with only Lean code and unlinked prose
 has no view switch. A view gives the slugs of its realizations, the minimum of
 their standings in registry order, and the role of that realization when they

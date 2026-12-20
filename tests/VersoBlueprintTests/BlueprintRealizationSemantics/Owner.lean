@@ -18,10 +18,10 @@ def leanStatementKey : RealizationKey := leanKey.keyFor `statement
 def leanProofKey : RealizationKey := leanKey.keyFor `proof
 def proseKey : RealizationKey := (⟨node, `firSemanticFixture, `docstring, `statement⟩ : RealizationKey)
 def nativeObject : ObjectKey := ⟨⟨some `lean, `firSemanticFixture⟩, "FIRSemanticFixture.semanticWitness"⟩
-def proofKey : RequirementKey := ⟨.declaration leanProofKey nativeObject, `proof⟩
-def correspondence : TranslationKey := ⟨`firSemanticFixture, `runtimeCorrespondence⟩
-def subjectReview : RequirementKey := ⟨.claim ⟨correspondence, `subject⟩, `review⟩
-def closureReview : RequirementKey := ⟨.claim ⟨correspondence, `closure⟩, `review⟩
+def proofKey : RequirementKey := .named (.declaration leanProofKey nativeObject) `proof
+def correspondence : TranslationKey := .authored `firSemanticFixture `runtimeCorrespondence
+def subjectReview : RequirementKey := .named (.claim ⟨correspondence, `subject⟩) `review
+def closureReview : RequirementKey := .named (.claim ⟨correspondence, `closure⟩) `review
 
 run_cmd liftCoreM <| Realizations.Authoring.configureProject `firSemanticFixture
 

@@ -56,7 +56,7 @@ structure Snapshot where
   specificationNames : Std.HashMap RealizationKey (Array Name) := {}
   uses : Array SelectedUse
   private usesByNode : Std.HashMap Name (Array SelectedUse) := indexUses uses
-  policyOwners : Std.HashMap TranslationKey Policies.Obligation := {}
+  private policyOverrides : Std.HashMap TranslationKey Policies.Obligation := {}
   private destinationRoles : Policies.DestinationRoles := {}
   private checkedByObject : Std.HashMap ObjectKey NativeLean.CheckedDeclaration := {}
   hiddenUseSources : Std.HashSet RealizationKey := {}
@@ -66,6 +66,12 @@ structure Snapshot where
   sourceDiagnostics : SourceDiagnostics := {}
   /-- Fresh native classification for inventory only; Registry remains completion authority. -/
   nativeChecks : Array NativeLean.CheckedDeclaration := #[]
+
+/-- The obligation delivered by an admitted translation, including an explicit override.
+A generated key alone does not establish that the translation is still active. -/
+def Snapshot.policyFor? (snapshot : Snapshot) (key : TranslationKey) : Option Policies.Obligation := do
+  let relation ← snapshot.registry.translation? key
+  Policies.obligation? snapshot.policyOverrides relation.key
 
 /-- Index the exact edges for both node-local queries and batched projections. -/
 def Snapshot.withUses (snapshot : Snapshot) (uses : Array SelectedUse) : Snapshot :=
@@ -112,7 +118,7 @@ native realizations of a label. -/
 def Snapshot.nativeCheckContracts (snapshot : Snapshot) (models : Array Realization) :
     Array NativeCheckContract :=
   models.flatMap fun model => model.declarations.map fun declaration =>
-    let key : RequirementKey := ⟨.declaration model.key declaration.object, model.key.role⟩
+    let key : RequirementKey := .named (.declaration model.key declaration.object) model.key.role
     let required := do
       let role ← NativeLean.NativeRole.ofName? model.key.role
       let requirement ← snapshot.registry.requirement? key
@@ -197,12 +203,20 @@ def Snapshot.nodeSourceDiagnostics (snapshot : Snapshot) : Array Informal.Fronti
       rows := rows.push { node := Name.anonymous, document := some doc, diagnostic }
   return canonical rows
 
-/-- Export the exact captured use rows and compute project-wide work readiness. -/
-def Snapshot.frontier (snapshot : Snapshot) : Informal.Frontier.Snapshot :=
-  let ordinaryRequirements := snapshot.registry.nodes.foldl (fun keys node =>
+private def Snapshot.ordinaryRequirements (snapshot : Snapshot) : Std.HashSet RequirementKey :=
+  snapshot.registry.nodes.foldl (fun keys node =>
     (snapshot.nativeCheckContracts (snapshot.nativeRealizationsFor node.label)).foldl (fun keys contract =>
       if let some (key, _) := contract.required then keys.insert key else keys) keys)
     ({} : Std.HashSet RequirementKey)
+
+/-- Live graphs and summaries need native readiness without exporting document
+selections, evidence or relation records. A generated site reuses its frontier. -/
+def Snapshot.actionableStageMap (snapshot : Snapshot) : NameMap String :=
+  Frontier.stagesForActions (Frontier.nativeActions snapshot.registry snapshot.ordinaryRequirements)
+
+/-- Export navigation with the document bodies referenced by its selections. -/
+def Snapshot.frontierWithDocuments (snapshot : Snapshot) :
+    Informal.Frontier.Work × Array RealizationDocuments.Payload :=
   Informal.Frontier.capture snapshot.registry (snapshot.uses.map fun edge => {
     source := edge.use.source
     authoredSelector := edge.use.target
@@ -213,7 +227,13 @@ def Snapshot.frontier (snapshot : Snapshot) : Informal.Frontier.Snapshot :=
     intent := edge.use.intent
     defaultVisible := !snapshot.hiddenUseSources.contains edge.use.source
     ordinaryNative := snapshot.registry.isOrdinaryNativeRealization edge.use.source
-  }) ordinaryRequirements snapshot.policyOwners snapshot.destinationRoles snapshot.nodeSourceDiagnostics
+  }) snapshot.ordinaryRequirements snapshot.policyOverrides snapshot.destinationRoles
+    snapshot.nodeSourceDiagnostics snapshot.specificationNames
+
+/-- Compute navigation and readiness without selecting completion requests.
+Use `completionWithFrontier` to export counts and unfinished work together. -/
+def Snapshot.frontier (snapshot : Snapshot) : Informal.Frontier.Work :=
+  snapshot.frontierWithDocuments.1
 
 /-- Fold registry standings for the ordinary native realizations of one label. -/
 def Snapshot.assessmentFor (snapshot : Snapshot) (label : Name) : NodeAssessment := Id.run do
@@ -234,7 +254,7 @@ def Snapshot.assessmentMap (snapshot : Snapshot) : Lean.NameMap NodeAssessment :
 /-- Build all derived indexes from the same admitted result. -/
 def Snapshot.ofAssessment (facts : Facts) (registry : Registry) (uses : Array SelectedUse)
     (expanded : Policies.Expanded) (diagnostics : SourceDiagnostics) : Snapshot := {
-  registry, uses, policyOwners := expanded.owners
+  registry, uses, policyOverrides := expanded.policyOverrides
   specificationNames := facts.goals.foldl (init := {}) fun names fact =>
     names.alter fact.request.target fun found => some ((found.getD #[]).push fact.request.expected)
   destinationRoles := expanded.destinationRoles

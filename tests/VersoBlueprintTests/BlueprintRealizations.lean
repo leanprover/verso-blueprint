@@ -68,11 +68,11 @@ def rocqDoc : DocumentKey := ⟨rocqContext, "MockFlag.v"⟩
 def proseDoc : DocumentKey := ⟨informalContext, "MockExposition.lean"⟩
 def leanObject : ObjectKey := ⟨leanContext, "Fixture.toggle_involutive"⟩
 def rocqObject : ObjectKey := ⟨rocqContext, "TranslationHarnessReuse.Flag.toggle_involutive"⟩
-def proofKey : RequirementKey := ⟨.declaration leanProofKey leanObject, `complete_proof⟩
-def translationKey : TranslationKey := ⟨`fixture, `rocq_to_lean⟩
+def proofKey : RequirementKey := .named (.declaration leanProofKey leanObject) `complete_proof
+def translationKey : TranslationKey := .authored `fixture `rocq_to_lean
 def claimKey : ClaimKey := ⟨translationKey, `statement_correspondence⟩
-def reviewKey : RequirementKey := ⟨.claim claimKey, `correspondence_review⟩
-def relationReviewKey : RequirementKey := ⟨.translation translationKey, `relation_correspondence_review⟩
+def reviewKey : RequirementKey := .named (.claim claimKey) `correspondence_review
+def relationReviewKey : RequirementKey := .named (.translation translationKey) `relation_correspondence_review
 def goal : Goal := {
   context := leanContext
   fingerprint := "forall flag : Fixture.Flag, Fixture.toggle (Fixture.toggle flag) = flag"
@@ -369,7 +369,7 @@ def hasIssue (result : Result) (code : String) : Bool := result.diagnostics.any 
     (rejectsWith duplicateProjection "duplicate-declaration")
   let unresolved : Input := { fixture with
     requirements := fixture.requirements.push <| contribution `badReference {
-    key := ⟨.realization ((⟨`missing, `blueprintFixtures, `lean, `proof⟩ : RealizationKey)), `required⟩, expected := .review `missing `MockReviewer } }
+    key := .named (.realization ((⟨`missing, `blueprintFixtures, `lean, `proof⟩ : RealizationKey))) `required, expected := .review `missing `MockReviewer } }
   expect "P19: unresolved subject rejected" (rejectsWith unresolved "invalid-requirement")
 
 -- P21: missing/ambiguous/unsupported source and unavailable validators stay explicit.
@@ -398,7 +398,7 @@ def hasIssue (result : Result) (code : String) : Bool := result.diagnostics.any 
   let rustContext : Context := ⟨some `rust, `fixture⟩
   let rustKey : RealizationKey := ⟨leanKey.node, `rust_implementation, `rust, `implementation⟩
   let rustDoc : DocumentKey := ⟨rustContext, "MockFlag.rs"⟩
-  let testsKey : RequirementKey := ⟨.realization rustKey, `tests⟩
+  let testsKey : RequirementKey := .named (.realization rustKey) `tests
   let input : Input := { fixture with
     documents := fixture.documents.push <| contribution `rustDoc { key := rustDoc, format := `rust, text := "MOCK Rust source" }
     realizations := fixture.realizations.push <| contribution `rustRealization {

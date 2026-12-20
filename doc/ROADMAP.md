@@ -221,10 +221,6 @@ Work:
      and unify ranges only where they describe the same span. The cache's
      declaration HTML goes last, with the rendered-fragment cache in
      [Declaration previews](#declaration-previews-after-587)
-   - realization requirements and relations appear both in node rows and in
-     `frontier`; a requirement on a declaration names that declaration three
-     times, and obligation keys hex-encode fields stored beside them. Merge
-     them into one requirement record and one relation record with typed keys
    - the dependency graph's page JSON repeats preview fields that the manifest
      stores
    - server-rendered pages repeat per-link preview attributes that the preview

@@ -187,6 +187,7 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.BlueprintCanonicalNativePersistence.Conflict,
     `VersoBlueprintTests.BlueprintRealizations,
     `VersoBlueprintTests.BlueprintTranslationPolicy,
+    `VersoBlueprintTests.FrontierFixture,
     `VersoBlueprintTests.BlueprintCompletion,
     `VersoBlueprintTests.BlueprintTranslations,
     `VersoBlueprintTests.BlueprintRealizationAdapter,

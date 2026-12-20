@@ -133,7 +133,7 @@ def hasExtraCss (st : TraverseState) (needle : String) : Bool :=
 /-- These two review names share their unescaped spelling but have distinct keys. -/
 def sameSpelledProofReviews (proof : Informal.Realizations.RealizationKey) :
     Array Informal.Realizations.RequirementKey :=
-  #[`editorial.review, Lean.Name.mkSimple "editorial.review"].map fun name => ⟨.realization proof, name⟩
+  #[`editorial.review, Lean.Name.mkSimple "editorial.review"].map fun name => .named (.realization proof) name
 
 def stageSameSpelledProofReviews (node : Lean.Name) : Lean.CoreM Unit := do
   let proof : Informal.Realizations.RealizationKey := ⟨node, `blueprintFixtures, `lean, `proof⟩
@@ -150,10 +150,10 @@ def stageProofCoverageReview (node : Lean.Name) (prerequisiteName? : Option Lean
   let source : RealizationKey := ⟨node, `blueprintFixtures, `verso, `statement⟩
   let link := (Policies.Obligation.mk .formalization source proof.base .proofCoverage).key
   let claim : ClaimKey := ⟨link, claimName⟩
-  let review : RequirementKey := ⟨.claim claim, prerequisiteName?.getD `review⟩
+  let review : RequirementKey := .named (.claim claim) (prerequisiteName?.getD `review)
   let retired : Informal.Validation.Requirement := { key := review, expected := .review `correspondence `reviewer }
   let live : Informal.Validation.Requirement := {
-    key := ⟨.realization proof, `selectedReview⟩
+    key := .named (.realization proof) `selectedReview
     expected := .review `editorial `reviewer
     prerequisites := #[review] }
   Authoring.stage node {

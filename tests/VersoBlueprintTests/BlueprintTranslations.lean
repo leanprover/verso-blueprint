@@ -49,7 +49,7 @@ def mockOwnType : Observation := .check {
   let reviewNode := `sameSpelledReviews
   let target := { informalKey with node := reviewNode }
   let keys : Array RequirementKey :=
-    #[`editorial.review, Name.mkSimple "editorial.review"].map fun name => ⟨.realization target, name⟩
+    #[`editorial.review, Name.mkSimple "editorial.review"].map fun name => .named (.realization target) name
   let input := { fixture with
     nodes := fixture.nodes.push (contribution `reviewNode { label := reviewNode, title := "Editorial reviews" })
     realizations := fixture.realizations.push (contribution `reviewedProse {
@@ -88,8 +88,8 @@ def mockOwnType : Observation := .check {
 -- support is sufficient for the minimum route, but it cannot bypass another
 -- required judgment on that relation.
 #eval show IO Unit from do
-  let relationKey : TranslationKey := ⟨`fixture, `formal_proof⟩
-  let lintKey : RequirementKey := ⟨.translation relationKey, `lint⟩
+  let relationKey : TranslationKey := .authored `fixture `formal_proof
+  let lintKey : RequirementKey := .named (.translation relationKey) `lint
   let lintOnly : Input := { fixture with
     translations := fixture.translations.push <| contribution `formalProof {
       key := relationKey, kind := .proves, source := #[leanProofKey], target := #[leanKey], required := #[lintKey] }
@@ -110,8 +110,8 @@ def mockOwnType : Observation := .check {
     (result.status == .unassessed && !result.localComplete &&
       hasIssue result "missing-mathematical-support" && hasIssue result "check-not-passed")
 
-  let supportKey : RequirementKey := ⟨.translation relationKey, `own_type_support⟩
-  let aliceReview : RequirementKey := ⟨.translation relationKey, `alice_mathematical_review⟩
+  let supportKey : RequirementKey := .named (.translation relationKey) `own_type_support
+  let aliceReview : RequirementKey := .named (.translation relationKey) `alice_mathematical_review
   let supported : Input := { fixture with
     translations := fixture.translations.push <| contribution `formalProof {
       key := relationKey, kind := .proves, source := #[leanProofKey], target := #[leanKey],
@@ -135,10 +135,10 @@ def mockOwnType : Observation := .check {
 -- Additional claims stay conjunctive even on a native `proves` relation.
 -- All observations here are explicit MOCK input to the pure admission API.
 #eval show IO Unit from do
-  let relationKey : TranslationKey := ⟨`fixture, `proof_with_extra_claim⟩
-  let support : RequirementKey := ⟨.translation relationKey, `nativeSupport⟩
+  let relationKey : TranslationKey := .authored `fixture `proof_with_extra_claim
+  let support : RequirementKey := .named (.translation relationKey) `nativeSupport
   let extraClaim : ClaimKey := ⟨relationKey, `explanation⟩
-  let review : RequirementKey := ⟨.claim extraClaim, `aliceReview⟩
+  let review : RequirementKey := .named (.claim extraClaim) `aliceReview
   let base : Input := { fixture with
     translations := fixture.translations.push <| contribution `extraProofRelation {
       key := relationKey, kind := .proves, source := #[leanProofKey], target := #[leanKey],
@@ -177,7 +177,7 @@ def mockOwnType : Observation := .check {
 -- retain their own rejected and blocked assessments.
 #eval show IO Unit from do
   let blockedClaim : ClaimKey := ⟨translationKey, `blockedClaim⟩
-  let blockedReview : RequirementKey := ⟨.claim blockedClaim, `correspondence_review⟩
+  let blockedReview : RequirementKey := .named (.claim blockedClaim) `correspondence_review
   for name in #[`a_uncontracted, `z_uncontracted] do
     let uncontractedClaim : ClaimKey := ⟨translationKey, name⟩
     let input : Input := { fixture with
@@ -232,11 +232,11 @@ def mockOwnType : Observation := .check {
 -- P08/P16: conjunction and explicit selection, with two alternatives in one context.
 #eval show IO Unit from do
   let otherObject := { leanObject with native := "Fixture.second_required_declaration" }
-  let otherProof : RequirementKey := ⟨.declaration leanProofKey otherObject, `complete_proof⟩
+  let otherProof : RequirementKey := .named (.declaration leanProofKey otherObject) `complete_proof
   let otherGoal := { goal with fingerprint := "Second independently expected proposition" }
   let alternativeBase : RealizationBase := ⟨leanKey.node, `alternative, `lean⟩
   let alternativeKey := alternativeBase.keyFor `proof
-  let alternativeProof : RequirementKey := ⟨.declaration alternativeKey leanObject, `complete_proof⟩
+  let alternativeProof : RequirementKey := .named (.declaration alternativeKey leanObject) `complete_proof
   let alternative : Realization := {
     key := alternativeKey, context := leanContext
     body := .materialized #[{ object := leanObject, projection := .implementation, required := #[alternativeProof] }] #[] }
@@ -330,14 +330,14 @@ def mockOwnType : Observation := .check {
   let results := #[completed.resultForRequirement reviewKey, completed.resultFor (.translation translationKey)]
   expect "blockedBy: complete results have no blockers"
     (results.all fun result => result.complete && result.blockedBy.isEmpty)
-  let unknown := r.resultForRequirement { proofKey with name := `unknown }
+  let unknown := r.resultForRequirement (RequirementKey.named proofKey.subject `unknown)
   expect "blockedBy: absent requirements are blocked locally"
     (unknown.status == .blocked && unknown.blockedBy.isEmpty)
 
 -- Typed registry lookups join blockers even when distinct keys share a JSON spelling.
 #eval show IO Unit from do
-  let awaited : RequirementKey := ⟨proofKey.subject, Name.mkSimple "foo.bar»"⟩
-  let satisfied : RequirementKey := ⟨proofKey.subject, Name.str (Name.mkSimple "foo") "bar»"⟩
+  let awaited : RequirementKey := .named proofKey.subject (Name.mkSimple "foo.bar»")
+  let satisfied : RequirementKey := .named proofKey.subject (Name.str (Name.mkSimple "foo") "bar»")
   expect "typed registry: distinct requirement keys collide on the wire"
     (awaited != satisfied && toJson awaited == toJson satisfied)
   let requirements := fixture.requirements.map fun record =>
@@ -360,7 +360,7 @@ def mockOwnType : Observation := .check {
     (r.bindingFor satisfied == some evidence.binding && r.requirement? evidence.requirement == r.requirement? satisfied)
 
 #eval show IO Unit from do
-  let passed : RequirementKey := ⟨proofKey.subject, `alreadyComplete⟩
+  let passed : RequirementKey := .named proofKey.subject `alreadyComplete
   let requirements := fixture.requirements.map fun c =>
     if c.value.key == proofKey then
       { c with value.prerequisites := #[reviewKey, relationReviewKey, passed] }
@@ -385,9 +385,9 @@ def mockOwnType : Observation := .check {
       (result.status == .blocked && (r.resultForRequirement passed).complete &&
         result.blockedBy == canonical #[proofKey, reviewKey, relationReviewKey] &&
         hasIssue result "requirement-cycle")
-  let reverseKey : TranslationKey := ⟨`fixture, `lean_to_rocq⟩
+  let reverseKey : TranslationKey := .authored `fixture `lean_to_rocq
   let reverseClaim : ClaimKey := ⟨reverseKey, `reverse_correspondence⟩
-  let reverseReview : RequirementKey := ⟨.claim reverseClaim, `correspondence_review⟩
+  let reverseReview : RequirementKey := .named (.claim reverseClaim) `correspondence_review
   let bidirectional : Input := { fixture with
     translations := fixture.translations.push <| contribution `reverseTranslation {
       key := reverseKey, source := #[leanKey], target := #[rocqKey] }
@@ -403,7 +403,7 @@ def mockOwnType : Observation := .check {
 -- P14/P15: pure selection/requirement controls. Existing Graph/autoDeps adapters
 -- are deliberately untouched and still need their later integration regressions.
 #eval show IO Unit from do
-  let proseReview : RequirementKey := ⟨.realization informalKey, `proofread⟩
+  let proseReview : RequirementKey := .named (.realization informalKey) `proofread
   let input : Input := { fixture with
     realizations := fixture.realizations.map fun c =>
       if c.value.key == informalKey then { c with value := { c.value with required := #[proseReview] } }
@@ -478,7 +478,7 @@ def mockOwnType : Observation := .check {
 -- Independent review R1: an external obligation cannot replace validation of
 -- the claim itself. The original review is genuine for its own MOCK subject.
 #eval show IO Unit from do
-  let otherTranslation : TranslationKey := ⟨`fixture, `other_port⟩
+  let otherTranslation : TranslationKey := .authored `fixture `other_port
   let otherClaim : ClaimKey := ⟨otherTranslation, `other_claim⟩
   let borrowed : Input := { fixture with
     translations := fixture.translations.push <| contribution `otherTranslation {
@@ -497,9 +497,9 @@ def mockOwnType : Observation := .check {
 -- An external review may be a prerequisite, but the second claim still needs
 -- its own validation, bound to its own interpretation/assumptions/endpoints.
 #eval show IO Unit from do
-  let otherTranslation : TranslationKey := ⟨`fixture, `other_port⟩
+  let otherTranslation : TranslationKey := .authored `fixture `other_port
   let otherClaim : ClaimKey := ⟨otherTranslation, `other_claim⟩
-  let otherReview : RequirementKey := ⟨.claim otherClaim, `own_review⟩
+  let otherReview : RequirementKey := .named (.claim otherClaim) `own_review
   let input : Input := { fixture with
     translations := fixture.translations.push <| contribution `otherTranslation {
       key := otherTranslation, source := #[leanKey], target := #[rocqKey] }
@@ -536,7 +536,7 @@ def mockOwnType : Observation := .check {
   let obligationDocument : DocumentKey := ⟨obligationContext, "MockExternalObligation.lean"⟩
   let obligationObject : ObjectKey := ⟨obligationContext, "Fixture.external_preservation"⟩
   let obligationRole := obligationRealization
-  let obligationProof : RequirementKey := ⟨.declaration obligationRole obligationObject, `preservation⟩
+  let obligationProof : RequirementKey := .named (.declaration obligationRole obligationObject) `preservation
   let obligationGoal : Goal := {
     context := obligationContext, fingerprint := "Independently expected preservation relation"
     documents := #[obligationDocument] }
@@ -582,7 +582,7 @@ def mockOwnType : Observation := .check {
 are checked. The original proof requirement is owned by the proof realization and declaration. -/
 def withMissingProofHelper : IO Input := do
   let helper := { leanObject with native := "Fixture.proof_only_helper" }
-  let helperProof : RequirementKey := ⟨.declaration leanProofKey helper, `complete_proof⟩
+  let helperProof : RequirementKey := .named (.declaration leanProofKey helper) `complete_proof
   let helperGoal : Goal := { goal with fingerprint := "Helper proposition" }
   let helperDeclaration : Informal.Realizations.Declaration := {
     object := helper
@@ -791,7 +791,7 @@ def withMissingProofHelper : IO Input := do
 -- discharge the downstream prerequisite, even if the object resolved globally.
 #eval show IO Unit from do
   let unowned := { leanObject with native := "Fixture.unowned_theorem" }
-  let ownProof : RequirementKey := ⟨.realization leanProofKey, `realization_proof⟩
+  let ownProof : RequirementKey := .named (.realization leanProofKey) `realization_proof
   let input : Input := { fixture with
     objects := fixture.objects.push <| contribution `unownedWitness {
       key := unowned, resolution := .resolved }
@@ -824,7 +824,7 @@ def withMissingProofHelper : IO Input := do
   let witnessDoc : DocumentKey := ⟨rocqContext, "ExternalProof.v"⟩
   let goalDoc : DocumentKey := ⟨rocqContext, "GoalOnly.v"⟩
   let goal := { goal with context := rocqContext, documents := #[goalDoc] }
-  let foreignProof : RequirementKey := ⟨.claim claimKey, `foreignProof⟩
+  let foreignProof : RequirementKey := .named (.claim claimKey) `foreignProof
   let input : Input := { fixture with
     documents := fixture.documents ++ #[
       contribution `foreignProofSource { key := witnessDoc, format := `rocq, text := "MOCK old witness proof" },
@@ -872,7 +872,7 @@ def withMissingProofHelper : IO Input := do
 -- A proof scoped to the realization selects the whole owner. A separate
 -- declaration-local proof still selects only its witness. Both are mock checks.
 #eval show IO Unit from do
-  let jointProof : RequirementKey := ⟨.realization leanProofKey, `jointProof⟩
+  let jointProof : RequirementKey := .named (.realization leanProofKey) `jointProof
   let extraDoc : DocumentKey := ⟨leanContext, "OwnedExtra.lean"⟩
   let sibling := { leanObject with native := "Fixture.sibling" }
   let siblingIssue : Diagnostic := {
@@ -953,9 +953,9 @@ def withMissingProofHelper : IO Input := do
 -- Pilot relocation boundary: these are MOCK observations, not replayed Rocq or
 -- Lean checks. Today DocumentKey.path participates in identity and bindings.
 #eval show IO Unit from do
-  let downstream : TranslationKey := ⟨`fixture, `dependent_port⟩
+  let downstream : TranslationKey := .authored `fixture `dependent_port
   let downstreamClaim : ClaimKey := ⟨downstream, `correspondence⟩
-  let downstreamReview : RequirementKey := ⟨.claim downstreamClaim, `correspondence_review⟩
+  let downstreamReview : RequirementKey := .named (.claim downstreamClaim) `correspondence_review
   let input : Input := { fixture with
     translations := fixture.translations.push <| contribution `dependentTranslation {
       key := downstream, source := #[rocqKey], target := #[leanKey] }
@@ -1010,8 +1010,8 @@ def withMissingProofHelper : IO Input := do
 
 -- Names are descriptive. The typed key alone determines a provider input's owner.
 #eval show IO Unit from do
-  let gate : RequirementKey := ⟨reviewKey.subject, `firstSelection⟩
-  let sibling : RequirementKey := ⟨reviewKey.subject, `secondSelection⟩
+  let gate : RequirementKey := .named reviewKey.subject `firstSelection
+  let sibling : RequirementKey := .named reviewKey.subject `secondSelection
   let base : Input := { fixture with requirements := fixture.requirements ++ #[
     contribution `firstGate { key := gate, expected := .check dependencySelectionValidator },
     contribution `secondGate { key := sibling, expected := .check dependencySelectionValidator }] }
@@ -1035,7 +1035,7 @@ def withMissingProofHelper : IO Input := do
   expect "binding input: encoding distinguishes the owner at identical content"
     (BindingEncoding.bindingInput first != BindingEncoding.bindingInput { first with requirement := some sibling } &&
       BindingEncoding.bindingInput first != BindingEncoding.bindingInput { first with requirement := none })
-  for key in #[{ gate with name := `absent }, proofKey] do
+  for key in #[(RequirementKey.named gate.subject `absent), proofKey] do
     let invalid := withScopedInputs { first with requirement := some key }
     expect "binding input: dangling and cross-subject owners fail admission"
       (match admit invalid with
@@ -1112,7 +1112,7 @@ def withMissingProofHelper : IO Input := do
         ((customBefore.bindingFor reviewKey != customAfter.bindingFor reviewKey) == selected)
   -- What a dependency selected is another node's shape. It binds its own
   -- selection contract and never a review of the selected statement.
-  let selectionKey : RequirementKey := ⟨.declaration leanKey leanObject, `statement ++ `dependencySelection⟩
+  let selectionKey : RequirementKey := .named (.declaration leanKey leanObject) (`statement ++ `dependencySelection)
   let selection (content : String) : Input := { input with
     requirements := input.requirements.push <| contribution `selectionContract {
       key := selectionKey, expected := .check dependencySelectionValidator }
@@ -1137,7 +1137,7 @@ def withMissingProofHelper : IO Input := do
       | .ok _ => false
       | .error issues => issues.any fun issue => issue.code == "unknown-requirement" &&
           issue.subject == (toJson proofKey).compress && issue.message == "Missing contract requirement")
-  let sibling : RequirementKey := ⟨.claim claimKey, `independent_review⟩
+  let sibling : RequirementKey := .named (.claim claimKey) `independent_review
   let siblingContract := contribution `siblingReview { key := sibling, expected := .review `independent `MockReviewer }
   let withSibling : Input := { input with
     claims := input.claims.map fun c =>
@@ -1228,7 +1228,7 @@ def withMissingProofHelper : IO Input := do
       ("required", toJson model.required), ("stub", toJson (body matches .planned)),
       ("documents", toJson model.documents), ("declarations", toJson model.declarations)]
     expect "Realization reports retain their flat JSON schema" (toJson model == expected)
-  let reqKey : RequirementKey := ⟨.realization { model.key with role := `required }, `review⟩
+  let reqKey : RequirementKey := .named (.realization { model.key with role := `required }) `review
   let bound := { model.key with role := `bound }
   let input : Input := {
     nodes := fixture.nodes, realizations := #[fixture.realizations[0]!]
@@ -1243,9 +1243,9 @@ section PendingEndpoints
 private def pendingTarget : RealizationKey := ⟨`newPort, `Edition, `lean, `proof⟩
 private def pendingSource : RealizationKey := ⟨`newPort, `Edition, `verso, `statement⟩
 private def contextualKey : RealizationKey := ⟨`newPort, `Notes, `markdown, `statement⟩
-private def formalizationKey : TranslationKey := ⟨`Edition, `formalize⟩
-private def portReview : RequirementKey := ⟨.translation formalizationKey, `review⟩
-private def targetCheck : RequirementKey := ⟨.realization pendingTarget, `validate⟩
+private def formalizationKey : TranslationKey := .authored `Edition `formalize
+private def portReview : RequirementKey := .named (.translation formalizationKey) `review
+private def targetCheck : RequirementKey := .named (.realization pendingTarget) `validate
 private def portContext := Context.forSystem `lean `Edition
 private def portDoc : DocumentKey := ⟨portContext, "Port.lean"⟩
 private def notesDoc : DocumentKey := ⟨Context.prose `Notes, "notes.md"⟩
@@ -1308,7 +1308,7 @@ private def assessedTarget (input : Input) : Input :=
     ((r.endpointAdmissionIssue? ⟨proof, .semantic⟩).isNone && (r.bindingFor portReview).isNone &&
       blocked r subject DiagnosticCode.missingRealization)
   let claim : ClaimKey := ⟨formalizationKey, `claim⟩
-  let claimReview : RequirementKey := ⟨.claim claim, `review⟩
+  let claimReview : RequirementKey := .named (.claim claim) `review
   let r ← registry { input with
     claims := #[contribution `claim { key := claim, interpretation := "Alignment", required := #[claimReview] }]
     requirements := input.requirements.push (contribution `claimReview {
@@ -1364,7 +1364,7 @@ private def assessedTarget (input : Input) : Input :=
 
 #eval show IO Unit from do
   let contextual : Endpoint := ⟨contextualKey, .context⟩
-  let contextualCheck : RequirementKey := ⟨.realization contextualKey, `notes_check⟩
+  let contextualCheck : RequirementKey := .named (.realization contextualKey) `notes_check
   let targets := #[⟨pendingTarget, .semantic⟩, contextual]
   let base := assessedTarget (pendingInput targets)
   let contextModel : Realization := {
@@ -1463,7 +1463,7 @@ private def assessedTarget (input : Input) : Input :=
       a.resultFor subject == b.resultFor subject && (b.resultFor subject).complete)
 
 #eval show IO Unit from do
-  let stubCheck : RequirementKey := ⟨.realization pendingTarget, `plannedCheck⟩
+  let stubCheck : RequirementKey := .named (.realization pendingTarget) `plannedCheck
   let base := assessedTarget (pendingInput)
   let stub := contribution `plannedTarget {
     key := pendingTarget, context := portContext, body := .planned, required := #[stubCheck] }
@@ -1559,7 +1559,7 @@ private def assessedTarget (input : Input) : Input :=
   expect "N1c: proves materialization checks preserve the endpoint vocabulary diagnostic"
     (rejectsWith unknown DiagnosticCode.unknownVocabulary && !rejectsWith unknown DiagnosticCode.wrongProofEndpoints)
 
-  let stubCheck : RequirementKey := ⟨.realization pendingTarget, `plannedCheck⟩
+  let stubCheck : RequirementKey := .named (.realization pendingTarget) `plannedCheck
   let formalization := requirePortReview (assessedTarget (pendingInput))
   let empty : Input := { formalization with
     realizations := formalization.realizations.map fun (record : Contribution Realization) =>
@@ -1601,7 +1601,7 @@ private def passedTarget : Observation :=
 
 #eval show IO Unit from do
   let statement := { pendingTarget with role := `statement }
-  let checked : RequirementKey := ⟨.realization statement, `validate⟩
+  let checked : RequirementKey := .named (.realization statement) `validate
   let base := requirePortReview (assessedTarget (pendingInput #[statement, pendingTarget]))
   let full := { base with
     realizations := base.realizations.push (contribution `checkedStatement {
@@ -1639,9 +1639,9 @@ private def passedTarget : Observation :=
   let parentSubject := Subject.realization pendingTarget
   let declarationSubject := Subject.declaration pendingTarget object
   let siblingSubject := Subject.declaration sibling object
-  let proof : RequirementKey := ⟨declarationSubject, `proof⟩
-  let siblingProof : RequirementKey := ⟨siblingSubject, `proof⟩
-  let retired : RequirementKey := ⟨declarationSubject, `retiredReview⟩
+  let proof : RequirementKey := .named declarationSubject `proof
+  let siblingProof : RequirementKey := .named siblingSubject `proof
+  let retired : RequirementKey := .named declarationSubject `retiredReview
   let goal : Goal := { context := portContext, fingerprint := "Port.proof proposition" }
   let model (key : RealizationKey) (req : RequirementKey) : Realization :=
     { key, context := portContext
@@ -1664,7 +1664,7 @@ private def passedTarget : Observation :=
   expect "the reviewed declaration vouches for the opposite prose before retirement"
     ((control.resultFor parentSubject).complete && control.standingFor (.realization pendingSource) == .linked)
   let r ← registry { approved with retiredBlockers := #[
-    ⟨declarationSubject, retired, DiagnosticCode.retiredObligation, none⟩] }
+    ⟨.subject declarationSubject, retired, DiagnosticCode.retiredObligation⟩] }
   let blocked (result : Result) :=
     result.status == .blocked && result.blockedBy == #[retired] && hasIssue result DiagnosticCode.retiredObligation
   let snapshot : Informal.Realizations.Assessment.Snapshot := { registry := r, uses := #[] }
@@ -1782,10 +1782,10 @@ private def passedTarget : Observation :=
 
 #eval show IO Unit from do
   let base := assessedTarget (pendingInput)
-  let other : TranslationKey := ⟨`Edition, `unrelatedFormalization⟩
-  let corr : TranslationKey := ⟨`Edition, `uncontractedCorrespondence⟩
+  let other : TranslationKey := .authored `Edition `unrelatedFormalization
+  let corr : TranslationKey := .authored `Edition `uncontractedCorrespondence
   let claim : ClaimKey := ⟨formalizationKey, `retiredClaim⟩
-  let retired : RequirementKey := ⟨.translation formalizationKey, `retiredReview⟩
+  let retired : RequirementKey := .named (.translation formalizationKey) `retiredReview
   let holder : Subject := .translation formalizationKey
   let shared := { base with
     claims := #[contribution `claim { key := claim, interpretation := "Claim with removed review" }]
@@ -1793,11 +1793,11 @@ private def passedTarget : Observation :=
       contribution `unrelated { key := other, kind := .formalization, source := #[pendingSource], target := #[pendingTarget] },
       contribution `corr { key := corr, kind := .correspondence, source := #[pendingSource], target := #[pendingTarget] }]
     retiredBlockers := #[
-      ⟨holder, retired, DiagnosticCode.retiredObligation, none⟩,
-      ⟨.realization pendingSource, retired, DiagnosticCode.retiredObligation, none⟩,
-      ⟨.claim claim, retired, DiagnosticCode.proofCoverageCorrespondenceDisallowed, none⟩,
-      ⟨.translation corr, retired, DiagnosticCode.retiredObligation, none⟩,
-      ⟨holder, retired, DiagnosticCode.retiredObligation, none⟩] }
+      ⟨.subject holder, retired, DiagnosticCode.retiredObligation⟩,
+      ⟨.subject (.realization pendingSource), retired, DiagnosticCode.retiredObligation⟩,
+      ⟨.subject (.claim claim), retired, DiagnosticCode.proofCoverageCorrespondenceDisallowed⟩,
+      ⟨.subject (.translation corr), retired, DiagnosticCode.retiredObligation⟩,
+      ⟨.subject holder, retired, DiagnosticCode.retiredObligation⟩] }
   let checked ← withMockEvidence shared `proofPassed targetCheck passedTarget
   let r ← registry checked
   for subject in #[holder, .realization pendingSource, .claim claim, .translation corr] do
@@ -1813,7 +1813,7 @@ private def passedTarget : Observation :=
     ((r.requiredFor unchecked).isEmpty && !(r.resultFor unchecked).localComplete &&
       r.standingFor unchecked == .unassessed)
   let claimOnly ← registry { checked with
-    retiredBlockers := checked.retiredBlockers.filter (·.holder == .claim claim) }
+    retiredBlockers := checked.retiredBlockers.filter (·.holder == .subject (.claim claim)) }
   expect "a retired claim root blocks its parent correspondence without a retired parent root"
     ((claimOnly.coverageResult formalizationKey).any (·.complete) &&
       (claimOnly.correspondenceResult formalizationKey).any (fun result => result.status == .blocked &&
@@ -1821,7 +1821,7 @@ private def passedTarget : Observation :=
       (claimOnly.resultFor holder).status == .blocked && !claimOnly.isLinkedRealization pendingSource)
   let withoutClaim ← registry { checked with
     claims := #[]
-    retiredBlockers := checked.retiredBlockers.filter (·.holder != .claim claim) }
+    retiredBlockers := checked.retiredBlockers.filter (·.holder != .subject (.claim claim)) }
   expect "a retired direct subject requirement gates coverage on a contractless formalization"
     ((withoutClaim.coverageResult formalizationKey).any (fun result => result.status == .blocked &&
       result.blockedBy == #[retired]) && (withoutClaim.correspondenceResult formalizationKey).isNone)
@@ -1838,20 +1838,24 @@ private def passedTarget : Observation :=
     (r.contributions.retiredBlockers.size == 4 &&
       r.contributions.retiredBlockers == reversed.contributions.retiredBlockers &&
       (r.resultFor (.translation other)).complete && (r.resultFor (.realization pendingTarget)).complete)
-  let dependent : RequirementKey := ⟨.realization pendingSource, `dependsOnProof⟩
-  let direct := { retired with name := `directRoot }
+  let dependent : RequirementKey := .named (.realization pendingSource) `dependsOnProof
+  let direct := RequirementKey.named retired.subject `directRoot
+  let sibling : RequirementKey := .named targetCheck.subject `independentCheck
   let closure := { base with
     realizations := base.realizations.map fun c => if c.value.key == pendingSource then
       { c with value.required := #[dependent] } else c
-    requirements := base.requirements.push (contribution `dependent {
-      key := dependent, expected := .check `mock_target, prerequisites := #[targetCheck] })
+    requirements := base.requirements ++ #[
+      contribution `sibling { key := sibling, expected := .check `mock_target },
+      contribution `dependent { key := dependent, expected := .check `mock_target, prerequisites := #[targetCheck] }]
     retiredBlockers := #[
-      ⟨targetCheck.subject, retired, DiagnosticCode.retiredObligation, some targetCheck.name⟩,
-      ⟨targetCheck.subject, retired, DiagnosticCode.retiredObligation, some targetCheck.name⟩,
-      ⟨targetCheck.subject, direct, DiagnosticCode.retiredObligation, none⟩] }
+      ⟨.requirement targetCheck, retired, DiagnosticCode.retiredObligation⟩,
+      ⟨.requirement targetCheck, retired, DiagnosticCode.retiredObligation⟩,
+      ⟨.subject targetCheck.subject, direct, DiagnosticCode.retiredObligation⟩] }
   let closure ← withMockEvidence (← withMockEvidence closure `proofPassed targetCheck passedTarget)
     `dependentPassed dependent passedTarget
-  let r ← registry closure
+  let r ← registry (← withMockEvidence closure `siblingPassed sibling passedTarget)
+  expect "a retired prerequisite affects only its holder among checks on the same subject"
+    (r.resultForRequirement sibling).complete
   expect "retired prerequisites block local passes and propagate the retired identity transitively"
     (r.contributions.retiredBlockers.size == 2 && (r.resultFor targetCheck.subject).blockedBy.contains direct &&
       #[targetCheck, dependent].all fun key =>
@@ -1861,13 +1865,13 @@ private def passedTarget : Observation :=
             d.subject == (toJson retired).compress) && r.standingFor key.subject == .waiting)
 
 #eval show IO Unit from do
-  let q : RequirementKey := ⟨.realization pendingSource, `q⟩
-  let q₂ : RequirementKey := ⟨.realization pendingSource, `q₂⟩
+  let q : RequirementKey := .named (.realization pendingSource) `q
+  let q₂ : RequirementKey := .named (.realization pendingSource) `q₂
   let base := requirePortReview (assessedTarget (pendingInput))
   let withoutPrereqs ← withMockEvidence base `approval portReview mockReview
   let original ← registry withoutPrereqs
   let retire (input : Input) (retired : RequirementKey) : Input :=
-    { input with retiredBlockers := #[⟨portReview.subject, retired, DiagnosticCode.retiredObligation, some portReview.name⟩] }
+    { input with retiredBlockers := #[⟨.requirement portReview, retired, DiagnosticCode.retiredObligation⟩] }
   let withRetired ← registry (retire withoutPrereqs q)
   let replaced ← registry (retire withoutPrereqs q₂)
   expect "adding or replacing a retired prerequisite changes the exact v6 binding"
@@ -1903,8 +1907,8 @@ private def passedTarget : Observation :=
 #eval show IO Unit from do
   let contextKey : RealizationKey := ⟨`background, `fixture, `verso, `statement⟩
   let contextDoc : DocumentKey := ⟨informalContext, "Background.lean"⟩
-  let deliveryKey : TranslationKey := ⟨`fixture, `deliverProse⟩
-  let goalKey : RequirementKey := ⟨.claim claimKey, `foreignWitness⟩
+  let deliveryKey : TranslationKey := .authored `fixture `deliverProse
+  let goalKey : RequirementKey := .named (.claim claimKey) `foreignWitness
   let goalDoc : DocumentKey := ⟨rocqContext, "SeparateGoal.v"⟩
   let witnessDoc : DocumentKey := ⟨rocqContext, "SeparateWitness.v"⟩
   let witness : ObjectKey := ⟨rocqContext, "External.witness"⟩
@@ -1985,8 +1989,8 @@ private def passedTarget : Observation :=
       expect "context-only display includes the incident link, proof and claim review evidence"
         (display.links.map (·.key) == #[translationKey] && display.links.any (fun link =>
           link.claims.any fun claim => claim.name == claimKey.name.toString &&
-            claim.requirements.any (·.name == goalKey.name.toString) &&
-            claim.requirements.any (fun req => req.name == reviewKey.name.toString && !req.evidence.isEmpty)))
+            claim.requirements.any (·.name == "foreignWitness") &&
+            claim.requirements.any (fun req => req.name == "correspondence_review" && !req.evidence.isEmpty)))
       expect "the exact proof contract keeps its selected goal document"
         ((demand.document? goalDoc).isSome && (demand.requirement? goalKey).any fun req =>
           match req.expected with
@@ -2024,13 +2028,13 @@ private def allStandings : Array Standing :=
   let leanDoc : DocumentKey := { context := leanCtx, path := "Standing.lean" }
   let ctxDoc : DocumentKey := { context := leanCtx, path := "StandingCtx.lean" }
   let depDoc : DocumentKey := { context := leanCtx, path := "StandingDep.lean" }
-  let leanCheck : RequirementKey := ⟨.realization leanKey, `check1⟩
-  let leanCheck2 : RequirementKey := ⟨.realization leanKey, `check2⟩
-  let ctxCheck : RequirementKey := ⟨.realization ctxKey, `ctxCheck⟩
-  let depCheck : RequirementKey := ⟨.realization depKey, `depCheck⟩
-  let formKey : TranslationKey := ⟨`proj, `standing_form⟩
+  let leanCheck : RequirementKey := .named (.realization leanKey) `check1
+  let leanCheck2 : RequirementKey := .named (.realization leanKey) `check2
+  let ctxCheck : RequirementKey := .named (.realization ctxKey) `ctxCheck
+  let depCheck : RequirementKey := .named (.realization depKey) `depCheck
+  let formKey : TranslationKey := .authored `proj `standing_form
   let formClaim : ClaimKey := ⟨formKey, `correspondence⟩
-  let claimReview : RequirementKey := ⟨.claim formClaim, `claimReview⟩
+  let claimReview : RequirementKey := .named (.claim formClaim) `claimReview
   let passCheck : Observation := .check { validator := `v1, outcome := .passed, coverage := .dependencyClosure }
   let failCheck : Observation := .check { validator := `v1, outcome := .failed, coverage := .dependencyClosure, explanation := "MOCK sorry" }
   let unavailCheck : Observation := .check { validator := `v2, outcome := .unavailable, coverage := .dependencyClosure, explanation := "MOCK offline" }
@@ -2137,7 +2141,7 @@ private def allStandings : Array Standing :=
   -- mismatched actualType reports unfinished, matching actualType completes.
   let proofObj : ObjectKey := { context := leanCtx, native := "Standing.proofDecl" }
   let proofRealKey : RealizationKey := ⟨`standing_node, `proj, `lean, `proof⟩
-  let proofReq : RequirementKey := ⟨.declaration proofRealKey proofObj, `proofGoal⟩
+  let proofReq : RequirementKey := .named (.declaration proofRealKey proofObj) `proofGoal
   let expectedGoal : Goal := { context := leanCtx, fingerprint := "goal:P" }
   let wrongGoal : Goal := { context := leanCtx, fingerprint := "goal:Q" }
   let proofBase : Input := {
@@ -2232,10 +2236,10 @@ private def allStandings : Array Standing :=
   -- reports unassessed, NOT awaitingReview, even with a selected passing judgment.
   let semObj : ObjectKey := { context := leanCtx, native := "Standing.semDecl" }
   let semLeanKey : RealizationKey := ⟨`standing_node, `proj, `lean, `statement⟩
-  let semCheck : RequirementKey := ⟨.declaration semLeanKey semObj, `semDeclCheck⟩
-  let semRelKey : TranslationKey := ⟨`proj, `standing_sem_form⟩
+  let semCheck : RequirementKey := .named (.declaration semLeanKey semObj) `semDeclCheck
+  let semRelKey : TranslationKey := .authored `proj `standing_sem_form
   let semClaimKey : ClaimKey := ⟨semRelKey, `corr⟩
-  let semReviewReq : RequirementKey := ⟨.claim semClaimKey, `semReview⟩
+  let semReviewReq : RequirementKey := .named (.claim semClaimKey) `semReview
   let semInput : Input := {
     nodes := #[contribution `sn { label := `standing_node, title := "Semantic Review Node" }]
     documents := #[contribution `sd { key := proseDoc, format := `verso, text := "Prose" }]
@@ -2269,9 +2273,9 @@ private def allStandings : Array Standing :=
   let coSourceUnchecked : RealizationKey := ⟨`standing_node, `proj, `verso, `statement⟩
   let targetUnchecked : RealizationKey := ⟨`standing_node, `proj, `verso, `context⟩
   let coTargetDoc : DocumentKey := { context := proseCtx, path := "StandingTarget.md" }
-  let coRelKey : TranslationKey := ⟨`proj, `standing_cosource⟩
+  let coRelKey : TranslationKey := .authored `proj `standing_cosource
   let coClaimKey : ClaimKey := ⟨coRelKey, `corr⟩
-  let coRevReq : RequirementKey := ⟨.claim coClaimKey, `coReview⟩
+  let coRevReq : RequirementKey := .named (.claim coClaimKey) `coReview
   let coInput : Input := {
     nodes := #[contribution `cn { label := `standing_node, title := "CoSource Node" }]
     documents := #[
@@ -2305,8 +2309,8 @@ private def allStandings : Array Standing :=
 
   -- Unreviewed informalization (0 claims and 0 translation-owned reviews) is NOT
   -- correspondence-eligible and MUST NOT mark an unchecked peer as linked.
-  let infRelKey : TranslationKey := ⟨`proj, `standing_inf⟩
-  let infCheckReq : RequirementKey := ⟨.translation infRelKey, `infCheck⟩
+  let infRelKey : TranslationKey := .authored `proj `standing_inf
+  let infCheckReq : RequirementKey := .named (.translation infRelKey) `infCheck
   let infInput : Input := {
     nodes := #[contribution `in1 { label := `standing_node, title := "Inf Node" }]
     documents := #[
@@ -2335,9 +2339,9 @@ private def allStandings : Array Standing :=
   let provesProofKey : RealizationKey := ⟨`standing_node, `proj, `lean, `proof⟩
   let provesStmtKey : RealizationKey := ⟨`standing_node, `proj, `lean, `statement⟩
   let provesObj : ObjectKey := { context := leanCtx, native := "Standing.thm" }
-  let provesRelKey : TranslationKey := ⟨`proj, `standing_proves⟩
-  let provesProofReq : RequirementKey := ⟨.declaration provesProofKey provesObj, `proofCheck⟩
-  let provesRelReq : RequirementKey := ⟨.translation provesRelKey, `ownType⟩
+  let provesRelKey : TranslationKey := .authored `proj `standing_proves
+  let provesProofReq : RequirementKey := .named (.declaration provesProofKey provesObj) `proofCheck
+  let provesRelReq : RequirementKey := .named (.translation provesRelKey) `ownType
   let provesInput : Input := {
     nodes := #[contribution `pn { label := `standing_node, title := "Proves Node" }]
     objects := #[contribution `po { key := provesObj, resolution := .resolved }]
@@ -2369,9 +2373,9 @@ private def allStandings : Array Standing :=
       rProves.standingFor (.realization provesStmtKey) == .unassessed &&
       !rProves.linkedRealizations.contains provesStmtKey)
 
-  let retiredProof : RequirementKey := ⟨.translation provesRelKey, `retiredReview⟩
+  let retiredProof : RequirementKey := .named (.translation provesRelKey) `retiredReview
   let rRetiredProves ← registry { provesEv with retiredBlockers := #[
-    ⟨.translation provesRelKey, retiredProof, DiagnosticCode.retiredObligation, none⟩] }
+    ⟨.subject (.translation provesRelKey), retiredProof, DiagnosticCode.retiredObligation⟩] }
   let provesResult := rRetiredProves.resultFor (.translation provesRelKey)
   expect "native own-type support cannot clear a retired proves obligation"
     ((rRetiredProves.localResult provesRelReq).complete && provesResult.status == .blocked &&
@@ -2382,7 +2386,7 @@ private def allStandings : Array Standing :=
   -- Provider-confirmed missing declaration reports missing, while ambiguous/unsupported stay unassessed.
   let declObj : ObjectKey := { context := leanCtx, native := "Standing.decl" }
   let declRealKey : RealizationKey := ⟨`standing_node, `proj, `lean, `statement⟩
-  let declReq : RequirementKey := ⟨.declaration declRealKey declObj, `declCheck⟩
+  let declReq : RequirementKey := .named (.declaration declRealKey declObj) `declCheck
   let mkDeclInput (resolution : Resolution) : Input := {
     nodes := #[contribution `dn { label := `standing_node, title := "Decl Node" }]
     objects := #[contribution `do1 { key := declObj, resolution, explanation := "MOCK resolution" }]

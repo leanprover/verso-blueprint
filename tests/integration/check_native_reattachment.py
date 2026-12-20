@@ -67,7 +67,8 @@ run_cmd liftTermElabM do
   unless !state.projectsByModule.isEmpty && (state.rootProjects env).isEmpty do
     throwError "Foreign registration projects leaked into implicit policy selection"
   let .ok snapshot ← Assessment.run | throwError "Imported projects made implicit policy ambiguous"
-  unless snapshot.policyOwners.isEmpty do throwError "A foreign project generated root policies"
+  if snapshot.completionItems.any (·.policy.isSome) then
+    throwError "A foreign project generated root policies"
 
 set_option verso.blueprint.project "OptionProject" in
 run_cmd liftTermElabM do
@@ -123,17 +124,17 @@ run_cmd liftTermElabM do
       (`fenced, `logicalA, `astraFence)] do
     let context := Context.forSystem `lean origin
     let key : RealizationKey := ⟨label, origin, `lean, `proof⟩
-    let contract : RequirementKey := ⟨.declaration key ⟨context, decl.toString⟩, `proof⟩
+    let contract : RequirementKey := .named (.declaration key ⟨context, decl.toString⟩) `proof
     let #[model] := (snapshot.nativeRealizationsFor label).filter (·.key.role == `proof)
       | throwError "Reattachment duplicated the producer's proof contract"
     unless model.key == key && model.context == context &&
         (snapshot.registry.localResult contract).complete &&
         !(snapshot.registry.resultForRequirement contract).complete do
       throwError "Reattachment changed the producer context or bypassed its prerequisite"
-  let fenceProof : RequirementKey := ⟨.declaration ⟨`fenced, `logicalA, `lean, `proof⟩
-    ⟨Context.forSystem `lean `logicalA, "astraFence"⟩, `proof⟩
-  let helperProof : RequirementKey := ⟨.declaration ⟨Name.mkSimple "fence-helper", `logicalA, `lean, `proof⟩
-    ⟨Context.forSystem `lean `logicalA, "astraHelp"⟩, `proof⟩
+  let fenceProof : RequirementKey := .named (.declaration ⟨`fenced, `logicalA, `lean, `proof⟩
+    ⟨Context.forSystem `lean `logicalA, "astraFence"⟩) `proof
+  let helperProof : RequirementKey := .named (.declaration ⟨Name.mkSimple "fence-helper", `logicalA, `lean, `proof⟩
+    ⟨Context.forSystem `lean `logicalA, "astraHelp"⟩) `proof
   unless (snapshot.registry.resultForRequirement fenceProof).blockedBy.contains helperProof do
     throwError "The reattached fence lost its inferred prerequisite"
   let label := `edition
@@ -141,10 +142,10 @@ run_cmd liftTermElabM do
     | throwError "Adoption spread its dependencies across multiple editions"
   let key (origin : Name) : RealizationKey := ⟨label, origin, `lean, `statement⟩
   let contract (origin decl : Name) : RequirementKey :=
-    ⟨.declaration (key origin) ⟨Context.forSystem `lean origin, decl.toString⟩, `statement⟩
+    .named (.declaration (key origin) ⟨Context.forSystem `lean origin, decl.toString⟩) `statement
   let helper : RealizationKey := ⟨Name.mkSimple "edition-helper", `PkgA, `lean, `statement⟩
-  let helperContract : RequirementKey := ⟨.declaration helper
-    ⟨Context.forSystem `lean `PkgA, "editionHelper"⟩, `statement⟩
+  let helperContract : RequirementKey := .named (.declaration helper
+    ⟨Context.forSystem `lean `PkgA, "editionHelper"⟩) `statement
   unless edge.use.source == ⟨label, `PkgA, `versodocstring, `statement⟩ &&
       edge.selected.toOption == some #[] && edge.targets == #[helper] &&
       !(snapshot.registry.resultForRequirement helperContract).complete &&
@@ -159,9 +160,9 @@ run_cmd liftTermElabM do
   let label := Name.mkSimple "format-review"
   let source : RealizationKey := ⟨label, `PkgA, if isVerso then `versodocstring else `docstring, `statement⟩
   let target : RealizationKey := ⟨label, `PkgA, `lean, `statement⟩
-  let translation : TranslationKey := ⟨`PkgA, `formatChange⟩
+  let translation : TranslationKey := .authored `PkgA `formatChange
   let claim : ClaimKey := ⟨translation, `correspondence⟩
-  let review : RequirementKey := ⟨.claim claim, `review⟩
+  let review : RequirementKey := .named (.claim claim) `review
   let producer {α : Type} (id : Name) (value : α) : Contribution α :=
     ⟨{ id, moduleName := `N1bConsumer }, value⟩
   let input := snapshot.registry.contributions

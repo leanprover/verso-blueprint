@@ -29,7 +29,7 @@ private def selectedProof (snapshot : Assessment.Snapshot) (consumer target : St
     | throwError "Missing captured dependency {consumer} -> {target}"
   let #[key] := ← obtain use.selected
     | throwError "Dependency {consumer} -> {target} must select exactly one contract"
-  ensure (key.name == `proof) "Expected the target's native proof contract"
+  ensure (key matches .named _ `proof) "Expected the target's native proof contract"
   return key
 
 private def unassessedProofKey : RealizationKey :=
@@ -39,9 +39,8 @@ private def unassessedWitness : ObjectKey := ⟨⟨some `lean, Owner.projectName
   "VersoBlueprintTests.BlueprintRealizationAuthoring.Owner.withoutContract"⟩
 
 private def unassessedProofKeyRequirement : RequirementKey :=
-  ⟨.declaration unassessedProofKey
-    ⟨⟨some `lean, Owner.projectName⟩, "VersoBlueprintTests.BlueprintRealizationAuthoring.Owner.withoutContract"⟩,
-    `proof⟩
+  .named (.declaration unassessedProofKey
+    ⟨⟨some `lean, Owner.projectName⟩, "VersoBlueprintTests.BlueprintRealizationAuthoring.Owner.withoutContract"⟩) `proof
 
 /-- info: Authoring/import: native proof complete; prose unassessed; Verso link complete under explicit MOCK review; Rocq link blocked -/
 #guard_msgs in
@@ -84,7 +83,7 @@ run_cmd liftTermElabM do
       ("authoring.admittedDependent", "authoring.nativeAdmitted", false)] do
     let selected ← selectedProof snapshot consumer target
     let some requirement := r.requirement? selected | throwError "Missing native contract"
-    ensure (selected.name == `proof && requirement.expected == .check NativeLean.bodyValidator &&
+    ensure (requirement.expected == .check NativeLean.bodyValidator &&
       (r.resultForRequirement selected).complete == complete)
       "Native prerequisites select exact complete-body checks without expected-goal duplication"
   -- A real complete native alternative is an explicitly constructed control;
@@ -93,7 +92,7 @@ run_cmd liftTermElabM do
   let witness : ObjectKey := ⟨⟨some `lean, Owner.projectName⟩,
     "VersoBlueprintTests.BlueprintRealizationAuthoring.Owner.withoutContract"⟩
   let fresh ← obtain (← NativeLean.checkDeclaration Owner.projectName witness)
-  let alternativeKey : RequirementKey := ⟨.declaration alternative witness, `proof⟩
+  let alternativeKey : RequirementKey := .named (.declaration alternative witness) `proof
   let moduleName ← getMainModule
   let extended := { r.contributions with
     realizations := r.contributions.realizations.push {
@@ -215,8 +214,7 @@ run_cmd liftTermElabM do
   let key := unassessedProofKey
   ensure ((r.resultFor (.realization key)).complete)
     s!"A separately authored consumer specification can validate an imported default: {repr (r.resultFor (.realization key))}"
-  let some requirement := r.requirements.find? (fun requirement => requirement.key.name == `expectedProof &&
-      requirement.key.subject == .realization key)
+  let some requirement := r.requirements.find? (fun requirement => requirement.key == .named (.realization key) `expectedProof)
     | throwError "Missing consumer-owned native requirement"
   let .proof goal _ := requirement.expected | throwError "Wrong requirement"
   ensure ((r.resultForRequirement requirement.key).complete &&
@@ -290,7 +288,7 @@ run_cmd liftTermElabM do
       let snapshot ← obtain (Assessment.evaluate plan (← obtain (← Capture.observe plan read)))
       let key ← selectedProof snapshot "authoring.dependsOnlyOnNative" "authoring.nativeDependent"
       let .declaration target _ := key.subject | throwError "Missing ordinary proof subject"
-      let expected : RequirementKey := ⟨.realization target, `expectedProof⟩
+      let expected : RequirementKey := .named (.realization target) `expectedProof
       let downstream := snapshot.assessmentFor (Name.mkSimple "authoring.dependsOnlyOnNative")
       ensure ((snapshot.registry.resultForRequirement key).complete &&
         !(snapshot.registry.resultForRequirement expected).complete &&
@@ -302,7 +300,7 @@ run_cmd liftTermElabM do
     let r ← obtain (← query)
     let specs := r.contributions.requirements.filter (fun record =>
       record.provenance.moduleName == `VersoBlueprintTests.BlueprintRealizationAuthoring)
-    let expectedKey : RequirementKey := ⟨.realization unassessedProofKey, `expectedProof⟩
+    let expectedKey : RequirementKey := .named (.realization unassessedProofKey) `expectedProof
     let authoredSpecs := r.requirements.filter fun requirement =>
       requirement.key == expectedKey &&
         (match requirement.expected with
@@ -552,7 +550,7 @@ run_cmd liftTermElabM do
         (`proof, Expectation.check NativeLean.bodyValidator)] do
       setEnv initialEnv
       let alternative : RealizationKey := (⟨Owner.node, `reviewAlternative, `lean, `proof⟩ : RealizationKey)
-      let key : RequirementKey := ⟨.declaration alternative Owner.native, contractName⟩
+      let key : RequirementKey := .named (.declaration alternative Owner.native) contractName
       let model : Realization := {
         key := alternative, context := Owner.native.context
         body := .materialized #[{ object := Owner.native, projection := .implementation, required := #[key] }] #[] }

@@ -673,7 +673,7 @@ private def collectTagRollups (ctx : SummaryBuildContext) : List TagRollupItem :
 
 def buildSummary (snapshot : Realizations.Assessment.Snapshot)
     (assessmentFor : Name → Validation.NodeAssessment := snapshot.assessmentFor)
-    (actionableStages : NameMap String := snapshot.frontier.actionableStageMap)
+    (actionableStages : NameMap String := snapshot.actionableStageMap)
     (completion : Realizations.Assessment.Completion.Progress := snapshot.completionIndex.progress) : CoreM Summary := do
   reportImportedConflicts
   let showDebugDiagnostics :=

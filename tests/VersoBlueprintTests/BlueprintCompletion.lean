@@ -7,6 +7,7 @@ import VersoBlueprint
 import VersoBlueprint.Realizations.Authoring
 import VersoBlueprint.Realizations.Completion
 import VersoBlueprint.Vbp
+import VersoBlueprintTests.FrontierFixture
 
 open Lean Elab Command Term Informal Verso Genre Manual
 
@@ -36,8 +37,8 @@ open Informal.Realizations Informal.Translations Informal.Validation
 
 private def contextKey : RealizationKey := ⟨`C, `Probe, `verso, `statement⟩
 private def stmt (label : Name) : RealizationKey := ⟨label, `Probe, `lean, `statement⟩
-private def link : TranslationKey := ⟨`Probe, `port⟩
-private def review : RequirementKey := ⟨.translation link, `faithful⟩
+private def link : TranslationKey := .authored `Probe `port
+private def review : RequirementKey := .named (.translation link) `faithful
 
 run_cmd liftCoreM do
   Authoring.configureProject `Probe
@@ -51,6 +52,21 @@ run_cmd liftCoreM do
 
 open Assessment.Completion
 
+private def outstanding (frontier : Frontier.Snapshot) : Array Outstanding :=
+  Id.run <| foldOutstandingM frontier #[] fun rows row => pure (rows.push row)
+
+-- Navigation and display data cannot answer a completion query.
+#check_failure fun (work : Frontier.Work) => ({ toWork := work } : Frontier.Snapshot)
+#check_failure fun (site : Frontier.Snapshot) => { site with relations := #[] }
+#check_failure fun (s : Assessment.Snapshot) => outstanding s.frontier
+#check_failure fun (s : Assessment.Snapshot) => outstanding (Frontier.records s.registry {} {}).1
+
+-- An admitted registry cannot be paired with selections captured from a different one.
+#check_failure fun (s : Assessment.Snapshot) (docs : RealizationDocuments.Capture) =>
+  Frontier.records s.registry docs
+#check_failure fun (s : Assessment.Snapshot) (docs : RealizationDocuments.Capture) =>
+  s.frontier (documents := docs)
+
 private def ensure (condition : Bool) (message : String) : TermElabM Unit :=
   unless condition do throwError message
 
@@ -58,7 +74,7 @@ private def ensure (condition : Bool) (message : String) : TermElabM Unit :=
 sorted by request so duplicates remain visible. -/
 private def openRequests (snapshot : Assessment.Snapshot) :
     TermElabM (Array (Request × Option Name) × Array (Request × Option Name)) := do
-  let (_, frontier) := snapshot.completionWithFrontier
+  let (_, frontier, _) := snapshot.completionWithFrontier
   let rows ← foldOutstandingM frontier #[] fun out (row : Outstanding) => pure (out.push (row.request, row.node?))
   let items := (snapshot.completionItems.filter (!·.result.complete)).map fun item => (item.request, item.node?)
   let sort (pairs : Array (Request × Option Name)) := pairs.qsort fun a b => compare a.1 b.1 == .lt
@@ -74,19 +90,29 @@ run_cmd liftTermElabM do
       index.progress.unassessedNodes == 1 && index.byNode[`C]? == some ⟨0, 0⟩)
     "A blueprint-only review must stay visible even when all assessed nodes are complete"
   let request := Request.correspondence link
-  let (projected, frontier) := snapshot.completionWithFrontier
-  let selected ← foldOutstandingM frontier (#[] : Array Outstanding) fun out row => pure (out.push row)
+  let (projected, frontier, _) := snapshot.completionWithFrontier
+  let selected := outstanding frontier
   ensure (projected.progress == index.progress && selected.size == 1 && selected.any (fun row =>
       row.request == request && row.node?.isNone && row.result.status == .pending &&
       row.result.codes.contains "no-current-review"))
     "A relation destination must not claim a project-wide review in the site projection"
+  let progress := projected.progress
+  ensure ((validateOutstanding frontier (some progress)).toOption.any (·.isEmpty))
+    "A project-only request must not contribute to any node count"
+  let repeated := Verso.VersoBlueprintTests.fixtureSnapshot
+    { frontier.toWork with relations := frontier.relations ++ frontier.relations } frontier
+  let twice := { progress with blueprint.total := 4 }
+  ensure ((validateOutstanding repeated (some twice)).toOption.isNone &&
+      (validateOutstanding frontier (some twice)).toOption.isNone &&
+      (validateOutstanding frontier (some { progress with nodes.satisfied := 1 })).toOption.isNone)
+    "Outstanding pages require unique requests and consistent blueprint and node counts"
   let (items, rows) ← openRequests snapshot
   ensure (items == rows && items.any (·.2.isNone))
     "Outstanding rows must match the unfinished items, including blueprint-only work"
   let some item := snapshot.completionItems.find? (·.request == request) | throwError "Lost the shared review"
   ensure (item.result.status == .pending && item.policy.isNone && item.node?.isNone &&
       registry.bindingFor review == some binding &&
-      (snapshot.frontier.actions.filter (·.action == .reviewCorrespondence link review)).size == 1)
+      (snapshot.frontier.actions.filter (·.action == .reviewCorrespondence review)).size == 1)
     "The blueprint must count a project-wide promise once, with one action and binding"
 
   -- An explicitly MOCK approval completes the shared result. No human review
@@ -119,10 +145,10 @@ run_cmd liftTermElabM do
     "Optional links and unassessed nodes must not veto requested work"
 
   -- A prerequisite on a detached contract must not promote the subject.
-  let retired := { review with name := `retired }
+  let retired := RequirementKey.named review.subject `retired
   let .ok unused := admit { input with
       translations := optional.contributions.translations
-      retiredBlockers := #[⟨review.subject, retired, DiagnosticCode.retiredObligation, some review.name⟩] }
+      retiredBlockers := #[⟨.requirement review, retired, DiagnosticCode.retiredObligation⟩] }
     | throwError "Could not admit the detached review"
   let detached : Assessment.Snapshot := { registry := unused, uses := #[] }
   ensure (detached.completionItems == navigation.completionItems)
@@ -148,22 +174,49 @@ run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
   unless code == 0 do throw <| IO.userError s!"Could not render the port: {messages}"
   let site ← VersoBlueprint.Vbp.readManifestForSite output
   let index := site.index
+  let displays := site.realizationIndex
   let query := VersoBlueprint.Vbp.Navigation.prepare site
   for root in #[stmt `A, stmt `B, contextKey] do
     let some row := index.nodesByLabel[root.node]? | throw <| IO.userError "Missing port node"
-    let #[shown] := row.realizations.links | throw <| IO.userError "Expected one visible link"
+    let #[shown] := (displays.node row.label).links | throw <| IO.userError "Expected one visible link"
     unless shown.key == link && shown.requirements.map (·.ref.key) == #[review] &&
         shown.source.map (fun ep => (ep.key, ep.role)) == #[(stmt `A, .semantic), (contextKey, .context)] &&
         shown.target.map (·.key) == #[stmt `B] do
       throw <| IO.userError "A port card lost its review or changed the ordered endpoints"
     let some routes := query.reachableActions? root | throw <| IO.userError "Missing port endpoint"
-    let expected := if root == contextKey then #[] else #[Frontier.Action.reviewCorrespondence link review]
+    let expected := if root == contextKey then #[] else #[Frontier.Action.reviewCorrespondence review]
     unless routes.map (·.action) == expected && routes.all (·.reviewAnchor? == some root) do
       throw <| IO.userError s!"Wrong actions from {root.node} after reading the site"
   let proof := { stmt `A with role := `proof }
   let some #[route] := query.reachableActions? proof | throw <| IO.userError "Missing proof request"
   unless route.action == .createTarget proof && route.path.isEmpty do
     throw <| IO.userError "The requested proof must be reachable at its own key before a witness exists"
+
+  -- Publish the source page alone. Neither the context nor the target has
+  -- a page, but both must retain their exact addresses and endpoint roles.
+  let excerpt := { book.toPart with content := book.toPart.content.extract 0 1 }
+  let cfg := { config with destination := output / "excerpt" }
+  let (messages, code) ← IO.FS.withIsolatedStreams <|
+    PreviewManifest.blueprintMainWithPreviewData excerpt [] (by exact extension_impls%)
+      (config := cfg) (model := model)
+  unless code == 0 do throw <| IO.userError s!"Could not render the excerpt: {messages}"
+  let partialSite ← VersoBlueprint.Vbp.readManifestForSite cfg.destination
+  unless partialSite.nodes.map (·.label) == #[`A] &&
+      (partialSite.realizationIndex.node `A) == displays.node `A &&
+      partialSite.frontier.realizations.any (fun r => r.key == stmt `B && !r.planned) &&
+      partialSite.frontier.realizations.all (fun r => r.key.node == `A || r.documents.isEmpty) do
+    throw <| IO.userError s!"Off-site endpoints changed the source card: {partialSite.nodes.map (·.label)}"
+  let restricted := partialSite.frontier.restrictDocuments (({} : NameSet).insert `A)
+  unless toJson restricted == toJson partialSite.frontier do
+    throw <| IO.userError "Restricting the excerpt again changed off-site display metadata"
+  -- C has no published page, semantic incidence, checks or work. Its record
+  -- still identifies it. Context alone must not lead to the port review.
+  let navigation := VersoBlueprint.Vbp.Navigation.prepare partialSite
+  let unknown := { contextKey with role := `unwritten }
+  unless (navigation.directUses? contextKey).any (·.isEmpty) &&
+      (navigation.reachableActions? contextKey).any (·.isEmpty) &&
+      (navigation.directUses? unknown).isNone && (navigation.reachableActions? unknown).isNone do
+    throw <| IO.userError "Off-site context and unknown keys need distinct navigation results"
 
 run_cmd liftTermElabM do
   let .ok snapshot ← Assessment.run | throwError "Could not assess the requested proof"
@@ -172,7 +225,7 @@ run_cmd liftTermElabM do
   ensure ((snapshot.assessmentFor `A).isComplete && (snapshot.registry.realization? proof).isNone &&
       index.byNode[`A]? == some ⟨1, 2⟩ && index.byNode[`B]? == some ⟨1, 1⟩ &&
       index.progress.blueprint == ⟨2, 4⟩ && index.progress.nodes == ⟨1, 2⟩ &&
-      snapshot.completionItems.any (fun i => i.request == .requirement ⟨.realization proof, `expectedProof⟩ &&
+      snapshot.completionItems.any (fun i => i.request == .requirement (.named (.realization proof) `expectedProof) &&
         i.result.status == .pending))
     "A checked statement must neither erase an explicit proof request nor create one on another node"
 
@@ -190,7 +243,7 @@ run_cmd liftCoreM do
 
 run_cmd liftTermElabM do
   let .ok snapshot ← Assessment.run | throwError "Could not assess the witnesses"
-  let (index, frontier) := snapshot.completionWithFrontier
+  let (index, frontier, _) := snapshot.completionWithFrontier
   ensure (index.byNode[`A]? == some ⟨1, 2⟩ && index.byNode[`matching]? == some ⟨3, 3⟩ &&
       index.byNode[`unrelated]? == some ⟨1, 3⟩ && index.progress.blueprint == ⟨6, 10⟩)
     "The statement, proof subject and independently requested result must count exactly once"
@@ -210,7 +263,8 @@ run_cmd liftTermElabM <| withOptions (·.erase `verso.blueprint.policies) do
   let .ok facts := Capture.replay plan observations | throwError "Could not replay observations"
   let .ok replay := Elaboration.assess facts policies | throwError "Could not assess replay"
   let .ok fresh ← Assessment.run | throwError "Could not assess the current inventory"
-  ensure (!policies.isEmpty && !fresh.policyOwners.isEmpty && replay.completionItems == fresh.completionItems)
+  ensure (!policies.isEmpty && fresh.completionItems.any (·.policy.isSome) &&
+      replay.completionItems == fresh.completionItems)
     "Configured replay and a fresh assessment selected different work"
 
 end BlueprintCompletion
