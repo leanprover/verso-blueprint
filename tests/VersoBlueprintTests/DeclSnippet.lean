@@ -108,6 +108,28 @@ private def checkChunkRoundTrip (label : String) (chunk : ManualDeclChunk) : Met
   if !(Json.parse virRaw).isOk then
     throwError "{label}: encodeDeclChunk emitted invalid JSON"
 
+open Informal.TraversalIndex.ExternalDeclSnippets in
+private def checkTraversalRoundTrip (payloads : Array (Name × ManualDeclPayload)) : MetaM Unit := do
+  let .ok store := Informal.DeclSnippet.RenderExternalDeclSnippets.ofPayloads payloads (maxDeclsPerChunk := 2)
+    | throwError "Failed to pack the traversal fixture"
+  unless store.locators.size == payloads.size do
+    throwError "Expected one locator per declaration"
+  -- Make the supplied order distinguishable from JSON object key order.
+  let store := { store with chunks := store.chunks.reverse }
+  let state := install (Verso.Genre.Manual.TraverseState.initialize {}) store
+  let .ok resumed := fromJson? (α := Verso.Genre.Manual.TraverseState) (toJson state)
+    | throwError "Could not restore Manual traversal state"
+  unless store.chunks.size > 1 && loadChunks resumed == store.chunks do
+    throwError "Traversal changed the order or contents of the declaration chunks"
+  let cleared := install resumed {}
+  unless (loadChunks cleared).isEmpty do
+    throwError "Installing an empty model retained declaration chunks"
+  for (name, loc) in store.locators do
+    unless lookupLocator? resumed name == some loc && (lookupSnippet? resumed name).isSome do
+      throwError "Traversal lost the declaration lookup for {name}"
+    if hasSnippet cleared name || (lookupSnippet? cleared name).isSome then
+      throwError "Installing an empty model retained {name}"
+
 private def declSnippetProducerTests : MetaM Unit := do
   let env ← getEnv
   let captureOne (decl : Name) : MetaM (ManualDeclPayload × ManualDeclSnippet) := do
@@ -222,11 +244,11 @@ private def declSnippetProducerTests : MetaM Unit := do
   checkChunkRoundTrip "decl-chunk" chunk
   unless chunk.records.size == batchNames.size do
     throwError "expected {batchNames.size} records in decl-chunk, got {chunk.records.size}"
-  let mut sumSingleTokens := 0
-  for (n, ci) in batch do
-    let .ok single ← Informal.DeclSnippet.captureDeclPayload n ci
-      | throwError "single capture failed for {n}"
-    sumSingleTokens := sumSingleTokens + single.exports.tokens.size
+  let singlePayloads ← batch.mapM fun (name, ci) => do
+    let .ok payload ← Informal.DeclSnippet.captureDeclPayload name ci
+      | throwError "single capture failed for {name}"
+    return (name, payload)
+  let sumSingleTokens := singlePayloads.foldl (fun n p => n + p.2.exports.tokens.size) 0
   unless chunk.exports.tokens.size < sumSingleTokens do
     throwError "expected decl-chunk token deduplication ({chunk.exports.tokens.size} < {sumSingleTokens})"
 
@@ -253,11 +275,6 @@ private def declSnippetProducerTests : MetaM Unit := do
     throwError "expected validateManualChunk to reject mismatched record key"
 
   -- 11. Pure `mergeDeclPayloads` + `packDeclPayloads` equivalence & order-invariance
-  let mut singlePayloads : Array (Name × ManualDeclPayload) := #[]
-  for (n, ci) in batch do
-    let .ok p ← Informal.DeclSnippet.captureDeclPayload n ci
-      | throwError "single capture failed for {n}"
-    singlePayloads := singlePayloads.push (n, p)
   let .ok mergedChunk := Informal.DeclSnippet.mergeDeclPayloads singlePayloads
     | throwError "mergeDeclPayloads failed"
   checkChunkRoundTrip "merged-decl-chunk" mergedChunk
@@ -275,6 +292,8 @@ private def declSnippetProducerTests : MetaM Unit := do
     unless a.chunk.records.size == b.chunk.records.size &&
         a.chunk.records.map (·.1) == b.chunk.records.map (·.1) do
       throwError "packDeclPayloads chunk {a.chunkName} record keys differed from packDeclChunks"
+
+  checkTraversalRoundTrip singlePayloads
 
   -- 12. `ExternalDeclSnippetState` deduplicates matching modules and detects conflicts
   let state0 : Informal.ExternalDeclSnippetState := {}
