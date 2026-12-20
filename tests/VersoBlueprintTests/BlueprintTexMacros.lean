@@ -206,7 +206,7 @@ private def usesSharedMathNode (json : String) : Bool :=
 private def checkMathRenderingJs : String := r#"
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { renderBlueprintMath } from './src/VersoBlueprint/Commands/preview-runtime-hydration.mjs';
+import { renderBlueprintMath, renderFormula } from './src/VersoBlueprint/Commands/preview-runtime-hydration.mjs';
 
 const fixture = JSON.parse(readFileSync(0, 'utf8'));
 const katexModule = { exports: {} };
@@ -257,6 +257,16 @@ class Element {
   setAttribute(name, value) { this.attrs[name] = value; }
 }
 const renderToHtml = input => katex.renderToString(input, { output: 'html' });
+// The web host emits HTML with a MathML alternative. The editor needs MathML
+// alone, without depending on page fonts. A local definition stays local.
+for (const output of ['htmlAndMathml', 'mathml']) {
+  const formula = source => renderFormula(katex, source, fixture.projectMacros, true, output);
+  const visible = source => formula(source).split('<annotation')[0].replace(/<[^>]+>/g, '');
+  assert.equal(visible('\\chapterconflict'), 'Second');
+  assert.equal(visible('\\gdef\\thisformula{42}\\thisformula'), '42');
+  assert.doesNotMatch(visible('\\thisformula'), /42/);
+  assert.equal(formula('x').includes('class="katex-html"'), output === 'htmlAndMathml');
+}
 const renderer = { render(input, node) { node.html = renderToHtml(input); } };
 globalThis.Element = Element;
 globalThis.window = window;
@@ -268,10 +278,10 @@ const checkPage = (render, attrs, expected) => {
   render(root);
   assert.deepEqual(formulas.map(node => node.html), formulas.map(() => renderToHtml(expected)));
 };
-const pageMath = root => Function('document', 'window', 'katex', fixture.mathJs)({
-  addEventListener(_event, run) { run(); },
-  querySelectorAll: root.querySelectorAll
-}, window, renderer);
+const pageMath = root => {
+  root.addEventListener = (_event, run) => run();
+  Function('document', 'window', 'katex', fixture.mathJs)(root, window, renderer);
+};
 for (const render of [pageMath, renderBlueprintMath]) checkPage(render, math, 'Second');
 // Detached consumers (slide grafts, standalone cache clients) supply the source
 // project's prelude via `htmlCache.texPrelude`, even when `window.bpTexPreludeTable`
@@ -294,11 +304,18 @@ const checkRawMathInput = (render, expectedInput) => {
     const root = new Element({}, '');
     root.querySelectorAll = selector => selector === '.bp_math.inline' ? [formula] : [];
     render(root);
+    render(root);
     assert.deepEqual(seen, [expectedInput]);
   } finally {
     globalThis.katex = prevKatex;
   }
 };
+checkRawMathInput(root => renderBlueprintMath(root, {
+  dataApi: { readManifestTexPrelude: () => '', readHtmlCacheTexPrelude: () => fixture.htmlCacheTexPrelude }
+}), '\\chapterconflict');
+checkRawMathInput(root => renderBlueprintMath(root, {
+  texPrelude: '', dataApi: { readManifestTexPrelude: () => fixture.projectMacros }
+}), '\\chapterconflict');
 checkRawMathInput(root => renderBlueprintMath(root, { texPrelude: '' }), '\\chapterconflict');
 checkRawMathInput(root => renderBlueprintMath(root, {
   dataApi: { readHtmlCacheTexPrelude: () => '' }

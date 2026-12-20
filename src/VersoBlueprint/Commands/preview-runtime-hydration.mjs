@@ -95,47 +95,50 @@
     return true;
   }
 
+  // A loaded project can deliberately have no macros. Only an unloaded
+  // source (null) may fall back to the enclosing document's prelude.
+  export function projectTexPrelude(dataApi, explicit) {
+    return explicit ?? dataApi?.readManifestTexPrelude?.()
+      ?? dataApi?.readHtmlCacheTexPrelude?.() ?? null;
+  }
+
+  export function pageTexPrelude(id = "default") {
+    const value = typeof window !== "undefined" && window.bpTexPreludeTable?.[id];
+    return typeof value === "string" ? value : null;
+  }
+
+  function mathInput(source, prelude) {
+    return prelude ? prelude + "\n" + source : source;
+  }
+
+  // KaTeX mutates macros for definitions, so allocate a fresh map per formula.
+  function mathOptions(displayMode, output) {
+    return { displayMode, output, throwOnError: false, trust: false, macros: {} };
+  }
+
+  export function renderFormula(katex, source, prelude, displayMode, output) {
+    return katex.renderToString(mathInput(source, prelude), mathOptions(displayMode, output));
+  }
+
   export function renderBlueprintMath(root, options) {
     if (!isHydratableRoot(root)) return;
-    if (typeof katex !== "object" || typeof katex.render !== "function") return;
-    const opts = options && typeof options === "object" ? options : {};
-    const rawScopedTexPrelude =
-      typeof opts.texPrelude === "string"
-        ? opts.texPrelude
-        : opts.dataApi && typeof opts.dataApi.readHtmlCacheTexPrelude === "function"
-          ? opts.dataApi.readHtmlCacheTexPrelude()
-          : null;
-    const hasScopedTexPrelude = typeof rawScopedTexPrelude === "string";
-    const scopedTexPrelude = hasScopedTexPrelude ? rawScopedTexPrelude.trim() : "";
-    const resolvePrelude = function (m) {
-      if (!(m instanceof Element)) return "";
-      const table =
-        window.bpTexPreludeTable && typeof window.bpTexPreludeTable === "object"
-          ? window.bpTexPreludeTable
-          : {};
-      const preludeId = (m.getAttribute("data-bp-tex-prelude-id") || "").trim();
-      if (preludeId === "default" && hasScopedTexPrelude) {
-        return scopedTexPrelude;
-      }
-      if (preludeId && typeof table[preludeId] === "string") {
-        return table[preludeId].trim();
-      }
-      const fallback = m.getAttribute("data-bp-tex-prelude");
-      return typeof fallback === "string" ? fallback.trim() : "";
-    };
-    const renderAll = function (selector, displayMode) {
-      root.querySelectorAll(selector).forEach(function (m) {
-        if (!(m instanceof Element)) return;
-        if (m.getAttribute("data-bp-math-rendered") === "1") return;
+    if (typeof katex !== "object" || !katex || typeof katex.render !== "function") return;
+    const project = projectTexPrelude(options?.dataApi, options?.texPrelude);
+    function renderAll(selector, displayMode) {
+      for (const node of root.querySelectorAll(selector)) {
+        if (node.getAttribute("data-bp-math-rendered") === "1") continue;
+        const id = (node.getAttribute("data-bp-tex-prelude-id") || "").trim();
+        const prelude = (id === "default" ? project : null)
+          ?? (id ? pageTexPrelude(id) : null) ?? node.getAttribute("data-bp-tex-prelude") ?? "";
         try {
-          const tex = m.textContent || "";
-          const prelude = resolvePrelude(m);
-          const renderInput = prelude ? prelude + "\n" + tex : tex;
-          katex.render(renderInput, m, { throwOnError: false, displayMode: displayMode });
-          m.setAttribute("data-bp-math-rendered", "1");
-        } catch (_err) {}
-      });
-    };
+          katex.render(mathInput(node.textContent || "", prelude.trim()), node,
+            mathOptions(displayMode, "htmlAndMathml"));
+          node.setAttribute("data-bp-math-rendered", "1");
+        } catch (_err) {
+          // Keep the original source visible and allow a later retry.
+        }
+      }
+    }
     renderAll(".bp_math.inline", false);
     renderAll(".bp_math.display", true);
   }
