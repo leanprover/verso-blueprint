@@ -7,84 +7,18 @@
 
 import * as React from "react";
 import { renderFormula } from "../src/VersoBlueprint/Commands/preview-runtime-hydration.mjs";
-import { createPortal } from "react-dom";
-import { createRoot } from "react-dom/client";
 
-// A server has no layout phase. Select once so hook order stays fixed.
-const useBrowserLayoutEffect =
-  typeof document === "undefined" ? React.useEffect : React.useLayoutEffect;
+import { createHostLifecycle } from "../.lake/packages/lean_vir/web/src/host/vir-active-host-bindings.js";
+import { createBrowserReactHostBindings } from "../.lake/packages/lean_vir/web/src/vir-react-host-bindings.js";
 
-/**
- * Create VIR `react.*` host bindings backed by official React 19 + ReactDOM
- * with deterministic LIFO root teardown.
- *
- * Matches `lean-vir`'s `createBrowserReactHostBindings` contract.
- */
+// Page UI teardown runs before this host, while the VIR program is live.
+// Use VIR's React bindings so Cast and the editor see the same event API.
 export function createReactHostBindings() {
-  /** @type {Map<unknown, () => void>} */
-  const disposables = new Map();
-
-  function releaseRoot(root) {
-    if (!disposables.has(root)) return;
-    disposables.delete(root);
-    root.unmount();
-  }
-
-  function registerRoot(root) {
-    disposables.set(root, () => root.unmount());
-    return root;
-  }
-
-  const hostBindings = {
-    "react.root.create": (container) => registerRoot(createRoot(container)),
-    "react.root.createWithPrefix": (container, identifierPrefix) =>
-      registerRoot(createRoot(container, { identifierPrefix })),
-    "react.root.renderNode": (root, node) => root.render(node),
-    "react.root.unmount": (root) => releaseRoot(root),
-    "react.node.createElement": (elementType, props, children) =>
-      React.createElement(elementType, props, ...children),
-    "react.portal.create": (children, container) => createPortal(children, container),
-    "infoview.hover.portal": (node) => createPortal(node, document.body),
-    "react.props.withData.make": (data) => ({ data }),
-    "react.props.withData.get": (props) => props.data,
-    "react.props.withData.children": (props) => props.children,
-    "react.node.fragment": (props, children) =>
-      React.createElement(React.Fragment, props, ...children),
-    "react.syntheticEvent.nativeEvent": (event) => event.nativeEvent,
-    "react.syntheticEvent.target": (event) => event.target,
-    "react.syntheticEvent.currentTarget": (event) => event.currentTarget,
-    "react.syntheticEvent.defaultPrevented": (event) => event.defaultPrevented,
-    "react.syntheticEvent.preventDefault": (event) => event.preventDefault(),
-    "react.syntheticEvent.stopPropagation": (event) => event.stopPropagation(),
-    "react.useState": (initial) => React.useState(initial),
-    "react.useReducer": (reducer, initial) => React.useReducer(reducer, initial),
-    "react.useReducerWithInit": (reducer, initial, initialize) =>
-      React.useReducer(reducer, initial, initialize),
-    "react.useRef": (initial) => React.useRef(initial),
-    "react.useId": () => React.useId(),
-    "react.useMemo": (calculate, deps) => React.useMemo(calculate, deps),
-    "react.useCallback": (callback, deps) => React.useCallback(callback, deps),
-    "react.useContext": (context) => React.useContext(context),
-    "react.useBrowserLayoutEffect": (setup, deps) => useBrowserLayoutEffect(setup, deps),
-    "react.useEffect": (setup, deps) => React.useEffect(setup, deps),
-    "react.ref.get": (ref) => ref.current,
-    "react.ref.set": (ref, value) => {
-      ref.current = value;
-      return undefined;
-    },
+  const lifecycle = createHostLifecycle();
+  return {
+    hostBindings: createBrowserReactHostBindings(lifecycle),
+    dispose: () => lifecycle.dispose(),
   };
-
-  function dispose() {
-    const entries = [...disposables.values()].reverse();
-    disposables.clear();
-    for (const fn of entries) {
-      try {
-        fn();
-      } catch (_err) {}
-    }
-  }
-
-  return { hostBindings, dispose };
 }
 
 /**
@@ -107,5 +41,3 @@ export function createMathComponent(katex, { prelude = "" } = {}) {
     });
   };
 }
-
-export { React, createRoot };

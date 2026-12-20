@@ -105,8 +105,12 @@ private def checkChunkRoundTrip (label : String) (chunk : ManualDeclChunk) : Met
   if let .error err := validateManualChunk decoded then
     throwError "{label}: validateManualChunk failed: {err}"
   let virRaw := encodeDeclChunk chunk
-  if !(Json.parse virRaw).isOk then
-    throwError "{label}: encodeDeclChunk emitted invalid JSON"
+  let .ok restored := Json.parse virRaw >>= readDeclChunk
+    | throwError "{label}: could not read the published VIR declaration chunk"
+  unless restored == chunk && encodeDeclChunk restored == virRaw do
+    throwError "{label}: native VIR declaration chunk round trip changed the data"
+  if let .error err := validateManualChunk restored then
+    throwError "{label}: invalid restored VIR chunk: {err}"
 
 open Informal.TraversalIndex.ExternalDeclSnippets in
 private def checkTraversalRoundTrip (payloads : Array (Name × ManualDeclPayload)) : MetaM Unit := do

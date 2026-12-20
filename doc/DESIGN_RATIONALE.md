@@ -1142,11 +1142,10 @@ local upstream workarounds, such as the highlighted-code docstring
 `textContent` asset rewrite, on structured assets rather than on generated
 HTML files.
 
-The current public-xref filter still has a post-emit component: upstream Verso's
-find-page writer embeds the full xref payload while emitting HTML, so Blueprint
-rewrites `xref.json` and the find page after the Verso emitter runs. A future
-upstream xref-emission hook would let this move into the same structured
-pre-emit boundary as the asset normalization.
+Verso's find page fetches `xref.json`. After HTML emission Blueprint replaces
+that file with the public projection of traversal data. Verso retains ownership
+of the page and its content security policy. An upstream hook could apply the
+filter before serialization.
 
 ### Current diagnostic policy
 

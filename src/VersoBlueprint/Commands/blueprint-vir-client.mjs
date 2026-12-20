@@ -45,7 +45,7 @@ export function registerBeforeProgramDispose(fn) {
 /**
  * Lazily import `blueprint-react-host.mjs` and attach its `react.*` host bindings
  * to the shared VIR program's live `hostBindings` table. Safe to call concurrently;
- * unmounts all React roots in LIFO order on `disposeBlueprintProgram()`.
+ * the page controller unmounts its roots before the host is disposed.
  */
 export async function ensureBlueprintReactHost() {
   if (disposed) throw new Error("Blueprint VIR program is disposed");

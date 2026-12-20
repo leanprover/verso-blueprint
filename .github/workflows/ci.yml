@@ -131,9 +131,10 @@ jobs:
           cache: npm
       - name: Install Node.js devDependencies
         run: npm ci
-      - name: Build widget VIR resource pack and check generated Infoview host
+      - name: Build widget VIR resource pack and check both generated hosts
         run: |
           ./scripts/lean-low-priority lake build VersoBlueprintVirWidgetResources
+          npm run check:react-host
           npm run check:widget-host
           node --test tests/widget_graph.test.mjs
           uv run --project tests/browser --locked --extra test python -m pytest tests/integration/test_widget_graph.py -q --browser chromium
@@ -217,8 +218,6 @@ jobs:
         run: npm ci
       - name: Typecheck browser modules and fixtures
         run: npm run typecheck
-      - name: Check browser React host bundle freshness
-        run: npm run check:react-host
       - name: Run data chunk cache unit tests
         run: node --test tests/preview_runtime_chunks.test.mjs
 

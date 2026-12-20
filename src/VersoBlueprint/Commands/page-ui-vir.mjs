@@ -1,4 +1,3 @@
-import { readJsonScript } from "../blueprint-graph-core.mjs";
 import { ensureBlueprintReactHost, getBlueprintProgram, registerBeforeProgramDispose } from "./blueprint-vir-client.mjs";
 import { escapeHtml, previewDebug } from "./preview-runtime-base.mjs";
 import { hydrateRenderedPreview, pageTexPrelude, projectTexPrelude, setTemplatePreviewDescriptorBinder } from "./preview-runtime-hydration.mjs";
@@ -93,7 +92,6 @@ function buildHostBridge(preview, expectedGen) {
   }
 
   return {
-    readJsonScript,
     ensureReactHost: ensureReactHostReady,
     loadManifestEntry: dataApi.loadManifestEntry,
     resolveLabel: dataApi.resolveLabel,
@@ -336,8 +334,7 @@ export function disposePageUi() {
     hashListenerBound = false;
   }
   bootstrapBound = false;
-  // Strict LIFO teardown: unmount React roots and cancel controller state
-  // before releasing cached JSL snippet chunk handles.
+  // Unmount React roots and cancel controller work before clearing chunk caches.
   if (mountedController) {
     const ctrl = mountedController;
     mountedController = null;

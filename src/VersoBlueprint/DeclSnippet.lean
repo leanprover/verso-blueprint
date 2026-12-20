@@ -13,6 +13,7 @@ import VersoBlueprint.Docstring.Manual
 import VersoBlueprint.ExternalDeclRender
 import Vir.Package.JsonSafeWriter
 import Vir.Compiler.Interface.JsonSafeWriter
+import Vir.Compiler.Interface.JsonSafeReader
 import VersoBlueprint.Lib.VersoCast
 
 /-!
@@ -47,50 +48,16 @@ deriving instance Lean.ToJson, Lean.FromJson for
   DeclKind, Visibility, DeclModifier, DeclSectionKind, ChunkLocator, DeclHeaderBadge
 
 run_elab do
-  Vir.Interface.JsonSafeWriter.generateJson
-    `VersoBlueprint.DeclSnippet.writeDeclPopupItemJson
-    (Lean.mkConst ``DeclPopupItem)
+  let row := Lean.mkConst ``DeclPopupItem
+  Vir.Interface.JsonSafeWriter.generateJson `VersoBlueprint.DeclSnippet.writeDeclPopupItemJson row
+  Vir.Interface.JsonSafeReader.generate `VersoBlueprint.DeclSnippet.readDeclPopupItemJson row
 
-private def fromJsonSafeOption (decode : Lean.Json → Except String α) (j : Lean.Json) : Except String (Option α) := do
-  let kind ← j.getObjValAs? String "kind"
-  -- Match the closed tagged options accepted by the VIR decoder and schema.
-  unless (← j.getObj?).all (fun key _ => key == "kind" || (kind == "some" && key == "value")) do
-    throw s!"unexpected field in json-safe Option '{kind}'"
-  match kind with
-  | "none" => pure none
-  | "some" => some <$> decode (← j.getObjVal? "value")
-  | other => throw s!"unexpected json-safe Option kind: {other}"
-
-private def fromJsonSafeDeclHeaderOrigin (j : Lean.Json) : Except String DeclHeaderOrigin := do
-  let origin ← j.getObjValAs? String "origin"
-  let text ← j.getObjValAs? String "text"
-  let href? ← fromJsonSafeOption (Lean.fromJson? (α := String)) (← j.getObjVal? "href?")
-  pure { origin, text, href? }
-
-/-- `DeclPopupItem` serializes directly in VIR `json-safe-v1` wire format via
-`Vir.Interface.JsonSafeWriter.generateJson`, so browser callers decode manifest
-entries with the matching auto-generated VIR decoder. -/
+/-- The browser and native readers share the manifest's JSON-safe row format. -/
 instance : Lean.ToJson DeclPopupItem where
   toJson := writeDeclPopupItemJson
 
 instance : Lean.FromJson DeclPopupItem where
-  fromJson? j := do
-    match ← j.getObjValAs? String "kind" with
-    | "snippet" =>
-      let fields ← j.getObjVal? "fields"
-      let locator ← fields.getObjValAs? ChunkLocator "locator"
-      let badge ← fromJsonSafeOption (Lean.fromJson? (α := DeclHeaderBadge)) (← fields.getObjVal? "badge")
-      let origin ← fromJsonSafeOption fromJsonSafeDeclHeaderOrigin (← fields.getObjVal? "origin")
-      pure (.snippet locator badge origin)
-    | "missing" =>
-      pure (.missing (← j.getObjValAs? String "value"))
-    | "renderError" =>
-      let fields ← j.getObjVal? "fields"
-      let written ← fields.getObjValAs? String "written"
-      let message ← fields.getObjValAs? String "message"
-      let sourceHref ← fromJsonSafeOption (Lean.fromJson? (α := String)) (← fields.getObjVal? "sourceHref")
-      pure (.renderError written message sourceHref)
-    | other => throw s!"unexpected DeclPopupItem kind: {other}"
+  fromJson? := readDeclPopupItemJson
 
 instance [Lean.ToJson T] [Lean.ToJson M] [Lean.ToJson G] [Lean.ToJson C] :
     Lean.ToJson (DenseExport T M G C) where
@@ -319,8 +286,9 @@ def validateManualChunk (chunk : ManualDeclChunk) (maxDepth : Nat := 128) :
 run_elab do
   Vir.Interface.JsonSafeWriter.generate `VersoBlueprint.DeclSnippet.encodeDeclPayload
     (Lean.mkConst ``VersoBlueprint.DeclSnippet.ManualDeclPayload)
-  Vir.Interface.JsonSafeWriter.generate `VersoBlueprint.DeclSnippet.encodeDeclChunk
-    (Lean.mkConst ``VersoBlueprint.DeclSnippet.ManualDeclChunk)
+  let chunk := Lean.mkConst ``VersoBlueprint.DeclSnippet.ManualDeclChunk
+  Vir.Interface.JsonSafeWriter.generate `VersoBlueprint.DeclSnippet.encodeDeclChunk chunk
+  Vir.Interface.JsonSafeReader.generate `VersoBlueprint.DeclSnippet.readDeclChunk chunk
 
 /-- Deterministic 64-bit FNV-1a hex content hash for revisioned chunk filenames and locators. -/
 def contentRevisionHex (payload : String) : String :=

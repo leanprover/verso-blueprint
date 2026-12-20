@@ -6,7 +6,10 @@ also publish a Lake-prepared Blueprint client program and its
 matching runtime. Reading a static page does not require VIR. Interactive
 features such as graph controls and popups start the program on demand.
 Lean manages the page UI through `DomM`. Declaration previews load the React
-host lazily and use verso-cast to render Lean content.
+host lazily and use verso-cast to render Lean content. The browser and
+Infoview hosts use the React bindings from the same pinned VIR dependency.
+Run `lake build` before `npm run build:react-host` and `npm run build:widget-host`
+to make that dependency available locally.
 
 The small example below calls a pure Lean function from JavaScript.
 Use the package's pinned Lean toolchain; VIR source and runtime compatibility
@@ -73,8 +76,19 @@ recovery and disposal. The same fixture also publishes the application example
 below. It uses the repository's existing Playwright dependencies and a Chromium
 browser; no widget, React or npm dependencies are involved.
 
+## Native readers for published chunks
+
+Blueprint derives the native `json-safe-v1` reader beside its writer from the
+same Lean type. Use `Informal.PreviewBody.readChunk` for prose and
+`VersoBlueprint.DeclSnippet.readDeclChunk` for declarations. Apply
+`validateManualChunk` before indexing declarations. The ordinary JSON instances
+used by checkpoints describe a different representation. Browser programs
+continue to decode the published chunks with `Js.FromJsonSafe`.
+
+## Resource ownership
+
 Applications own their published resources and call `dispose()` when finished.
-The [VIR client guide](https://github.com/leanprover/lean-vir/blob/v4.37.0-rc2/docs/guides/EMBEDDED_RESOURCES.md)
+The [VIR client guide](https://github.com/leanprover/lean-vir/blob/v4.37.1/docs/guides/EMBEDDED_RESOURCES.md)
 describes the upstream API. This example is a repository fixture, not a document
 generator or a replacement for `lake exe vbp build`.
 

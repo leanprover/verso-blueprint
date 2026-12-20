@@ -2126,54 +2126,10 @@ private def publicXrefDomains (state : TraverseState) :
 def buildPublicXrefJson (state : TraverseState) : Json :=
   Verso.Multi.xrefJson (publicXrefDomains state) state.externalTags
 
-/-- The text before and after the first occurrence of `sep`. -/
-private def splitAtFirst? (text sep : String) : Option (String × String) := do
-  let pos ← text.find? sep
-  return ((text.sliceTo pos).copy, ((text.sliceFrom pos).dropPrefix sep).copy)
-
-/-- Replace one inline script hash in a rendered content security policy, keeping the hashes
-sorted as `ContentSecurityPolicy.Policy.render` emits them. A page without a policy is
-returned unchanged. -/
-private def replacePolicyScriptHash (html oldScript newScript : String) : Except String String := do
-  let openPolicy := "<meta http-equiv=\"Content-Security-Policy\" content=\""
-  let some (beforePolicy, policyAndRest) := splitAtFirst? html openPolicy | return html
-  let some (policy, afterPolicy) := splitAtFirst? policyAndRest "\"" |
-    throw "unterminated content security policy"
-  let some (scriptSources, otherDirectives) := splitAtFirst? policy ";" |
-    throw "content security policy without a script-src directive"
-  let oldHash := Verso.Output.Html.ContentSecurityPolicy.scriptHash oldScript
-  let newHash := Verso.Output.Html.ContentSecurityPolicy.scriptHash newScript
-  let sources := scriptSources.splitOn " "
-  unless sources.contains oldHash do
-    throw "the content security policy does not authorize the find script"
-  let isHash (source : String) := source.startsWith "'sha256-"
-  let hashes := ((sources.filter isHash).erase oldHash |>.insert newHash).toArray.qsort (· < ·)
-  let policy := " ".intercalate (sources.filter (!isHash ·) ++ hashes.toList) ++ ";" ++ otherDirectives
-  return beforePolicy ++ openPolicy ++ policy ++ "\"" ++ afterPolicy
-
-/-- Replace the xref payload of Verso's find script, `window.xref = <json>;` followed by
-`find.js`, and that script's hash in the page's content security policy. -/
-private def replaceFindPageXref (html xrefJson : String) : Except String String := do
-  let marker := "window.xref = "
-  let findJs := Verso.Genre.Manual.find.js
-  let some (before, afterMarker) := splitAtFirst? html marker |
-    throw "could not find the embedded xref payload"
-  let some (oldPayload, after) := splitAtFirst? afterMarker findJs |
-    throw "could not find the find script after the xref payload"
-  let oldScript := marker ++ oldPayload ++ findJs
-  let newScript := marker ++ xrefJson ++ ";\n" ++ findJs
-  replacePolicyScriptHash (before ++ newScript ++ after) oldScript newScript
-
-def emitPublicXref (mode : Mode) (logError : String → IO Unit) (cfg : Verso.Genre.Manual.Config)
-    (state : TraverseState) : IO Unit := do
-  let outDir := outDirForMode cfg mode
-  let json := (buildPublicXrefJson state).compress
-  IO.FS.writeFile (outDir / "xref.json") json
-  let findIndex := outDir / "find" / "index.html"
-  if ← findIndex.pathExists then
-    match replaceFindPageXref (← IO.FS.readFile findIndex) json with
-    | .ok html => IO.FS.writeFile findIndex html
-    | .error err => logError s!"Blueprint xref filter: {err} in {findIndex}"
+/-- The find page fetches this file. Restrict the export to public domains
+without modifying Verso's page or its content security policy. -/
+def emitPublicXref (outDir : System.FilePath) (state : TraverseState) : IO Unit :=
+  IO.FS.writeFile (outDir / "xref.json") (buildPublicXrefJson state).compress
 
 private def externalMarkupArray (state : TraverseState) (label : Name) :
     Array Informal.Data.ExternalMarkup :=
@@ -3062,7 +3018,6 @@ def emitBlueprintPreviewData : BlueprintExtraStep := fun preparedState => do
   let mode := preparedState.mode
   let cfg := preparedState.config.toConfig
   let logger : Verso.Logger IO ← read
-  let logError := fun msg => logger.reportError msg
   let modeDescription := htmlModeDescription mode
   let state := preparedState.state
   let some files := preparedState.previewFiles?
@@ -3084,7 +3039,7 @@ def emitBlueprintPreviewData : BlueprintExtraStep := fun preparedState => do
   withTimedBuildProgress cfg.verbose s!"merging {modeDescription} hover docs" <|
     mergeHtmlCacheHoverDocsIntoVersoDocs (outDir / "-verso-docs.json") files.htmlCache
   withTimedBuildProgress cfg.verbose s!"writing {modeDescription} public xref" <|
-    emitPublicXref mode logError cfg state
+    emitPublicXref outDir state
 
 def handleDumpSchemaFlag (args : List String) : IO (Option UInt32 × List String) := do
   if args.contains dumpSchemaFlag then

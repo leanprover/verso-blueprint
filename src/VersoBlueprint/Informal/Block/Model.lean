@@ -410,7 +410,7 @@ def BlockData.shownAdoptedDocstring? (data : BlockData) : Option Name :=
   data.codeData.bind (·.adoptedDocstring)
 
 /-- Explicit allow-list of public cross-reference metadata emitted into
-`xref.json` and `find/index.html`. Intentionally does NOT extend
+`xref.json` for the find page. Intentionally does NOT extend
 `BlockMetadata` or `BlockPresentation`, so build-machine paths
 (`sourceLocation`), source refs, folding/numbering config, `codeData`,
 `defaultStatement`, `adoptedStatement`, and internal occurrence roles cannot leak into
