@@ -1351,22 +1351,14 @@ def File.groupForEntry? (file : File) (entry : Entry) : Option GroupRelation := 
   let group ← file.groups.find? (fun group => group.label == parent)
   pure (group.withoutMember entry.label)
 
-/--
-Derive the project-wide semantic `GraphModel` directly from manifest nodes,
-groups, and default-visible `frontier.uses` edges. Edges follow the live
-`AuthoredUse.graphRef?` rule over the authored target.
-
-This projection is independent of rendered `{blueprint_graph}` blocks, so
-consumers such as the editor Infoview widget and CLI tooling can reconstruct
-the full project graph even when a Blueprint has zero or multiple graph blocks.
--/
-def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
+/-- Select visible authored uses once, preserving each axis's order.
+Graph canonicalization and the relation projection each apply manual
+priority at their own boundary. -/
+private def File.mapNodeUses (file : File)
+    (project : NodeRow → Option NodeOccurrenceMetadata →
+      Array Data.UseRef → Array Data.UseRef → α) : Array α × Array Name := Id.run do
   let index := file.index
-  let stageMap := file.frontier.actionableStageMap
-  let defaultEntries : Std.HashMap Name Entry := file.previews.foldl (init := {}) fun acc entry =>
-    if entry.defaultPreview && !acc.contains entry.label then acc.insert entry.label entry else acc
-  let mut stmtUses : Std.HashMap Name (List Informal.Data.UseRef) := {}
-  let mut proofUses : Std.HashMap Name (List Informal.Data.UseRef) := {}
+  let mut uses : Std.HashMap (Name × Name) (Array Data.UseRef) := {}
   let mut unknownTargets : Array Name := #[]
   let mut unknownSeen : NameSet := {}
   for edge in file.frontier.uses do
@@ -1382,13 +1374,39 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
         edge.resolutionOutcome.diagnostic.any (·.code == Realizations.DiagnosticCode.missingNode) then
       unknownTargets := unknownTargets.push target
       unknownSeen := unknownSeen.insert target
-    if axis == `statement then
-      stmtUses := stmtUses.alter edge.source.node (fun uses => some (useRef :: uses.getD []))
-    else if axis == `proof then
-      proofUses := proofUses.alter edge.source.node (fun uses => some (useRef :: uses.getD []))
+    if axis == `statement || axis == `proof then
+      uses := uses.alter (edge.source.node, axis) fun refs => some ((refs.getD #[]).push useRef)
   let nodes := file.nodes.map fun row =>
+    let refs axis := uses.getD (row.label, axis) #[]
+    project row (index.nodeMetadata? row) (refs `statement) (refs `proof)
+  return (nodes, unknownTargets)
+
+/-- Visit the node catalog in site order, with the effective dependencies
+of each node grouped by target. The second result lists missing labels in
+first-use order. A captured off-site target remains a reference without
+being classified as missing. No graph, native actions or styling are built. -/
+def File.mapNodeDependencies (file : File)
+    (project : NodeRow → Option NodeOccurrenceMetadata →
+      Array (Data.Label × Array Relation.Dependency) → α) : Array α × Array Name :=
+  file.mapNodeUses fun row meta? statement proof =>
+    project row meta? (Relation.byTarget (Data.UseRef.mergeByLabel #[] statement)
+      (Data.UseRef.mergeByLabel #[] proof))
+
+/--
+Derive the project-wide semantic `GraphModel` directly from manifest nodes,
+groups, and default-visible `frontier.uses` edges. Edges follow the live
+`AuthoredUse.graphRef?` rule over the authored target.
+
+This projection is independent of rendered `{blueprint_graph}` blocks, so
+consumers such as the editor Infoview widget and CLI tooling can reconstruct
+the full project graph even when a Blueprint has zero or multiple graph blocks.
+-/
+def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
+  let stageMap := file.frontier.actionableStageMap
+  let defaultEntries : Std.HashMap Name Entry := file.previews.foldl (init := {}) fun acc entry =>
+    if entry.defaultPreview && !acc.contains entry.label then acc.insert entry.label entry else acc
+  let (nodes, unknownTargets) := file.mapNodeUses fun row nodeMeta? statementUses proofUses =>
     let default? := defaultEntries[row.label]?
-    let nodeMeta? := index.nodeMetadata? row
     let rawTitle := ((nodeMeta?.map (·.title)).getD "").trimAscii.toString
     let title := if rawTitle.isEmpty then labelString row.label else rawTitle
     Informal.Graph.NodeData.ofMetadata row.label title
@@ -1397,8 +1415,8 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
       (parent := nodeMeta?.bind (·.parent))
       (href := (default?.bind (·.href)) <|> nodeMeta?.bind (·.href))
       (previewKey := default?.bind (PreviewKey.ofString? ·.key))
-      (statementUses := (stmtUses[row.label]?.getD []).reverse.toArray)
-      (proofUses := (proofUses[row.label]?.getD []).reverse.toArray)
+      (statementUses := statementUses)
+      (proofUses := proofUses)
       (assessment := row.assessment)
       (actionableStage := if row.assessment.isSome then stageMap.get? row.label else none)
   let unknownNodes := unknownTargets.map fun label =>

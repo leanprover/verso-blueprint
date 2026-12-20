@@ -122,6 +122,30 @@ private def cachedStatement
           | _ => false
       | _ => false
 
+-- Both routes must give the same facet metadata, including before the
+-- reverse cache is prepared. Reverse order is traversal order, not label order.
+#eval show IO Unit from do
+  let target := cachedStatement `target 1
+  let first := { cachedStatement `z 2 #[{ label := `target, intent := .technical }] with
+    proofUses := #[{ label := `target, origin := .automatic, intent := .auxiliary }] }
+  let last := cachedStatement `a 3 #[{ label := `target }]
+  let state : Verso.Genre.Manual.TraverseState := .initialize {}
+  let raw := #[last, target, first].foldl (init := state) fun state data =>
+    let (id, state) := (Verso.Genre.Manual.freshId :
+      StateM Verso.Genre.Manual.TraverseState Verso.Multi.InternalId).run state
+    let state := Informal.TraversalIndex.Nodes.saveNode state (Informal.RenderNode.ofBlockData data)
+    Informal.TraversalIndex.Nodes.saveId state data.label id
+  let statement : Informal.Relation.Dependency := { facet := .statement, intent := .technical }
+  let proof : Informal.Relation.Dependency := { facet := .proof, origin := .automatic, intent := .auxiliary }
+  for state in #[raw, Informal.RelatedPanel.patchRelationCaches raw] do
+    let incoming := Informal.RelatedPanel.usedByEntries state target
+    let deps facet := (Informal.RelatedPanel.usesEntries state first facet).map (·.dependencies)
+    unless incoming.map (·.label) == #[`z, `a] &&
+        incoming.map (·.dependencies) == #[#[statement, proof], #[{ facet := .statement }]] &&
+        deps none == #[#[statement, proof]] && deps (some .proof) == #[#[proof]] &&
+        deps (some .statement) == #[#[statement]] do
+      throw <| IO.userError "Forward, reverse or facet selection changed the dependency metadata"
+
 /-- info: true -/
 #guard_msgs in
 #eval

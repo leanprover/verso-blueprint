@@ -241,6 +241,13 @@ Projects with custom styles or popup scripts should also check these changes.
 
 ### Graph data for custom clients
 
+Replace `Informal.Graph.capturedUses snapshot label axis` with
+`snapshot.defaultGraphUses label axis`. The latter now returns effective
+references with manual priority. Remove any surrounding
+`Data.UseRef.mergeByLabel #[]`. Use `snapshot.defaultVisibleUses label` for
+the individual selected uses before grouping. The manifest and graph
+formats are unchanged by this projection.
+
 For the project graph, use Lean's `Informal.PreviewManifest.File.toGraphModel`.
 The bundled browser runtime reads each rendered graph from its own block.
 The private helpers `loadGraphs`, `loadManifestGraphs` and `graphsFromManifest`

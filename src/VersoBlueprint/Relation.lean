@@ -26,4 +26,21 @@ def addUse (dependencies : Array Dependency) (useRef : Data.UseRef) (facet : Pre
   let dependency := Dependency.ofUseRef useRef facet
   if dependencies.contains dependency then dependencies else dependencies.push dependency
 
+/-- Join the two visible axes of one source by authored target. The first
+occurrence fixes the position, with statement dependencies before proof-only
+ones. Keep each facet's metadata until the caller selects badges or axes.
+This projection needs neither graph nodes nor rendered destinations. -/
+def byTarget (statementUses proofUses : Array Data.UseRef) :
+    Array (Data.Label × Array Dependency) := Id.run do
+  let mut positions : Std.HashMap Name Nat := {}
+  let mut rows : Array (Data.Label × Array Dependency) := #[]
+  for (facet, uses) in #[(PreviewCache.Facet.statement, statementUses), (.proof, proofUses)] do
+    for ref in uses do
+      if let some i := positions.get? ref.label then
+        rows := rows.modify i fun (label, deps) => (label, addUse deps ref facet)
+      else
+        positions := positions.insert ref.label rows.size
+        rows := rows.push (ref.label, #[Dependency.ofUseRef ref facet])
+  return rows
+
 end Informal.Relation

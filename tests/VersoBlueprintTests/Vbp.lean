@@ -2282,7 +2282,7 @@ run_cmd liftTermElabM do
         uses.any (fun row => !row.defaultVisible && row.resolutionOutcome.diagnostic.isSome) do
       throwError "Expected complete visible and failing hidden uses in the captured frontier"
     let occurrence : PreviewManifest.NodeOccurrenceMetadata := {
-      label := root, title := "Off-site visibility", statementUses := Graph.capturedUses snapshot root `statement }
+      label := root, title := "Off-site visibility", statementUses := snapshot.defaultGraphUses root `statement }
     let manifest : ManifestFile := {
       nodes := #[{ label := root, bodyless := some occurrence, assessment := some assessment }]
       frontier := capturedFrontier }

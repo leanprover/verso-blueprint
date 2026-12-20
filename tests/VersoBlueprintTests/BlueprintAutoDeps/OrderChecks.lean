@@ -77,8 +77,8 @@ def checkDiamond : Elab.Term.TermElabM Unit := do
       ("order.mod.indirect_expand", #[label "order.mod.base", label "order.mod.p"])] do
     let l := label text
     let expectedProofRefs := expectedProofLabels.map (fun lbl => (lbl, Data.UseOrigin.automatic, Data.UseIntent.regular))
-    let capStmt := useRefSummary (Data.UseRef.mergeByLabel #[] (snapshot.defaultGraphUses l `statement))
-    let capProof := useRefSummary (Data.UseRef.mergeByLabel #[] (snapshot.defaultGraphUses l `proof))
+    let capStmt := useRefSummary (snapshot.defaultGraphUses l `statement)
+    let capProof := useRefSummary (snapshot.defaultGraphUses l `proof)
     unless capStmt == #[useRef "order.mod.p" .automatic] &&
         capProof == expectedProofRefs do
       throwError "Capture mismatch for {text}: stmt={summaryString capStmt}, proof={summaryString capProof}"
@@ -108,8 +108,8 @@ def checkDiamond : Elab.Term.TermElabM Unit := do
       ("order.mod.mixed_proof", #[label "order.mod.p"], #[]),
       ("order.mod.site_scoped_cross", #[label "order.mod.p"], #[label "order.mod.base"])] do
     let l := label text
-    let capStmt := (Data.UseRef.mergeByLabel #[] (snapshot.defaultGraphUses l `statement)).map (·.label)
-    let capProof := (Data.UseRef.mergeByLabel #[] (snapshot.defaultGraphUses l `proof)).map (·.label)
+    let capStmt := (snapshot.defaultGraphUses l `statement).map (·.label)
+    let capProof := (snapshot.defaultGraphUses l `proof).map (·.label)
     unless capStmt == expStmt && capProof == expProof do
       throwError "Capture mismatch for {text}: stmt={capStmt}, proof={capProof}"
     let some graphNode := graph.nodes.find? (·.label == l)

@@ -286,8 +286,8 @@ theorem attrEarlyMixedProof : P3 := base3
   let graph := Graph.buildModel snapshot (snapshot.registry.nodes.map Realizations.Node.label)
   for item in expected do
     let l := label item.labelText
-    let capStmt := useRefSummary (Data.UseRef.mergeByLabel #[] (snapshot.defaultGraphUses l `statement))
-    let capProof := useRefSummary (Data.UseRef.mergeByLabel #[] (snapshot.defaultGraphUses l `proof))
+    let capStmt := useRefSummary (snapshot.defaultGraphUses l `statement)
+    let capProof := useRefSummary (snapshot.defaultGraphUses l `proof)
     unless capStmt == item.statement && capProof == item.proof do
       throwError "Capture mismatch for {item.labelText}: stmt={summaryString capStmt} (expected {summaryString item.statement}), proof={summaryString capProof} (expected {summaryString item.proof})"
     let some graphNode := graph.nodes.find? (·.label == l)
