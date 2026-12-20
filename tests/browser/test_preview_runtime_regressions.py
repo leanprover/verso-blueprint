@@ -243,6 +243,10 @@ class TestPreviewRuntimeRegressions:
         expect(page.locator(f"#{anchor}")).to_have_count(1)
         assert not [error for error in errors if "Content Security Policy" in error], errors
 
+    def test_find_page_targets_the_bibliography_for_a_citation(self, server: str, page: Page):
+        page.goto(f"{server}/find/?name=preview.showcase.cite", wait_until="commit")
+        expect(page.locator(".bp_bibliography:target")).to_contain_text("Preview showcase citation")
+
     def test_highlighted_startup_js_guards_tactic_state_and_avoids_inner_text(self, server: str):
         with urllib.request.urlopen(f"{server}/Blueprint-Summary/") as response:
             html = response.read().decode("utf-8")
