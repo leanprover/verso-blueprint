@@ -104,14 +104,6 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     const htmlStore = createBlueprintStore({
       url: coreHtmlCacheUrl(dataBaseUrl),
       decode: decodeBlueprintHtmlCache,
-      decodeFile: function (data) {
-        return {
-          texPrelude:
-            data && typeof data === "object" && typeof data.texPrelude === "string"
-              ? data.texPrelude
-              : ""
-        };
-      },
       debugLabel: "htmlCache.loadFailed",
       consoleLabel: "Blueprint HTML cache",
       unavailableTitle: "Preview HTML cache unavailable.",
@@ -124,16 +116,8 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       return store.status ?? {state: "idle", attempts: 0, url: store.url, lastError: "", entryCount: 0};
     }
 
-    function readHtmlCacheTexPrelude() {
-      const decoded = htmlStore.decodedFile;
-      if (!decoded || typeof decoded !== "object") return null;
-      return typeof decoded.texPrelude === "string" ? decoded.texPrelude : "";
-    }
-
     function readManifestTexPrelude() {
-      const decoded = manifestStore.decodedFile;
-      if (!decoded || typeof decoded !== "object") return null;
-      return typeof decoded.texPrelude === "string" ? decoded.texPrelude : "";
+      return manifestStore.decodedFile?.texPrelude ?? null;
     }
 
     function diagnosticHtml(store, previewKey) {
@@ -184,7 +168,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       store.status = {state: "loading", attempts, url, lastError: "", entryCount: 0};
       store.promise = fetchData(url).then(data => {
         const map = store.decode(data);
-        store.decodedFile = store.decodeFile(data, map);
+        store.decodedFile = store.decodeFile?.(data, map);
         store.map = map;
         store.status = {state: "ready", attempts, url, lastError: "", entryCount: map.size};
         return map;
@@ -290,7 +274,6 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       fetchJson: fetchData,
       readManifestStatus: () => ({ ...readStatus(manifestStore) }),
       readHtmlCacheStatus: () => ({ ...readStatus(htmlStore) }),
-      readHtmlCacheTexPrelude,
       readManifestTexPrelude,
       manifestDiagnosticHtml,
       htmlCacheDiagnosticHtml,

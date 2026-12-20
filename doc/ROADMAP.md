@@ -221,9 +221,6 @@ Work:
      and unify ranges only where they describe the same span. The cache's
      declaration HTML goes last, with the rendered-fragment cache in
      [Declaration previews](#declaration-previews-after-587)
-   - the project TeX prelude is written to both the manifest and the
-     rendered-fragment cache, and the preview runtime reads both. Keep it in the
-     manifest when the cache retires
    - the dependency graph's page JSON repeats preview fields that the manifest
      stores
    - server-rendered pages repeat per-link preview attributes that the preview

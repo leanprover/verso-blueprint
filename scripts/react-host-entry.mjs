@@ -6,6 +6,7 @@
 // zero CDN requests and zero bytes downloaded on initial static page load.
 
 import * as React from "react";
+import { renderFormula } from "../src/VersoBlueprint/Commands/preview-runtime-hydration.mjs";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 
@@ -97,14 +98,7 @@ export function createMathComponent(katex, { prelude = "" } = {}) {
   return function MathFormula({ source, children: _children, ...attributes }) {
     const displayMode = attributes["data-verso-math-mode"] === "display";
     const html = React.useMemo(
-      () =>
-        katex.renderToString(prelude ? `${prelude}\n${source}` : source, {
-          displayMode,
-          output: "htmlAndMathml",
-          throwOnError: false,
-          trust: false,
-          macros: {},
-        }),
+      () => renderFormula(katex, source, prelude, displayMode, "htmlAndMathml"),
       [source, displayMode],
     );
     return React.createElement("span", {

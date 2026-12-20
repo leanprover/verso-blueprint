@@ -47,20 +47,10 @@ renderer.
           defaultSlidesTraverse.genreBlock container contents
   }
 
-/--
-Render Blueprint slide-node carriers to `VersoSlides.BlockExt.ofHtml` during
-the normal Verso Slides traversal.
-
-Backport note: the supported 4.30 branch keeps its older
-`GenreHtml.block` override because `verso-slides` 4.30 does not provide
-`BlockExt.ofHtml`. The current implementation uses `BlockExt.ofHtml` while
-still mirroring the small `slidesMain` output loop so `quiet := true` remains
-supported and the rendered-fragment cache can seed the generated hover table.
--/
 private def withBlueprintSlideTexPrelude
     (config : VersoSlides.Config)
-    (htmlCache? : Option Informal.PreviewManifest.HtmlCache.File) : VersoSlides.Config :=
-  match htmlCache?.map (·.texPrelude) with
+    (manifest? : Option Informal.PreviewManifest.File) : VersoSlides.Config :=
+  match manifest?.map (·.texPrelude) with
   | some prelude =>
     if prelude.trimAscii.isEmpty then
       config
@@ -71,13 +61,23 @@ private def withBlueprintSlideTexPrelude
         extraHead := VersoBlueprint.Html.pushIfRenderedMissing config.extraHead script }
   | none => config
 
+/--
+Render Blueprint slide-node carriers to `VersoSlides.BlockExt.ofHtml` during
+the normal Verso Slides traversal.
+
+Backport note: the supported 4.30 branch keeps its older
+`GenreHtml.block` override because `verso-slides` 4.30 does not provide
+`BlockExt.ofHtml`. The current implementation uses `BlockExt.ofHtml` while
+still mirroring the small `slidesMain` output loop so `quiet := true` remains
+supported and the rendered-fragment cache can seed the generated hover table.
+-/
 private def slidesMainWithBlueprintRenderer
     (config : VersoSlides.Config)
     (manifest? : Option Informal.PreviewManifest.File)
     (htmlCache? : Option Informal.PreviewManifest.HtmlCache.File)
     (typedBodies : Std.HashMap String (Array Informal.PreviewSource.ManualBlock))
     (doc : Verso.Doc.Part VersoSlides.Slides) : IO UInt32 := do
-  let config := withBlueprintSlideTexPrelude config htmlCache?
+  let config := withBlueprintSlideTexPrelude config manifest?
   let assetPlan ← collectSlideAssets config
   let hasError ← IO.mkRef false
   let logError (msg : String) : IO Unit := do

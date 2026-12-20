@@ -1038,8 +1038,6 @@ structure File where
   entries : Array Entry := #[]
   /-- Verso hover payloads referenced by the rendered fragments. -/
   hoverDocs : Array HoverDoc := #[]
-  /-- Project-wide TeX macro prelude used by detached consumers hydrating math fragments. -/
-  texPrelude : String := ""
 deriving Inhabited, Repr, ToJson, FromJson
 
 structure Index where
@@ -2952,7 +2950,6 @@ def buildPreviewDataFiles
   let htmlCache : HtmlCache.File := {
     entries := resolvedEntries
     hoverDocs := hoverDocs.qsort (fun a b => a.id < b.id)
-    texPrelude := manifest.texPrelude
   }
   let mut referencedChunks : Std.HashSet String := {}
   for entry in previews do
