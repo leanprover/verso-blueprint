@@ -170,9 +170,12 @@ private def renderManualGraftNode
             pure (#[], {})
           else
             renderLeanCodeBodies goB state id resolved
+        let card ← ExtensionDecode.report?
+          (Informal.TraversalIndex.RealizationCards.required state resolved.data.label)
         let content : Informal.PreviewManifest.BlockRender.RenderedContent := {
           assessment := resolved.data.assessment
           completion := resolved.data.completion
+          realizations := card.getD {}
           body
           codeBodies
           codeData := withFacetExternalChecks codeData resolved.data.codeData

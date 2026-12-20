@@ -61,9 +61,13 @@ private def decodeDeclPopupItems? (manifestEntry : Js.Any) :
   | .ok items => return .ok (if items.isEmpty then none else some items)
   | .error _ => return .error ()
 
+/-- A chunk locator from the manifest, or `none` when `raw` is not one, such as `null`. -/
+def chunkLocator? (raw : Js.Any) : DomM (Option ChunkLocator) :=
+  return (← decodeChunkLocator raw).toOption
+
 private def decodeTypedBody? (manifestEntry : Js.Any) : DomM (Option ChunkLocator) := do
   let some raw ← jsFieldOpt manifestEntry "typedBody" | return none
-  return (← decodeChunkLocator raw).toOption
+  chunkLocator? raw
 
 private def locatorToJsObject (loc : ChunkLocator) : DomM Js.Object :=
   js%{
@@ -74,7 +78,7 @@ private def locatorToJsObject (loc : ChunkLocator) : DomM Js.Object :=
 
 /-- Request one chunk of `store` from the host's bounded cache, which decodes it with
 the store's own decoder. -/
-private def requestChunk (loadChunk : Js.Function3 Js.String Js.String Js.Any (Js.Promise Js.Any))
+def requestChunk (loadChunk : Js.Function3 Js.String Js.String Js.Any (Js.Promise Js.Any))
     (store : VersoBlueprint.ChunkStore) (loc : ChunkLocator) : DomM (Js.Promise Js.Any) := do
   loadChunk.call (← jsStr store.directory) (← jsStr store.decoder) (toAny (← locatorToJsObject loc))
 
@@ -87,7 +91,7 @@ private def bodyChunkOfHandle (handle : @& Js.Any) : RuntimeM (BodyChunk ManualB
   LeanRef.fromJSL (JsHandleView.unsafeCast handle)
 
 /-- The decoded chunk handle of a successful load result. -/
-private def loadedHandle? (result : Js.Any) : DomM (Option Js.Any) := do
+def loadedHandle? (result : Js.Any) : DomM (Option Js.Any) := do
   unless ← jsBoolField result "ok" do return none
   jsFieldOpt result "value"
 

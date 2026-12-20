@@ -106,6 +106,24 @@ def Request.about : Request → Subject
   | .requirement key => key.subject
   | .coverage key | .correspondence key => .translation key
 
+/-- The realizations ordinary capture generated as native Lean owners. The heading's
+Lean mark reports their result. -/
+def ordinaryNativeKeys (frontier : Frontier.Snapshot) : Std.HashSet RealizationKey :=
+  frontier.realizations.foldl (init := {}) fun keys row =>
+    if row.isOrdinaryNative then keys.insert row.key else keys
+
+/-- Whether the heading's Lean mark reports that a relation's ends exist and check: it
+is a policy obligation, or every semantic end is ordinary native code (`ordinary`). Its
+reviews and other requirements are never the mark's. -/
+def markReportsEnds (ordinary : Std.HashSet RealizationKey) (row : Frontier.RelationIncidence) : Bool :=
+  row.key.isPolicy ||
+    (let keys := Frontier.semanticKeys (row.source ++ row.target); !keys.isEmpty && keys.all ordinary.contains)
+
+/-- Whether a node's card shows a relation as a link, open or not: unless the mark
+reports its ends and it requires and claims nothing of its own. -/
+def cardShowsRelation (ordinary : Std.HashSet RealizationKey) (row : Frontier.RelationIncidence) : Bool :=
+  !markReportsEnds ordinary row || !row.required.isEmpty || !row.claims.isEmpty
+
 /-- The unfinished requests each node's card lists beside its Lean mark. The mark
 reports two things, which the card leaves out: the result of the node's ordinary
 native realizations, and whether a relation's ends exist and check when the relation
@@ -116,8 +134,7 @@ goes to the card of every node it has a semantic end in, since each of those car
 shows the link. This function owns that split: if the heading mark's rule changes,
 change it here too. -/
 def outstandingBesideMark (frontier : Frontier.Snapshot) : Std.HashMap Name (Array Outstanding) :=
-  let ordinary := frontier.realizations.foldl (init := ({} : Std.HashSet RealizationKey)) fun keys row =>
-    if row.isOrdinaryNative then keys.insert row.key else keys
+  let ordinary := ordinaryNativeKeys frontier
   let relations := frontier.relations.foldl (init := ({} : Std.HashMap TranslationKey Frontier.RelationIncidence))
     fun byKey row => byKey.insert row.key row
   let ends (key : TranslationKey) : Array RealizationKey :=
@@ -125,7 +142,9 @@ def outstandingBesideMark (frontier : Frontier.Snapshot) : Std.HashMap Name (Arr
     | some row => Frontier.semanticKeys (row.source ++ row.target)
     | none => #[]
   let markReports (key : TranslationKey) : Bool :=
-    key.isPolicy || (let keys := ends key; !keys.isEmpty && keys.all ordinary.contains)
+    match relations[key]? with
+    | some row => markReportsEnds ordinary row
+    | none => key.isPolicy
   foldOutstandingM (m := Id) frontier {} fun byNode item => Id.run do
     let labels : Array Name := match item.request, item.request.about with
       | .subject _, Subject.realization key => if ordinary.contains key then #[] else #[key.node]

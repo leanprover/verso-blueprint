@@ -35,6 +35,23 @@ browser host and standalone `static-web/math.js` script, and
 `npm run build:widget-host` for the editor. Static pages still render math
 without starting VIR or downloading React.
 
+## Page UI
+
+`VersoBlueprintVir.PageUi.Dom` holds the helpers page code shares: attribute and
+field access, `domFn0Void`, `domFn1Void` and their siblings to hand Lean actions to
+JavaScript, VIR's `DomM.onSettled` to handle a promise, and `HostBridge.resolvePreviewAsync`
+to look a key up in the preview cache. Use them rather than VIR's `Js.Function`
+and `Js.Promise` calls directly.
+
+VIR checks the compiled code a page module imports only when it packages the
+program, so an editor or a build of one module can pass while packaging fails.
+`lake build` packages it, as `VersoBlueprint` needs its resources. To check page
+code alone, build the packaging target:
+
+```bash
+scripts/lean-low-priority lake build VersoBlueprintVir.Program:virResourcePack
+```
+
 ## Runtime regression
 
 The example exports `VersoBlueprintVirClientTests.Program.title : String → String`.

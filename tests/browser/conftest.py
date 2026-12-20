@@ -1,3 +1,4 @@
+import json
 import os
 import pytest
 from contextlib import ExitStack, contextmanager
@@ -6,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 import warnings
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -269,6 +271,7 @@ def named_site(request, tmp_path_factory):
 
     with ExitStack() as stack:
         sites = {}
+        directories: dict[str, Path] = {}
 
         def get_site(name: str) -> str:
             if name not in sites:
@@ -286,10 +289,47 @@ def named_site(request, tmp_path_factory):
                         name,
                         session_root=_shared_session_root(tmp_path_factory),
                     )
+                directories[name] = target_site
                 sites[name] = stack.enter_context(serve_site(target_site))
             return sites[name]
 
+        get_site.directories = directories
         yield get_site
+
+
+@pytest.fixture(scope="session")
+def link_address(named_site):
+    """A link's address, given the link's name on its node.
+
+    An address is a digest of the link's key, so it comes from the site's own
+    `realizations` query rather than from a copy of the digest rule.
+    """
+    links: dict[tuple[str, str], dict[str, str]] = {}
+
+    def address(site: str, node: str, name: str) -> str:
+        if (site, node) not in links:
+            named_site(site)
+            with lake_build_lock():
+                result = subprocess.run(
+                    [str(PACKAGE_ROOT / "scripts" / "lean-low-priority"), "lake", "exe", "vbp", "query",
+                     "--site", str(named_site.directories[site].parent), "realizations", node],
+                    cwd=PACKAGE_ROOT, capture_output=True, text=True, check=True,
+                )
+            rows = json.loads(result.stdout)["realizations"]["links"]
+            links[(site, node)] = {row["name"]: row["address"] for row in rows}
+        return links[(site, node)][name]
+
+    return address
+
+
+@pytest.fixture(scope="session")
+def compare_fragment(link_address):
+    """The URL fragment that opens a link's comparison, given the link's name on its node."""
+
+    def fragment(site: str, node: str, name: str) -> str:
+        return f"#bp-compare={urllib.parse.quote(node, safe='')}%2F{link_address(site, node, name)}"
+
+    return fragment
 
 
 @pytest.fixture(scope="session")

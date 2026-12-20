@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprint.Realizations.Records
+import VersoBlueprint.Realizations.Completion
 
 /-!
 A node's realizations and the links between them, shaped for display: cards,
@@ -169,6 +170,10 @@ instance : FromJson Link where
     discard <| json.getObjVal? "coverageResult"
     discard <| json.getObjVal? "correspondenceResult"
     return (← fromJson? (α := LinkJson) json).toLink
+
+/-- A link's requirements, with its claims'. -/
+def Link.allRequirements (link : Link) : Array Requirement :=
+  link.requirements ++ link.claims.flatMap (·.requirements)
 
 /-- One way to read a node: its realizations in one language. A reader switches a
 card, or a whole page, between views; an agent asks for one by language. -/
@@ -610,8 +615,8 @@ private def explanation (node : Node) (kind name : String) (standing : Validatio
     (reasons : Array Reason) (requirements : Array Requirement) : Option Explanation := Id.run do
   if standing == .complete then return none
   let blocking := blocking requirements
-  let known := node.proofTargets.map (·.toRequirement) ++ node.realizations.flatMap (·.requirements) ++ node.links.flatMap (fun link =>
-    link.requirements ++ link.claims.flatMap (·.requirements)) ++ node.prerequisites
+  let known := node.proofTargets.map (·.toRequirement) ++ node.realizations.flatMap (·.requirements) ++
+    node.links.flatMap (·.allRequirements) ++ node.prerequisites
   let note :=
     if !blocking.isEmpty || !reasons.isEmpty then ""
     else if requirements.isEmpty then "no-requirements"
@@ -628,8 +633,7 @@ def Node.explainRealization? (node : Node) (realization : Realization) : Option 
     realization.reasons realization.requirements
 
 def Node.explainLink? (node : Node) (link : Link) : Option Explanation :=
-  explanation node "link" link.name link.standing link.reasons
-    (link.requirements ++ link.claims.flatMap (·.requirements))
+  explanation node "link" link.name link.standing link.reasons link.allRequirements
 
 /-- Why each of the node's realizations and links that is not complete is not. -/
 def Node.explanations (node : Node) : Array Explanation :=
@@ -637,5 +641,72 @@ def Node.explanations (node : Node) : Array Explanation :=
     node.proofTargets.filterMap fun request => do
       let .realization key := request.ref.key.subject | none
       explanation node "proof-target" key.address .missing #[] #[request.toRequirement]
+
+/-! ## A card's slice -/
+
+/-- What a card lists beside its Lean mark: the realizations and links of its node
+that an unfinished request concerns (`Completion.outstandingBesideMark`), each once, in
+the node's order. The count beside the mark is their number (`OpenClaims.count`). -/
+structure OpenClaims where
+  realizations : Array Realizations.RealizationKey := #[]
+  links : Array Realizations.TranslationKey := #[]
+deriving Inhabited, Repr, BEq, ToJson, FromJson
+
+def OpenClaims.count (claims : OpenClaims) : Nat :=
+  claims.realizations.size + claims.links.size
+
+/-- The realizations and links of `node` that `requests` concern. A request about a
+link the node does not show, such as a bare policy obligation, has nothing to list. -/
+def Node.openClaims (node : Node) (requests : Array Realizations.Assessment.Completion.Request) :
+    OpenClaims :=
+  let subjects := requests.map (·.about)
+  let realizations : Std.HashSet Realizations.RealizationKey := .ofArray (subjects.filterMap (·.realization?))
+  let links : Std.HashSet Realizations.TranslationKey := .ofArray (subjects.filterMap (·.translation?))
+  { realizations := (node.realizations.filter (realizations.contains ·.key)).map (·.key)
+    links := (node.links.filter (links.contains ·.key)).map (·.key) }
+
+/-- One card's slice of the realization records: its node's display view and what it
+lists beside the Lean mark. Cards read it from traversal state
+(`TraversalIndex.RealizationCards`), so none decodes the whole frontier. -/
+structure Card where
+  node : Node := {}
+  openClaims : OpenClaims := {}
+  /-- The node's links the card shows, open or not (`Completion.cardShowsRelation`). -/
+  shown : Array Realizations.TranslationKey := #[]
+deriving Inhabited, Repr, ToJson, FromJson
+
+/-- Whether a card has nothing to show. -/
+def Card.isEmpty (card : Card) : Bool :=
+  card.node == {} && card.openClaims.count == 0
+
+/-- The cards of `labels`, from one frontier snapshot. This is the only derivation of
+cards: traversal state (`TraversalIndex.RealizationCards`) and readers of a saved site
+both use it. -/
+def cards (frontier : Frontier.Snapshot) (labels : Array Name) : Array (Name × Card) :=
+  let index := Index.ofRecords frontier.toRecords
+  let outstanding := Realizations.Assessment.Completion.outstandingBesideMark frontier
+  let ordinary := Realizations.Assessment.Completion.ordinaryNativeKeys frontier
+  let shown : Std.HashSet Realizations.TranslationKey := frontier.relations.foldl (init := {}) fun keys row =>
+    if Realizations.Assessment.Completion.cardShowsRelation ordinary row then keys.insert row.key else keys
+  labels.map fun label =>
+    let node := index.node label
+    (label, { node, openClaims := node.openClaims ((outstanding.getD label #[]).map (·.request))
+              shown := (node.links.filter (shown.contains ·.key)).map (·.key) })
+
+/-- The open realizations of a card, as its node shows them. -/
+def Card.openRealizations (card : Card) : Array Realization :=
+  card.node.realizations.filter (card.openClaims.realizations.contains ·.key)
+
+/-- The open links of a card, as its node shows them. -/
+def Card.openLinks (card : Card) : Array Link :=
+  card.node.links.filter (card.openClaims.links.contains ·.key)
+
+/-- The links a card shows, open or not, as its node shows them. -/
+def Card.links (card : Card) : Array Link :=
+  card.node.links.filter (card.shown.contains ·.key)
+
+/-- Whether one of a card's links is open: completion lists unfinished work on it. -/
+def Card.isOpenLink (card : Card) (link : Link) : Bool :=
+  card.openClaims.links.contains link.key
 
 end Informal.RealizationDisplay

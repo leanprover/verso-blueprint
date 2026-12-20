@@ -223,7 +223,8 @@ def test_vir_selector_disposes_a_pending_open(page, vir_client_site):
             runtimeModule: './pending-runtime.mjs', runtimeManifest: './runtime.json',
             programPack: './program.virres', entries: {externalMarkup: 'select'}};"""))
     page.route("**/Commands/pending-runtime.mjs", lambda route: route.fulfill(
-        content_type="text/javascript", body="""export async function createProgram() {
+        content_type="text/javascript", body="""export async function prepareProgramAssets() { return {}; }
+        export async function createProgram() {
             window.openCount = (window.openCount || 0) + 1;
             await new Promise(resolve => {window.finishOpen = resolve;});
             return {call() {throw new Error('must not call a disposed program');},
@@ -527,12 +528,16 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
     assert not forbidden, f"Production VIR program pulled forbidden JSON parser/Parsec modules: {forbidden}"
     # Format v14 with Vir.React.Core and Vir.Js for typed event handling,
     # PageUi, Cast declarations and typed prose, including floating token hovers,
-    # keyboard dismissal, reference decoding, diagnostics and hydration.
-    assert info["memberCount"] <= 87, info
-    assert info["totalIrBytes"] <= 1_480_000, info
-    assert info["totalGzipBytes"] <= 555_000, info
-    assert info["packBytes"] <= 1_510_000, info
-    assert info["packGzipBytes"] <= 525_000, info
+    # keyboard dismissal, reference decoding, diagnostics and hydration, and
+    # `RealizationPopup` (realization and comparison popups, card layers), its own
+    # module, with the document chunk type it decodes (`RealizationDocument`). Those
+    # two are the members and about 43 KB of the IR they added over 87 and
+    # 1,476,332; the rest is the popup's surface and template plumbing.
+    assert info["memberCount"] <= 89, info
+    assert info["totalIrBytes"] <= 1_540_000, info
+    assert info["totalGzipBytes"] <= 580_000, info
+    assert info["packBytes"] <= 1_570_000, info
+    assert info["packGzipBytes"] <= 548_000, info
 
 
 def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page, external_markup_manifest):

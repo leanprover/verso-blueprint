@@ -46,6 +46,9 @@ structure HostBridge where
   loadChunk? : Option (Js.Function3 Js.String Js.String Js.Any (Js.Promise Js.Any)) := none
   /-- Optional `resolveMathComponent(explicitPrelude?)` -> React `MathFormula` component or `null` -/
   resolveMathComponent? : Option (Js.Function1 Js.Any Js.Any) := none
+  /-- Optional `locateRealizationDocument(digest)` -> `Promise<ChunkLocator | null>`: where a
+  realization document's text is in `realizationDocumentStore`, from the manifest. -/
+  locateRealizationDocument? : Option (Js.Function1 Js.String (Js.Promise Js.Any)) := none
 
 def jsStr (s : String) : RuntimeM Js.String :=
   JsValue.ofString s
@@ -193,6 +196,7 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
     resolveLabel? := ← getFnOpt "resolveLabel"
     loadChunk? := ← getFnOpt "loadChunk"
     resolveMathComponent? := ← getFnOpt "resolveMathComponent"
+    locateRealizationDocument? := ← getFnOpt "locateRealizationDocument"
   }
 
 def HostBridge.resolvePreviewAsync (bridge : HostBridge) (lookupKey : String)
@@ -247,6 +251,9 @@ def getStyleProp (style : @& CSSStyleDeclaration) (prop : String) : DomM String 
 
 def querySel (el : @& Element) (selector : String) : DomM (Option Element) := do
   return Js.Nullable.toOption (← el.querySelector (← jsStr selector))
+
+def docQuerySel (doc : @& Document) (selector : String) : DomM (Option Element) := do
+  return Js.Nullable.toOption (← doc.querySelector (← jsStr selector))
 
 def querySelAllArray (el : @& Element) (selector : String) : DomM (Array Element) := do
   Js.NodeList.toLeanArray (← el.querySelectorAll (← jsStr selector))

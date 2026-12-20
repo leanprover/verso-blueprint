@@ -21,6 +21,7 @@ import VersoBlueprint.Informal.Block.Assets
 import VersoBlueprint.Informal.Block.Common
 import VersoBlueprint.Informal.Block.Config
 import VersoBlueprint.Informal.Block.RelatedPanel
+import VersoBlueprint.Informal.Block.RealizationsSection
 import VersoBlueprint.Informal.Block.Render
 import VersoBlueprint.Informal.Block.Store
 import VersoBlueprint.Informal.Block.Splice
@@ -110,13 +111,14 @@ private def informalBlockToHtml
           Resolve.resolveInformalDeclHref? s data.label decl
         let getDeclAnchorAttrs (decl : Data.ExternalRef) : Array (String × String) :=
           Informal.TraversalIndex.ExternalDeclAnchors.htmlIdAttrs s id decl.canonical
+        let card := (← ExtensionDecode.report? (Informal.TraversalIndex.RealizationCards.required s data.label)).getD {}
         let headingParts? : Option CodeSummary.RenderParts :=
           match data.isProof with
           | false => some <| CodeSummary.renderParts data {
               codeHref := Informal.TraversalIndex.InlineCode.firstHref? s data.label
               source := codeHint?
               inlineBlocks := Informal.TraversalIndex.InlineCode.blocks s data.label
-            } getDeclHref
+            } getDeclHref (card := card) (cardPopups := true)
           | true => none
         let display := data.display s
         let externalPanel : Output.Html ← do
@@ -139,6 +141,14 @@ private def informalBlockToHtml
               getDeclAnchorAttrs
               (folded := data.foldCodeBlock)
               (adoptedDocstring? := data.shownAdoptedDocstring?)
+              -- One panel per node carries its layers: the first inline block when it
+              -- has one, else the statement's panel, else the proof's.
+              (wrapBody := if (Informal.TraversalIndex.InlineCode.blockIds s data.label).isEmpty &&
+                  (!data.isProof || ((Informal.TraversalIndex.Nodes.node? s data.label).map
+                    (·.externalRefs.isEmpty)).getD true) then
+                  RealizationsSection.layers (Data.Label.publicString data.label) card
+                    (RealizationsSection.Previews.ofState s data.label) s!"bp-layers-{data.label}"
+                else fun body => body)
         let content ←
           match selectedMarkupAndContent? with
           | some (_, selectedContent) => pure selectedContent
@@ -157,7 +167,10 @@ private def informalBlockToHtml
           group? := groupExtra?.map HeaderExtra.group
           usedBy? := some (HeaderExtra.usedBy (RelatedPanel.renderUsedByExtra s data renderPreview))
           markup? := renderExternalMarkupHeaderExtra? markup
-          code? := some (HeaderExtra.code codeEntry)
+          code? := some (HeaderExtra.code (.seq #[codeEntry,
+            RealizationsSection.openClaims (Data.Label.publicString data.label) card (popups := true),
+            RealizationsSection.popupAnchors (Data.Label.publicString data.label) card
+              (RealizationsSection.Previews.ofState s data.label)]))
         }
         return renderInformalBlockModel {
           data

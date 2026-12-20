@@ -396,7 +396,8 @@ def renderPanelWithPageHovers [Monad m] (panelHeader : CodePanelHeader)
     (getDeclHref : Name → Option String)
     (getDeclAnchorAttrs : Data.ExternalRef → Array (String × String) := fun _ => #[])
     (folded : Bool := false)
-    (adoptedDocstring? : Option Name := none) :
+    (adoptedDocstring? : Option Name := none)
+    (wrapBody : Output.Html → Output.Html := id) :
     Verso.Doc.Html.HtmlT Verso.Genre.Manual m Output.Html := do
   if externalDecls.isEmpty then
     pure .empty
@@ -405,7 +406,7 @@ def renderPanelWithPageHovers [Monad m] (panelHeader : CodePanelHeader)
     let rows ← renderExternalDeclRowsWith lookupSnippet
       renderWithHovers linkedDecls adoptedDocstring?
     pure <| mkCodePanel panelHeader summaryTitle indicator
-      (renderExternalDeclList rows)
+      (wrapBody (renderExternalDeclList rows))
       (folded := folded)
 
 end ExternalCode

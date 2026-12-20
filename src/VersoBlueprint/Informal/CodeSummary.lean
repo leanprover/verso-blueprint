@@ -12,6 +12,7 @@ import VersoBlueprint.Informal.Block.Common
 import VersoBlueprint.Informal.LeanCodePreviewKey
 import VersoBlueprint.Informal.LeanCodeLink
 import VersoBlueprint.Lib.HoverRender
+import VersoBlueprint.Informal.Block.RealizationsSection
 
 namespace Informal
 namespace CodeSummary
@@ -293,7 +294,6 @@ private def renderCodeSummaryPreview (previewTitle : String) (trigger : Output.H
     codeSummaryPreviewId
     previewTitle
     "bp_code_summary_preview_panel"
-    (titleAttr? := some "data-bp-preview-title")
     trigger
     body
     (focusable := focusable)
@@ -328,8 +328,11 @@ private def statusMarkFromAssessment (missingDeclaration : Bool)
   let some assessment := assessment?
     | return unassessed "Validation unavailable: this occurrence has no captured realization assessment"
   let details := assessment.nativeStatusMessage
+  -- A missing name is said in words here: the node shows ⚠, and the row naming
+  -- it keeps `!`.
   if assessment.hasMissing || missingDeclaration then
-    return mark "missing" "!" details
+    let lead := "A Lean declaration named here was not found."
+    return { classSuffix := "warning", symbol := "⚠", lead, title := lead ++ " " ++ details }
   if !assessment.hasNative then
     return unassessed assessment.leanRequirementMessage
   if assessment.axiomLike then
@@ -512,8 +515,8 @@ def blockStatusVisual (data : BlockData) : StatusVisual :=
 
 /-- Heading status and tooltip cover every association, independent of panel layout.
 The popup ends with the block's mark and what it means. -/
-def renderParts (data : BlockData) (cdata : ComputedData) (hrefOf : Name → Option String) :
-    RenderParts :=
+def renderParts (data : BlockData) (cdata : ComputedData) (hrefOf : Name → Option String)
+    (card : RealizationDisplay.Card := {}) (cardPopups : Bool := false) : RenderParts :=
   if data.isProof then {} else
   let source := cdata.source.getD {}
   let renderHealth := externalRenderHealth source.externalDecls
@@ -521,9 +524,19 @@ def renderParts (data : BlockData) (cdata : ComputedData) (hrefOf : Name → Opt
   let title := if source.isEmpty then "No associated Lean declarations" else
     appendRenderHealthSummary (statusMark.title) renderHealth
   let lead? := if source.isEmpty then none else some statusMark
+  -- Why the Lean realizations are not complete: the records `vbp query
+  -- why-not-complete` prints.
+  let leanRows := card.node.realizations.filter (·.language == "lean")
+  let owner := Data.Label.publicString data.label
+  -- Names open popups only where the card renders them (`RealizationsSection.popupAnchors`).
+  let popups := cardPopups && RealizationsSection.shows card
+  let why := RealizationsSection.explanationsFor owner card.node leanRows popups
+  -- Then every realization, each opening its popup.
+  let why := .seq #[why, RealizationsSection.inventory owner card popups]
   { statusMark := if source.isEmpty then none else some statusMark
     codeEntry := renderCodeEntryWrap cdata.codeHref title
-      (renderSummaryPreview cdata hrefOf lead?) (statusVisual (!source.isEmpty) statusMark) renderHealth }
+      (.seq #[renderSummaryPreview cdata hrefOf lead?, why]) (statusVisual (!source.isEmpty) statusMark)
+      renderHealth }
 
 end CodeSummary
 end Informal

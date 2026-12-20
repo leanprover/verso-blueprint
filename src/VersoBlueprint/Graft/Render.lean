@@ -146,6 +146,7 @@ private def resolveRenderedContent
   return .ok {
     assessment := row.bind (·.assessment)
     completion := row.bind (·.completion)
+    realizations := (ctx.manifestIndex?.bind (·.cards.get.get? entry.label)).getD {}
     body
     codeBodies
     codeData := withFacetExternalChecks codeData entry.codeData

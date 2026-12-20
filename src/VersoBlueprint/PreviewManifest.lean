@@ -1290,6 +1290,8 @@ structure Index where private mk ::
   nodesByLabel : Std.HashMap Name NodeRow := {}
   groupsByLabel : Std.HashMap Name Relation.GroupMetadata := {}
   private related : Thunk PanelIndex := Thunk.pure {}
+  /-- The included nodes' cards, derived on first use (`RealizationDisplay.cards`). -/
+  cards : Thunk (Std.HashMap Name RealizationDisplay.Card) := .pure {}
 deriving Inhabited
 
 def Index.findEntry? (index : Index) (key : String) : Option Entry :=
@@ -1436,7 +1438,8 @@ def Index.ofFile (file : File) : Index :=
     file
     entriesByKey := file.previews.foldl (fun entries entry => entries.insert entry.key entry) {}
     nodesByLabel := file.nodes.foldl (fun nodes row => nodes.insert row.label row) {}
-    groupsByLabel := file.groups.foldl (fun groups group => groups.insert group.label group) {} }
+    groupsByLabel := file.groups.foldl (fun groups group => groups.insert group.label group) {}
+    cards := .mk fun _ => .ofList (RealizationDisplay.cards file.frontier (file.nodes.map (·.label))).toList }
   { index with related := Thunk.mk fun _ => index.panelIndex }
 
 def File.index (file : File) : Index :=

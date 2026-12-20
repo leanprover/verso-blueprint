@@ -437,13 +437,9 @@ private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit :
   if !ctx.inSlide then v.surface.position (some ctx.chip)
   setAttr ctx.chip "aria-expanded" "true"
   addClass ctx.wrap "bp_relation_wrap_open"
-  let doc ← Document.current
   ctx.openScope.dispose
-  ctx.openScope.on doc "pointerdown" (capture := true) fun ev => do
-    if !(← ctx.withinPopup (← ev.targetOption)) then ctx.closePopup
-  -- A Cast tooltip in the open panel takes Escape first.
-  ctx.openScope.on doc "keydown" fun ev => do
-    if ← isDismissEscape ev #[v.panel] then ctx.closePopup
+  bindPinnedDismissal ctx.openScope v.panel (pure true) (fun target => ctx.withinPopup (some target))
+    ctx.closePopup
   if v.rows.size >= 2 then
     if let some htmlPanel ← HTMLElement.fromElement v.panel then
       removeStyleProp (← htmlPanel.getStyle) "height"

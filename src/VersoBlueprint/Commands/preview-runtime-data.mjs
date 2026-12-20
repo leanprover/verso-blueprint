@@ -197,6 +197,14 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       return manifestStore.decodedFile?.sourceDocumentsById.get(key) ?? null;
     }
 
+    /** The locator of a realization document's text in the `documents` store, by digest. */
+    async function locateRealizationDocument(digest) {
+      const key = typeof digest === "string" ? digest : "";
+      if (!key) return null;
+      await loadStore(manifestStore);
+      return manifestStore.decodedFile?.realizationDocument(key) ?? null;
+    }
+
     async function loadEntry(store, key) {
       const entries = await loadStore(store);
       return entries.get(key) ?? null;
@@ -279,6 +287,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       htmlCacheDiagnosticHtml,
       loadManifest: () => loadStore(manifestStore),
       loadSourceDocument,
+      locateRealizationDocument,
       resolveLabel,
       resolveDeclaration,
       loadManifestEntry: key => loadEntry(manifestStore, key),
@@ -374,6 +383,19 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
   export function decodeBlueprintManifestFile(data, previews) {
     const previewMap = previews instanceof Map ? previews : decodeBlueprintManifest(data);
     const sourceData = decodeBlueprintSourceDocuments(data);
+    // Keep only the locator list, indexed on the first lookup, not the whole manifest.
+    const documentLocatorList =
+      data && typeof data === "object" && Array.isArray(data.realizationDocuments) ? data.realizationDocuments : [];
+    let documentLocators;
+    function realizationDocument(digest) {
+      if (!documentLocators) {
+        documentLocators = new Map();
+        for (const locator of documentLocatorList) {
+          if (locator && typeof locator.recordKey === "string") documentLocators.set(locator.recordKey, locator);
+        }
+      }
+      return documentLocators.get(digest) ?? null;
+    }
     // Direct key and source lookups never need a secondary index. Keep raw
     // entries in manifest order and let Lean select the kind and default.
     let byLabel;
@@ -399,6 +421,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       candidates,
       sourceDocuments: sourceData.sourceDocuments,
       sourceDocumentsById: sourceData.sourceDocumentsById,
+      realizationDocument,
       texPrelude:
         data && typeof data === "object" && typeof data.texPrelude === "string"
           ? data.texPrelude

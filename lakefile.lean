@@ -72,6 +72,7 @@ lean_lib VersoBlueprintVirProgram where
     `VersoBlueprintVir.PageUi.TypedPopup,
     `VersoBlueprintVir.PageUi.InlinePreview,
     `VersoBlueprintVir.PageUi.RelationPanel,
+    `VersoBlueprintVir.PageUi.RealizationPopup,
     `VersoBlueprintVir.PageUi.Template,
     `VersoBlueprintVir.PageUi,
     `VersoBlueprintVir.Program

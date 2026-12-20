@@ -111,6 +111,7 @@ def RenderModel.install (model : RenderModel) (state : TraverseState) : Traverse
   let state := TraversalIndex.RenderOverviews.saveData state `summary model.summary
   let state := TraversalIndex.RenderOverviews.saveData state `completion model.summary.completion
   let state := TraversalIndex.RenderOverviews.saveData state `frontier model.frontier
+  let state := TraversalIndex.RealizationCards.install state (model.nodes.map (·.label)) model.frontier
   TraversalIndex.RenderOverviews.saveData state `realizationDocuments model.realizationDocuments
 
 /-- Use Verso's initialization boundary for HTML, TeX, previews, and saved traversal states. -/

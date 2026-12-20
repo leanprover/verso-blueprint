@@ -78,6 +78,8 @@ path and then pass the result through this same assembly path.
 structure RenderedContent where
   assessment : Option Validation.NodeAssessment := none
   completion : Option Realizations.Assessment.Completion.Counts := none
+  /-- The node's slice of the realization records (`RealizationDisplay.cards`). -/
+  realizations : Informal.RealizationDisplay.Card := {}
   body : Html
   codeBodies : Array Html := #[]
   /-- Facts about the included code bodies; heading facts come from the project entry. -/
@@ -119,11 +121,14 @@ private def renderUsesExtra (cfg : RelationPanelsConfig) (entry : Entry) (panels
     (Informal.RelatedPanel.usesPanelConfigForBlock entry.blockData)
     (entryOwner entry) (panels.usesForFacet entry.facet) entry Name.anonymous statusOf
 
-private def renderCodeExtra (entry : Entry) (blockData : Informal.BlockData) :
-    Informal.HeaderExtra :=
+private def renderCodeExtra (entry : Entry) (blockData : Informal.BlockData)
+    (card : Informal.RealizationDisplay.Card) : Informal.HeaderExtra :=
+  -- A graft renders no popups, so its names do not open any; its count matches the card's.
   let parts := Informal.CodeSummary.renderParts
-    blockData { source := entry.codeData } (fun _ => none)
-  Informal.HeaderExtra.code parts.codeEntry
+    blockData { source := entry.codeData } (fun _ => none) (card := card) (cardPopups := false)
+  Informal.HeaderExtra.code <| .seq #[parts.codeEntry,
+    Informal.RealizationsSection.openClaims (Data.Label.publicString blockData.label) card
+      (popups := false)]
 
 private def renderUsedByExtra (cfg : RelationPanelsConfig) (entry : Entry) (panels : Panels)
     (statusOf : Informal.RelatedPanel.StatusLookup) : Informal.HeaderExtra :=
@@ -135,12 +140,13 @@ private def renderHeaderExtras
     (cfg : RelationPanelsConfig)
     (entry : Entry)
     (blockData : Informal.BlockData)
+    (card : Informal.RealizationDisplay.Card)
     (panels : Panels)
     (statusOf : Informal.RelatedPanel.StatusLookup) :
     Informal.HeaderExtras :=
   Informal.HeaderExtras.forFacet blockData.isProof (renderUsesExtra cfg entry panels statusOf) fun _ => {
     group? := renderGroupExtra? cfg entry panels.group? statusOf
-    code? := some (renderCodeExtra entry blockData)
+    code? := some (renderCodeExtra entry blockData card)
     usedBy? := some (renderUsedByExtra cfg entry panels statusOf)
     markup? := Informal.renderExternalMarkupHeaderExtra? entry.externalMarkup
   }
@@ -211,7 +217,7 @@ def renderWithRenderedContent
       context := Informal.InformalBlockRenderContext.forBlock blockData heading
         (proofOf? := some heading.title)
         (titleRowAttrs? := cfg.titleRowAttrs? entry)
-        (headerExtras := renderHeaderExtras cfg.relationPanels entry blockData panels statusOf)
+        (headerExtras := renderHeaderExtras cfg.relationPanels entry blockData content.realizations panels statusOf)
         (sourceRefs := entry.sources)
         (sourceDocuments := cfg.sourceDocuments)
         (folded := blockData.foldInformalShell)

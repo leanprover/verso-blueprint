@@ -291,5 +291,13 @@ run_cmd liftTermElabM <| withOptions (·.erase `verso.blueprint.policies) do
   ensure (!policies.isEmpty && fresh.completionItems.any (·.policy.isSome) &&
       replay.completionItems == fresh.completionItems)
     "Configured replay and a fresh assessment selected different work"
+  -- A policy obligation that asks for nothing of its own is the mark's, so no card
+  -- shows it as a link.
+  let (_, frontier, _) := fresh.completionWithFrontier
+  let ordinary := ordinaryNativeKeys frontier
+  let bare := frontier.relations.filter fun row =>
+    row.key.isPolicy && row.required.isEmpty && row.claims.isEmpty
+  ensure (!bare.isEmpty && bare.all (!cardShowsRelation ordinary ·))
+    "A bare policy obligation is the mark's, not a link on the card"
 
 end BlueprintCompletion

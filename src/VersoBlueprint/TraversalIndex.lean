@@ -9,6 +9,7 @@ import VersoManual
 import VersoBlueprint.Informal.Block.Model
 import VersoBlueprint.Math
 import VersoBlueprint.Realizations.Snapshot
+import VersoBlueprint.Informal.RealizationDisplay
 import VersoBlueprint.Informal.GroupData
 import VersoBlueprint.Informal.LeanCodePreviewKey
 import VersoBlueprint.Graph
@@ -491,6 +492,38 @@ def saveData [ToJson α] (state : TraverseState) (name : Name) (data : α) : Tra
 
 end RenderOverviews
 
+/- Each node's slice of the realization records for its card. -/
+namespace RealizationCards
+
+def spec : StoreSpec := {
+  name := `Informal.realizationCards
+  kind := .internalIndex
+  key := "informal label"
+  value := "RealizationDisplay.Card: the node's display view and its open claims"
+  summary := "Per-node slices of the render model's frontier, derived once so each card decodes only its own."
+}
+
+/-- Install every node's card, derived from `frontier`, the render model's snapshot.
+`RenderModel.install` is the only producer, in the pass that saves the frontier
+overview, so a resumed checkpoint never pairs a frontier with another's cards. Nodes
+with nothing to show are not stored. -/
+def install (state : TraverseState) (labels : Array Name) (frontier : Informal.Frontier.Snapshot) :
+    TraverseState :=
+  (Informal.RealizationDisplay.cards frontier labels).foldl (init := state) fun state (label, card) =>
+    if card.isEmpty then state else saveObjectData state spec.name label.toString (toJson card)
+
+/-- A node's card. Distinguishes a traversal without a render model and an unknown label
+from a node with nothing to show, whose card is empty. -/
+def required (state : TraverseState) (label : Name) : Except String Informal.RealizationDisplay.Card := do
+  if (state.getDomainObject? RenderOverviews.spec.name "frontier").isNone then
+    throw s!"Missing realization cards for '{label}'; initialize traversal with the document's RenderModel"
+  if (Nodes.object? state label).isNone then
+    throw s!"Unknown Blueprint label '{label}' in the document's RenderModel"
+  let some object := state.getDomainObject? spec.name label.toString | return {}
+  fromJson? object.data |>.mapError (fun error => s!"Malformed realization card '{label}': {error}")
+
+end RealizationCards
+
 namespace InlineCode
 
 def spec : StoreSpec := {
@@ -911,6 +944,7 @@ compare against one source location instead of rediscovering each domain name.
 def allSpecs : Array StoreSpec := #[
   Nodes.spec,
   RenderOverviews.spec,
+  RealizationCards.spec,
   InlineCode.spec,
   InlineCode.labelSpec,
   ForeignInlineCode.spec,
