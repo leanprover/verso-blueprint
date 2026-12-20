@@ -9,6 +9,14 @@ namespace Informal.Relation
 
 open Lean
 
+/-- Group declaration shared by the site catalog and the graph. Membership
+comes from the parent links of the included nodes in each projection. -/
+structure GroupMetadata where
+  label : Name
+  title : String
+  declared : Bool := false
+deriving Inhabited, Repr, DecidableEq, ToJson, FromJson
+
 /-- Metadata for one dependency facet. The related entry owns the endpoint;
 keeping these fields together prevents statement/proof metadata from leaking. -/
 structure Dependency where

@@ -216,19 +216,13 @@ class TestBlueprintSlidesRuntime:
             for entry in manifest["previews"]
             if entry["key"] == "collatz_step--statement"
         )
-        assert {entry["label"] for entry in collatz_entry["uses"]} == {
-            "addition_spec",
-            "multiplication_spec",
-        }
-        assert [entry["label"] for entry in collatz_entry["usedBy"]] == ["collatz_conjecture"]
+        assert "uses" not in collatz_entry
+        assert "usedBy" not in collatz_entry
         collatz_group = next(
             group for group in manifest["groups"] if group["label"] == "collatz_core"
         )
         assert collatz_group["declared"]
-        assert [entry["label"] for entry in collatz_group["entries"]] == [
-            "collatz_step",
-            "collatz_conjecture",
-        ]
+        assert "entries" not in collatz_group
         assert collatz_entry["parent"] == "collatz_core"
         assert "group" not in collatz_entry
         multiplication_entry = next(

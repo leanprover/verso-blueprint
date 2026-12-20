@@ -125,7 +125,7 @@ if ("authored" in realizedLink.spec) {
   void [invalidRole, invalidStanding];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 40, completion: null,
+  vbpInternalSchemaVersion: 42, offsiteOrder: [], completion: null,
   nodes: [row], previews: [], groups: [], realizationDocuments: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{
@@ -173,6 +173,11 @@ if (frontierAction && "createTarget" in frontierAction) {
   const invalidDestinationRole = frontierAction.createTarget.policyDestination.role;
   void [frontierRelStanding, role, invalidDestinationRole];
 }
+// @ts-expect-error Reverse references are derived from frontier.uses.
+void manifestFile.previews[0]?.usedBy;
+// @ts-expect-error Group membership comes from parent links.
+void manifestFile.groups[0]?.entries;
+
 const graph = getGraphData(document);
 if (graph) {
   const schemaVersion: 12 = graph.schemaVersion;

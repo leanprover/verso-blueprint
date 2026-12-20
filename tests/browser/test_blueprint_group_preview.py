@@ -24,7 +24,7 @@ class TestBlueprintGroupPreview:
                 ).length,
                 groupLabel: group && group.label,
                 groupTitle: group && group.title,
-                memberLabels: group ? group.entries.map((member) => member.label) : []
+                hasEmbeddedMembers: Object.hasOwn(group, "entries")
               };
             }
             """
@@ -36,11 +36,7 @@ class TestBlueprintGroupPreview:
         assert result["matchingGroupCount"] == 1
         assert result["groupLabel"] == "preview_group"
         assert result["groupTitle"] == "Preview group title."
-        assert result["memberLabels"] == [
-            "group_target",
-            "group_peer_one",
-            "group_peer_two",
-        ]
+        assert result["hasEmbeddedMembers"] is False
 
     def test_group_chip_opens_panel_and_updates_preview(self, server: str, page: Page):
         errors = record_runtime_errors(page)

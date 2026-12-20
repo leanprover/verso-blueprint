@@ -188,8 +188,10 @@ def compactAssessmentJson (display : Informal.RealizationDisplay.Node) (row : No
     (omitCompletedLinks : Bool := false) : Json :=
   Json.mkObj (assessmentFields display row stage (omitCompletedLinks := omitCompletedLinks))
 
-def nodeCompactJson (manifest : ManifestFile) (row : NodeRow)
+def nodeCompactJson (index : ManifestIndex) (row : NodeRow)
     (node : NodeOccurrenceMetadata) (entry : Option Entry) : Json := Id.run do
+  let manifest := index.file
+  let panels := index.panels row.label
   let labelStr := Informal.PreviewManifest.labelString row.label
   let sourceLocation := match entry with
     | some resource => toJson resource.sourceLocation
@@ -199,7 +201,7 @@ def nodeCompactJson (manifest : ManifestFile) (row : NodeRow)
     | none => Json.arr #[]
   let mut usedByLabels : Array Json := #[]
   let mut seenUsedBy : NameSet := {}
-  for rel in node.usedBy do
+  for rel in panels.usedBy do
     if !seenUsedBy.contains rel.label then
       seenUsedBy := seenUsedBy.insert rel.label
       usedByLabels := usedByLabels.push (nameJson rel.label)
@@ -239,10 +241,10 @@ private def failedSelectionExplanation? (index : ManifestIndex) (stageMap : Name
 so site-wide counts and rows stay structurally consistent. Includes captured
 manifest nodes, site-level (`.anonymous`) diagnostics, and unattached document
 diagnostics (retaining their `DocumentKey`). -/
-def activeSourceDiagnostics (manifest : ManifestFile) (index : ManifestIndex) :
+def activeSourceDiagnostics (index : ManifestIndex) :
     Array (Option NodeRow × Option Informal.Realizations.DocumentKey × Informal.Realizations.Diagnostic) := Id.run do
   let mut rows := #[]
-  for entry in manifest.frontier.sourceDiagnostics do
+  for entry in index.file.frontier.sourceDiagnostics do
     if entry.node.isAnonymous then
       rows := rows.push (none, entry.document, entry.diagnostic)
     else if let some row := index.nodesByLabel[entry.node]? then
@@ -250,8 +252,8 @@ def activeSourceDiagnostics (manifest : ManifestFile) (index : ManifestIndex) :
         rows := rows.push (some row, entry.document, entry.diagnostic)
   return rows
 
-def diagnosticsJson (manifest : ManifestFile) (full : Bool := false) : Json := Id.run do
-  let index := manifest.index
+def diagnosticsJson (index : ManifestIndex) (full : Bool := false) : Json := Id.run do
+  let manifest := index.file
   let stageMap := manifest.frontier.actionableStageMap
   let mut capturedNodeCount : Nat := 0
   let mut failedSelectionCount : Nat := 0
@@ -267,7 +269,7 @@ def diagnosticsJson (manifest : ManifestFile) (full : Bool := false) : Json := I
   for row in manifest.nodes do
     if row.assessment.isSome then
       capturedNodeCount := capturedNodeCount + 1
-  for (row?, doc?, diag) in activeSourceDiagnostics manifest index do
+  for (row?, doc?, diag) in activeSourceDiagnostics index do
     let code := diag.code
     sourceDiagnosticCount := sourceDiagnosticCount + 1
     sourceDiagnosticsByCode := incrementCount sourceDiagnosticsByCode code

@@ -185,7 +185,7 @@ private def renderManualGraftNode
           node
           entry
           content
-          (Informal.PreviewManifest.groupRelationForEntry? state entry)
+          (Informal.PreviewManifest.traversalPanels state entry)
           (fun label => (Informal.TraversalIndex.Nodes.capturedData? state label).map
             Informal.CodeSummary.blockStatusVisual)
 

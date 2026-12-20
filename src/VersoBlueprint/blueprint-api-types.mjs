@@ -105,36 +105,13 @@
  */
 
 /**
- * Related Blueprint node reference attached to a manifest entry.
- *
- * `previewKey` is `null` when the related node has no manifest/cache-backed
- * preview. Non-empty strings are exact preview keys.
- *
- * @typedef {Object} BlueprintRelatedEntry
- * @property {string} label Canonical Blueprint node label.
- * @property {string} title Resolved display title for the related node.
- * @property {string | null} href Link to the canonical generated node, when available.
- * @property {string | null} previewKey Manifest/cache-backed preview key for this related node, when available.
- * @property {BlueprintRelationDependency[]} dependencies Facet-bound dependency origin and intent connecting these nodes.
- */
-
-/**
- * One facet-bound dependency fact in a related-node entry.
- * @typedef {Object} BlueprintRelationDependency
- * @property {"statement"|"proof"} facet Dependency facet.
- * @property {"manual"|"automatic"} origin Dependency authority.
- * @property {"regular"|"auxiliary"|"technical"} intent Dependency intent.
- */
-
-/**
  * Shared group relation metadata from the manifest's top-level group catalog.
  * Group labels are unique, and each member label belongs to at most one group.
  *
- * @typedef {Object} BlueprintGroupRelation
+ * @typedef {Object} BlueprintGroupMetadata
  * @property {string} label Canonical group label.
  * @property {string} title Resolved display title for the group.
  * @property {boolean} declared Whether the group was explicitly declared.
- * @property {BlueprintRelatedEntry[]} entries Traversal-ordered statement members. Members advertising a preview key join to matching block or external-markup entries; members without a preview may have no manifest entry.
  */
 
 /**
@@ -234,8 +211,6 @@
  * @property {boolean} sourceBackedPreview Whether the preview body was rendered from external source markup rather than native Verso prose.
  * @property {boolean} defaultPreview Whether the generated output selected this entry for default label previews.
  * @property {string[]} leanCodePreviewKeys Associated Lean-code manifest/cache keys, in display order.
- * @property {BlueprintRelatedEntry[]} uses Related nodes used by this entry.
- * @property {BlueprintRelatedEntry[]} usedBy Related nodes that use this entry.
  */
 
 /**
@@ -383,8 +358,6 @@
  * @property {string | null} issueUrl Associated tracking issue.
  * @property {BlueprintUseRef[]} statementUses Direct statement dependencies.
  * @property {BlueprintUseRef[]} proofUses Direct proof dependencies.
- * @property {BlueprintRelatedEntry[]} uses Related dependencies.
- * @property {BlueprintRelatedEntry[]} usedBy Related dependents.
  */
 
 /**
@@ -407,6 +380,7 @@
  * @typedef {Object} BlueprintManifestNode
  * @property {string} label Canonical label, listed once per included node.
  * @property {string | null} primaryKey Manifest resource supplying the node's display metadata.
+ * @property {{facet: {target: "statement" | "proof"}} | {anchor: {title: string, href: string | null}}} [reference] Ordinary click destination when it differs from the primary occurrence.
  * @property {BlueprintNodeOccurrenceMetadata | null} bodyless Display metadata when no primary resource exists.
  * @property {BlueprintCompletionCounts | null} completion Requested work at this label.
  * @property {BlueprintNodeAssessment | null} assessment Captured assessment, independent of graph and preview occurrences.
@@ -490,11 +464,12 @@
  *
  * @typedef {Object} BlueprintManifestFile
  * @property {BlueprintProgress | null} completion Progress across the entire blueprint.
- * @property {40} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {42} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.
- * @property {BlueprintGroupRelation[]} groups Normalized group catalog referenced by node `parent` fields.
+ * @property {Array<[string, number]>} offsiteOrder Referenced off-site labels paired with counts of preceding site nodes.
+ * @property {BlueprintGroupMetadata[]} groups Normalized group catalog referenced by node `parent` fields.
  * @property {Array.<{digest: string, text: string}>} realizationDocuments Selected text bodies shared by digest.
  * @property {BlueprintSourceDocument[]} sourceDocuments Declared original source documents.
  * @property {string} texPrelude Project-wide TeX macro prelude shared by math formulas in this site.

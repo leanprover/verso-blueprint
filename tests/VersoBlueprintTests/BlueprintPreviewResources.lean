@@ -291,13 +291,15 @@ private def readFiles (root : System.FilePath) : IO EmittedFiles := do
       for doc in files.htmlCache.hoverDocs do
         unless !(hasSubstr doc.html "verso-blueprint-preview-choice") do
           throw <| IO.userError "Deferred render marker leaked into a hover payload"
+      let reader := files.manifest.index
       for (label, facet, expected) in #[
           (`resource_statement, PreviewCache.Facet.statement, #["s", "it"]),
           (`resource_statement, .proof, #["p"]),
           (`resource_nested, .statement, #["s", "oa", "it"])] do
-        let some entry := files.manifest.findEntry? (PreviewCache.key label facet)
+        let some entry := reader.findEntry? (PreviewCache.key label facet)
           | throw <| IO.userError s!"Missing relation source: {label}/{repr facet}"
-        let some relation := entry.usesForFacet.find? (·.label == `resource_missing)
+        let panels := reader.panels label
+        let some relation := (panels.usesForFacet entry.facet).find? (·.label == `resource_missing)
           | throw <| IO.userError "Manifest lost the unavailable dependency"
         unless relation.badgeCodes == expected do
           throw <| IO.userError s!"Manifest facet badges changed: {relation.badgeCodes}, expected {expected}"
@@ -308,8 +310,8 @@ private def readFiles (root : System.FilePath) : IO EmittedFiles := do
           | throw <| IO.userError "Live view lost the unavailable dependency"
         unless live.dependencies == relation.dependencies && live.badgeCodes == expected do
           throw <| IO.userError "Live and manifest relation facts disagree"
-        let shell := PreviewManifest.BlockRender.renderWithRenderedContent {} { entry with usedBy := #[] }
-          { body := .text "body" } |>.render
+        let shell := PreviewManifest.BlockRender.renderWithRenderedContent {} entry
+          { body := .text "body" } { uses := panels.uses } |>.render
         let mut found := false
         for part in (shell.splitOn "class=\"bp-relation-entries\">").drop 1 do
           let .ok rows := Json.parse (part.splitOn "</script>").head! >>=
@@ -547,10 +549,19 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
       hasSubstr embedded "data-bp-graph-default-preview-mode=\"hover\"" &&
       hasSubstr embedded "data-bp-graph-default-preview-placement=\"anchored\"" do
     throw <| IO.userError "The theorem preview must use the finalized graph and its available proof target"
+  -- The statement anchor survives even when only the proof has a resource.
+  let reader := files.manifest.index
+  let blank := `blank_statement_only_proof
+  let some row := reader.findNodeRow? blank.toString | throw <| IO.userError "Missing blank statement"
+  let some (.anchor title href) := row.reference? | throw <| IO.userError "Missing independent anchor"
+  let .ok live := RenderingResolution.reference state blank | throw <| IO.userError "Missing live statement"
+  unless title == live.title && href == live.href && href.isSome &&
+      href != (reader.primaryEntry? row).bind (·.href) do
+    throw <| IO.userError "Blank statement link was replaced by the proof's popup destination"
   let sourceKey := PreviewCache.statementKey `references_blank_statement_with_proof
-  let some source := files.manifest.findEntry? sourceKey | throw <| IO.userError "Missing relation source"
+  let uses := (reader.panels `references_blank_statement_with_proof).uses
   for (target, key) in #[(label, proofKey), (codeLabel, codeKey)] do
-    unless source.uses.any (fun relation =>
+    unless uses.any (fun relation =>
         relation.label == target && relation.previewKey == PreviewKey.ofString? key) do
       throw <| IO.userError s!"Persisted relation did not select {key}"
   let some cached := (← previewBodyHtml? files sourceKey) | throw <| IO.userError "Missing cached relation source"

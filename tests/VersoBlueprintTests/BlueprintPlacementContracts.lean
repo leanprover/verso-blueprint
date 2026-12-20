@@ -405,6 +405,11 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
         metadata.parent == some parent && metadata.parentTitle == some group.title &&
         actual.any (fun member => member.previewKey.map (·.value) == defaultKey) do
       throw <| IO.userError s!"Wrong primary resource, group, or default for {label}"
+  let some statement := index.findEntry? attachedKey | throw <| IO.userError "Missing attached statement"
+  let some proof := index.findEntry? priorityKey | throw <| IO.userError "Missing proof"
+  unless statement.href != proof.href && group.entries.any (fun e =>
+      e.label == `site_node_prose_priority && e.title == statement.title && e.href == proof.href) do
+    throw <| IO.userError "Group member must keep the statement title and the ordinary proof link"
   unless (index.findEntry? (PreviewCache.statementKey `site_node_proof_only)).isNone &&
       (index.findEntry? (PreviewCache.statementKey `site_node_bodyless)).isNone &&
       (index.findEntry? (PreviewCache.proofKey `site_node_bodyless)).isNone do
