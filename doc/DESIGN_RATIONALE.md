@@ -492,12 +492,12 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Semantic preview/catalog entries | Preview-data emission | `blueprint-manifest.json` | browser runtime, Slides, audit/custom UIs |
 | Included node rows | Preview-data emission | `PreviewManifest.File.nodes` (`NodeRow`) | CLI queries and status |
 | Group catalog | Preview-data emission, from the parents of included nodes; a group declaration supplies the title when there is one, and an undeclared group gets `declared = false` | `PreviewManifest.File.groups` (`GroupRelation`); entries refer to it through `Entry.parent` | CLI queries, browser runtime |
-| Manifest lookup precedence | `VersoBlueprint.Runtime.ManifestPolicy` | Derived at lookup from preview keys, labels, facets and defaults. The browser indexes references by label on first fallback. | VIR page clients and the native resolver |
 | Original source documents | Preview-data emission from captured source provenance | `PreviewManifest.File.sourceDocuments` (`Informal.Source.Document`) | source provenance panels, grafts, browser runtime |
 | Realization frontier and project completion | Realization capture and assessment | `Informal.Frontier.Snapshot` and `Informal.Realizations.Assessment.Completion.Progress`, stored as `File.frontier` and `File.completion` | CLI frontier and status, generated consumers |
 | Declaration snippets | Preview-data emission | content-hashed chunks in `-verso-data/snippets/`, stored through `declSnippetStore` | browser runtime and deck export. During generation, native panels and manifest validation share an index of the decoded chunks. Same-document grafts can look up individual chunks in the traversal state |
 | Typed preview bodies | Preview-data emission | content-hashed chunks in `-verso-data/bodies/`, stored through `previewBodyStore` | browser typed popups, grafts, Slides |
 | VIR program and runtime | `VersoBlueprintVir.resources.forSite` | `-verso-data/vir/<content id>.virres` and the runtime directory `-verso-data/vir/<content id>/` | browser runtime |
+| Manifest lookup precedence | `VersoBlueprint.Runtime.ManifestPolicy` | Derived at lookup from preview keys, labels, facets and defaults. Both resolvers index references by canonical and authored label in manifest order. The browser defers this until the first fallback. | VIR page clients and the native resolver |
 | Interaction state | Browser runtime | DOM state, plus runtime references for behaviour, React roots and request generations | previews, panels, graph controls, custom wrappers |
 
 Intentional projections, each kept for the reason given:

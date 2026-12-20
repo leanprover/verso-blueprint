@@ -334,26 +334,27 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
   }
 
   export function decodeBlueprintManifest(data) {
-    const defaults = new Set();
-    return decodeBlueprintKeyedEntries(data, {
+    const previews = decodeBlueprintKeyedEntries(data, {
       arrayField: "previews",
       objectMessage: "Blueprint manifest must be an object with a previews array",
       missingArrayMessage: "Blueprint manifest is missing previews array",
       entryName: "Blueprint manifest entry",
       duplicateMessage: "Blueprint manifest contains duplicate key ",
-      validateEntry(entry, index) {
-        validateManifestEntrySourceLocation(entry, index);
-        if (entry.defaultPreview !== true) return;
-        if (typeof entry.label !== "string" || !entry.label ||
-            (entry.targetKind !== "block" && entry.targetKind !== "externalMarkup")) {
-          throw new Error("Blueprint manifest default preview must identify a node");
-        }
-        if (defaults.has(entry.label)) {
-          throw new Error("Blueprint manifest contains duplicate default preview for " + entry.label);
-        }
-        defaults.add(entry.label);
-      }
+      validateEntry: validateManifestEntrySourceLocation
     });
+    const defaults = new Set();
+    for (const entry of previews.values()) {
+      if (entry.defaultPreview !== true) continue;
+      if (typeof entry.label !== "string" || !entry.label ||
+          (entry.targetKind !== "block" && entry.targetKind !== "externalMarkup")) {
+        throw new Error("Blueprint manifest default preview must identify a node");
+      }
+      if (defaults.has(entry.label)) {
+        throw new Error("Blueprint manifest contains duplicate default preview for " + entry.label);
+      }
+      defaults.add(entry.label);
+    }
+    return previews;
   }
 
   export function decodeBlueprintSourceDocuments(data) {

@@ -233,6 +233,33 @@
   ],
   "parityCases": [
     {
+      "id": "duplicate-key-before-duplicate-default",
+      "manifest": {
+        "previews": [
+          { "key": "a--statement", "targetKind": "block", "label": "a", "defaultPreview": true, "sourceLocation": { "ok": false } },
+          { "key": "a--statement", "targetKind": "block", "label": "a", "defaultPreview": true, "sourceLocation": { "ok": false } }
+        ]
+      },
+      "errorIncludes": "duplicate key a--statement"
+    },
+    {
+      "id": "direct-alias-default-yields-to-canonical-default",
+      "manifest": {
+        "previews": [
+          { "key": "shared--statement", "targetKind": "block", "label": "other", "authoredLabel": "shared", "facet": "statement", "defaultPreview": true, "sourceLocation": { "ok": false } },
+          { "key": "shared--proof", "targetKind": "block", "label": "shared", "facet": "proof", "defaultPreview": true, "sourceLocation": { "ok": false } }
+        ]
+      },
+      "requests": [
+        { "id": "implicit", "kind": "label", "value": "shared" },
+        { "id": "explicit", "kind": "label", "value": "shared", "facet": "statement" }
+      ],
+      "expected": [
+        { "ok": true, "key": "shared--proof" },
+        { "ok": true, "key": "shared--statement" }
+      ]
+    },
+    {
       "id": "canonical-default-outranks-authored-alias",
       "manifest": {
         "previews": [
