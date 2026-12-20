@@ -149,7 +149,8 @@ private def openingTag (attrs : Array (String × String)) : String :=
   for trigger in triggers.filter (!·.isEmpty) do
     unless hasSubstr native (openingTag trigger) do
       throw <| IO.userError s!"Typed and native triggers differ: {openingTag trigger}"
-  let citeUrls := (linkUrls json).filter (hasSubstr · "bp-bib-typed-cite")
+  let fragment := "#" ++ Informal.Cite.bibliographyEntryId "typed.cite"
+  let citeUrls := (linkUrls json).filter (·.endsWith fragment)
   unless citeUrls.size == 1 && hasSubstr chunk.json "\"value\":\"Author (2026)\"" &&
       hasSubstr native s!"<a href=\"{citeUrls[0]!}\">Author (2026)</a>" do
     throw <| IO.userError s!"Typed and native citations differ: {citeUrls} {native}"

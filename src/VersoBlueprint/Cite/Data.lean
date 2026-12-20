@@ -8,13 +8,13 @@ module
 
 public import Lean
 public import VersoManual.Bibliography
+import Vir.Package.Name
 public import VersoBlueprint.Commands.Common
 public import VersoBlueprint.Data
 public import VersoBlueprint.Informal.Block.Model
 public import VersoBlueprint.Informal.Block.Store
 public import VersoBlueprint.Lib.ExtensionDecode
 public import VersoBlueprint.Lib.HoverRender
-public import VersoBlueprint.Resolve
 public import VersoBlueprint.TeX
 public import VersoBlueprint.TraversalIndex
 
@@ -32,31 +32,22 @@ open Verso.Genre.Manual.Bibliography
 def citeAssetBundle : Informal.Commands.BlueprintAssetBundle :=
   Informal.Commands.previewPanelAssetBundle
 
-private def parseNameOrSimple (s : String) : Name :=
+def parseBibLabel (s : String) : Name :=
   let s := s.trimAscii.toString
   let n := s.toName
   if n.isAnonymous then Name.mkSimple s else n
 
-def parseBibLabel (s : String) : Name :=
-  parseNameOrSimple s
-
 def normalizeLabel (label : String) : String :=
   (parseBibLabel label).toString
 
-/--
-Stable slug used in bibliography fragment URLs and citation preview keys.
+/-- `Vir.nameKey` terminates components with `/` and never emits `_` or `-`.
+Use `_` inside fragments and reserve `-` for joining preview fields. -/
+private def keyPart (n : Name) : String :=
+  (Vir.nameKey n).replace "/" "_"
 
-This intentionally keeps the historical lowercase, hyphen-separated bibliography
-anchor form instead of `Informal.HtmlId.key`. Use the `HtmlId` encoder for
-opaque generated element ids; citation anchors are user-visible URL fragments.
--/
+/-- Identity shared by the bibliography row and previews of a registered work. -/
 def citationAnchorId (label : String) : String :=
-  let base := normalizeLabel label
-  base.foldl (init := "") fun acc c =>
-    if c.isAlphanum then
-      acc.push c.toLower
-    else
-      acc.push '-'
+  keyPart (parseBibLabel label)
 
 /-- The entry fragment shared by inline citations and their bibliography rows. -/
 def bibliographyEntryId (label : String) : String :=
@@ -361,9 +352,7 @@ private def pieceText (style : CitationStyle) (c : Citable) : String :=
 /-- The text of one cited item and its bibliography destination, if the site has one. -/
 def CiteItem.reference (item : CiteItem) (state : TraverseState) (style : CitationStyle) :
     String × Option String :=
-  let base? := Resolve.resolveDomainHref? state Verso.Genre.Manual.sectionDomain
-      "Contents--Blueprint-Bibliography" <|> TraversalIndex.Bibliography.href? state item.label
-  let href? := base?.map fun href =>
+  let href? := (TraversalIndex.Bibliography.href? state item.label).map fun href =>
     s!"{href.takeWhile (· != '#')}#{bibliographyEntryId item.label}"
   (pieceText style item.citation, href?)
 
@@ -375,7 +364,7 @@ def citationPreviewKey (item : CiteItem) (style : CitationStyle)
     | .parenthetical => "parenthetical"
     | .here => "here"
   let kindKey := kind.map (fun k => Informal.HoverRender.previewKey k.text) |>.getD "none"
-  let indexKey := (normalizedLocatorIndex index).map Informal.HoverRender.previewKey |>.getD "none"
+  let indexKey := (normalizedLocatorIndex index).map (fun i => keyPart (.mkSimple i)) |>.getD "none"
   s!"bp-cite-{citationAnchorId item.label}-{styleKey}-{kindKey}-{indexKey}"
 
 def CitationPreviewData.key (data : CitationPreviewData) : String :=

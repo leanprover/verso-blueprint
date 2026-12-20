@@ -1984,25 +1984,27 @@ class TestPreviewRuntimeRegressions:
         expect(page.locator(".bp_summary_preview_panel:not([hidden])")).to_have_count(0)
         assert_no_runtime_errors(errors)
 
-    def test_bibliography_hover_does_not_throw_and_opens_panel(self, server: str, page: Page):
+    def test_citations_open_their_own_preview_and_bibliography_row(self, server: str, page: Page):
         errors = record_runtime_errors(page)
-        page.goto(f"{server}/Inline-Hover-Previews/")
+        for label, title in [
+            ("preview.showcase.cite", "Preview showcase citation"),
+            ("Preview.showcase.cite", "Case-sensitive companion work"),
+        ]:
+            page.goto(f"{server}/Inline-Hover-Previews/")
+            page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+            trigger = page.locator(f'.bp_inline_preview_ref[data-bp-preview-title="Bibliography: {label}"]')
+            expect(trigger).to_have_count(1)
+            assert "bp_inline_preview_tpl" not in page.content()
 
-        page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+            trigger.hover()
+            panel = page.locator("#bp-inline-preview-panel")
+            expect(panel).to_be_visible()
+            body = panel.locator(".bp_preview_panel_body")
+            expect(body).to_contain_text(title)
+            expect(body).to_contain_text("Locator")
 
-        trigger = page.locator(
-            '.bp_inline_preview_ref[data-bp-preview-title="Bibliography: preview.showcase.cite"]'
-        ).first
-        expect(trigger).to_have_count(1)
-        assert "bp_inline_preview_tpl" not in page.content()
-
-        trigger.hover()
-
-        panel = page.locator("#bp-inline-preview-panel")
-        expect(panel).to_be_visible()
-        body = panel.locator(".bp_preview_panel_body")
-        expect(body).to_contain_text("Preview showcase citation")
-        expect(body).to_contain_text("Locator")
+            trigger.locator("a").click()
+            expect(page.locator(".bp_bibliography_list > li:target")).to_contain_text(title)
 
         assert_no_runtime_errors(errors)
 

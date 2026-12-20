@@ -1194,6 +1194,10 @@ declaration previews are keyed by canonical Lean name, while inline Lean code
 previews are keyed by the source code-block identity and expose their
 declarations as ordered rows. Citation previews use a citation-oriented key
 containing the citation label, citation style, and optional locator.
+The bibliography row and its previews share the registered Lean name encoded
+with `Vir.nameKey`. A locator index is one literal string component, so an
+index of `"none"` stays distinct from an absent index. The bibliography
+domain supplies the destination page even when its title or position changes.
 
 That split is deliberate:
 

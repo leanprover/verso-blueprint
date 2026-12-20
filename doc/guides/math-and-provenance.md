@@ -402,4 +402,12 @@ def knuthBib : Book where
 -- {blueprint_bibliography}
 ```
 
+Labels are case-sensitive. `Books.Test` and `books.test` refer to distinct
+works. Each inline citation links to its own row. A public citation lookup
+through `find/` opens the bibliography containing the entry.
+
+If your site used the older lowercase fragments, rebuild it and copy fresh
+links for bookmarks to bibliography rows or individual citations. In Lean,
+`Informal.Cite.bibliographyEntryId` returns a row fragment without the leading `#`.
+
 Projects that do not use citations can omit `{blueprint_bibliography}` entirely.
