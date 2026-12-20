@@ -620,11 +620,6 @@ def proseBacklogJson (manifest : ManifestFile) (opts : ProseBacklogOptions := {}
     ("unresolvedReferenceCount", toJson unresolvedReferenceCount),
     ("entries", Json.arr entries), ("unresolvedReferences", Json.arr references)]
 
-private def model? (index : FrontierIndex) (site : ManifestIndex)
-    (key : RealizationKey) : Option RealizationRow := do
-  guard (site.nodesByLabel.contains key.node)
-  index.models[key]?
-
 private def isSettledAncestor (index : FrontierIndex) (site : ManifestIndex) (key : RealizationKey) : Bool :=
   let reqs := index.requirementKeys[key]?.getD #[]
   let ownReqsComplete := reqs.all fun reqKey =>
@@ -632,7 +627,7 @@ private def isSettledAncestor (index : FrontierIndex) (site : ManifestIndex) (ke
   if !ownReqsComplete || index.nodesWithDiagnostics.contains key.node then
     false
   else
-    match model? index site key with
+    match index.models[key]? with
     | some row =>
       if !row.issues.isEmpty || !row.required.all (fun k => index.requirements[k]?.any (·.status == .complete)) then
         false
@@ -768,7 +763,7 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
   let mut omittedCompletedAncestors : Nat := 0
   for (key, vertex) in candidateDeps do
     if full then
-      let realization := Json.mkObj <| [("key", toJson key)] ++ match model? index site key with
+      let realization := Json.mkObj <| [("key", toJson key)] ++ match index.models[key]? with
         | none => []
         | some row => [("system", toJson row.system), ("planned", toJson row.planned), ("standing", toJson row.standing)]
       dependencies := dependencies.push <| Json.mkObj [
@@ -784,7 +779,7 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
         | none => []
       let renderedFields :=
         if site.nodesByLabel.contains key.node then [] else [("rendered", Json.bool false)]
-      let modelFields := match model? index site key with
+      let modelFields := match index.models[key]? with
         | none => []
         | some row =>
           [("standing", toJson row.standing)] ++

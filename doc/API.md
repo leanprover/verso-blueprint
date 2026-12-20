@@ -754,6 +754,11 @@ all reachable prerequisites internally so `nextActions`, `unresolvedPrerequisite
 and `cycles` stay exact, while settled/completed ancestor realizations and
 completed relations are omitted from `dependencies` and `relations` and summarized
 in `counts.omittedCompletedAncestors` and `counts.omittedCompletedRelations`.
+The frontier consults each ancestor's captured realization even if its page
+is absent. An off-site dependency carries `rendered: false`. When the
+realization is recorded, read its `standing` on the compact dependency or
+under `realization` in full mode. A passing optional check alone cannot
+settle an unassessed realization.
 A relation's captured standing determines whether to omit it, including
 when none of its endpoints has a rendered card. Reaching an endpoint's
 check through a prerequisite also reaches its incident relations.
