@@ -221,10 +221,6 @@ Work:
      and unify ranges only where they describe the same span. The cache's
      declaration HTML goes last, with the rendered-fragment cache in
      [Declaration previews](#declaration-previews-after-587)
-   - realization requirements and relations appear both in node rows and in
-     `frontier`; a requirement on a declaration names that declaration three
-     times, and obligation keys hex-encode fields stored beside them. Merge
-     them into one requirement record and one relation record with typed keys
    - the project TeX prelude is written to both the manifest and the
      rendered-fragment cache, and the preview runtime reads both. Keep it in the
      manifest when the cache retires

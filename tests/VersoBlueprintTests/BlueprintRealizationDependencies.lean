@@ -160,8 +160,8 @@ private def ensure (condition : Bool) (message : String) : TermElabM Unit :=
 private def context : Realizations.Context := ⟨some `lean, `dependencyFixtures⟩
 
 private def contract (label : String) (declaration : Name) (role : Name) : RequirementKey :=
-  ⟨.declaration ((⟨Name.mkSimple ("dependencies." ++ label), `dependencyFixtures, `lean, role⟩ : RealizationKey))
-    ⟨context, declaration.toString⟩, role⟩
+  .named (.declaration ((⟨Name.mkSimple ("dependencies." ++ label), `dependencyFixtures, `lean, role⟩ : RealizationKey))
+    ⟨context, declaration.toString⟩) role
 
 private def selection (snapshot : Assessment.Snapshot) (source : String) (role : Name) (target : String) :
     TermElabM (Except Diagnostic (Array RequirementKey)) := do
@@ -203,7 +203,11 @@ run_cmd liftTermElabM do
   let mixedImplementation := contract "mixed" ``mixedValue `implementation
 
   let assessment (label : String) := snapshot.assessmentFor (Name.mkSimple ("dependencies." ++ label))
-  let stageMap := snapshot.frontier.actionableStageMap
+  let stageMap := snapshot.actionableStageMap
+  let savedStages := snapshot.frontier.actionableStageMap
+  for node in registry.nodes do
+    ensure (stageMap.get? node.label == savedStages.get? node.label)
+      s!"Live and exported native readiness differ for {node.label}"
   let stage (label : String) := stageMap.get? (Name.mkSimple ("dependencies." ++ label))
   let unfinishedStatement := contract "unfinishedTarget" ``unfinishedTarget `statement
   let unfinishedProof := contract "unfinishedTarget" ``unfinishedTarget `proof
@@ -310,7 +314,7 @@ run_cmd liftTermElabM do
 
   -- A failed selection gates the Blueprint closure; it does not erase the
   -- native result of the using declaration, and it reaches its own dependents.
-  let gate : RequirementKey := ⟨sourceStatement.subject, `statement ++ `dependencySelection⟩
+  let gate : RequirementKey := .named sourceStatement.subject (`statement ++ `dependencySelection)
   ensure ((registry.requirement? gate).any (·.expected == .check dependencySelectionValidator) &&
     !(registry.resultForRequirement gate).complete)
     "An unresolved dependency did not leave its selection check unfinished"
@@ -326,7 +330,7 @@ run_cmd liftTermElabM do
 
   -- The failed selection alone gates a node with no admitted dependency.
   let unresolvedStatement := contract "unresolved" ``unresolved `statement
-  let unresolvedGate : RequirementKey := ⟨unresolvedStatement.subject, `statement ++ `dependencySelection⟩
+  let unresolvedGate : RequirementKey := .named unresolvedStatement.subject (`statement ++ `dependencySelection)
   fails snapshot "unresolved" `statement "missing" "missing-node"
   ensure ((registry.requirement? unresolvedStatement).any (·.prerequisites == #[unresolvedGate]))
     "The unresolved statement requires something other than its selection check"
@@ -356,7 +360,7 @@ run_cmd liftTermElabM do
 
   -- Changing what the uses selected re-binds the selection check only, never a
   -- review of the using statement or its native statement check.
-  let review : RequirementKey := ⟨sourceStatement.subject, `mockStatementReview⟩
+  let review : RequirementKey := .named sourceStatement.subject `mockStatementReview
   let captured := registry.contributions
   let withReview : Input := { captured with requirements := captured.requirements.push {
     provenance := { id := `mockStatementReview, moduleName := `MockProvider, source := "synthetic-test-input" }
@@ -493,7 +497,7 @@ private def obtain [Repr ε] (result : Except ε α) : TermElabM α :=
   | .error issues => throwError "N1b fixture rejected: {repr issues}"
 
 private def proofContract (node origin decl : Name) : RequirementKey :=
-  ⟨.declaration ⟨node, origin, `lean, `proof⟩ ⟨Context.forSystem `lean origin, decl.toString⟩, `proof⟩
+  .named (.declaration ⟨node, origin, `lean, `proof⟩ ⟨Context.forSystem `lean origin, decl.toString⟩) `proof
 
 private def ensure (condition : Bool) (message : String) : TermElabM Unit :=
   unless condition do throwError message
@@ -562,8 +566,8 @@ run_cmd liftTermElabM do
   let implementation ← capture { raw with nodes := raw.nodes.filter (·.1 == implementationLabel), authored := #[] }
   let #[implementationUse] := implementation.uses | throwError "Expected one late implementation use"
   let .error implementationIssue := implementationUse.selected | throwError "An absent helper was selected"
-  let implementationKey : RequirementKey := ⟨.declaration ⟨implementationLabel, `iris_v1, `lean, `implementation⟩
-    ⟨Context.forSystem `lean `iris_v1, (``lateImpl).toString⟩, `implementation⟩
+  let implementationKey : RequirementKey := .named (.declaration ⟨implementationLabel, `iris_v1, `lean, `implementation⟩
+    ⟨Context.forSystem `lean `iris_v1, (``lateImpl).toString⟩) `implementation
   let implementationAssessment := implementation.assessmentFor implementationLabel
   ensure (implementationUse.use.source == ⟨implementationLabel, `iris_v1, `lean, `proof⟩ &&
     implementationIssue.code == DiagnosticCode.missingNode &&
@@ -625,7 +629,7 @@ run_cmd liftTermElabM do
     let .error issues := Assessment.evaluate plan observations | throwError "Equal-authority conflict passed"
     ensure (issues.any (·.code == DiagnosticCode.conflictingDependencyIntents))
       "Conflicts are checked after target resolution, in either registration order"
-  let gate : RequirementKey := { v1 with name := `proof.dependencySelection }
+  let gate : RequirementKey := RequirementKey.named v1.subject `proof.dependencySelection
   let mut bindings := #[]
   for uses in #[#[implicitUse], #[explicitUse], #[implicitUse, explicitUse], #[explicitUse, implicitUse]] do
     let snapshot ← capture (replaceUses uses)
@@ -677,8 +681,8 @@ run_cmd liftTermElabM do
       provenance := { id := `proofChain, moduleName := ← getMainModule, source := "translation chain" }
       project := `holistic_pkg
       authored := { translations := #[
-        { key := ⟨`hol_pkg, `fromOriginal⟩, source := #[originalEndpoint], target := #[hol] },
-        { key := ⟨`holistic_pkg, `fromHol⟩, source := #[hol], target := #[holisticEndpoint] }] } }] }
+        { key := .authored `hol_pkg `fromOriginal, source := #[originalEndpoint], target := #[hol] },
+        { key := .authored `holistic_pkg `fromHol, source := #[hol], target := #[holisticEndpoint] }] } }] }
   let #[edge] := chainSnapshot.uses | throwError "Expected one intra-concept dependency"
   ensure (edge.sourceOrigin == some `holistic_pkg && edge.use.target == .reachedBase ⟨chain, `orig_pkg, `lean⟩ .complete &&
     edge.selected.toOption == some #[original] && (chainSnapshot.registry.resultForRequirement translated).complete &&
@@ -700,8 +704,8 @@ run_cmd liftTermElabM do
   let finSnapshot ← capture { raw with
     nodes := raw.nodes.filter fun (label, _) => label == boundLabel || label.toString.contains "n1b.fin."
     authored := #[] }
-  let boundContract : RequirementKey := ⟨.declaration ⟨boundLabel, `n1b_fin, `lean, `implementation⟩
-    ⟨Context.forSystem `lean `n1b_fin, (``bound).toString⟩, `implementation⟩
+  let boundContract : RequirementKey := .named (.declaration ⟨boundLabel, `n1b_fin, `lean, `implementation⟩
+    ⟨Context.forSystem `lean `n1b_fin, (``bound).toString⟩) `implementation
   for (suffix, declaration, axes) in #[
       ("type", ``onlyType, #[`statement]), ("body", ``onlyBody, #[`proof]),
       ("both", ``both, #[`statement, `proof])] do
@@ -712,7 +716,7 @@ run_cmd liftTermElabM do
         edge.use.source == ⟨node, `n1b_fin, `lean, if edge.axis == `statement then `statement else `implementation⟩))
       s!"Wrong source axis or target contract for dependent data definition {suffix}"
     let object : ObjectKey := ⟨Context.forSystem `lean `n1b_fin, declaration.toString⟩
-    let key (role : Name) : RequirementKey := ⟨.declaration ⟨node, `n1b_fin, `lean, role⟩ object, role⟩
+    let key (role : Name) : RequirementKey := .named (.declaration ⟨node, `n1b_fin, `lean, role⟩ object) role
     ensure ((finSnapshot.registry.requirement? (key `implementation)).any
         (·.prerequisites.contains (key `statement)))
       "The data implementation must require its own statement"

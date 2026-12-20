@@ -1,4 +1,5 @@
 import VersoBlueprint.PreviewManifest
+import VersoBlueprintTests.FrontierFixture
 
 namespace Verso.VersoBlueprintTests.BlueprintPreviewSchema
 
@@ -42,9 +43,9 @@ private def schemaHasIntegerNull : Json → Bool := schemaHasValueNull integerSc
 private def schemaHasRefNull (expected : String) : Json → Bool :=
   schemaHasValueNull (refSchema expected)
 
-/-- Check required properties with structure- and field-specific failure messages. -/
+/-- Check property schemas and presence with structure- and field-specific failure messages. -/
 private def checkObjectSchema (name : String) (fields : Array (String × (Json → Bool)))
-    (absent : Array String := #[]) : IO Unit := do
+    (absent : Array String := #[]) (optional : Array String := #[]) : IO Unit := do
   let .ok defs := schemaJson.getObjVal? "$defs"
     | throw <| IO.userError "Schema is missing $defs"
   let .ok schema := defs.getObjVal? name
@@ -56,8 +57,8 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
   let .ok required := schema.getObjValAs? (Array String) "required"
     | throw <| IO.userError s!"{name}: missing or invalid required fields"
   for (field, predicate) in fields do
-    unless required.contains field do
-      throw <| IO.userError s!"{name}.{field}: not required"
+    unless required.contains field == !optional.contains field do
+      throw <| IO.userError s!"{name}.{field}: wrong required/optional classification"
     unless (properties.get? field).any predicate do
       throw <| IO.userError s!"{name}.{field}: missing or unexpected property schema"
   for field in absent do
@@ -150,11 +151,11 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 39 &&
+        manifestInternalSchemaVersion == 40 &&
         fileProps.contains "nodes" && fileProps.contains "completion" &&
         nodeRowProps?.any (·.contains "completion") &&
         fileProps.contains "frontier" && fileRequired.contains "frontier" &&
-        nodeRowHasRealizations &&
+        !nodeRowHasRealizations &&
         fileProps.contains "previews" &&
         fileProps.contains "groups" &&
         fileProps.contains "sourceDocuments" &&
@@ -271,22 +272,29 @@ private def standingSchema (schema : Json) : Bool :=
   (schema.getObjVal? "enum").toOption == some (toJson Informal.Validation.Standing.all)
 
 #guard_msgs in
-#eval checkObjectSchema "Informal.RealizationDisplay.Realization" #[
+#eval checkObjectSchema "Informal.Frontier.RealizationRow" #[
   ("key", refSchema "#/$defs/Informal.Realizations.RealizationKey"),
   ("standing", standingSchema)
 ] #["context", "status", "localComplete"]
 
 #guard_msgs in
-#eval checkObjectSchema "Informal.RealizationDisplay.RequirementRef" #[
+#eval checkObjectSchema "Informal.Frontier.RequirementRow" #[
   ("key", refSchema "#/$defs/Informal.Realizations.RequirementKey")
 ]
 
 #guard_msgs in
-#eval checkObjectSchema "Informal.RealizationDisplay.Link" #[
+#eval checkObjectSchema "Informal.Frontier.RelationIncidence" #[
+  ("spec", refSchema "#/$defs/Informal.Frontier.RelationSpec"),
   ("standing", standingSchema),
-  ("coverageResult", schemaHasRefNull "#/$defs/Informal.Validation.Status"),
-  ("correspondenceResult", schemaHasRefNull "#/$defs/Informal.Validation.Status")
-] #["correspondenceComplete", "blockedByCount", "reviewOutOfDate"]
+  ("coverageResult", schemaHasRefNull "#/$defs/Informal.Frontier.RelationJudgment"),
+  ("correspondenceResult", schemaHasRefNull "#/$defs/Informal.Frontier.RelationJudgment")
+] #["key", "kind", "source", "target", "correspondenceComplete", "blockedByCount", "reviewOutOfDate", "openRequests"]
+
+#guard_msgs in
+#eval checkObjectSchema "Informal.Frontier.RelationJudgment" #[
+  ("status", refSchema "#/$defs/Informal.Validation.Status"),
+  ("openReasons", refSchema "#/$defs/Informal.Frontier.Reasons")
+] (optional := #["openReasons"])
 
 
 #guard_msgs in
@@ -468,25 +476,24 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
   let declaration : Informal.Realizations.ObjectKey := ⟨⟨some `lean, `example⟩, "r3Good"⟩
   let statement := { realization with role := `statement }
   let completed : Informal.Frontier.RequirementRow := {
-    key := ⟨.declaration statement declaration, `statement⟩, prerequisites := #[],
-    status := .complete, ordinaryNative := true }
+    key := .named (.declaration statement declaration) `statement, prerequisites := #[],
+    status := .complete, localStatus := .complete, contract := .check "lean", ordinaryNative := true }
   let requirement : Informal.Frontier.RequirementRow := {
-    key := ⟨.declaration realization declaration, `proof⟩, prerequisites := #[completed.key],
-    status := .pending, ordinaryNative := true }
+    key := .named (.declaration realization declaration) `proof, prerequisites := #[completed.key],
+    status := .pending, localStatus := .pending, contract := .check "lean", ordinaryNative := true }
   let action : Informal.Frontier.ActionRow := { action := .finishNative requirement.key, anchors := #[realization] }
-  let frontier : Informal.Frontier.Snapshot := { requirements := #[completed, requirement], actions := #[action] }
-  let realizations : Informal.RealizationDisplay.Node := { realizations := #[{
-    key := realization, system := some `lean, slug := "lean.proof", language := "lean",
-    project := "example", role := "proof", declarations := #[declaration.native], standing := .unfinished }] }
+  let frontier : Informal.Frontier.Work := {
+    requirements := #[completed, requirement], actions := #[action]
+    realizations := #[{ key := realization, system := some `lean, project := "example"
+                        declarations := #[declaration.native], standing := .unfinished }] }
   let capturedState := state
-    |> (Informal.TraversalIndex.RenderOverviews.saveData · `frontier frontier)
+    |> (Informal.TraversalIndex.RenderOverviews.saveData · `frontier (fixtureSnapshot frontier))
   let captured ← buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
     (PreparedPreviewState.prepare capturedState)
   -- Catalog rows for the two captured nodes, as a site with their occurrences records them.
   let bodylessRow (label : Name) (title : String) (href : String) (parent? : Option Name)
-      (assessment : Informal.Validation.NodeAssessment)
-      (realizations : Informal.RealizationDisplay.Node := {}) : NodeRow := {
-    label, assessment := some assessment, realizations, primaryKey := none
+      (assessment : Informal.Validation.NodeAssessment) : NodeRow := {
+    label, assessment := some assessment, primaryKey := none
     bodyless := some {
       label, authoredLabel := labelString label, title, href := some href, parent := parent?
       parentTitle := parent?.map fun _ => "Custom Demo Group" } }
@@ -496,7 +503,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     { label := `custom_demo_group, title := "Custom Demo Group", declared := true, entries := #[member] }
   let capturedRows := #[
     bodylessRow `custom_assessed "Custom Assessed Node" "https://example.invalid/custom"
-      (some `custom_demo_group) customAssessment realizations,
+      (some `custom_demo_group) customAssessment,
     bodylessRow `custom_prose "Custom Prose Node" "https://example.invalid/prose" none {}]
   let capturedManifest := { captured.manifest with nodes := capturedRows, groups := #[group] }
   let readyModel : Informal.Graph.GraphModel := { customModel with nodes := customModel.nodes.map fun node =>
@@ -518,24 +525,25 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
       readFile path
     let loaded ← readFixture capturedManifest
     unless (loaded.index.nodesByLabel.get? `custom_assessed).any (fun row =>
-        row.realizations.realizations.any (·.key == realization)) do
+        (loaded.realizationIndex.node row.label).realizations.any (·.key == realization)) do
       throw <| IO.userError "Round-tripped manifest lost the node's captured realization"
     let proseAxiom := { capturedManifest with nodes := capturedManifest.nodes.map fun row =>
       if row.label == `custom_prose then { row with assessment := some { axiomLike := true } } else row }
     expectManifestError "prose-only node custom_prose cannot set axiomLike" do
       discard <| readFixture proseAxiom
     let helper := { realization with node := `offsite_helper }
-    let helperKey := { requirement.key with subject := .declaration helper declaration }
+    let helperKey := Informal.Realizations.RequirementKey.named (.declaration helper declaration) `proof
     let withHelper := { frontier with
       requirements := frontier.requirements.push { requirement with key := helperKey }
       actions := frontier.actions.push { action := .finishNative helperKey, anchors := #[helper] } }
     let setAssessment (assessment : Option Informal.Validation.NodeAssessment) :=
       capturedManifest.nodes.map fun row =>
         if row.label == realization.node then { row with assessment } else row
-    let withFrontier (replacement : Informal.Frontier.Snapshot) := { capturedManifest with frontier := replacement }
+    let withFrontier (replacement : Informal.Frontier.Work) :=
+      { capturedManifest with frontier := fixtureSnapshot replacement }
     let alternative := { realization with origin := `editorial, role := `implementation }
-    let alternativeKey : Informal.Realizations.RequirementKey := ⟨.declaration alternative declaration, `implementation⟩
-    let withAlternative (frontier : Informal.Frontier.Snapshot) : Informal.Frontier.Snapshot :=
+    let alternativeKey : Informal.Realizations.RequirementKey := .named (.declaration alternative declaration) `implementation
+    let withAlternative (frontier : Informal.Frontier.Work) : Informal.Frontier.Work :=
       { frontier with
         requirements := frontier.requirements.push { requirement with key := alternativeKey, ordinaryNative := false }
         actions := frontier.actions.push { action := .finishNative alternativeKey, anchors := #[alternative] } }
@@ -544,7 +552,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
       requirements := #[completed, { requirement with status := .blocked }], actions := #[] }
     let sibling := { statement with origin := `sibling }
     let siblingDecl := { declaration with context := ⟨some `lean, `sibling⟩, native := "siblingLemma" }
-    let siblingKey : Informal.Realizations.RequirementKey := ⟨.declaration sibling siblingDecl, `statement⟩
+    let siblingKey : Informal.Realizations.RequirementKey := .named (.declaration sibling siblingDecl) `statement
     let statementAction : Informal.Frontier.ActionRow := { action := .finishNative siblingKey, anchors := #[sibling] }
     let siblingRequirement := { completed with key := siblingKey, status := .pending }
     let siblingActions := { frontier with
@@ -559,8 +567,8 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
       unless !loaded.index.nodesByLabel.contains helper.node &&
           loaded.frontier.actions.any (·.action == .finishNative helperKey) do
         throw <| IO.userError "Manifest dropped a pending off-site native action"
-      let badRole := { requirement.key with name := `statement }
-      let noDecl := { requirement.key with subject := .realization realization }
+      let badRole := Informal.Realizations.RequirementKey.named requirement.key.subject `statement
+      let noDecl := Informal.Realizations.RequirementKey.named (.realization realization) `proof
       for (invalid, diagnostic) in #[
           (withFrontier { frontier with requirements := #[completed, { requirement with status := .complete }] },
             "requires an existing pending requirement"),
@@ -628,7 +636,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
   let pendingStatement := { completed with status := .pending }
   let capturedNode := Informal.RenderNode.ofBlockData {
     label := `custom_assessed, count := 0, assessment := some { statement := some .unfinished } }
-  let capturedFrontier : Informal.Frontier.Snapshot := {
+  let capturedFrontier := fixtureSnapshot {
     requirements := #[pendingStatement]
     actions := #[{ action := .finishNative pendingStatement.key, anchors := #[statement] }] }
   let projectModel (graph : Informal.Graph.GraphModel) : Informal.RenderModel :=
@@ -764,14 +772,14 @@ private def checkWire [ToJson α] [FromJson α] [BEq α] (value : α) : Bool :=
   let context := Context.forSystem `lean `Port.Project
   let object : ObjectKey := ⟨context, "Port.native"⟩
   let realization : RealizationKey := ⟨.mkSimple "thm:key", `Port.Project, `lean, `proof⟩
-  let translation : TranslationKey := ⟨`Port.Project, `blueprint.policy.«a.b»⟩
+  let translation : TranslationKey := .authored `Port.Project `blueprint.policy.«a.b»
   let claim : ClaimKey := ⟨translation, `claim⟩
   let diagnostic : Diagnostic := {
     code := "test", subject := "wire", message := "detail"
     provenance := #[{ id := `producer, moduleName := `Fixture, source := "test", generated := true }] }
   let requirements : Array RequirementKey :=
     #[.realization realization, .declaration realization object, .translation translation, .claim claim].map
-      (fun subject => ⟨subject, `contract⟩)
+      (fun subject => .named subject `contract)
   checkWire context && checkWire (Context.prose `Port.Project) && checkWire object &&
     checkWire realization && checkWire translation && checkWire claim && checkWire diagnostic &&
     requirements.all (fun key => checkWire key.subject && checkWire key) &&
@@ -782,6 +790,6 @@ private def checkWire [ToJson α] [FromJson α] [BEq α] (value : α) : Bool :=
     checkWire (Action.createTarget realization) &&
     toJson (Action.createTarget realization) == Json.mkObj [("createTarget", Json.mkObj [("target", toJson realization)])] &&
     checkWire (Action.finishNative requirements[1]!) &&
-    checkWire (Action.reviewCorrespondence translation requirements[3]!)
+    checkWire (Action.reviewCorrespondence requirements[3]!)
 
 end FrontierRoundTrip

@@ -21,6 +21,10 @@ def Counts.assessed (c : Counts) : Bool := c.total != 0
 
 def Counts.complete (c : Counts) : Bool := c.assessed && c.satisfied == c.total
 
+/-- Addition also rejects a satisfied count greater than the total. -/
+def Counts.accountsFor (c : Counts) (unfinished : Nat) : Bool :=
+  c.satisfied + unfinished == c.total
+
 def Counts.add (c : Counts) (done : Bool) : Counts :=
   { total := c.total + 1, satisfied := c.satisfied + if done then 1 else 0 }
 

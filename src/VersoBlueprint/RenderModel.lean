@@ -25,7 +25,8 @@ structure RenderModel where
   nodes : Array RenderNode := #[]
   graph : Graph.GraphModel := {}
   summary : Commands.Summary := {}
-  frontier : Frontier.Snapshot := {}
+  frontier : Frontier.Snapshot := default
+  realizationDocuments : Array RealizationDocuments.Payload := #[]
   docstringBlocks : Realizations.Capture.RenderDocstrings := {}
   externalDeclSnippets : Informal.DeclSnippet.RenderExternalDeclSnippets := {}
   projectTexPreludeChunks : Array String := #[]
@@ -49,7 +50,7 @@ elab "blueprint_render_model%" : term => do
   let snapshot ← match snapshot with
     | .ok snapshot => pure snapshot
     | .error issues => throwError m!"Cannot capture Blueprint realization state: {repr issues}"
-  let (completion, frontier) := snapshot.completionWithFrontier
+  let (completion, frontier, realizationDocuments) := snapshot.completionWithFrontier
   let actionableStages := frontier.actionableStageMap
   let assessments := snapshot.assessmentMap
   let assessmentFor (label : Name) :=
@@ -58,9 +59,8 @@ elab "blueprint_render_model%" : term => do
     | none => snapshot.assessmentFor label
   let projectOpts ← getOptions
   let root ← workspaceRoot
-  let realizations := RealizationDisplay.Index.build snapshot.registry snapshot.specificationNames
   let nodes ← (TraversalIndex.Nodes.capture state (some snapshot)
-    (fun label => some (assessmentFor label)) realizations.node).mapM fun node => do
+    (fun label => some (assessmentFor label))).mapM fun node => do
       let externalRefs ← liftM <| node.externalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
       let proofExternalRefs ← liftM <| node.proofExternalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
       let literateDeclarations ← match state.inventory.get? node.label with
@@ -91,6 +91,7 @@ elab "blueprint_render_model%" : term => do
   let model : RenderModel := {
     nodes, graph, summary
     frontier
+    realizationDocuments
     docstringBlocks := snapshot.renderDocstringBlocks
     externalDeclSnippets
     projectTexPreludeChunks }
@@ -109,7 +110,8 @@ def RenderModel.install (model : RenderModel) (state : TraverseState) : Traverse
   let state := TraversalIndex.RenderOverviews.saveData state `graph model.graph
   let state := TraversalIndex.RenderOverviews.saveData state `summary model.summary
   let state := TraversalIndex.RenderOverviews.saveData state `completion model.summary.completion
-  TraversalIndex.RenderOverviews.saveData state `frontier model.frontier
+  let state := TraversalIndex.RenderOverviews.saveData state `frontier model.frontier
+  TraversalIndex.RenderOverviews.saveData state `realizationDocuments model.realizationDocuments
 
 /-- Use Verso's initialization boundary for HTML, TeX, previews, and saved traversal states. -/
 def RenderModel.withExtensions (model : RenderModel) (impls : ExtensionImpls) : ExtensionImpls :=

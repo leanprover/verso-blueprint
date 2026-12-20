@@ -52,7 +52,7 @@ structure RealizationBase where
   node : Name
   origin : Name
   format : Name
-  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, Hashable, DecidableEq, ToJson, FromJson
+  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, Hashable, DecidableEq, ToJson, FromJson, Quote
 
 structure RealizationKey where
   node : Name
@@ -144,16 +144,35 @@ def docstringFormat? (format : Name) : Option Name :=
 def docstringFormat (format : Name) : Name :=
   (docstringFormat? format).getD .anonymous
 
-structure TranslationKey where
-  project : Name
-  name : Name
+deriving instance Quote for Data.PolicyKind
+
+/-- Slot order also determines the order of policy cards for one endpoint pair. -/
+inductive ObligationSlot where
+  | proof
+  | proofCoverage
+  | statement
+  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, Hashable, DecidableEq, ToJson, FromJson, Quote
+
+/-- The target base identifies the obligation independently of which parts exist today. -/
+structure Policies.Obligation where
+  kind : Data.PolicyKind
+  source : RealizationKey
+  target : RealizationBase
+  slot : ObligationSlot
   deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson, Quote
 
-/-- A policy-owned relation identity. Authored references may name reserved identities. -/
-def policyObligationNamespace : Name := `blueprint.policy.obligation
+inductive TranslationKey where
+  | authored (project name : Name)
+  | policy (obligation : Policies.Obligation)
+  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson, Quote
 
-/-- A policy-owned review requirement identity. -/
-def policyReviewNamespace : Name := `blueprint.policy.review
+def TranslationKey.project : TranslationKey → Name
+  | .authored project _ => project
+  | .policy obligation => obligation.target.origin
+
+def TranslationKey.isPolicy : TranslationKey → Bool
+  | .policy _ => true
+  | .authored .. => false
 
 structure ClaimKey where
   translation : TranslationKey
@@ -183,10 +202,56 @@ def Subject.translation? : Subject → Option TranslationKey
   | .claim key => some key.translation
   | _ => none
 
-structure RequirementKey where
-  subject : Subject
-  name : Name
-  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson, Quote
+inductive RequirementKey where
+  | named (subject : Subject) (name : Name)
+  | policyReview (owner : TranslationKey) (criterion reviewer : Name)
+  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, Quote
+
+def RequirementKey.subject : RequirementKey → Subject
+  | .named subject _ => subject
+  | .policyReview owner .. => .translation owner
+
+def RequirementKey.isPolicyReview : RequirementKey → Bool
+  | .policyReview .. => true
+  | .named .. => false
+
+namespace RequirementKey
+
+-- Review parameters are unrestricted Names. Numeric components must survive
+-- JavaScript readers and string components need not be printable identifiers.
+private def parts : Name → Array Json
+  | .anonymous => #[]
+  | .str p s => (parts p).push (.str s)
+  | .num p n => (parts p).push (Json.mkObj [("num", .str (toString n))])
+
+private def readParts (j : Json) : Except String Name := do
+  let mut n := Name.anonymous
+  for p in ← j.getArr? do
+    match p with
+    | .str s => n := .str n s
+    | _ =>
+      let s ← p.getObjValAs? String "num"
+      let some k := s.toNat? | throw "expected numeric component"
+      n := .num n k
+  if Json.arr (parts n) != j then throw "noncanonical component"
+  return n
+
+instance : ToJson RequirementKey where
+  toJson
+    | .named subject name => Json.mkObj [("subject", toJson subject), ("name", toJson name)]
+    | .policyReview owner criterion reviewer => Json.mkObj [("policyReview", Json.mkObj
+        [("owner", toJson owner), ("criterion", .arr (parts criterion)), ("reviewer", .arr (parts reviewer))])]
+
+instance : FromJson RequirementKey where
+  fromJson? j := do
+    let obj ← j.getObj?
+    if let some review := obj.get? "policyReview" then
+      unless obj.size == 1 do throw "ambiguous policy review key"
+      return .policyReview (← review.getObjValAs? TranslationKey "owner")
+        (← readParts (← review.getObjVal? "criterion")) (← readParts (← review.getObjVal? "reviewer"))
+    return .named (← j.getObjValAs? Subject "subject") (← j.getObjValAs? Name "name")
+
+end RequirementKey
 
 structure Node extends Data.NodeMetadata where
   label : Name
@@ -587,7 +652,8 @@ def publicRealizationKeyIssues (keys : Array RealizationKey) : Array Diagnostic 
       code := DiagnosticCode.unsupportedPublicRealizationKey, subject := key.address
       message := "A public realization key must round-trip through JSON" }
 
-def TranslationKey.valid (key : TranslationKey) : Bool :=
-  !key.project.isAnonymous && !key.name.isAnonymous
+def TranslationKey.valid : TranslationKey → Bool
+  | .authored project name => !project.isAnonymous && !name.isAnonymous
+  | .policy obligation => obligation.source.valid && obligation.target.valid
 
 end Informal.Realizations

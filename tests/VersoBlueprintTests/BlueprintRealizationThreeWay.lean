@@ -81,7 +81,7 @@ run_cmd liftTermElabM do
   let informalKey := prose.key
   let proofRealization := association.realization.keyFor `proof
   let statementRealization := association.realization.keyFor `statement
-  let proof : RequirementKey := ⟨.realization proofRealization, `expectedProof⟩
+  let proof : RequirementKey := .named (.realization proofRealization) `expectedProof
   let some actualEvidence := nativeRegistry.evidence.find? (·.requirement == proof)
     | throwError "Missing captured expected proof evidence"
   let .proof observation := actualEvidence.observation
@@ -102,12 +102,12 @@ run_cmd liftTermElabM do
   let rocqObject : ObjectKey := ⟨rocqContext, "TranslationHarnessReuse.Flag.toggle_involutive"⟩
   let sourceDoc : DocumentKey := ⟨rocqContext, sourcePath⟩
   let configDoc : DocumentKey := ⟨rocqContext, configPath⟩
-  let versoTranslation : TranslationKey := ⟨project, `versoToLean⟩
-  let rocqTranslation : TranslationKey := ⟨project, `rocqToLean⟩
+  let versoTranslation : TranslationKey := .authored project `versoToLean
+  let rocqTranslation : TranslationKey := .authored project `rocqToLean
   let versoClaim : ClaimKey := ⟨versoTranslation, `statement⟩
   let rocqClaim : ClaimKey := ⟨rocqTranslation, `statement⟩
-  let versoReview : RequirementKey := ⟨.claim versoClaim, `correspondence⟩
-  let rocqReview : RequirementKey := ⟨.claim rocqClaim, `correspondence⟩
+  let versoReview : RequirementKey := .named (.claim versoClaim) `correspondence
+  let rocqReview : RequirementKey := .named (.claim rocqClaim) `correspondence
   let input := { native with
     documents := native.documents ++ #[
       authored `rocqSource { key := sourceDoc, format := `rocq, text := sourceText },
