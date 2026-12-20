@@ -522,6 +522,7 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Public graph data | Elaboration plus completed traversal | shared captured `Informal.Graph.GraphModel` plus occurrence label selection/options in `TraversalIndex.Graphs`, then finalized once through `Informal.GraphApi.finishData` into private-constructor `GraphData`, after the artifact index has resolved each node's default preview | graph command rendering, browser runtime, custom graph consumers |
 | Lean code preview fragments | Traversal | `TraversalIndex.LeanCodePreviews` | Lean links, manifest/cache emission |
 | Project TeX macros | `RenderModel.projectTexPrelude` | `PreviewManifest.File.texPrelude` for detached consumers. Static pages and Slides inline the prelude so math renders without a manifest fetch. | KaTeX in pages, previews and Slides |
+| Formula rendering and project macro precedence | `Commands/preview-runtime-hydration.mjs` | Bundled into the standalone Manual script and React hosts so each can load independently | static pages, hydrated previews, Cast and Infoview |
 | Rendered preview bodies | Preview-data emission | `blueprint-html-cache.json` | browser runtime, Slides, custom generated consumers |
 | Semantic preview/catalog entries | Preview-data emission | `blueprint-manifest.json` | browser runtime, Slides, audit/custom UIs |
 | Included node rows | Preview-data emission | `PreviewManifest.File.nodes` (`NodeRow`) | CLI queries and status |
@@ -534,7 +535,6 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Declaration snippets | Preview-data emission | content-hashed chunks in `-verso-data/snippets/`, stored through `declSnippetStore` | browser runtime and deck export. During generation, native panels and manifest validation share an index of the decoded chunks. Same-document grafts can look up individual chunks in the traversal state |
 | Typed preview bodies | Preview-data emission | content-hashed chunks in `-verso-data/bodies/`, stored through `previewBodyStore` | browser typed popups, grafts, Slides |
 | VIR program and runtime | `VersoBlueprintVir.resources.forSite` | `-verso-data/vir/<content id>.virres` and the runtime directory `-verso-data/vir/<content id>/` | browser runtime |
-| Formula rendering and project macro precedence | `Commands/preview-runtime-hydration.mjs` | Bundled into the standalone Manual script and React hosts so each can load independently | static pages, hydrated previews, Cast and Infoview |
 | Interaction state | Browser runtime | DOM state, plus runtime references for behaviour, React roots and request generations | previews, panels, graph controls, custom wrappers |
 
 Intentional projections, each kept for the reason given:

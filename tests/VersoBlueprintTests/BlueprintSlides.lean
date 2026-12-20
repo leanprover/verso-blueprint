@@ -654,12 +654,13 @@ private def writeSlidesPreviewDataFiles
 #guard_msgs in
 #eval
   show IO Bool from do
-    let files ← buildPreviewDataFor slideGraftSourceDoc
     let customPrelude := "\\def\\slidemacro{SlideRendered}</script><script>"
+    let model : RenderModel := blueprint_render_model%
+    let files ← buildManualPreviewDataFiles manualImpls slideGraftSourceDoc
+      (model := { model with projectTexPreludeChunks := #[customPrelude] })
     let root ← freshSlidesSmokeRoot
     let outDir := root / "slides-tex-prelude"
-    let manifestPath ← writeSlidesPreviewDataFiles root
-      { files with manifest := { files.manifest with texPrelude := customPrelude } }
+    let manifestPath ← writeSlidesPreviewDataFiles root files
     let rc ← Informal.Slides.slidesMainWithBlueprintPreviews
       { outputDir := outDir }
       (previewManifest? := some manifestPath)
