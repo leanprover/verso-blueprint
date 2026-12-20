@@ -334,6 +334,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
   }
 
   export function decodeBlueprintManifest(data) {
+    const defaults = new Set();
     return decodeBlueprintKeyedEntries(data, {
       arrayField: "previews",
       objectMessage: "Blueprint manifest must be an object with a previews array",
@@ -342,6 +343,15 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       duplicateMessage: "Blueprint manifest contains duplicate key ",
       validateEntry(entry, index) {
         validateManifestEntrySourceLocation(entry, index);
+        if (entry.defaultPreview !== true) return;
+        if (typeof entry.label !== "string" || !entry.label ||
+            (entry.targetKind !== "block" && entry.targetKind !== "externalMarkup")) {
+          throw new Error("Blueprint manifest default preview must identify a node");
+        }
+        if (defaults.has(entry.label)) {
+          throw new Error("Blueprint manifest contains duplicate default preview for " + entry.label);
+        }
+        defaults.add(entry.label);
       }
     });
   }
@@ -380,47 +390,29 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
   export function decodeBlueprintManifestFile(data, previews) {
     const previewMap = previews instanceof Map ? previews : decodeBlueprintManifest(data);
     const sourceData = decodeBlueprintSourceDocuments(data);
-    const canonicalDefaults = new Set();
-    const defaultByLabel = Object.create(null);
-    const entriesByLabel = Object.create(null);
-    const declsByLabel = Object.create(null);
-    function pushBucket(table, key, value) {
-      const list = table[key];
-      if (list) list.push(value);
-      else table[key] = [value];
-    }
-    for (const entry of previewMap.values()) {
-      if (entry.targetKind === "block" || entry.targetKind === "externalMarkup") {
-        if (typeof entry.label === "string" && entry.label) {
-          pushBucket(entriesByLabel, entry.label, entry);
+    // Direct key and source lookups never need a secondary index. Keep raw
+    // entries in manifest order and let Lean select the kind and default.
+    let byLabel;
+    function candidates(label) {
+      if (!byLabel) {
+        const buckets = new Map();
+        function add(name, entry) {
+          if (!name) return;
+          const bucket = buckets.get(name);
+          if (bucket) bucket.push(entry);
+          else buckets.set(name, [entry]);
         }
-        if (typeof entry.authoredLabel === "string" && entry.authoredLabel &&
-            entry.authoredLabel !== entry.label) {
-          pushBucket(entriesByLabel, entry.authoredLabel, entry);
+        for (const entry of previewMap.values()) {
+          add(entry.label, entry);
+          if (entry.authoredLabel !== entry.label) add(entry.authoredLabel, entry);
         }
-      } else if (entry.targetKind === "leanDecl") {
-        if (typeof entry.label === "string" && entry.label) {
-          pushBucket(declsByLabel, entry.label, entry);
-        }
+        byLabel = buckets;
       }
-      if (entry.defaultPreview !== true) continue;
-      if (typeof entry.label !== "string" || !entry.label ||
-          (entry.targetKind !== "block" && entry.targetKind !== "externalMarkup")) {
-        throw new Error("Blueprint manifest default preview must identify a node");
-      }
-      if (canonicalDefaults.has(entry.label)) {
-        throw new Error("Blueprint manifest contains duplicate default preview for " + entry.label);
-      }
-      canonicalDefaults.add(entry.label);
-      defaultByLabel[entry.label] = entry;
-      if (typeof entry.authoredLabel === "string" && entry.authoredLabel &&
-          entry.authoredLabel !== entry.label && !Object.hasOwn(defaultByLabel, entry.authoredLabel)) {
-        defaultByLabel[entry.authoredLabel] = entry;
-      }
+      return byLabel.get(label);
     }
     return {
       previews: previewMap,
-      virIndex: { defaultByLabel, entriesByLabel, declsByLabel },
+      candidates,
       sourceDocuments: sourceData.sourceDocuments,
       sourceDocumentsById: sourceData.sourceDocumentsById,
       texPrelude:

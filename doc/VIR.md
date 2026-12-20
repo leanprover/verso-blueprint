@@ -70,9 +70,12 @@ the Wasm interpreter.
 
 The private preview store invokes this policy for label and declaration lookups
 through the shared VIR program. Lean queries the host Map directly by key
-and reads label buckets from `Js.Object` handles. No
-manifest JSON is serialized or copied into Wasm linear memory up front; Lean reads
-only the candidate entries for the requested label or declaration and returns a
+and asks for candidates only when that key is insufficient. The first such
+request indexes canonical and authored labels together for that manifest.
+Lean selects the target kind and gives a canonical default priority over the
+first matching authored alias. The loader still rejects duplicate canonical
+defaults. Lean reads only the candidates for the requested label or
+declaration and returns a
 typed lookup result whose `key` reattaches the original host entry and
 source-location objects without cloning.
 
