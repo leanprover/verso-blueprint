@@ -1287,7 +1287,6 @@ def emitBuildMetadata (metadata : BuildMetadata) : BlueprintExtraStep := fun pre
 structure Index where
   entriesByKey : Std.HashMap String Entry := {}
   nodesByLabel : Std.HashMap Name NodeRow := {}
-  nodesBySpelling : Std.HashMap String NodeRow := {}
   groupsByLabel : Std.HashMap Name GroupRelation := {}
   sourceDocuments : Array Informal.Source.Document := #[]
 deriving Inhabited
@@ -1296,9 +1295,6 @@ def Index.ofFile (file : File) : Index := {
   sourceDocuments := file.sourceDocuments
   entriesByKey := file.previews.foldl (fun entries entry => entries.insert entry.key entry) {}
   nodesByLabel := file.nodes.foldl (fun nodes row => nodes.insert row.label row) {}
-  nodesBySpelling := file.nodes.foldl (fun nodes row =>
-    let spelling := labelString row.label
-    if nodes.contains spelling then nodes else nodes.insert spelling row) {}
   groupsByLabel := file.groups.foldl (fun groups group => groups.insert group.label group) {}
 }
 
@@ -1308,8 +1304,18 @@ def File.index (file : File) : Index :=
 def Index.findEntry? (index : Index) (key : String) : Option Entry :=
   index.entriesByKey.get? key
 
+/-- Resolve a node by canonical serialized Lean `Name` (rejecting non-canonical
+over-quoting) or by the literal simple-name public spelling (`Label.publicString`). -/
+private def lookupNode? {α : Type} (find? : Name → Option α) (label : String) : Option α :=
+  let parsed := label.toName
+  let literal := Name.mkSimple label
+  if parsed == literal || parsed.isAnonymous || parsed.toString != label then
+    find? literal
+  else
+    find? parsed <|> find? literal
+
 def Index.findNodeRow? (index : Index) (label : String) : Option NodeRow :=
-  index.nodesBySpelling.get? label
+  lookupNode? index.nodesByLabel.get? label
 
 def File.findEntry? (file : File) (key : String) : Option Entry :=
   file.index.findEntry? key
@@ -1317,8 +1323,12 @@ def File.findEntry? (file : File) (key : String) : Option Entry :=
 def Index.findGroup? (index : Index) (label : Name) : Option GroupRelation :=
   index.groupsByLabel.get? label
 
+private def primaryEntryWith?
+    (findEntry? : String → Option Entry) (row : NodeRow) : Option Entry :=
+  (row.primaryKey.bind findEntry?).filter (·.label == row.label)
+
 def Index.primaryEntry? (index : Index) (row : NodeRow) : Option Entry :=
-  (row.primaryKey.bind index.findEntry?).filter (·.label == row.label)
+  primaryEntryWith? index.findEntry? row
 
 def Index.nodeMetadata? (index : Index) (row : NodeRow) : Option NodeOccurrenceMetadata :=
   (index.primaryEntry? row).map Entry.toNodeOccurrenceMetadata <|> row.bodyless
@@ -1701,7 +1711,7 @@ def File.nodeEntries (file : File) : Array Entry :=
   file.nodes.filterMap index.primaryEntry?
 
 def File.findNodeRow? (file : File) (label : String) : Option NodeRow :=
-  file.nodes.find? fun row => labelString row.label == label
+  lookupNode? (fun target => file.nodes.find? (·.label == target)) label
 
 private def File.nodeMetadata (file : File) : Array NodeOccurrenceMetadata :=
   let index := file.index
@@ -1740,9 +1750,8 @@ Statement entries are primary because most clients ask for node metadata rather
 than a proof-only rendered facet. Bodyless source-backed nodes are represented
 by statement-facet external-markup entries and participate in the same lookup.
 -/
-def File.findPrimaryQueryableEntry? (file : File) (label : String) : Option Entry := do
-  let row ← file.findNodeRow? label
-  file.index.primaryEntry? row
+def File.findPrimaryQueryableEntry? (file : File) (label : String) : Option Entry :=
+  (file.findNodeRow? label).bind (primaryEntryWith? fun key => file.previews.find? (·.key == key))
 
 /-- Sorted owner names present on queryable statement entries. -/
 def File.ownerValues (file : File) : Array String :=

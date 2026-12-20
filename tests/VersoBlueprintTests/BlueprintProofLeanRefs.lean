@@ -335,14 +335,17 @@ run_meta do
     throw <| IO.userError "Cached proof rendering dropped its supporting declarations"
   let .ok (some query) := VersoBlueprint.Vbp.parseQueryPlan ["node", "proof.references"]
     | throw <| IO.userError "Node query failed to parse"
-  let result := query.run files.manifest
+  let .ok result := query.run files.manifest
+    | throw <| IO.userError "Node query reported unknown label"
   let .ok proofJson := result.getObjVal? "proof"
     | throw <| IO.userError "Node query omitted the proof facet"
   unless (proofJson.getObjVal? "codeData").toOption == some (toJson proof.codeData) do
     throw <| IO.userError "Node query dropped proof reference metadata"
   let .ok (some codeQuery) := VersoBlueprint.Vbp.parseQueryPlan ["code", "attachedResult"]
     | throw <| IO.userError "Code query failed to parse"
-  let .ok matchingLabels := (codeQuery.run files.manifest).getObjValAs? (Array Json) "labels"
+  let .ok codeResult := codeQuery.run files.manifest
+    | throw <| IO.userError "Code query failed unexpectedly"
+  let .ok matchingLabels := codeResult.getObjValAs? (Array Json) "labels"
     | throw <| IO.userError "Code query omitted its labels"
   unless matchingLabels.any (fun entry => (entry.getObjValAs? String "label").toOption ==
       some "proof.attachments.only") do
@@ -350,7 +353,8 @@ run_meta do
   for (label, complete) in #[("proof.attachments.only", true), ("proof.attachments.admitted", false)] do
     let .ok (some statusQuery) := VersoBlueprint.Vbp.parseQueryPlan ["status", label]
       | throw <| IO.userError "Status query failed to parse"
-    let status := statusQuery.run files.manifest
+    let .ok status := statusQuery.run files.manifest
+      | throw <| IO.userError s!"Status query reported unknown label for {label}"
     let .ok validation := status.getObjVal? "validation"
       | throw <| IO.userError "Status query omitted captured validation"
     unless (validation.getObjValAs? Bool "captured").toOption == some true &&
@@ -383,7 +387,8 @@ run_meta do
       throw <| IO.userError s!"Generated Lean code preview lost the checked status of {decl}"
   let .ok (some mixedQuery) := VersoBlueprint.Vbp.parseQueryPlan ["status", mixedLabel]
     | throw <| IO.userError "Mixed proof status query failed to parse"
-  let mixed := mixedQuery.run files.manifest
+  let .ok mixed := mixedQuery.run files.manifest
+    | throw <| IO.userError "Mixed proof status query reported unknown label"
   let .ok validation := mixed.getObjVal? "validation"
     | throw <| IO.userError "Mixed proof lost its captured assessment"
   unless (validation.getObjValAs? Bool "captured").toOption == some true &&
