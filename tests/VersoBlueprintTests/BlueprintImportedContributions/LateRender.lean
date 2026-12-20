@@ -132,7 +132,7 @@ def lateBlueprint : Informal.BlueprintDocument := .capture graphDoc.toPart
     throw <| IO.userError "Public cross-references leaked rendering payloads or unrendered nodes"
 
 -- Proof-only site for an attribute-backed node whose authored statement is omitted:
--- public `xref.json` and `find/index.html` retain the node link without leaking
+-- the public xref file retains the node link without leaking
 -- the omitted statement blocks.
 section ProofOnlyXrefControl
 open Informal
@@ -198,33 +198,19 @@ end ProofOnlyXrefControl
     throw <| IO.userError "Proof-only site leaked omitted statement marker into public artifacts"
   IO.FS.withTempDir fun tmpDir => do
     let outDir := tmpDir / "html-multi"
-    let findDir := outDir / "find"
-    IO.FS.createDirAll findDir
-    let findIndex := findDir / "index.html"
     let cfg : Verso.Genre.Manual.Config := { destination := tmpDir }
-    -- Verso's own find page, so the rewrite also meets its content security policy.
-    let versoXref := "{}"
-    let versoPage ← Verso.Genre.Manual.renderPage cfg
-      (Verso.Genre.Manual.xref [] versoXref Verso.Genre.Manual.find.js state cfg)
-    IO.FS.writeFile findIndex versoPage
-    Informal.PreviewManifest.emitPublicXref .multi (fun msg => throw <| IO.userError msg) cfg state
+    Verso.Genre.Manual.emitFindHtml [] outDir state cfg
+    let findIndex := outDir / "find" / "index.html"
+    let versoPage ← IO.FS.readFile findIndex
+    Informal.PreviewManifest.emitPublicXref outDir state
     let xrefText ← IO.FS.readFile (outDir / "xref.json")
-    let findText ← IO.FS.readFile findIndex
-    let findScript (json : String) := s!"window.xref = {json};\n" ++ Verso.Genre.Manual.find.js
-    let hash := Verso.Output.Html.ContentSecurityPolicy.scriptHash
-    unless hasSubstr versoPage (hash (findScript versoXref)) &&
-        hasSubstr findText (findScript xrefText) &&
-        hasSubstr findText (hash (findScript xrefText)) &&
-        !hasSubstr findText (hash (findScript versoXref)) do
-      throw <| IO.userError "The rewritten find script is not authorized by the page's content security policy"
+    unless (← IO.FS.readFile findIndex) == versoPage &&
+        !hasSubstr versoPage marker && !hasSubstr versoPage "defaultStatement" do
+      throw <| IO.userError "Expected Verso's unchanged find page without private data"
     unless (Json.parse xrefText).toOption == some xref &&
         hasSubstr xrefText "proof_only_xref_node" &&
-        hasSubstr findText "proof_only_xref_node" &&
-        !hasSubstr xrefText marker &&
-        !hasSubstr findText marker &&
-        !hasSubstr xrefText "defaultStatement" &&
-        !hasSubstr findText "defaultStatement" do
-      throw <| IO.userError "Exported xref.json or find/index.html leaked omitted statement marker"
+        !hasSubstr xrefText marker && !hasSubstr xrefText "defaultStatement" do
+      throw <| IO.userError "Unexpected public cross-reference data"
 
 section PlacementRetraversal
 open Informal

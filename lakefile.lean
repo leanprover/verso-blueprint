@@ -1,13 +1,13 @@
 import Lake
 open Lake DSL
 
--- Pin the matching Lean 4.37-rc2 dependency stack.
-require verso from git "https://github.com/leanprover/verso"@"v4.37.0-rc2"
-require «verso-slides» from git "https://github.com/leanprover/verso-slides"@"v4.37.0-rc2"
-require subverso from git "https://github.com/leanprover/subverso"@"verso-v4.37.0-rc2"
-require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.122"
-require lean_vir from git "https://github.com/leanprover/lean-vir"@"b68964c0b8fbe2f8f210d5193001b788ca916b34"
-require «verso-cast» from git "https://github.com/ejgallego/verso-cast"@"3b6bb41d0d3ff6e5f889d03445361ae1841cd5ff"
+-- Use the published VIR runtime for Lean 4.37.1 and the Verso 4.37 release.
+require verso from git "https://github.com/leanprover/verso"@"v4.37.0"
+require «verso-slides» from git "https://github.com/leanprover/verso-slides"@"v4.37.0"
+require subverso from git "https://github.com/leanprover/subverso"@"verso-v4.37.0"
+require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.123"
+require lean_vir from git "https://github.com/leanprover/lean-vir"@"18e93e5d9e06be19e9d2632783af710c03754dc7"
+require «verso-cast» from git "https://github.com/ejgallego/verso-cast"@"94b06e1cabf5819cf16984b627300b507c76ca62"
 require rosetta from git "https://github.com/ejgallego/rosetta"@"0c16f8181db0850dd8e5009cf8477dcaea27b576"
 require «verso-rosetta» from git "https://github.com/ejgallego/rosetta"@"0c16f8181db0850dd8e5009cf8477dcaea27b576" / "verso"
 

@@ -1,4 +1,3 @@
-import { readJsonScript } from "../blueprint-graph-core.mjs";
 import { ensureBlueprintReactHost, getBlueprintProgram, registerBeforeProgramDispose } from "./blueprint-vir-client.mjs";
 import { escapeHtml, previewDebug } from "./preview-runtime-base.mjs";
 import { hydrateRenderedPreview, setTemplatePreviewDescriptorBinder } from "./preview-runtime-hydration.mjs";
@@ -103,7 +102,6 @@ function buildHostBridge(preview, expectedGen) {
   }
 
   return {
-    readJsonScript,
     ensureReactHost: ensureReactHostReady,
     loadManifestEntry: dataApi.loadManifestEntry,
     resolveLabel: dataApi.resolveLabel,

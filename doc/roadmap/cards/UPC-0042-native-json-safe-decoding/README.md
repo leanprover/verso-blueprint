@@ -1,15 +1,15 @@
 # UPC-0042 Native json-safe-v1 Decoding
 
-Status: open
+Status: resolved
 Kind: upstream-api
 Priority: medium
 Origin: upstream-lean-vir
-Last reviewed: 2026-12-19
+Last reviewed: 2026-12-20
 Owner: none
 Issue: none linked
 PR: [lean-vir#353](https://github.com/leanprover/lean-vir/pull/353)
-Upstream timing: next lean-vir pin bump
-Removal target: the `Informal.PreviewBody.Read` namespace and `readChunk` in `src/VersoBlueprint/PreviewBody.lean`
+Upstream timing: available in v4.37.1
+Removal target: the `Informal.PreviewBody.Read` namespace and handwritten `readChunk` in `src/VersoBlueprint/PreviewBody.lean`
 Related cards: none
 
 ## Summary
@@ -18,26 +18,17 @@ Derive a native decoder from `Lean.Json` for VIR's `json-safe-v1`
 representation, the inverse of the `ToJsonSafe` writer that
 `Vir.Interface.JsonSafeWriter.generate` derives.
 
-## Impact
+## Resolution
 
-Blueprint writes typed prose and declaration snippets with derived encoders.
-The pinned browser decoder consumes `Js.Any`. Native grafts and Slides still
-use a handwritten reader for prose and cached HTML for declarations. The
-prose reader must track each constructor and field name the writer emits.
+VIR #353 provides `Vir.Interface.JsonSafeReader.generate`. Blueprint derives
+native readers beside the writers for prose chunks, declaration rows and
+declaration chunks. The native prose path uses the generated reader. The
+declaration tests check byte-for-byte re-encoding and semantic validation.
 
-## Roadmap Decision
-
-At a compatible VIR pin, generate native readers for `ManualBodyChunk` and
-`ManualDeclChunk` with `Vir.Interface.JsonSafeReader.generate`. Replace
-the handwritten prose decoder and retain the byte-for-byte round-trip test.
-Validate decoded declarations with `validateManualChunk` before indexing them
-with `Informal.DeclSnippet.Lookup.ofChunks`. Resolve canonical rows from the
-manifest and render occurrence overrides with `PreviewManifest.renderFacetCode`.
-
-Before dropping declaration fragments, confirm that regenerated hovers reuse
-the published IDs and that inline panels still render in mixed groups. A
-persisted hover contains raw HTML while a newly rendered hover can be a
-structured tree with the same markup.
+Graft and Slides still read cached declaration HTML. Removing it requires
+replaying occurrence overrides with `PreviewManifest.renderFacetCode` and
+checking that rendered hovers reuse published IDs, including in mixed groups.
+This is a separate rendering change.
 
 ## Reproduction Status
 
@@ -66,12 +57,6 @@ control. The trial used the current writer and the upstream reader modules.
 
 - `tests/VersoBlueprintTests/BlueprintGraft.lean` (occurrence replay)
 - `tests/VersoBlueprintTests/BlueprintPreviewBody.lean` (prose round trips)
-- `src/VersoBlueprint/PreviewBody.lean` (`encodeChunk`, `Read`, `readChunk`)
-- `.lake/packages/lean_vir/Vir/Compiler/Interface/JsonSafeDecoder.lean`
-
-## Current Workaround
-
-- `Informal.PreviewBody.Read` decodes `Manual` blocks and inlines by hand,
-  failing on block extensions, which typed bodies never contain.
-- Delete it and `readChunk`'s hand-written record reader once lean-vir derives
-  the native decoder.
+- `tests/VersoBlueprintTests/DeclSnippet.lean` (declaration round trips)
+- `src/VersoBlueprint/PreviewBody.lean` (`encodeChunk`, `readChunk`)
+- `src/VersoBlueprint/DeclSnippet.lean` (`encodeDeclChunk`, `readDeclChunk`)

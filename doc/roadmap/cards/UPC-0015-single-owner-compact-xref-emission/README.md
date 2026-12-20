@@ -15,8 +15,7 @@ Related cards: UPC-0001, UPC-0002, UPC-0016
 ## Summary
 
 Verso Manual HTML should construct, serialize, and write each output mode's
-`xref.json` once. The find-page emitter should consume the already-serialized
-payload supplied by its caller, and the single serialization owner should use
+`xref.json` once. The find page fetches that file. The single serialization owner should use
 `Lean.Json.compress` instead of the generic pretty printer.
 
 ## Impact
@@ -63,15 +62,11 @@ traversal, generation, serialization, and file writes were included. Direct
 ## Preliminary Analysis
 
 The outer Manual `emitHtml` dispatcher calls `emitXrefsJson` before immediate
-HTML emission and before saving delayed state. The single-page and multi-page
-emitters then read that file and pass its contents to `emitFindHtml`, but
-`emitFindHtml` calls `emitXrefsJson` again before using the supplied string.
-
-Removing the inner call also preserves delayed and resumed rendering: delayed
-generation writes the file before saving state, while resumed generation must
-successfully read the file before it can render the find page. The remaining
-serializer currently uses `toString`; `Json.compress` produced the same bytes
-for the measured FLT value without building or laying out a format tree.
+HTML emission and before saving delayed state. In Verso v4.37.0, both HTML
+emitters call `emitFindHtml`, which calls `emitXrefsJson` again. The find page
+now fetches the file in the browser. A change to remove the inner write should
+also exercise resumed rendering. The serializer uses `toString`. On the FLT
+fixture `Json.compress` produced the same bytes without building a format tree.
 
 The current generated C corroborates the source mechanism: `emitXrefsJson`
 calls `Lean.Json.pretty` with width 80, and `emitFindHtml` calls
@@ -101,7 +96,7 @@ not part of this xref patch stack.
 
 - Each single-page or multi-page output mode has one `xref.json` construction,
   serialization, and write owner.
-- The find page embeds the same serialized value that was written to disk.
+- The find page fetches the public file without embedding a second copy.
 - Immediate, delayed, and resumed generation remain valid.
 - Parsed xref data and generated find behavior remain unchanged.
 
@@ -144,5 +139,5 @@ headless find query resolved successfully.
 There is no Blueprint-local workaround for the redundant generic work. Local
 profiling prototypes demonstrated both source changes, and their evidence is
 recoverable even though the original local Git objects are gone. Blueprint's
-separate public-domain filtering and find-page rewrite remain owned by
+separate public-domain filtering remains owned by
 UPC-0001.

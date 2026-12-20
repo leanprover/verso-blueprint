@@ -2,6 +2,14 @@
 
 This guide covers upgrading an existing Verso Blueprint project from the `v4.36.0` line to the `v4.37` realization model.
 
+## Lean and the browser runtime
+
+Use `leanprover/lean4:v4.37.1` for the v4.37.0 branch. Update your Lake
+dependencies together, including any direct overrides of `lean_vir` and
+`verso-cast`. Match the revisions in Blueprint's `lakefile.lean`. Regenerate
+your site with `lake exe vbp build` to publish the matching VIR runtime and
+program packs together. The new native readers use the existing chunk format.
+
 ## Generated output directories
 
 On your first rebuild after adopting generated directory markers, use a new
