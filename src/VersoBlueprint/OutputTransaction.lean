@@ -13,6 +13,8 @@ open System Lean
 
 def markerName : String := ".vbp-generated.json"
 
+private def backupName := "old"
+
 /-- Inventory paths relative to one generated directory. A trailing slash denotes
 a directory. Links are leaves, including links to other directories. -/
 private def inventory (root : FilePath) : IO (Array String) := do
@@ -110,7 +112,7 @@ private def reclaim (parent : FilePath) (tag : String) (destination : FilePath) 
   for entry in ← parent.readDir do
     unless entry.fileName.startsWith tag do continue
     unless (← entry.path.symlinkMetadata).type == .dir do continue
-    if (← symlinkMetadataIfExists (entry.path / "old")).isSome then continue
+    if (← symlinkMetadataIfExists (entry.path / backupName)).isSome then continue
     let owner := entry.path / ".vbp-stage"
     let some metadata ← symlinkMetadataIfExists owner | continue
     unless metadata.type == .file do continue
@@ -141,6 +143,9 @@ def Internal.runWithRename (rename : FilePath → FilePath → IO Unit)
     try
       unless System.Platform.isWindows do
         IO.setAccessRights dir { user := { read := true, write := true, execution := true } }
+      -- A first build may stage outside an ignored output parent. Keep Git
+      -- provenance clean during generation without hiding recovery backups.
+      IO.FS.writeFile (dir / ".gitignore") s!"/*\n!/{backupName}/\n"
       IO.FS.writeFile (dir / ".vbp-stage") destination.toString
       IO.FS.createDir fresh
       let code ← generate
@@ -150,7 +155,7 @@ def Internal.runWithRename (rename : FilePath → FilePath → IO Unit)
         rename source target
         moves.modify ((source, target) :: ·)
       let warnings ← try
-          publish move destination fresh (dir / "old") deck
+          publish move destination fresh (dir / backupName) deck
         catch error =>
           let failures ← rollback rename (← moves.get)
           if failures.isEmpty then throw error

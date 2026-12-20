@@ -273,6 +273,9 @@ def main() -> int:
                 "  let code ← Informal.PreviewManifest.blueprintMainWithPreviewData doc renderArgs\n"
                 "    (by exact extension_impls%) (config := cfg) (model := model)\n"
                 "  if code != 0 then return code\n"
+                # Observe provenance while the staging tree and handoff still exist.
+                '  let status ← IO.Process.run { cmd := "git", args := #["status", "--porcelain"] }\n'
+                '  IO.println ("git-status=" ++ (Lean.toJson status).compress)\n'
                 "  if mode == \"v2-fail-post\" then\n"
                 "    IO.eprintln \"post-render validation failed\"\n"
                 "    return 17\n"
@@ -287,20 +290,44 @@ def main() -> int:
             alt_tmp = root / "alt-tmp"
             alt_tmp.mkdir()
 
-            def run_vbp_build(mode: str, output_arg: str, *, shadow_env: bool = False) -> subprocess.CompletedProcess[str]:
+            subprocess.run(["git", "init", "-q"], cwd=post_fail, check=True)
+            (post_fail / ".git/info/exclude").write_text(
+                "/.lake/\n/lakefile.toml\n/lean-toolchain\n/lake-manifest.json\n"
+                "/PostRenderMain.lean\n/mode.txt\n/_out/\n/site/\n/single-site/\n",
+                encoding="utf-8",
+            )
+
+            def run_vbp_build(mode: str, output_arg: str | None = None, *,
+                              shadow_env: bool = False, expected_status: str = "") -> subprocess.CompletedProcess[str]:
                 (post_fail / "mode.txt").write_text(mode, encoding="utf-8")
                 env = dict(os.environ)
                 if shadow_env:
                     env["TMPDIR"] = str(alt_tmp)
                     env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
-                return subprocess.run(
-                    [str(LEAN_LOW_PRIORITY), "lake", "env", str(VBP), "build", "--output", output_arg],
+                cmd = [str(LEAN_LOW_PRIORITY), "lake", "env", str(VBP), "build"]
+                if output_arg is not None:
+                    cmd.extend(["--output", output_arg])
+                result = subprocess.run(
+                    cmd,
                     cwd=post_fail,
                     env=env,
                     check=False,
                     text=True,
                     capture_output=True,
                 )
+                if result.returncode in (0, 17) and f"git-status={json.dumps(expected_status)}" not in result.stdout.splitlines():
+                    raise SystemExit(f"unexpected generator Git status for {mode}: {result.stdout}")
+                return result
+
+            # First build stages above the ignored, missing _out/ parent.
+            # A failed attempt must leave neither output nor its missing parent.
+            failed = run_vbp_build("v2-fail-post")
+            if failed.returncode != 17 or (post_fail / "_out").exists() or list(post_fail.glob(".vbp-build-*")):
+                raise SystemExit(f"failed first build left output or failed unexpectedly: {failed.stderr}")
+            for _ in range(2):
+                default = run_vbp_build("v1")
+                if default.returncode or not (post_fail / "_out/site/html-multi/index.html").is_file():
+                    raise SystemExit(f"default build failed: {default.stderr}")
 
             r1 = run_vbp_build("v1", "site")
             if r1.returncode != 0:
@@ -331,7 +358,10 @@ def main() -> int:
                 }
 
             previous = published_files()
-            r2 = run_vbp_build("v2-fail-post", "site")
+            proof = post_fail / "new-proof.lean"
+            proof.write_text("def exampleValue := 0\n", encoding="utf-8")
+            r2 = run_vbp_build("v2-fail-post", "site", expected_status="?? new-proof.lean\n")
+            proof.unlink()
             if r2.returncode != 17:
                 raise SystemExit(f"expected exit 17 from post-render failure, got {r2.returncode}: {r2.stderr}")
             if published_files() != previous or list(post_fail.glob(".vbp-build-*")):
