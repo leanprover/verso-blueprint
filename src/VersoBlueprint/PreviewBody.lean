@@ -105,31 +105,10 @@ partial def isBlank (blocks : Array PreviewSource.ManualBlock) : Bool :=
     | .concat children => isBlank children
     | _ => false
 
-/-- An encoded body chunk ready to write to `previewBodyStore.directory`. -/
-structure PackedChunk where
-  chunkName : String
-  revision : String
-  json : String
-deriving Repr
-
-/-- Pack bodies into bounded, content-hashed chunks and return each key's locator. -/
+/-- Pack bodies into `previewBodyStore` and return each key's locator. -/
 def pack (bodies : Array (String × Array PreviewSource.ManualBlock)) (perChunk : Nat := 32) :
-    Array PackedChunk × Std.HashMap String ChunkLocator := Id.run do
-  let sorted := bodies.qsort (·.1 < ·.1)
-  let limit := max 1 perChunk
-  let mut chunks := #[]
-  let mut locators := {}
-  let mut start := 0
-  while start < sorted.size do
-    let records := sorted.extract start (start + limit)
-    let json := encodeChunk { records }
-    let revision := VersoBlueprint.DeclSnippet.contentRevisionHex json
-    let chunkName := VersoBlueprint.previewBodyStore.chunkName chunks.size revision
-    chunks := chunks.push { chunkName, revision, json }
-    for (key, _) in records do
-      locators := locators.insert key { chunkName, revision, recordKey := key }
-    start := start + limit
-  return (chunks, locators)
+    Array VersoBlueprint.PackedChunk × Std.HashMap String ChunkLocator :=
+  VersoBlueprint.previewBodyStore.pack (fun records => encodeChunk { records }) bodies perChunk
 
 /-! ## Native reading and rendering
 
@@ -138,18 +117,8 @@ receives in the browser. Reading a saved site requires no traversal state. -/
 
 /-- Typed bodies by record key, from the chunk files of a generated data directory. -/
 def readBodies (dataDir : System.FilePath) (locators : Array ChunkLocator) :
-    IO (Std.HashMap String (Array PreviewSource.ManualBlock)) := do
-  let mut bodies := {}
-  let mut read : Std.HashSet String := {}
-  for loc in locators do
-    if read.contains loc.chunkName then continue
-    read := read.insert loc.chunkName
-    let path := dataDir / VersoBlueprint.previewBodyStore.directory / loc.chunkName
-    let json ← IO.ofExcept <| Json.parse (← IO.FS.readFile path)
-    let chunk ← IO.ofExcept <| (readChunk json).mapError (s!"Blueprint body chunk {path}: " ++ ·)
-    for (key, blocks) in chunk.records do
-      bodies := bodies.insert key blocks
-  return bodies
+    IO (Std.HashMap String (Array PreviewSource.ManualBlock)) :=
+  VersoBlueprint.previewBodyStore.read (fun json => (readChunk json).map (·.records)) dataDir locators
 
 /-- The native rendering of a resolved reference, the HTML `Inline.informal` renders. -/
 def resolvedReferenceDescr : InlineDescr where

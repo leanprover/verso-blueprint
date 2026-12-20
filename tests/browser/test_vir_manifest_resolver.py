@@ -719,7 +719,7 @@ def test_data_api_large_manifest_stays_instant_with_zero_copy_handles(page, vir_
             groups: [],
             nodes,
             frontier: {realizations, proofTargets: [], uses: [], actions: [], relations: [], requirements: [], sourceDiagnostics: []},
-            realizationDocuments: [{digest: 'shared', text: heavyBlob}],
+            realizationDocuments: [],
             completion: {
                 blueprint: { satisfied: 2 * nodes.length, total: 2 * nodes.length },
                 nodes: { satisfied: nodes.length, total: nodes.length }, unassessedNodes: 0,

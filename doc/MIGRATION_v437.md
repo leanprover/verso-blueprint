@@ -177,7 +177,7 @@ After upgrading, `lake exe vbp query work-queue` can shrink even when the same t
 - **Blocked native nodes** whose prerequisites lack complete native contracts (for example, a prose-only prerequisite or an unfinished proof-axis dependency) are omitted from `query work-queue` when no sibling native check is ready. The blocker remains visible on the node's own status report.
 - **Missing or unusable external declarations** appear in `frontier.sourceDiagnostics` and no longer create a ready queue step. Summary group health and coverage count these unfinished checks as blocked when the node has no other ready native work.
 
-The current internal manifest schema is **41** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
+The current internal manifest schema is **43** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
 Saved `--delay-html` and `--delay-html-multi` checkpoints now use version 4 and bind the manifest and graph schema versions. Regenerate older checkpoints before resuming.
 
 `vbp query frontier` review paths now reach the review requirement itself.
@@ -728,7 +728,8 @@ to `PreviewManifest.Entry.blockData`.
 
 The default `vbp query realizations <label>` response omits document text.
 Pass `--full` to read it. In a generated manifest, follow each selected
-document's `digest` into `realizationDocuments`. Keep selections in authored
+document's `digest` into `realizationDocuments` (since schema 43, a locator
+into the document store). Keep selections in authored
 order even when they share a digest. A null digest denotes content rendered
 separately. Existing saved sites need regeneration.
 
@@ -768,3 +769,45 @@ to these queries or [the Lean panel API](API.md#reading-dependencies-and-groups)
 - `Informal.Relation.GroupMetadata` is shared by the site catalog and the
   graph model. It replaces `Informal.Graph.GroupMetadata`. Finalized graph
   data still has its own child list and stays at schema 12.
+
+## Generated realizations, link addresses and manifest schema 43
+
+Regenerate sites and rebuild compiled document generators. Realization records
+carry `generated`, which is true when ordinary capture produced the realization
+rather than an author. Use the shared rules instead of testing fields yourself:
+`row.isOrdinaryNative` for a native Lean owner that the heading's Lean mark
+checks, and `row.isOwnBlockProse` for the prose of the node's own block.
+`Informal.RealizationDisplay.Realization` has the same two methods.
+
+An authored Verso alternative, and Verso prose that another project produced,
+now carry a document `digest` and text. Only Lean code and the Verso prose
+of the node's own block have no digest.
+
+Document text moved out of the manifest into a chunk store,
+`-verso-data/documents/` (`VersoBlueprint.realizationDocumentStore`). The
+manifest's `realizationDocuments` is now an array of chunk locators, one per
+digest in `recordKey`. Deploy and copy `documents/` with the rest of
+`-verso-data/`; slide decks copy it already (`VersoBlueprint.chunkStores`).
+Read texts with `Informal.RealizationDocuments.readTexts` instead of
+`File.realizationDocumentIndex`, which is gone. Query plans take a
+`QueryInput`, an index with the texts the plan reads; build it with
+`Vbp.readQueryInput`, or pass `file.index`, which coerces to one. `contentRevisionHex` moved
+from `VersoBlueprint.DeclSnippet` to `VersoBlueprint`, beside the generic
+`ChunkStore.pack` and `ChunkStore.read`.
+
+A display link has an `address`: the first 12 hex digits of the SHA-256 of its
+typed key (`RealizationDisplay.linkAddress`), which does not change when other links
+are added, reordered or retired. Generation and the manifest reader reject a site
+where two links share one (`checkLinkAddresses`); rename one of them. `name` is
+for display and need not be unique. A `link` or `claim` requirement reference names the link by its
+`address` in `subject` and by its display name in the new `link` field. Query
+rows that name a relation, compact or full, carry the same `address` beside its
+`key`.
+
+`Informal.Realizations.Assessment.Completion.outstandingBesideMark` lists, per node, the
+unfinished requests a card shows beside its Lean mark. It leaves out what the mark
+reports: the result of the node's ordinary native realizations, and the existence of
+the ends of policy obligations and of relations between ordinary native code. A
+request about a relation is listed on the card of every node the relation has a
+semantic end in, even when completion attributes it to no node. `Request.about`
+gives the subject a request concerns.

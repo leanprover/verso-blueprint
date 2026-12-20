@@ -581,8 +581,7 @@ def query (args : List String) : IO UInt32 := do
             pure 0
         | .ok (some plan) =>
             try
-              let manifest ← VersoBlueprint.Vbp.readManifestForSite opts.site
-              match plan.run manifest.index with
+              match plan.run (← VersoBlueprint.Vbp.readQueryInput opts.site plan) with
               | .ok json =>
                   printJson json
                   pure 0

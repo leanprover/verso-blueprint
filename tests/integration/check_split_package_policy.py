@@ -168,9 +168,18 @@ run_cmd liftTermElabM do
       bodyless := some { label, title := node.title }
       assessment := assessments.get? label
       completion := completion.byNode[label]? }
+  -- The manifest locates its document texts in the site's store, which readers check.
+  let .ok (documentChunks, realizationDocuments) := RealizationDocuments.pack realizationDocuments
+    | throwError "Realization document store rejected"
   let manifest : Informal.PreviewManifest.File := {
     nodes, frontier, realizationDocuments, completion := some completion.progress }
   IO.FS.writeFile MANIFEST_PATH (toJson manifest).pretty
+  let some dataDir := (System.FilePath.mk MANIFEST_PATH).parent
+    | throwError "Manifest path has no data directory"
+  let store := dataDir / VersoBlueprint.realizationDocumentStore.directory
+  IO.FS.createDirAll store
+  for chunk in documentChunks do
+    IO.FS.writeFile (store / chunk.chunkName) chunk.json
 """
 
 MANUAL_B = """import SplitManual

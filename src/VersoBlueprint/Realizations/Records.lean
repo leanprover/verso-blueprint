@@ -223,6 +223,8 @@ structure RealizationRow where
   /-- First source format when the node is outside the published pages. -/
   externalFormat? : Option Name := none
   planned : Bool := false
+  /-- Ordinary capture generated it, rather than an author. -/
+  generated : Bool := false
   project : String
   declarations : Array String := #[]
   documents : Array RealizationDocuments.Selection := #[]
@@ -231,6 +233,14 @@ structure RealizationRow where
   issues : Array Issue := #[]
   witnesses : Array TranslationKey := #[]
   deriving Inhabited, Repr, ToJson, FromJson
+
+/-- See `Realizations.isOrdinaryNative`. -/
+def RealizationRow.isOrdinaryNative (row : RealizationRow) : Bool :=
+  Realizations.isOrdinaryNative row.generated row.key row.system !row.declarations.isEmpty
+
+/-- See `Realizations.isOwnBlockProse`. -/
+def RealizationRow.isOwnBlockProse (row : RealizationRow) : Bool :=
+  Realizations.isOwnBlockProse row.generated row.key (row.key.producedBy row.project)
 
 structure ProofRequest where
   key : RequirementKey
@@ -359,6 +369,7 @@ def records (r : Registry) (specifications : Std.HashMap RealizationKey (Array N
     let standing := r.standingFor subject
     let required := model.requirements
     { key := model.key, system := model.context.system, planned := model.isPlanned
+      generated := r.isGeneratedRealization model.key
       project := model.context.project.toString (escape := false)
       declarations := model.declarations.map (·.object.native)
       documents := model.documents.map (docs.selections[·]!)

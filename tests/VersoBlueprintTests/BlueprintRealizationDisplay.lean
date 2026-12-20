@@ -7,6 +7,7 @@ import VersoBlueprintTests.BlueprintAssessmentSnapshot.Owner
 import VersoBlueprint.Realizations.Authoring
 import VersoBlueprint.Realizations.Assessment
 import VersoBlueprint.Informal.RealizationDisplay
+import VersoBlueprint.Informal.RealizationDocuments.Store
 
 /-! The display projection of the assessment snapshot fixture: one node with
 Lean and Verso realizations, proves links, and a correspondence whose claim needs
@@ -349,6 +350,20 @@ run_cmd liftTermElabM do
         !e.current && e.mismatch == "stale-content" && e.note == "MOCK test judgment; not a human review") &&
       r.reasons.all (fun reason => reason.code == "stale-content" && (reason.message.splitOn "MOCK").length == 1))
     s!"Unexpected stale review evidence: {repr review}"
+  -- A claim's requirement names its link by the link's address, and by its name for display.
+  ensure (review.all fun r => r.ref.kind == "claim" && r.ref.subject == correspondence.address &&
+      r.ref.link == correspondence.name && correspondence.address == RealizationDisplay.linkAddress correspondence.key &&
+      native.address != correspondence.address)
+    s!"A claim's requirement must address its link by the link's key: {repr (review.map (·.ref))}"
+  -- Two projects can name a link alike on one node; their addresses differ.
+  ensure (RealizationDisplay.linkAddress (.authored `P `formalization) !=
+      RealizationDisplay.linkAddress (.authored `Q `formalization))
+    "Links named alike in two projects need distinct addresses"
+  -- An address is a short hex prefix, fit for a URL, and the site's links pass the
+  -- uniqueness check every manifest gets.
+  ensure (correspondence.address.length == RealizationDisplay.linkAddressLength &&
+      correspondence.address.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f'))
+    s!"A link address must be {RealizationDisplay.linkAddressLength} lowercase hex digits: {correspondence.address}"
   -- Native evidence lists the axioms the checked proof relies on.
   let some leanProof := node.realizations.find? (·.slug == "lean.proof") | throwError "Missing lean.proof"
   ensure (leanProof.requirements.any fun r => r.evidence.any fun e => e.kind == "check" && e.outcome == "passed")
@@ -433,6 +448,21 @@ private def input (keys : Array DocumentKey) (other : String) : Input := {
   realizations := #[add `account { key, context := ctx, body := .materialized #[] keys, required := #[review] }]
   requirements := #[add `rule { key := review, expected := .review `faithful `Alice }] }
 
+/-- The texts a packed store holds, read back through its chunk codec. -/
+private def storedTexts (payloads : Array RealizationDocuments.Payload) :
+    TermElabM (Std.HashMap String String) := do
+  let .ok (chunks, locators) := RealizationDocuments.pack payloads | throwError "Document store rejected"
+  ensure (locators.map (·.recordKey) == (payloads.map (·.digest)).qsort (· < ·)) "Locators must follow digest order"
+  let mut texts := {}
+  for chunk in chunks do
+    let .ok json := Json.parse chunk.json | throwError "Unreadable document chunk"
+    let .ok decoded := RealizationDocuments.readChunk json | throwError "Undecodable document chunk"
+    for (digest, text) in decoded.records do
+      ensure (locators.any fun loc => loc.recordKey == digest && loc.chunkName == chunk.chunkName)
+        "A locator must name the chunk holding its text"
+      texts := texts.insert digest text
+  return texts
+
 private def project (keys : Array DocumentKey) (text := "other\n") :
     TermElabM (Option ContentBinding × Array RealizationDocuments.Selection × Array RealizationDocuments.Payload) := do
   let .ok registry := admit (input keys text) | throwError "Document fixture rejected"
@@ -440,11 +470,13 @@ private def project (keys : Array DocumentKey) (text := "other\n") :
   let node := (RealizationDisplay.Index.ofRecords records).node `X
   let #[row] := node.realizations | throwError "Missing realization"
   let used := records.documentDigests
-  ensure (RealizationDocuments.validate payloads used).isOk "Invalid document table"
-  ensure (RealizationDocuments.validate #[] used).toOption.isNone "Accepted a missing payload"
-  ensure (RealizationDocuments.validate (payloads.modify 0 fun p => { p with text := "wrong" }) used).toOption.isNone
+  let .ok (_, locators) := RealizationDocuments.pack payloads | throwError "Document store rejected"
+  ensure (RealizationDocuments.validate locators used).isOk "Invalid document locators"
+  ensure (RealizationDocuments.validate #[] used).toOption.isNone "Accepted a missing document"
+  ensure (RealizationDocuments.validate (locators ++ locators) used).toOption.isNone "Accepted a duplicate locator"
+  ensure (RealizationDocuments.pack (payloads.modify 0 fun p => { p with text := "wrong" })).toOption.isNone
     "Accepted a mismatched digest"
-  let bodies := RealizationDocuments.index payloads
+  let bodies ← storedTexts payloads
   ensure (!((toJson node).compress.contains "private-root")) "Leaked a private document path"
   ensure (row.documents.map (fun d => d.digest.bind (bodies[·]?)) ==
     keys.map (fun k => (registry.document? k).map (·.text))) "Selection order or contents changed"
@@ -462,33 +494,54 @@ run_cmd liftTermElabM do
   ensure (reversed == ordered.swapIfInBounds 0 1 && empty.map (·.selection) == ordered.map (·.selection) &&
     empty[2]!.digest != ordered[2]!.digest) "Selection identity depends on position or content"
 
--- Equal bytes do not turn separately rendered content into an external payload.
+-- Equal bytes do not turn separately rendered content into an external payload:
+-- Lean code, and the Verso prose of a node's own block. An authored Verso
+-- alternative, or Verso prose another project produced, has no block, so it keeps
+-- its text.
 run_cmd liftTermElabM do
   let verso : DocumentKey := ⟨ctx, "notes.verso"⟩
+  let ownVerso : DocumentKey := ⟨ctx, "own.verso"⟩
+  let otherVerso : DocumentKey := ⟨ctx, "other.verso"⟩
   let native : DocumentKey := ⟨Context.forSystem `lean `Library, "Notes.lean"⟩
-  let account (format : Name) (doc : DocumentKey) : Realization :=
-    { key := { key with format }, context := doc.context, body := .materialized #[] #[doc] }
+  let account (format : Name) (doc : DocumentKey) (origin := key.origin) : Realization :=
+    { key := { key with format, origin }, context := doc.context, body := .materialized #[] #[doc] }
+  let generated (id : Name) (value : Realization) : Contribution Realization :=
+    ⟨{ id, moduleName := `Probe, generated := true }, value⟩
   let base := input #[first] "other"
+  -- The block's own prose comes from the context's project; `key.origin` is another.
+  let own := account `verso ownVerso (origin := `Library)
   let .ok registry := admit { base with
     documents := base.documents ++ #[
       add `proseDoc { key := verso, format := `verso, text := sharedText },
+      add `ownDoc { key := ownVerso, format := `verso, text := "own\n" },
+      add `otherDoc { key := otherVerso, format := `verso, text := "other project\n" },
       -- The context determines native rendering, even with a generic text format.
       add `nativeDoc { key := native, format := `text, text := sharedText }]
     realizations := base.realizations ++ #[
-      add `prose (account `verso verso), add `native (account `lean native)] }
+      add `prose (account `verso verso), generated `own own,
+      generated `other { account `verso otherVerso with key := { key with format := `verso, role := `proof } },
+      add `native (account `lean native)] }
     | throwError "Separately rendered document fixture rejected"
   let (records, payloads) := Frontier.records registry {} {}
   let index := RealizationDisplay.Index.ofRecords records
   let keys := registry.realizations.map (·.key)
   ensure (records.realizations.map (·.key) == keys && keys == canonical keys)
     "Display records must keep the canonical key order from admission"
-  let docs := (index.node key.node).realizations.flatMap (·.documents)
-  let #[payload] := payloads | throwError "Expected only the Markdown payload"
-  ensure (payload.text == sharedText && docs.size == 3 &&
-    docs.any (fun d => d.format == `markdown && d.digest == some payload.digest) &&
-    docs.any (fun d => d.format == `verso && d.digest.isNone) &&
-    docs.any (fun d => d.name == "Notes.lean" && d.digest.isNone))
-    "Lean and Verso must retain selections without referring to identical external text"
+  let rows := (index.node key.node).realizations
+  let docs := rows.flatMap (·.documents)
+  let digestOf (name : String) := (docs.find? (·.name == name)).bind (·.digest)
+  let bodies ← storedTexts payloads
+  ensure (payloads.size == 2 && digestOf "notes.md" == digestOf "notes.verso" &&
+    (digestOf "notes.md" >>= (bodies[·]?)) == some sharedText &&
+    (digestOf "other.verso" >>= (bodies[·]?)) == some "other project\n")
+    "Authored Verso and other projects' Verso keep their text, sharing equal bytes"
+  ensure ((docs.find? (·.name == "own.verso")).any (·.digest.isNone) &&
+    (docs.find? (·.name == "Notes.lean")).any (·.digest.isNone))
+    "Lean and the own block's Verso must retain selections without referring to identical external text"
+  ensure ((rows.filter (·.isOwnBlockProse)).map (·.key) == #[own.key])
+    "Only the generated prose of the producing project is the block's own"
+  ensure ((records.realizations.filter (·.isOwnBlockProse)).map (·.key) == #[own.key])
+    "Saved rows and display realizations share the own-block rule"
 
 end DocumentSelections
 

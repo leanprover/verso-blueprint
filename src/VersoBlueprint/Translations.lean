@@ -235,6 +235,7 @@ structure Registry where
   private realizationIndex : Std.HashMap RealizationKey Realization
   private ordinaryNativeByNode : Std.HashMap Name (Array Realization)
   private ordinaryNativeKeys : Std.HashSet RealizationKey
+  private generatedKeys : Std.HashSet RealizationKey
   private declarationSubjectIndex : Std.HashSet (RealizationKey × ObjectKey)
   private effectiveVocab : Vocab
   private vocabIndex : Std.HashMap (Name × Name) (Array Name)
@@ -298,6 +299,10 @@ def Registry.ordinaryNativeRealizationsFor (r : Registry) (label : Name) : Array
 
 def Registry.isOrdinaryNativeRealization (r : Registry) (key : RealizationKey) : Bool :=
   r.ordinaryNativeKeys.contains key
+
+/-- Whether ordinary capture generated the realization, rather than an author. -/
+def Registry.isGeneratedRealization (r : Registry) (key : RealizationKey) : Bool :=
+  r.generatedKeys.contains key
 
 def Registry.translation? (r : Registry) (key : TranslationKey) : Option Translation := r.translationIndex[key]?
 def Registry.requirement? (r : Registry) (key : RequirementKey) : Option Requirement := r.requirementIndex[key]?
@@ -1365,8 +1370,10 @@ private def admitCore (input : Input) (demandDriven : Bool)
   let ordinaryNativeByNode := ordinaryNativeByNode input.realizations
   let ordinaryNativeKeys := ordinaryNativeByNode.fold (fun keys _ models =>
     models.foldl (fun keys model => keys.insert model.key) keys) ({} : Std.HashSet RealizationKey)
+  let generatedKeys := input.realizations.foldl (init := ({} : Std.HashSet RealizationKey)) fun keys record =>
+    if record.provenance.generated then keys.insert record.value.key else keys
   let r : Registry := {
-    input, ordinaryNativeByNode, ordinaryNativeKeys, effectiveVocab, vocabIndex := effectiveVocab.index
+    input, ordinaryNativeByNode, ordinaryNativeKeys, generatedKeys, effectiveVocab, vocabIndex := effectiveVocab.index
     retiredByHolder, retiredKeys, endpointRoles := input.endpointRoles baseClassificationIndex
     proofTargetKeys := input.proofTargets
     reviewSelectionIndex, reviewSelectionValues := values input.reviewSelections

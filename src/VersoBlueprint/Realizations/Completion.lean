@@ -100,6 +100,46 @@ def Outstanding.node? (item : Outstanding) : Option Name :=
       acc ← visit acc { request := .correspondence row.key, result, relation? := some row }
   return acc
 
+/-- The subject a request is about: its own, its requirement's, or its relation's. -/
+def Request.about : Request → Subject
+  | .subject about => about
+  | .requirement key => key.subject
+  | .coverage key | .correspondence key => .translation key
+
+/-- The unfinished requests each node's card lists beside its Lean mark. The mark
+reports two things, which the card leaves out: the result of the node's ordinary
+native realizations, and whether a relation's ends exist and check when the relation
+is a policy obligation or relates only ordinary native code. Everything else is
+listed: reviews and other requirements, even on native code, and authored relations.
+A request about a realization goes to its node's card. A request about a relation
+goes to the card of every node it has a semantic end in, since each of those cards
+shows the link. This function owns that split: if the heading mark's rule changes,
+change it here too. -/
+def outstandingBesideMark (frontier : Frontier.Snapshot) : Std.HashMap Name (Array Outstanding) :=
+  let ordinary := frontier.realizations.foldl (init := ({} : Std.HashSet RealizationKey)) fun keys row =>
+    if row.isOrdinaryNative then keys.insert row.key else keys
+  let relations := frontier.relations.foldl (init := ({} : Std.HashMap TranslationKey Frontier.RelationIncidence))
+    fun byKey row => byKey.insert row.key row
+  let ends (key : TranslationKey) : Array RealizationKey :=
+    match relations[key]? with
+    | some row => Frontier.semanticKeys (row.source ++ row.target)
+    | none => #[]
+  let markReports (key : TranslationKey) : Bool :=
+    key.isPolicy || (let keys := ends key; !keys.isEmpty && keys.all ordinary.contains)
+  foldOutstandingM (m := Id) frontier {} fun byNode item => Id.run do
+    let labels : Array Name := match item.request, item.request.about with
+      | .subject _, Subject.realization key => if ordinary.contains key then #[] else #[key.node]
+      | .subject _, Subject.translation key | .coverage key, _ =>
+        if markReports key then #[] else (ends key).map (·.node)
+      | _, subject =>
+        match subject.realization?, subject.translation? with
+        | some key, _ => #[key.node]
+        | none, some key => (ends key).map (·.node)
+        | none, none => item.node?.toArray
+    let labels := if labels.isEmpty then labels else labels.toList.eraseDups.toArray
+    return labels.foldl (init := byNode) fun byNode label =>
+      byNode.alter label fun found => some ((found.getD #[]).push item)
+
 /-- Reconcile the sparse export with the totals a reader uses for pagination.
 Count all requests, including those without a page or a node. Only the producer
 decides which judgments to select and where to attribute them. -/

@@ -37,8 +37,10 @@ structure RequirementRef where
   node : String
   /-- `realization`, `declaration`, `link` or `claim`. -/
   kind : String
-  /-- The realization's slug, or the link's name. -/
+  /-- The realization's slug, or the link's `address`. -/
   subject : String
+  /-- The display name of the link of a `link` or `claim` requirement. -/
+  link : String := ""
   /-- The declaration of a `declaration` requirement. -/
   declaration : String := ""
   /-- The claim of a `claim` requirement. -/
@@ -94,6 +96,8 @@ structure Realization where
   key : Realizations.RealizationKey
   system : Option Name := none
   planned : Bool := false
+  /-- Ordinary capture generated it, rather than an author. -/
+  generated : Bool := false
   /-- Unique within the node: `<language>.<role>`, then `-2`, `-3`… for repeats,
   in realization-key order. -/
   slug : String
@@ -114,6 +118,14 @@ structure Realization where
   checkedThrough : Array String := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
+/-- See `Realizations.isOrdinaryNative`. -/
+def Realization.isOrdinaryNative (r : Realization) : Bool :=
+  Realizations.isOrdinaryNative r.generated r.key r.system !r.declarations.isEmpty
+
+/-- See `Realizations.isOwnBlockProse`. -/
+def Realization.isOwnBlockProse (r : Realization) : Bool :=
+  Realizations.isOwnBlockProse r.generated r.key (r.key.producedBy r.project)
+
 /-- A named claim of a link, such as "the prose statement corresponds to the Lean one". -/
 structure Claim where
   name : String
@@ -128,6 +140,8 @@ deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 /-- A directed relation between realizations, such as a proof proving a statement. -/
 structure Link where
   key : Realizations.TranslationKey
+  /-- Its stable address (`linkAddress`). `name` is for display and need not be unique. -/
+  address : String
   coverageResult : Option Validation.Status := none
   correspondenceResult : Option Validation.Status := none
   name : String
@@ -258,6 +272,26 @@ def Index.hasLink (index : Index) (tr : Frontier.RelationIncidence) : Bool :=
   !tr.key.isPolicy || !tr.required.isEmpty || !tr.claims.isEmpty ||
     tr.target.all fun ep => index.models[ep.realization]?.any (! ·.planned)
 
+/-- Hex digits of a link address: short enough for a URL, and 48 bits, so two links of
+one site share an address only by a collision `checkLinkAddresses` rejects. -/
+def linkAddressLength : Nat := 12
+
+/-- A link's address: the first `linkAddressLength` hex digits of the SHA-256 of its
+typed key, so it does not change when other links are added, reordered or retired.
+Card URLs, requirement references and queries all address a link by it. -/
+def linkAddress (key : Realizations.TranslationKey) : String :=
+  String.ofList ((SHA256.text (Validation.BindingEncoding.translationKey key).compress).toList.take linkAddressLength)
+
+/-- Reject a site whose relations include two links with one address, naming both. -/
+def checkLinkAddresses (relations : Array Frontier.RelationIncidence) : Except String Unit := do
+  let mut seen : Std.HashMap String Realizations.TranslationKey := {}
+  for row in relations do
+    let address := linkAddress row.key
+    if let some other := seen[address]? then
+      if other != row.key then
+        throw s!"links {(toJson other).compress} and {(toJson row.key).compress} share the address {address}; rename one"
+    seen := seen.insert address row.key
+
 private def displayLinkName (tr : Frontier.RelationIncidence) : String :=
   match tr.key with
   | .authored _ name => name.toString (escape := false)
@@ -339,7 +373,8 @@ private def Index.reviewers (index : Index) (required : Array Realizations.Requi
 
 private def Index.ref (index : Index) (key : Realizations.RequirementKey) : RequirementRef :=
   let name (n : Name) := n.toString (escape := false)
-  let linkAddress (link : Realizations.TranslationKey) :=
+  -- The node to look a link up by, and its display name.
+  let linkNode (link : Realizations.TranslationKey) :=
     match link with
     | .authored _ id =>
       let first := index.relations[link]? >>= fun tr => tr.source[0]?
@@ -358,11 +393,12 @@ private def Index.ref (index : Index) (key : Realizations.RequirementKey) : Requ
     { key, node := name realization.node, kind := "declaration", subject := index.slug realization "",
       declaration := object.native, name := title }
   | .translation link =>
-    let (node, subject) := linkAddress link
-    { key, node, kind := "link", subject, name := title }
+    let (node, display) := linkNode link
+    { key, node, kind := "link", subject := linkAddress link, link := display, name := title }
   | .claim claim =>
-    let (node, subject) := linkAddress claim.translation
-    { key, node, kind := "claim", subject, claim := name claim.name, name := title }
+    let (node, display) := linkNode claim.translation
+    { key, node, kind := "claim", subject := linkAddress claim.translation, link := display,
+      claim := name claim.name, name := title }
 
 /-- The registry's prefix for evidence that does not discharge its requirement. -/
 private def undischargedPrefix : String := "Evidence does not discharge requirement. "
@@ -445,7 +481,7 @@ private def Index.requirement (index : Index) (key : Realizations.RequirementKey
     | .proves witness => { base with kind := "proves", witness }
 
 private def Index.realization (index : Index) (row : Frontier.RealizationRow) : Realization := {
-  key := row.key, system := row.system, planned := row.planned
+  key := row.key, system := row.system, planned := row.planned, generated := row.generated
   slug := index.slug row.key ""
   language := (realizationLanguage row).toString (escape := false)
   project := row.project, role := row.key.role.toString (escape := false)
@@ -454,7 +490,7 @@ private def Index.realization (index : Index) (row : Frontier.RealizationRow) : 
   checkedThrough := row.witnesses.filterMap fun key => index.relations[key]?.map displayLinkName }
 
 def Index.link (index : Index) (row : Frontier.RelationIncidence) : Link := {
-  key := row.key
+  key := row.key, address := linkAddress row.key
   coverageResult := row.coverageResult.map (·.status)
   correspondenceResult := row.correspondenceResult.map (·.status)
   name := displayLinkName row, kind := row.kind.wireName

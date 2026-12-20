@@ -229,12 +229,20 @@ Work:
    - `authoredLabel` always equals the label, and `foldCodeBlock`,
      `foldProofBlock` and `relationPanelsOpenOnHover` are serialized only to
      rebuild block data for grafts
+   - use edges store `ordinaryNative`, which their source's realization record
+     now determines through `RealizationRow.isOrdinaryNative`. Derive it by
+     joining on the source key, then drop the field. A requirement's
+     `ordinaryNative` is a separate fact: it marks requirements of ordinary
+     native work, not its subject's own provenance
 
    and the known duplicated code and styles:
    - Blueprint's stylesheets are emitted twice on every page until Verso
      orders inline stylesheets (UPC-0027)
    - repeated traversal-store decoding and validation-message assembly across
      preview, source and status data
+   - `packDeclPayloads` and `packDeclChunks` repeat each other's dedup and
+     chunking loop beside the generic `ChunkStore.pack`; share the loop and keep
+     only their merge or capture step
 2. keep `Informal.Environment.DirectiveDraft` separate from `Data.NodeInventory`.
    The draft holds in-progress directive metadata. Accepted prose keeps a typed
    Manual body and the original source syntax used for provenance.

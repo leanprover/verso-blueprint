@@ -2421,6 +2421,10 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
     (actual == (← keys full) && actual.size == 2 && canonical actual == canonical (r.translations.map (·.key)) &&
       compact.all fun row => jsonStringField? row "name" == some "formalization (statement)" &&
         (jsonField? row "project").isNone)
+  let addresses (rows : Array Json) := rows.map (jsonStringField? · "address")
+  expect "links named alike carry distinct addresses, the same in compact and full rows"
+    (addresses compact == addresses full && addresses compact == actual.map (some <| Informal.RealizationDisplay.linkAddress ·) &&
+      (addresses compact)[0]? != (addresses compact)[1]?)
 
 #eval show IO Unit from do
   let root := `root
@@ -3910,8 +3914,10 @@ end TypedFrontier
     system := if format == `lean then some `lean else none
     standing := .unassessed, documents := selections }
   let accounts := #[account `markdown docs] ++ rendered.map (fun d => account d.format #[d])
+  let .ok (documentChunks, documentLocators) := Informal.RealizationDocuments.pack payloads
+    | throw <| IO.userError "Document store rejected"
   let dashManifest : ManifestFile := {
-    realizationDocuments := payloads
+    realizationDocuments := documentLocators
     frontier := fixtureSnapshot { realizations := accounts }
     nodes := #[
       mkRow "-draft" (some .theorem) none,
@@ -3945,6 +3951,10 @@ end TypedFrontier
     let dataDir := siteDir / "html-multi" / "-verso-data"
     IO.FS.createDirAll dataDir
     IO.FS.writeFile (dataDir / Informal.PreviewManifest.manifestFilename) (toJson dashManifest).compress
+    -- The realizations query reads texts from the site's document store.
+    IO.FS.createDirAll (dataDir / VersoBlueprint.realizationDocumentStore.directory)
+    for chunk in documentChunks do
+      IO.FS.writeFile (dataDir / VersoBlueprint.realizationDocumentStore.directory / chunk.chunkName) chunk.json
     for cliArgs in [
       ["query", "--site", siteDir.toString, "frontier", "--", "--site"],
       ["query", "--site", siteDir.toString, "frontier", "--full", "--", "--site"],

@@ -252,6 +252,31 @@ run_cmd liftTermElabM do
   let (items, rows) ← openRequests snapshot
   ensure (openRows.size == expected.size && items == rows)
     "The frontier must include every unfinished request exactly once"
+  -- Saved rows answer the producer's ordinary-native question with the same rule.
+  let registry := snapshot.registry
+  ensure (frontier.realizations.all fun row =>
+      row.generated == registry.isGeneratedRealization row.key &&
+      row.isOrdinaryNative == registry.isOrdinaryNativeRealization row.key)
+    "Saved rows must agree with the registry on generated and ordinary native realizations"
+  -- Beside its Lean mark, a card lists the node's other unfinished requests. The
+  -- wrong witness leaves the native proof open, which the mark reports, and the
+  -- explicit expectation on it open, which the card lists.
+  let atUnrelated := openRows.filter (·.node? == some `unrelated)
+  let besideMark := outstandingBesideMark frontier
+  let some beside := besideMark[`unrelated]? | throwError "Lost the open expectation"
+  let nativeProof (row : Outstanding) := match row.request with
+    | .subject (.realization key) => registry.isOrdinaryNativeRealization key
+    | _ => false
+  let expectation (row : Outstanding) := match row.request with
+    | .requirement key => (key.subject.realization?).any (·.node == `unrelated)
+    | _ => false
+  ensure (atUnrelated.any nativeProof && !beside.any nativeProof && beside.any expectation)
+    "Beside the mark, a card lists the expectation on its native proof, not the proof's own result"
+  -- Whether a policy's formalization exists is the mark's to say.
+  ensure (besideMark.toArray.all fun (_, rows) => rows.all fun row => match row.request with
+      | .coverage key => !key.isPolicy
+      | _ => true)
+    "Policy coverage is the mark's, so no card lists it"
 
 -- Options select the policies for a build. Replaying under those same
 -- policies must reproduce the selected work, including the project default.

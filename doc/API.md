@@ -28,6 +28,8 @@ The generator writes private data under `-verso-data/`.
   status metadata, display metadata, and the folding policy needed by reusable
   block renderers.
 - `bodies/` holds typed prose bodies, located by each entry's `typedBody`.
+- `documents/` holds the text of selected realization documents, located by
+  the manifest's `realizationDocuments`.
 - `blueprint-html-cache.json` contains rendered body fragments keyed by
   preview keys for entries that have generated preview bodies and no typed
   body. Some semantic entries, such as source-backed external markup generated
@@ -657,7 +659,7 @@ When neither facet has a resource, `primaryKey` is null and `bodyless` supplies
 the occurrence metadata and canonical link. The node still participates in
 status, counts and the work queue.
 
-The internal manifest schema is version 41. Lean/VBP manifest readers check the
+The internal manifest schema is version 43. Lean/VBP manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 
@@ -1431,7 +1433,7 @@ a node with a Lean statement ready for a proof. `proseOnlyCount` instead
 counts nodes with prose and no native role. Neither count bounds the other.
 
 The generator uses `snapshot.completionWithFrontier` to produce the completion
-index, frontier and matching `realizationDocuments` table together. For
+index, frontier and the matching realization document texts together. For
 completion it records only unfinished judgments, attached to their existing
 requirement and relation rows or listed in `openRealizations`.
 For coverage and correspondence, a relation stores `null` when the judgment
@@ -1580,17 +1582,21 @@ key using `Validation.BindingEncoding.documentKey`, so a change to that
 encoding can change the token. The full path is omitted, but someone who
 knows the context can check a guessed path against the hash.
 
-For external text, look up `digest` in the top-level `realizationDocuments`
-array of `{digest, text}` records. Each digest is the lowercase SHA-256 of the
-exact UTF-8 text. Equal text shares one record, even across distinct selections.
+For external text, find the locator whose `recordKey` is the `digest` in the
+top-level `realizationDocuments` array, and read that record from its chunk in
+`-verso-data/documents/`. Each digest is the lowercase SHA-256 of the exact
+UTF-8 text, which the generator checks when it writes the store. Equal text
+shares one record, even across distinct selections.
 Separately rendered Lean and Verso sources have `digest: null`. Both CLI
 modes omit `text` and `byteCount` for these selections. A copied site needs
 no original files.
 
 Load a saved manifest with `Informal.PreviewManifest.readFile` before running
-a query plan. The reader checks document references and digests. Query plans
-assume those checks have passed. Use `file.realizationDocumentIndex` for
-repeated lookups.
+a query plan. The reader checks that the manifest locates every selected
+document exactly once. Query plans assume that check has passed. Build a plan's
+`QueryInput` with `Vbp.readQueryInput`, which reads document texts from the
+site's store only for plans that set `readsDocuments`. Other readers use
+`Informal.RealizationDocuments.readTexts` with the manifest's locators.
 
 `realizations.proofTargets` lists independent Lean proof requirements awaiting
 witnesses. Each entry carries a requirement, including its exact `ref.key`,
@@ -1605,7 +1611,9 @@ and status. Native standing continues to describe available native content.
 `realizations.prerequisites` holds the requirements elsewhere that the node's open
 requirements wait on, directly or through others, so every chain can be followed
 from a single query response. Each requirement carries its `ref` (the node, subject
-and name to look it up by), its `status` with prerequisites and `localStatus` on
+and name to look it up by; a link's subject is its stable `address`, the first 12
+hex digits of the SHA-256 of its typed key, unique within the site, with its display
+name in `link`), its `status` with prerequisites and `localStatus` on
 its own evidence, `reviewOutOfDate` for a stale selected review, its `reasons`
 with stable diagnostic codes, the `waitsOn` references it is blocked by,
 `inCycle`, and its `evidence`: what was recorded for
