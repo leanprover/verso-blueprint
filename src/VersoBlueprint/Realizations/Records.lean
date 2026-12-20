@@ -321,10 +321,12 @@ private def subjectIssues (r : Registry) (subject : Subject)
     let explained := required.flatMap fun key => (r.resultForRequirement key).diagnostics
     issues (result.diagnostics.filter (!explained.contains ·))
 
-/-- Capture each holder and each check once, before restricting published pages. -/
-def records (r : Registry) (docs : RealizationDocuments.Capture)
-    (specifications : Std.HashMap RealizationKey (Array Name) := {})
-    (policyOverrides : Std.HashMap TranslationKey Policies.Obligation := {}) : Records := Id.run do
+/-- Export records and their matching bodies from the same admitted registry.
+The selection index is local to this projection. -/
+def records (r : Registry) (specifications : Std.HashMap RealizationKey (Array Name))
+    (policyOverrides : Std.HashMap TranslationKey Policies.Obligation) :
+    Records × Array RealizationDocuments.Payload := Id.run do
+  let docs := RealizationDocuments.capture r
   let mut evidence : Std.HashMap RequirementKey (Array EvidenceRow) := {}
   for value in r.evidence do
     let selected := (r.selectedReview value.requirement).toOption == some (some value.id)
@@ -346,13 +348,13 @@ def records (r : Registry) (docs : RealizationDocuments.Capture)
       | .authored project name =>
         let delivery : Option Delivery := policyOverrides[tr.key]?.map fun o => ⟨o.target, o.slot⟩
         .authored project name tr.kind tr.source tr.target delivery
-      | .policy o => .policy o (tr.target.map (·.realization.role))
+      | .policy o => .policy o tr.targetRoles
     { spec, required := tr.required
       claims, standing := r.standingFor subject
       issues := subjectIssues r subject (tr.required ++ claims.flatMap (·.required))
       coverageResult := (r.coverageResult tr.key).map fun result => { status := result.status }
       correspondenceResult := (r.correspondenceResult tr.key).map fun result => { status := result.status } : RelationIncidence }
-  let realizations := (r.realizations.qsort fun a b => compare a.key b.key == .lt).map fun model =>
+  let realizations := r.realizations.map fun model =>
     let subject := Subject.realization model.key
     let standing := r.standingFor subject
     let required := model.requirements
@@ -365,6 +367,6 @@ def records (r : Registry) (docs : RealizationDocuments.Capture)
   let proofTargets := r.proofTargets.filterMap fun key => do
     let .realization model := key.subject | none
     return { key, specifications := (canonical (specifications.getD model #[])).map Name.toString : ProofRequest }
-  return { requirements, relations, realizations, proofTargets }
+  return ({ requirements, relations, realizations, proofTargets }, docs.payloads)
 
 end Informal.Frontier

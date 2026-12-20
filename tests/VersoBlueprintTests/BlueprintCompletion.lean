@@ -59,8 +59,13 @@ private def outstanding (frontier : Frontier.Snapshot) : Array Outstanding :=
 #check_failure fun (work : Frontier.Work) => ({ toWork := work } : Frontier.Snapshot)
 #check_failure fun (site : Frontier.Snapshot) => { site with relations := #[] }
 #check_failure fun (s : Assessment.Snapshot) => outstanding s.frontier
-#check_failure fun (s : Assessment.Snapshot) =>
-  outstanding (Frontier.records s.registry (RealizationDocuments.capture s.registry))
+#check_failure fun (s : Assessment.Snapshot) => outstanding (Frontier.records s.registry {} {}).1
+
+-- An admitted registry cannot be paired with selections captured from a different one.
+#check_failure fun (s : Assessment.Snapshot) (docs : RealizationDocuments.Capture) =>
+  Frontier.records s.registry docs
+#check_failure fun (s : Assessment.Snapshot) (docs : RealizationDocuments.Capture) =>
+  s.frontier (documents := docs)
 
 private def ensure (condition : Bool) (message : String) : TermElabM Unit :=
   unless condition do throwError message

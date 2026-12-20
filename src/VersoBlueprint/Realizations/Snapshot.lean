@@ -214,10 +214,9 @@ selections, evidence or relation records. A generated site reuses its frontier. 
 def Snapshot.actionableStageMap (snapshot : Snapshot) : NameMap String :=
   Frontier.stagesForActions (Frontier.nativeActions snapshot.registry snapshot.ordinaryRequirements)
 
-/-- Compute navigation and readiness without selecting completion requests.
-Use `completionWithFrontier` to export counts and unfinished work together. -/
-def Snapshot.frontier (snapshot : Snapshot)
-    (documents : RealizationDocuments.Capture := RealizationDocuments.capture snapshot.registry) : Informal.Frontier.Work :=
+/-- Export navigation with the document bodies referenced by its selections. -/
+def Snapshot.frontierWithDocuments (snapshot : Snapshot) :
+    Informal.Frontier.Work × Array RealizationDocuments.Payload :=
   Informal.Frontier.capture snapshot.registry (snapshot.uses.map fun edge => {
     source := edge.use.source
     authoredSelector := edge.use.target
@@ -229,7 +228,12 @@ def Snapshot.frontier (snapshot : Snapshot)
     defaultVisible := !snapshot.hiddenUseSources.contains edge.use.source
     ordinaryNative := snapshot.registry.isOrdinaryNativeRealization edge.use.source
   }) snapshot.ordinaryRequirements snapshot.policyOverrides snapshot.destinationRoles
-    snapshot.nodeSourceDiagnostics documents snapshot.specificationNames
+    snapshot.nodeSourceDiagnostics snapshot.specificationNames
+
+/-- Compute navigation and readiness without selecting completion requests.
+Use `completionWithFrontier` to export counts and unfinished work together. -/
+def Snapshot.frontier (snapshot : Snapshot) : Informal.Frontier.Work :=
+  snapshot.frontierWithDocuments.1
 
 /-- Fold registry standings for the ordinary native realizations of one label. -/
 def Snapshot.assessmentFor (snapshot : Snapshot) (label : Name) : NodeAssessment := Id.run do

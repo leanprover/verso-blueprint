@@ -318,7 +318,7 @@ def Index.ofRecords (data : Frontier.Records) : Index := ofLookup data.lookup
 /-- Live and offline consumers use the same projection. -/
 def Index.build (registry : Translations.Registry)
     (specificationNames : Std.HashMap Realizations.RealizationKey (Array Name) := {}) : Index :=
-  ofRecords (Frontier.records registry (RealizationDocuments.capture registry) specificationNames)
+  ofRecords (Frontier.records registry specificationNames {}).1
 
 private def Index.address (index : Index) (endpoint : Translations.Endpoint) : Address :=
   { key := endpoint.realization
@@ -339,11 +339,14 @@ private def Index.reviewers (index : Index) (required : Array Realizations.Requi
 
 private def Index.ref (index : Index) (key : Realizations.RequirementKey) : RequirementRef :=
   let name (n : Name) := n.toString (escape := false)
-  let linkNode (link : Realizations.TranslationKey) := ((index.relations[link]? >>= fun tr => tr.source[0]?).map fun ep => name ep.realization.node).getD ""
-  let linkName (link : Realizations.TranslationKey) :=
+  let linkAddress (link : Realizations.TranslationKey) :=
     match link with
-    | .authored _ id => name id
-    | .policy o => index.relations[link]?.map displayLinkName |>.getD (name o.source.node)
+    | .authored _ id =>
+      let first := index.relations[link]? >>= fun tr => tr.source[0]?
+      ((first.map fun ep => name ep.realization.node).getD "", name id)
+    | .policy o =>
+      -- A retired policy still identifies its source and kind without a live row.
+      (name o.source.node, (index.relations[link]?.map displayLinkName).getD o.translationKind.wireName)
   let title := match key with
     | .named _ id => name id
     | .policyReview _ criterion reviewer => s!"{name criterion} ({name reviewer})"
@@ -355,10 +358,11 @@ private def Index.ref (index : Index) (key : Realizations.RequirementKey) : Requ
     { key, node := name realization.node, kind := "declaration", subject := index.slug realization "",
       declaration := object.native, name := title }
   | .translation link =>
-    { key, node := linkNode link, kind := "link", subject := linkName link, name := title }
+    let (node, subject) := linkAddress link
+    { key, node, kind := "link", subject, name := title }
   | .claim claim =>
-    { key, node := linkNode claim.translation, kind := "claim", subject := linkName claim.translation,
-      claim := name claim.name, name := title }
+    let (node, subject) := linkAddress claim.translation
+    { key, node, kind := "claim", subject, claim := name claim.name, name := title }
 
 /-- The registry's prefix for evidence that does not discharge its requirement. -/
 private def undischargedPrefix : String := "Evidence does not discharge requirement. "

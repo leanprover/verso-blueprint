@@ -661,6 +661,13 @@ once for repeated lookups. For an in-memory rendering model use
 `Informal.RealizationDisplay.Index.ofRecords model.frontier.toRecords`. The CLI
 still returns `realizations.views` in both modes.
 
+`Frontier.records registry specifications policyOverrides` and
+`Frontier.capture` return a pair of the requested records or work and their
+document bodies. Drop any separately supplied document capture. For a live
+assessment, `snapshot.frontier` returns navigation alone and
+`snapshot.frontierWithDocuments` returns the matching pair. Use
+`snapshot.completionWithFrontier` to export finalized counts and work.
+
 Use `snapshot.policyFor? key` to look up the obligation implemented by an
 active translation. Replace `snapshot.policyOwners.contains key` with
 `(snapshot.policyFor? key).isSome`. For all active deliveries, iterate
@@ -710,5 +717,11 @@ define them. A name beginning with `blueprint.policy` has no special meaning.
 Match `.reviewCorrespondence requirement` and read
 `requirement.subject.translation?` for its owner. Consumers of generated sites
 should follow the [CLI key contract](API.md#keyed-source-and-realization-data) and replace any joins
-on names with joins on the typed keys. Preserve existing v6 review fingerprints.
+on names with joins on the typed keys. In compact `frontier` output, read
+`relations[].key` for every relation. In place of the separate `project`
+field use `key.authored.project` or `key.policy.obligation.target.origin`
+(`TranslationKey.project` in Lean). A retired policy check now reports
+the source node in `node` and the relation kind in `subject`.
+
+Preserve existing v6 review fingerprints.
 Changing the content covered by the review still requires reassessment.

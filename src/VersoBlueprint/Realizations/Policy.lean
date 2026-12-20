@@ -82,18 +82,6 @@ def effective (option : Option (Array TranslationPolicy)) (imported : Array Tran
   | projects => throw (issue DiagnosticCode.invalidTranslationPolicy projects
       "Multiple configured projects require an explicit translation policy")
 
-/-- Expansion and offline queries use the same ordered endpoints. The
-destination roles depend on the assessment and cannot be inferred from the slot. -/
-def Obligation.translationKind (o : Obligation) : TranslationKind :=
-  match o.kind with
-  | .formalization => .formalization
-  | .informalization => .informalization
-
-def Obligation.sources (o : Obligation) : Array Endpoint := #[o.source]
-
-def Obligation.targets (o : Obligation) (roles : Array Name) : Array Endpoint :=
-  roles.map fun role => ⟨o.target.keyFor role, .semantic⟩
-
 def Obligation.key (obligation : Obligation) : TranslationKey := .policy obligation
 
 def reviewKey (owner : TranslationKey) (criterion reviewer : Name) : RequirementKey :=

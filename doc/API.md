@@ -716,9 +716,10 @@ the same source filtering and search predicates used by the `lake exe vbp query`
 interface.
 
 The manifest’s `frontier` contains exact-key `uses`, the direct requirement
-graph (`key`, `prerequisites`, `status`, and `ordinaryNative`), minimal semantic relation
-incidences, and typed `actions` with exact anchors. The existing display rows
-carry the independent `coverageResult` and `correspondenceResult` projections.
+graph (`key`, `prerequisites`, `status`, and `ordinaryNative`), relation records
+and typed `actions` with exact anchors. Each relation owns its independent
+`coverageResult` and `correspondenceResult` judgments. Display links project
+their statuses from that record.
 `vbp query frontier <label> [--full]` follows these identities across rendered and
 off-site nodes. From each reached target it also follows the pending, visible
 citation checks owned by that exact target, so a chain of prose citations reaches
@@ -762,8 +763,11 @@ with `depth`, `via` vertex tuples, and `edgePurpose`; `nextActions` and `cycles`
 runs of `>= 2` settled intermediate hops into `{skippedCompleted, to, edgePurpose}`;
 `target.assessment.proseCorrespondence` summarizes completed root links in
 `omittedCompletedTranslations` / `omittedCompletedOtherTranslations`; `relations`
-and `unresolvedPrerequisites` emit compact summaries. A compact off-site relation
-carries its structural `key`. A translation or claim requirement in a compact path
+and `unresolvedPrerequisites` emit compact summaries. Every relation carries
+the same structural `key` in compact and full output, whether or not it has a
+card. Use that key to join relations. Two policies can share a project,
+display name and target while selecting different sources. A translation or
+claim requirement in a compact path
 uses `["req", requirementKey]`. Pass `--full` to include the
 complete transitive cone (including settled ancestors and completed relations)
 with full typed `PathStep` records (identifying both `source` and `target` by
@@ -1457,8 +1461,12 @@ are uncaptured.
 ### Realization records and node queries
 
 The project snapshot stores `realizations`, `requirements`, `relations` and
-`proofTargets` once. A node row identifies a published page. To read the
-same node view as the CLI, build one index for the site and reuse it.
+`proofTargets` once. A node row identifies a published page. Excluding a
+page restricts the realization documents published for it. Project records
+can still disclose declaration names, claims, evidence and diagnostics for
+that node. Do not use page selection as a confidentiality boundary.
+
+To read the same node view as the CLI, build one index for the site and reuse it.
 
 ```lean
 def readNode (file : Informal.PreviewManifest.File) (label : String) :
@@ -1478,13 +1486,18 @@ same records. The CLI fields described below belong to the resulting view.
   or claim. A separate audit may have the same subject.
 * `prerequisites` on a check records its contract. `blockedBy` records its
   current causes. A cause can name a retired check with no live row.
+  A reference to a retired policy check keeps the exact key, names the
+  source node and uses the relation kind as its subject. This address
+  does not imply that the page or relation still exists.
 * For an active translation, `snapshot.policyFor? key` gives its policy
   obligation, if any. It returns `none` for a displaced generated key.
 * A relation's `spec.authored` records its project, name, kind and ordered
   endpoints. A non-null `delivery` identifies an explicit policy override.
   A generated `spec.policy` stores the obligation and ordered `roles`.
   The obligation supplies the semantic source, direction and target base.
-  The slot alone cannot tell whether the target includes an implementation.
+  Admission checks that it and the ordered roles reproduce the supplied
+  kind and endpoints. The slot alone cannot tell whether the target includes
+  an implementation.
 * Lean projections `row.key`, `row.kind`, `row.delivery?`, `row.source` and
   `row.target` work for both cases. Each endpoint has
   a `realization` key and a `role`. Both `target` and `context` place the

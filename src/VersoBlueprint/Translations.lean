@@ -75,6 +75,30 @@ structure Endpoint where
 
 instance : Coe RealizationKey Endpoint := ⟨fun key => { realization := key }⟩
 
+end Informal.Translations
+
+namespace Informal.Realizations.Policies
+
+open Lean Translations
+
+/-- Expansion, admission and export share the same direction and endpoints. The
+destination roles depend on the assessment and cannot be inferred from the slot. -/
+def Obligation.translationKind (o : Obligation) : TranslationKind :=
+  match o.kind with
+  | .formalization => .formalization
+  | .informalization => .informalization
+
+def Obligation.sources (o : Obligation) : Array Endpoint := #[o.source]
+
+def Obligation.targets (o : Obligation) (roles : Array Name) : Array Endpoint :=
+  roles.map fun role => ⟨o.target.keyFor role, .semantic⟩
+
+end Informal.Realizations.Policies
+
+namespace Informal.Translations
+
+open Lean Realizations Validation
+
 structure Translation where
   key : TranslationKey
   kind : TranslationKind := .correspondence
@@ -85,6 +109,10 @@ structure Translation where
   /-- Exact requirements, including selected target validation and obligations. -/
   required : Array RequirementKey := #[]
   deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
+
+/-- The ordered part of a generated target that the obligation leaves open. -/
+def Translation.targetRoles (tr : Translation) : Array Name :=
+  tr.target.map (·.realization.role)
 
 structure Claim where
   key : ClaimKey
@@ -507,6 +535,12 @@ def Registry.translationReferenceIssues (r : Registry) : Array Diagnostic := Id.
         (canonical (endpoints.map (·.realization))).size != endpoints.size then
       diagnostics := diagnostics.push <| issue DiagnosticCode.invalidEndpoints translation.key
         "Translation needs distinct endpoints and a semantic endpoint on each side"
+    if let .policy obligation := translation.key then
+      unless translation.kind == obligation.translationKind &&
+          translation.source == obligation.sources &&
+          translation.target == obligation.targets translation.targetRoles do
+        diagnostics := diagnostics.push <| issue DiagnosticCode.invalidEndpoints translation.key
+          "Generated translation kind and endpoints must match the policy obligation"
     let proves := translation.kind == .proves
     let mut wrongProofEndpoints := false
     for endpoint in endpoints do
@@ -1313,8 +1347,8 @@ private def admitCore (input : Input) (demandDriven : Bool)
   let effectiveVocab := vocab.withBuiltIns realizations
   let translations := values input.translations
   let claims := values input.claims
-  -- Prerequisites are a set. Use the same canonical order as the binding
-  -- encoding while preserving the exact producer records for replay.
+  -- Prerequisites are a set. The registry uses structural key order. Only
+  -- the binding encoder projects prerequisites into the historical v6 order.
   let requirementRecords := input.requirements.map fun record =>
     { record with value.prerequisites := canonical record.value.prerequisites }
   let requirements := values requirementRecords

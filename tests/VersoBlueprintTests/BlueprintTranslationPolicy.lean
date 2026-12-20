@@ -65,6 +65,30 @@ private def expand (input : Input) (policies : Array TranslationPolicy := #[poli
   | .ok result => pure result
   | .error issues => throw <| IO.userError s!"Policy expansion failed: {repr issues}"
 
+-- The compact policy record keeps only the obligation and the ordered target roles.
+-- A supplied generated translation must be recoverable from those two values.
+#eval show IO Unit from do
+  let other := `another
+  let input := addModel { base with nodes := base.nodes.push (node other) } (native other `statement)
+  let expanded ← expand input
+  let r ← registry expanded.input
+  let owner := key main .statement
+  let some live := r.translation? owner | throw <| IO.userError "Missing statement relation"
+  let (records, _) := Frontier.records r {} expanded.policyOverrides
+  let some row := records.relations.find? (·.key == owner)
+    | throw <| IO.userError "Missing policy record"
+  expect "the generated record preserves the admitted relation"
+    (row.kind == live.kind && row.source == live.source && row.target == live.target)
+  let rejects (changed : Translation) :=
+    let translations := expanded.input.translations.map fun c =>
+      if c.value.key == owner then { c with value := changed } else c
+    rejectsWith { expanded.input with translations } DiagnosticCode.invalidEndpoints
+  expect "a generated target cannot move to another admitted node"
+    (rejects { live with target := live.target.map fun e => { e with realization.node := other } })
+  expect "the policy owns the direction" (rejects { live with kind := .correspondence })
+  expect "a context source cannot disappear from a generated record"
+    (rejects { live with source := live.source.push ⟨native other `statement, .context⟩ })
+
 #eval show IO Unit from do
   let strict := "{\"kind\":\"formalization\",\"sourceOrigin\":\"PolicyProject\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"PolicyProject\",\"targetFormat\":\"lean\"}"
   let parse (s : String) := Policies.parseOption (some s)
@@ -378,7 +402,8 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
   expect "retired keys explain the surviving check without restoring its original contract"
     (check.prerequisites.isEmpty && check.blockedBy == canonical #[q, judgment] &&
       view == live && view.prerequisites.map (·.ref.key) == canonical #[q, judgment] &&
-      view.prerequisites.all (·.status == .unassessed))
+      view.prerequisites.all fun cause => cause.status == .unassessed &&
+        cause.ref.node == main.toString && cause.ref.subject == "formalization")
   expect "retired checks survive as causes without becoming live requirements again"
     (!saved.requirements.any (fun row => row.key == q || row.key == judgment) &&
       (saved.openRealizations?.getD #[]).any (fun row =>

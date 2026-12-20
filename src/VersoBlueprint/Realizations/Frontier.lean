@@ -154,9 +154,9 @@ def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet Requir
     (policyOverrides : Std.HashMap TranslationKey Policies.Obligation)
     (roles : Policies.DestinationRoles)
     (sourceDiagnostics : Array NodeDiagnostic := #[])
-    (documents : RealizationDocuments.Capture := RealizationDocuments.capture r)
-    (specifications : Std.HashMap RealizationKey (Array Name) := {}) : Work := Id.run do
-  let data := records r documents specifications policyOverrides
+    (specifications : Std.HashMap RealizationKey (Array Name) := {}) :
+    Work × Array RealizationDocuments.Payload := Id.run do
+  let (data, payloads) := records r specifications policyOverrides
   let bySource := (uses.mapIdx (fun i edge => (i, edge))).foldl
     (init := ({} : Std.HashMap RealizationKey (Array (Nat × UseEdge)))) fun out (i, edge) =>
       if edge.edgePurpose == .citation then
@@ -199,9 +199,9 @@ def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet Requir
   for target in demands do
     unless policyTargets.contains target do
       actions := actions.push { action := .createTarget target, anchors := #[target] }
-  return { data with
+  return ({ data with
     uses := uses.map fun use => { use with citationChecks := canonical use.citationChecks }
     requirements, actions := canonical actions
-    sourceDiagnostics := canonical sourceDiagnostics }
+    sourceDiagnostics := canonical sourceDiagnostics }, payloads)
 
 end Informal.Frontier

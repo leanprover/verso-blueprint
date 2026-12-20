@@ -1041,7 +1041,7 @@ run_cmd liftTermElabM do
         (registry.realization? target).isNone)
       "A proof request must preserve the observed roles and leave the witness absent"
     let actions (uses : Array Frontier.UseEdge) :=
-      (Frontier.capture registry uses {} expanded.policyOverrides expanded.destinationRoles).actions.filter
+      (Frontier.capture registry uses {} expanded.policyOverrides expanded.destinationRoles).1.actions.filter
         (·.action == .createTarget target)
     ensure ((actions #[]).map (·.anchors) == #[#[prose]])
       "An explicit requirement must share the policy creation action"

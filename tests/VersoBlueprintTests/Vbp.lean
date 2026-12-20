@@ -2427,6 +2427,37 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
   (contribution (.mkSimple ("document:" ++ key.address)) { key := document, format := key.format, text := "Content" },
    contribution (.mkSimple ("realization:" ++ key.address)) { key, context, body := .materialized #[] #[document] })
 
+-- Two policy links can share a project, display name and target.
+#eval show IO Unit from do
+  let node := `twoEditions
+  let source (origin : Name) : RealizationKey := ⟨node, origin, `verso, `statement⟩
+  let target : RealizationKey := ⟨node, `P, `lean, `statement⟩
+  let editions := #[`First, `Second]
+  let docs := (editions.map fun edition => capturedDocument (source edition) none).push
+    (capturedDocument target (some `lean))
+  let input : Input := {
+    nodes := #[contribution node { label := node, title := "Two editions", kind := .definition }]
+    documents := docs.map Prod.fst, realizations := docs.map Prod.snd }
+  let policies : Array TranslationPolicy := editions.map fun origin => {
+    kind := .formalization, sourceOrigin := origin, sourceFormat := `verso
+    targetOrigin := target.origin, targetFormat := target.format
+    requireReview := some (`faithful, `Alice) }
+  let expanded ← IO.ofExcept ((Policies.expand input policies {}).mapError reprStr)
+  let r ← registry expanded.input
+  let (work, _) := Frontier.capture r #[] {} expanded.policyOverrides expanded.destinationRoles
+  let site := frontierFixture node work
+  let relations (options : List String) : IO (Array Json) := do
+    let reply ← IO.ofExcept (executeQuery site (["frontier", node.toString] ++ options))
+    IO.ofExcept (reply.getObjValAs? (Array Json) "relations")
+  let compact ← relations []
+  let full ← relations ["--full"]
+  let keys (rows : Array Json) := rows.mapM fun row => IO.ofExcept (row.getObjValAs? TranslationKey "key")
+  let actual ← keys compact
+  expect "compact and full frontier preserve both policy identities under one display name"
+    (actual == (← keys full) && actual.size == 2 && canonical actual == canonical (r.translations.map (·.key)) &&
+      compact.all fun row => jsonStringField? row "name" == some "formalization (statement)" &&
+        (jsonField? row "project").isNone)
+
 #eval show IO Unit from do
   let root := `root
   let helper := `offsiteHelper
@@ -2467,7 +2498,7 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
       (owners : Std.HashMap TranslationKey Policies.Obligation := owners) : IO Work := do
     let r ← registry input
     let roles := Policies.destinationRoles r.contributions.baseClassifications {} r.nodes r.realizations
-    let frontier := Frontier.capture r edges {} owners roles
+    let (frontier, _) := Frontier.capture r edges {} owners roles
     let manifest := frontierFixture root frontier
     let roundTrip ← IO.ofExcept (fromJson? (α := ManifestFile) (toJson manifest))
     let result ← IO.ofExcept (executeQuery roundTrip ["frontier", "root"])
@@ -2520,7 +2551,7 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
     let expanded ← IO.ofExcept ((Policies.expand candidate #[policy] {}).mapError reprStr)
     let r ← registry expanded.input
     let citation := { completeDemand with selectedTargets := #[helperProse], resolutionOutcome := {} }
-    let frontier := Frontier.capture r #[citation] {} expanded.policyOverrides expanded.destinationRoles
+    let (frontier, _) := Frontier.capture r #[citation] {} expanded.policyOverrides expanded.destinationRoles
     expect "Expansion and complete-demand citations agree about the missing or unassessed proof"
       ((r.realization? proof₁).isSome == materialized &&
         (!materialized || (r.resultFor (.realization proof₁)).status == .unassessed) &&
@@ -2557,7 +2588,7 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
       kind := .formalization, source := #[informalKey], target := #[leanProofKey] } } }
   let containsReview (input : Input) (code : String) : IO Bool := do
     let r ← registry input
-    let result ← IO.ofExcept <| executeQuery (frontierFixture informalKey.node (Frontier.capture r #[] {} {} {}))
+    let result ← IO.ofExcept <| executeQuery (frontierFixture informalKey.node (Frontier.capture r #[] {} {} {}).1)
       ["frontier", informalKey.node.toString]
     return (r.coverageResult translationKey).any (·.status == .pending) &&
       (r.localResult reviewKey).diagnostics.any (·.code == code) &&
@@ -2595,7 +2626,7 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
   for input in #[blank, descriptorless] do
     checkParity input
     let r ← registry input
-    let snapshot := Frontier.capture r #[] {} {} {}
+    let (snapshot, _) := Frontier.capture r #[] {} {} {}
     expect "Unavailable exact review inputs suppress the action"
       ((r.requirementAvailabilityFor reviewKey).any (! ·.isEmpty) &&
         !snapshot.actions.any (·.action == .reviewCorrespondence reviewKey))
@@ -2644,7 +2675,7 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
   let ordinary := #[aProof, bProof, aType, bType, cProof].foldl (·.insert ·) ({} : Std.HashSet RequirementKey)
   let run (input : Input) : IO (Work × Json) := do
     let r ← registry input
-    let data := Frontier.capture r #[] ordinary {} {}
+    let (data, _) := Frontier.capture r #[] ordinary {} {}
 
     let result ← IO.ofExcept (executeQuery (frontierFixture root data) ["frontier", "mixed", "--full"])
     return (data, result)
@@ -3000,7 +3031,7 @@ run_cmd liftTermElabM do
         contribution `bridgeReview { key := review, expected := .review `alignment `Reviewer
                                      prerequisites := #[native] }] }
     let r ← registry input
-    let frontier := Frontier.capture r #[] (({} : Std.HashSet RequirementKey).insert native) {} {}
+    let (frontier, _) := Frontier.capture r #[] (({} : Std.HashSet RequirementKey).insert native) {} {}
     let manifest := frontierFixture source.node frontier
     let decoded ← IO.ofExcept (fromJson? (α := ManifestFile) (toJson manifest))
     let reply ← IO.ofExcept (executeQuery decoded ["frontier", "reviewRoot"])
@@ -3047,7 +3078,7 @@ run_cmd liftTermElabM do
     targetOrigin := target.origin, targetFormat := target.format }
   let expanded ← IO.ofExcept ((Policies.expand input #[reverse] {}).mapError reprStr)
   let r ← registry expanded.input
-  let frontier := Frontier.capture r #[] {} expanded.policyOverrides expanded.destinationRoles
+  let (frontier, _) := Frontier.capture r #[] {} expanded.policyOverrides expanded.destinationRoles
   let manifest := frontierFixture source.node frontier (some { statement := some .complete })
 
   let result ← IO.ofExcept (executeQuery manifest ["frontier", "reverseRoot"])
@@ -3090,7 +3121,7 @@ run_cmd liftTermElabM do
     targetOrigin := `P, targetFormat := `lean }
   let expanded ← IO.ofExcept ((Policies.expand input #[policy] {}).mapError reprStr)
   let r ← registry expanded.input
-  let frontier := Frontier.capture r edges {} expanded.policyOverrides expanded.destinationRoles
+  let (frontier, _) := Frontier.capture r edges {} expanded.policyOverrides expanded.destinationRoles
 
   let mkRow (node : Name) : Informal.PreviewManifest.NodeRow := {
     label := node
@@ -3180,7 +3211,7 @@ run_cmd liftTermElabM do
     let input : Input := { nodes, documents := docs, realizations := models }
     let expanded ← IO.ofExcept ((Policies.expand input #[policy] {}).mapError reprStr)
     let r ← registry expanded.input
-    let frontier := Frontier.capture r edges {} expanded.policyOverrides expanded.destinationRoles
+    let (frontier, _) := Frontier.capture r edges {} expanded.policyOverrides expanded.destinationRoles
 
     let manifest : ManifestFile := {
       nodes := nodeSpecs.map fun (n, title) => {
@@ -3266,7 +3297,7 @@ run_cmd liftTermElabM do
   let mixedExpanded ← IO.ofExcept ((Policies.expand mixedInput #[policy] {}).mapError reprStr)
   let mixedReg ← registry mixedExpanded.input
   let mixedEdges := #[mkCite puProse leanDep ldLean .statement]
-  let mixedFrontier := Frontier.capture mixedReg mixedEdges (({} : Std.HashSet RequirementKey).insert ldReq)
+  let (mixedFrontier, _) := Frontier.capture mixedReg mixedEdges (({} : Std.HashSet RequirementKey).insert ldReq)
     mixedExpanded.policyOverrides mixedExpanded.destinationRoles
 
   let mixedManifest : ManifestFile := {
@@ -3317,7 +3348,7 @@ run_cmd liftTermElabM do
     mkCite crossAProse crossB crossBProseStmt .complete,
     mkCite crossBProseProof crossC crossCProse .statement,
     mkCite crossCProse crossA crossAProse .statement]
-  let crossFrontier := Frontier.capture crossReg crossEdges {} crossExpanded.policyOverrides crossExpanded.destinationRoles
+  let (crossFrontier, _) := Frontier.capture crossReg crossEdges {} crossExpanded.policyOverrides crossExpanded.destinationRoles
 
   let crossManifest : ManifestFile := {
     nodes := #[
@@ -3358,7 +3389,7 @@ run_cmd liftTermElabM do
     realizations := #[stsModel, stpModel, sdModel] }
   let splitExpanded ← IO.ofExcept ((Policies.expand splitInput #[policy] {}).mapError reprStr)
   let splitReg ← registry splitExpanded.input
-  let splitFrontier := Frontier.capture splitReg #[mkCite stProseProof splitDep sdProseStmt .statement] {}
+  let (splitFrontier, _) := Frontier.capture splitReg #[mkCite stProseProof splitDep sdProseStmt .statement] {}
     splitExpanded.policyOverrides splitExpanded.destinationRoles
 
   let splitManifest : ManifestFile := {

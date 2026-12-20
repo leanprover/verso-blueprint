@@ -122,7 +122,28 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
   Treat `nextActions` as navigation. A review can be optional even on a
   complete blueprint, or blocked by a prerequisite. Check the selected
   obligations, readiness and project holds before assigning work.
-  By default, `frontier` returns the open frontier in compact form: the walk still traverses all reachable prerequisites internally so `nextActions`, `unresolvedPrerequisites`, and `cycles` stay exact, while settled/completed ancestor realizations and completed relations are omitted and summarized in `counts.omittedCompletedAncestors` and `counts.omittedCompletedRelations`. Emitted `dependencies` record compact `[origin, format, role]` `realization` tuples, `depth`, `via` vertex tuples, and `edgePurpose` (omitting default `rendered: true` and `planned: false`); `relations` summarize open relations and keep the structural `key` for off-site relations; `unresolvedPrerequisites` record origins, diagnostics, and compact `[node, origin, format, role]` `outstanding` tuples without repeating the dependency tree `path`; `nextActions` and `cycles` `path` steps carry compact `to` vertex tuples and `edgePurpose` fields (collapsing runs of `>= 2` settled intermediate steps into `skippedCompleted`), and `target.assessment.proseCorrespondence` summarizes completed root links in `omittedCompletedTranslations` / `omittedCompletedOtherTranslations`. Pass `--full` to include the complete transitive cone (all completed ancestors, root links, and relations) with full typed `PathStep` (`source`, `target`, `edgePurpose`), `UseEdge` `selection`, and full relation records (`RealizationDisplay.Link` for rendered relations, and a summary with `key`, `kind`, `source`, `target`, `standing` and any `openRequests` for off-site relations without a display row). In a full selection, a citation's destination combines the selector's node with the gated target's origin and format. Use `--` before labels starting with `--`.
+  Compact and `--full` responses use the same structural `relations[].key`.
+  Join on this key. Two cards can share a name, project and target.
+  Read the project from `key.authored.project` or
+  `key.policy.obligation.target.origin`.
+  - **Compact** is the default. The walk still visits every reachable
+    prerequisite. `counts.omittedCompletedAncestors` and
+    `counts.omittedCompletedRelations` count settled rows left out of the
+    response. `target.assessment.proseCorrespondence` counts completed root
+    links in `omittedCompletedTranslations` and `omittedCompletedOtherTranslations`.
+  - Compact `dependencies` use `[origin, format, role]` realization tuples,
+    `depth`, `via` vertex tuples and `edgePurpose`. The defaults are
+    `rendered: true` and `planned: false`. `unresolvedPrerequisites` includes
+    origins, diagnostics and `[node, origin, format, role]` outstanding tuples.
+    For `nextActions` and `cycles`, each path step has `to` and `edgePurpose`.
+    `skippedCompleted` counts runs of at least two settled intermediate steps.
+  - **`--full`** includes completed ancestors, root links and relations,
+    typed `PathStep` records (`source`, `target`, `edgePurpose`) and `UseEdge`
+    selections. A citation's destination combines the selector's node with
+    the gated target's origin and format. Rendered relations use
+    `RealizationDisplay.Link`. A row without a card includes `key`, `kind`,
+    `source`, `target`, `standing` and any `openRequests`.
+  - Use `--` before labels starting with `--`.
 - `realizations <label> [--full]`: the node's realizations in each language, the links relating them with their claims, and each requirement's result, reasons and evidence (review outcomes, the axioms a checked proof relies on). Start with the compact metadata. Use `--full` for exact external document text. A zero-byte document then has `text: ""`. Use `realizations --full -- <label>` for flag-like labels.
 - `outstanding [--offset <n>] [--limit <n>]` lists unfinished requests for the whole blueprint, including work outside site pages. Follow `nextOffset` until null (default page size 50). Use `kind` and `key` together for identity. A missing `node` means project-only work. Read `codes` and `blockedBy` when present. A single repair may resolve several requests.
 - `why-not-complete <label>` includes the node's full `outstanding` subset and returns `tags` and a brief `validation` with the same node progress as `status`. Optional facets can have explanations even on a complete node. Read `explanations` for each realization or link of the node that is not complete, the open requirements, where the chains of what they wait on end (possibly on other nodes), and `start`, the requirement to act on first.

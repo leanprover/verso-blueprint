@@ -436,11 +436,9 @@ private def input (keys : Array DocumentKey) (other : String) : Input := {
 private def project (keys : Array DocumentKey) (text := "other\n") :
     TermElabM (Option ContentBinding × Array RealizationDocuments.Selection × Array RealizationDocuments.Payload) := do
   let .ok registry := admit (input keys text) | throwError "Document fixture rejected"
-  let documents := RealizationDocuments.capture registry
-  let records := Frontier.records registry documents
+  let (records, payloads) := Frontier.records registry {} {}
   let node := (RealizationDisplay.Index.ofRecords records).node `X
   let #[row] := node.realizations | throwError "Missing realization"
-  let payloads := documents.payloads
   let used := records.documentDigests
   ensure (RealizationDocuments.validate payloads used).isOk "Invalid document table"
   ensure (RealizationDocuments.validate #[] used).toOption.isNone "Accepted a missing payload"
@@ -479,10 +477,13 @@ run_cmd liftTermElabM do
     realizations := base.realizations ++ #[
       add `prose (account `verso verso), add `native (account `lean native)] }
     | throwError "Separately rendered document fixture rejected"
-  let documents := RealizationDocuments.capture registry
-  let index := RealizationDisplay.Index.ofRecords (Frontier.records registry documents)
+  let (records, payloads) := Frontier.records registry {} {}
+  let index := RealizationDisplay.Index.ofRecords records
+  let keys := registry.realizations.map (·.key)
+  ensure (records.realizations.map (·.key) == keys && keys == canonical keys)
+    "Display records must keep the canonical key order from admission"
   let docs := (index.node key.node).realizations.flatMap (·.documents)
-  let #[payload] := documents.payloads | throwError "Expected only the Markdown payload"
+  let #[payload] := payloads | throwError "Expected only the Markdown payload"
   ensure (payload.text == sharedText && docs.size == 3 &&
     docs.any (fun d => d.format == `markdown && d.digest == some payload.digest) &&
     docs.any (fun d => d.format == `verso && d.digest.isNone) &&

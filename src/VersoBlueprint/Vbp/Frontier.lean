@@ -427,27 +427,23 @@ private def Walk.relations (walk : Walk) (index : FrontierIndex) : Array Relatio
 
 /-- Presentation is needed only for the relations included in this response. -/
 private def relationJson (row : RelationIncidence) (link? : Option Link) (full : Bool) : Json := Id.run do
-  if full then return match link? with
-    | some link => toJson link
-    | none => Json.mkObj <| [
-        ("key", toJson row.key), ("kind", toJson row.kind), ("standing", toJson row.standing),
-        ("source", toJson (semanticKeys row.source)), ("target", toJson (semanticKeys row.target))] ++
-        (row.openRequests?.map fun r =>
-          let detail := match row.delivery? with
-            | some delivery => (toJson r).mergeObj (Json.mkObj [("delivery", toJson delivery)])
-            | none => toJson r
-          ("openRequests", detail)).toList
-  let extra := match link? with
-    | none => [("key", toJson row.key), ("rendered", Json.bool false)]
-    | some link =>
-      [("name", toJson link.name), ("project", toJson row.key.project)] ++
-        (if link.hasCorrespondenceContract then [("hasCorrespondenceContract", Json.bool true)] else []) ++
-        (link.coverageResult.map fun st => ("coverageResult", toJson st)).toList ++
-        (link.correspondenceResult.map fun st => ("correspondenceResult", toJson st)).toList
-  return Json.mkObj ([
-    ("kind", toJson row.kind), ("standing", toJson row.standing),
-    ("source", Json.arr ((semanticKeys row.source).map compactRealizationRef)),
-    ("target", Json.arr ((semanticKeys row.target).map compactRealizationRef))] ++ extra)
+  if full then
+    if let some link := link? then return toJson link
+  let header := match link? with
+    | some link => linkSummaryFields link (omitDefaults := true)
+    | none => relationHeader row.key row.kind.wireName row.standing
+  let endpoints (es : Array Informal.Translations.Endpoint) :=
+    let keys := semanticKeys es
+    if full then toJson keys else Json.arr (keys.map compactRealizationRef)
+  let extra := if full then
+      (row.openRequests?.map fun r =>
+        let detail := match row.delivery? with
+          | some delivery => (toJson r).mergeObj (Json.mkObj [("delivery", toJson delivery)])
+          | none => toJson r
+        ("openRequests", detail)).toList
+    else if link?.isNone then [("rendered", Json.bool false)]
+    else []
+  return Json.mkObj (header ++ [("source", endpoints row.source), ("target", endpoints row.target)] ++ extra)
 
 structure SiteCensus where
   capturedNodeCount : Nat

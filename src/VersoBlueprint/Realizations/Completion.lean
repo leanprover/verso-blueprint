@@ -231,13 +231,12 @@ pages. Return the matching document bodies together with their selections.
 Relation and requirement keys stay on their original rows. -/
 def Snapshot.completionWithFrontier (snapshot : Snapshot) :
     Completion.Index × Frontier.Snapshot × Array RealizationDocuments.Payload :=
-  let documents := RealizationDocuments.capture snapshot.registry
   let (counts, details) := snapshot.indexWith {} OpenIndex.add
-  let frontier := snapshot.frontier documents
+  let (frontier, payloads) := snapshot.frontierWithDocuments
   (counts, { frontier with
     openRealizations? := if details.realizations.isEmpty then none else some details.realizations
     requirements := frontier.requirements.map fun row =>
       { row with openCodes? := details.requirements[row.key]? }
-    relations := frontier.relations.map details.selectRelation }, documents.payloads)
+    relations := frontier.relations.map details.selectRelation }, payloads)
 
 end Informal.Realizations.Assessment
