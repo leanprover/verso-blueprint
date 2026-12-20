@@ -1451,7 +1451,7 @@ Prose proof: the default preview falls back to the proof facet.
     { mkUseEdge src role target with intent := .technical }
   let file : PreviewManifest.File := {
     nodes := #[mkCatalogRow src "Caller", mkCatalogRow `b "B", mkCatalogRow `a "A"]
-    frontier := { uses := #[
+    frontier := fixtureSnapshot { uses := #[
       auto `proof `a, auto `statement `b, manual `statement `a, manual `statement `b,
       auto `statement `a, manual `implementation `c, mkUseEdge src `statement src,
       mkUseEdge `outside `proof `skipped (missingNode := true)] } }
