@@ -1228,13 +1228,8 @@ Finished manifest files also own the reusable query helpers for downstream
 Lean clients. `Informal.PreviewManifest.File` provides block-entry filtering,
 primary label lookup, owner/tag/metadata extraction, graph-status-backed work
 queues, and entry search
-predicates. `Informal.PreviewManifest.previewMetadataLosses` audits whether
-traversal-preview Lean metadata, including bodyless `(lean := ...)` payloads,
-survived manifest construction. Preview-data generation reports non-empty audit
-results as warnings while traversal state is still available. Generated-data
-tools such as `VersoBlueprint.Vbp` operate after that boundary and only query the
-written files; they do not reconstruct traversal-only audits, and neither layer
-should own a parallel selector model.
+predicates. Generated-data tools such as `VersoBlueprint.Vbp` only query the
+written files, and neither layer should own a parallel selector model.
 
 The work queue joins frontier actions with the captured node catalog and
 assessment. A graph block can select a subset of nodes without changing the

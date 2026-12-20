@@ -1584,20 +1584,6 @@ def File.finalizePreviewReferences
       groups
   }
 
-/-- Manifest metadata that was present during traversal but is absent from export. -/
-structure PreviewMetadataLoss where
-  /-- Traversal-preview cache key whose metadata was not fully represented. -/
-  traversalPreviewKey : Informal.PreviewKey
-  /-- Blueprint label recorded by traversal. -/
-  label : Name
-  /-- Preview facet recorded by traversal. -/
-  facet : PreviewCache.Facet
-  /-- Matching manifest entry key, if the manifest contains one. -/
-  manifestEntryKey? : Option String := none
-  /-- Lean code preview keys present during traversal but missing from the manifest entry. -/
-  missingLeanCodePreviewKeys : Array String := #[]
-deriving Repr, ToJson, FromJson
-
 /-- Whether this manifest entry represents an informal Blueprint block. -/
 def Entry.isBlock (entry : Entry) : Bool :=
   match entry.targetKind with
@@ -1621,69 +1607,6 @@ def Entry.isQueryableStatement (entry : Entry) : Bool :=
 /-- Whether this manifest entry's authored public label matches `label`. -/
 def Entry.matchesAuthoredLabel (entry : Entry) (label : String) : Bool :=
   entry.authoredLabel == label
-
-/--
-Find the manifest entry that should carry metadata for a traversal preview.
-
-Bodyless source-backed nodes may export as `targetKind: "externalMarkup"` rather
-than as ordinary block entries, but the label/facet provenance is still the same.
--/
-def File.findPreviewMetadataEntry? (file : File) (metadata : PreviewCache.Metadata) :
-    Option Entry :=
-  file.previews.find? fun entry =>
-    entry.isBlueprintNodeTarget &&
-      entry.label == metadata.label && entry.facet == metadata.facet
-
-private def missingPreviewLeanCodeKeys (entry? : Option Entry)
-    (metadata : PreviewCache.Metadata) : Array String :=
-  metadata.leanCodePreviewKeys.filter fun key =>
-    match entry? with
-    | some entry => !entry.leanCodePreviewKeys.contains key
-    | none => true
-
-/--
-Return traversal-preview metadata that was lost while constructing the manifest.
-
-This is intentionally a queryable invariant rather than an unconditional build
-error so tests and downstream tooling can opt into stricter checks without
-changing existing generation behavior.
--/
-def previewMetadataLosses (state : TraverseState) (file : File) : Array PreviewMetadataLoss :=
-  Id.run do
-    let mut losses := #[]
-    for decoded in Informal.TraversalIndex.TraversalPreviews.entries state do
-      match decoded with
-      | .error _ => pure ()
-      | .ok stored =>
-          let metadata := stored.data.metadata
-          if !metadata.leanCodePreviewKeys.isEmpty then
-            if let some traversalPreviewKey := Informal.PreviewKey.ofString? stored.canonicalName then
-              let manifestEntry? := file.findPreviewMetadataEntry? metadata
-              let missing := missingPreviewLeanCodeKeys manifestEntry? metadata
-              if !missing.isEmpty then
-                losses := losses.push {
-                  traversalPreviewKey
-                  label := metadata.label
-                  facet := metadata.facet
-                  manifestEntryKey? := manifestEntry?.map (·.key)
-                  missingLeanCodePreviewKeys := missing
-                }
-    losses
-
-/-- Human-facing warning text for one manifest metadata-loss audit result. -/
-def PreviewMetadataLoss.warningMessage (loss : PreviewMetadataLoss) : String :=
-  let manifestEntry :=
-    match loss.manifestEntryKey? with
-    | some key => s!"manifest entry {key}"
-    | none => "no matching manifest entry"
-  let missing := String.intercalate ", " loss.missingLeanCodePreviewKeys.toList
-  s!"Blueprint manifest: traversal preview {loss.traversalPreviewKey} for {loss.label} ({loss.facet.suffix}) lost Lean preview keys [{missing}] while exporting {manifestEntry}"
-
-/-- Report non-fatal generator warnings for traversal metadata lost during manifest export. -/
-def reportPreviewMetadataLossWarnings
-    (logger : Verso.Logger IO) (state : TraverseState) (file : File) : IO Unit := do
-  for loss in previewMetadataLosses state file do
-    logger.reportWarning loss.warningMessage
 
 /-- Declared source document with the given id, if present. -/
 def File.sourceDocument? (file : File) (id : String) : Option Informal.Source.Document :=
@@ -2532,8 +2455,9 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
     (hovers : Verso.Code.Hover.State Output.Html) : IO (Option SiteEntry × Verso.Code.Hover.State Output.Html) := do
   let preview := facet.preview
   -- `buildLeanCodeEntries` owns every stored panel: it reports invalid ones and
-  -- omits blank ones by design. A required key with no stored panel at all would
-  -- otherwise vanish here, so report it through the same resolver.
+  -- omits blank ones by design. Only inline code panels can be blank: a
+  -- declaration panel always renders a row. A required key with no stored panel
+  -- at all would otherwise vanish here, so report it through the same resolver.
   let mut panels := #[]
   for key in RenderingResolution.codePreviewKeys state facet do
     if let some panel := codeEntries.get? key then
@@ -3020,14 +2944,11 @@ private def dumpPreviewDataJson
       |>.run (callbackLogger logError)
     | return 1
   let preparedState := PreparedPreviewState.prepare document.state
-  let traverseState := preparedState.state
   let files ← buildPreviewDataFiles extensionImpls logError preparedState externalMarkupConfig
     (verbose := cfg.verbose)
   if let .error err := files.manifest.validateNodes then
     logError s!"Invalid Blueprint manifest: {err}"
     return 1
-  let logger := callbackLogger logError
-  reportPreviewMetadataLossWarnings logger traverseState files.manifest
   IO.println <| jsonPretty <| select files
   if (← errorCount.get) == 0 then pure 0 else pure 1
 
@@ -3102,7 +3023,6 @@ def emitBlueprintPreviewData : BlueprintExtraStep := fun preparedState => do
   let state := preparedState.state
   let some files := preparedState.previewFiles?
     | Verso.reportError "Blueprint preview export requires prepared resources"; return
-  reportPreviewMetadataLossWarnings logger state files.manifest
   let countSummary :=
     s!"{files.manifest.previews.size} previews, " ++
     s!"{files.htmlCache.entries.size} HTML cache entries, " ++
