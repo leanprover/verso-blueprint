@@ -10,18 +10,10 @@ import VersoBlueprint.RenderModel
 
 open Lean Verso Doc Genre Manual
 
-namespace Informal.PreviewManifest
-
-/-- Internal format marker for generated manifests and saved HTML checkpoints. -/
-def manifestInternalSchemaVersion : Nat := 44
-
-end Informal.PreviewManifest
-
 namespace Informal
 
 /-- A document and its captured traversal state, checked at a fixed point for one
-HTML layout. Construction runs traversal; loading rechecks the saved pair. This
-does not certify rendered resources or arbitrary extension implementations. -/
+HTML layout. Only a successful traversal can construct this pair. -/
 structure HtmlDocument where private mk ::
   text : Part Manual
   state : TraverseState
@@ -34,19 +26,6 @@ private def effectiveConfig (mode : Mode) (config : RenderConfig) : Config :=
   match mode with
   | .single => { config.toConfig with htmlDepth := 0 }
   | .multi => config.toConfig
-
-/-- Output location, scheduling and logging may change on resume. All other
-serializable settings must match, including draft selection and HTML assets. -/
-private def bindingConfig (config : Config) : Config :=
-  { config with toOutputConfig := { draft := config.draft }, maxTraversals := 20 }
-
-/-- Assets are sets: their JSON array order can change after decoding. Keep
-ordered configuration fields (such as extraHead) order-sensitive, while using
-Verso's set-aware equality for the asset bundle. -/
-private def sameBindingConfig (saved requested : Config) : Bool :=
-  saved.toHtmlAssets == requested.toHtmlAssets &&
-    toJson { saved with toHtmlAssets := {} } ==
-      toJson { requested with toHtmlAssets := {} }
 
 private def withoutErrors (action : EmitM (Option α)) : EmitM (Option α) := do
   let logger ← readThe (Logger IO)
@@ -117,58 +96,6 @@ def traverse (mode : Mode) (config : RenderConfig) (text : Part Manual) :
         text := text'
       pure (text, state)
   check mode config text state
-
-/-- Version 4: graph blocks store a project-label `selection` instead of a custom
-`model`. A version 3 checkpoint would decode a custom graph as the whole project. -/
-private def checkpointVersion : Nat := 4
-
-private structure Checkpoint where
-  version : Nat
-  manifestSchemaVersion : Nat
-  graphSchemaVersion : Nat
-  singlePage : Bool
-  config : Config
-  saved : SavedState
-deriving ToJson, FromJson
-
-/-- Save the unpatched completed traversal with its layout. The saved document and
-captured project model are authoritative on resume; current model initializers
-are not run over them. -/
-def save (document : HtmlDocument) (path : System.FilePath) : IO Unit := do
-  let checkpoint : Checkpoint := {
-    version := checkpointVersion
-    manifestSchemaVersion := PreviewManifest.manifestInternalSchemaVersion
-    graphSchemaVersion := Graph.graphDataSchemaVersion
-    singlePage := match document.mode with | .single => true | .multi => false
-    config := bindingConfig (effectiveConfig document.mode document.config)
-    saved := { text := document.text, traverseState := document.state }
-  }
-  IO.FS.writeFile path (toJson checkpoint).compress
-
-/-- Reject incompatible or incomplete checkpoints before HTML emission. Legacy
-unbound Verso SavedState files must be regenerated. Function-valued render hooks
-are supplied by the current generator and are not serialized. -/
-def load (mode : Mode) (config : RenderConfig) (path : System.FilePath) :
-    EmitM (Option HtmlDocument) := withoutErrors do
-  let decoded := Json.parse (← IO.FS.readFile path) >>= fromJson? (α := Checkpoint)
-  let checkpoint ← match decoded with
-    | .ok checkpoint => pure checkpoint
-    | .error error =>
-      reportError s!"Invalid Blueprint HTML checkpoint {path}: {error}; regenerate the saved traversal"
-      return none
-  unless checkpoint.version == checkpointVersion do
-    reportError s!"Unsupported Blueprint HTML checkpoint version {checkpoint.version}; regenerate the saved traversal"
-    return none
-  unless checkpoint.manifestSchemaVersion == PreviewManifest.manifestInternalSchemaVersion &&
-      checkpoint.graphSchemaVersion == Graph.graphDataSchemaVersion do
-    reportError "Blueprint HTML checkpoint data schemas do not match this generator; regenerate the saved traversal"
-    return none
-  let singlePage := match mode with | .single => true | .multi => false
-  unless checkpoint.singlePage == singlePage &&
-      sameBindingConfig checkpoint.config (bindingConfig (effectiveConfig mode config)) do
-    reportError "Blueprint HTML checkpoint layout/configuration does not match this output; regenerate the saved traversal"
-    return none
-  check mode config checkpoint.saved.text checkpoint.saved.traverseState
 
 end HtmlDocument
 end Informal

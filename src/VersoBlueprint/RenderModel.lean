@@ -113,7 +113,7 @@ def RenderModel.install (model : RenderModel) (state : TraverseState) : Traverse
   let state := TraversalIndex.RenderOverviews.saveData state `frontier model.frontier
   TraversalIndex.RenderOverviews.saveData state `realizationDocuments model.realizationDocuments
 
-/-- Use Verso's initialization boundary for HTML, TeX, previews, and saved traversal states. -/
+/-- Use Verso's initialization boundary for HTML, TeX and previews. -/
 def RenderModel.withExtensions (model : RenderModel) (impls : ExtensionImpls) : ExtensionImpls :=
   TraversalIndex.withInitializer impls model.install
 

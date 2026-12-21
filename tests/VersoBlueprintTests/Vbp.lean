@@ -1535,7 +1535,7 @@ open Verso Genre Manual in
     finally
       let _ ← (chmod "700" lockedParent).toBaseIO
 
--- Deferred and single-page builds never adopt unmarked multi-page output.
+-- Single-page builds leave unmarked multi-page output untouched.
 open Verso Genre Manual in
 #eval show IO Unit from do
   let site7Parent ← freshVbpFixtureRoot
@@ -1549,13 +1549,11 @@ open Verso Genre Manual in
     Informal.PreviewManifest.blueprintMainWithPreviewData originalRouteDoc.toPart []
       (by exact extension_impls%) (config := config)
   let (_, single) ← generate { cfg with emitHtmlSingle := .immediately, emitHtmlMulti := .no }
-  let checkpoint := site7Parent / "delayed.bin"
-  let (_, delayed) ← generate { cfg with emitHtmlMulti := .delay checkpoint }
   let refused ← try
       discard <| generate cfg
       pure false
     catch err => pure (err.toString.contains html.toString && err.toString.contains "different output")
-  unless single == 0 && delayed == 0 && (← checkpoint.pathExists) && refused &&
+  unless single == 0 && refused &&
       (← IO.FS.readFile (html / "index.html")) == "unmanaged" &&
       !(← (html / VersoBlueprint.OutputTransaction.markerName).pathExists) do
     throw <| IO.userError "Unmarked multi-page tree was adopted or blocked another format"

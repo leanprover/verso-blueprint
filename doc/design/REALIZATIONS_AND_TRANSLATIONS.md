@@ -308,8 +308,8 @@ even if the declaration has no page. For example, an unfinished proof in a
 dependency cycle has a local hole but its requirement is blocked. It offers
 no native action until the cycle is resolved.
 
-Checkpoint and manifest readers check the action against its requirement,
-anchor and direct prerequisites. They trust the captured statuses for deeper
+HTML traversal and the manifest reader check the action against its
+requirement, anchor and direct prerequisites. They trust the captured statuses for deeper
 dependencies. To refresh readiness after editing a proof or a dependency,
 rebuild the site.
 
