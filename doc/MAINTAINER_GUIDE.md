@@ -1263,6 +1263,21 @@ rendered-fragment cache at:
 See [`MANUAL.md`](./MANUAL.md) for the file semantics and executable
 inspection flags.
 
+### Inspect manifest field ownership
+
+From the package root, run `scripts/lean-low-priority lake lean scripts/manifest-fields.lean`.
+Each tab-separated row lists the record and JSON key, the original Lean projection,
+its reviewed role and the source of the fact. For example, the JSON field
+`Frontier.Snapshot.uses` comes from `Frontier.Work.uses`. Inheritance can expose
+a declaration on more than one wire record.
+
+The report reuses the manifest schema generator. It inventories ordinary structure
+fields, including optional and inherited fields. Custom codecs, constructor payloads,
+HTML, the graph file and CLI responses are outside this pilot. The role column
+records decisions for the dependency family only. A Lean declaration identifies
+where a field is defined. Determining which phase owns its meaning still requires
+review. Unclassified entries are advisory and do not block a build.
+
 ## Project-Local Option Policy
 
 Repository-level Blueprint reference material lives in the main doc set. Project

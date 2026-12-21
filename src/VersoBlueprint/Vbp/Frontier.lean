@@ -498,9 +498,9 @@ private def FormalizationWork.readyNodeCount (work : FormalizationWork) : Nat :=
   work.targets.fold (init := 0) fun n _ targets =>
     if targets.any work.ready.contains then n + 1 else n
 
-private def formalizationWork (manifest : ManifestFile) (site : ManifestIndex) (index : FrontierIndex) :
+private def formalizationWork (site : ManifestIndex) (index : FrontierIndex) :
     FormalizationWork :=
-  let data := manifest.frontier
+  let data := site.file.frontier
   -- Both explicit goals and policy deliveries can request Lean targets.
   let included (target : RealizationKey) :=
     target.format == `lean && (site.nodesByLabel[target.node]?).any (fun row => (site.nodeMetadata? row).isSome)
@@ -510,7 +510,7 @@ private def formalizationWork (manifest : ManifestFile) (site : ManifestIndex) (
     return target
   -- An unwitnessed goal is still a candidate when its policy gates
   -- creation before citation checks run. Only an action grants readiness.
-  let goals := manifest.frontier.proofTargets.filterMap fun goal => do
+  let goals := data.proofTargets.filterMap fun goal => do
     let .realization key := goal.key.subject | none
     guard (included key)
     return key
@@ -519,9 +519,10 @@ private def formalizationWork (manifest : ManifestFile) (site : ManifestIndex) (
   let targets := canonical (readyTargets ++ cited ++ goals)
   { targets := groupBy (targets.map fun target => (target.node, target)), ready := .ofArray readyTargets }
 
-def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.index) : SiteCensus := Id.run do
+def siteCensus (index : ManifestIndex) : SiteCensus := Id.run do
+  let manifest := index.file
   let frontier := FrontierIndex.build manifest
-  let work := formalizationWork manifest index frontier
+  let work := formalizationWork index frontier
   let stageMap := manifest.frontier.actionableStageMap
   let prose := manifest.frontier.realizations.foldl (init := ({} : NameSet)) fun seen row =>
     if !row.planned && isProseFormat row.key.format then seen.insert row.key.node else seen
@@ -537,7 +538,7 @@ def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.inde
     byNativeState := incrementCount byNativeState (nativeState row.assessment (stageMap.get? row.label))
     if row.assessment.isSome then
       capturedNodeCount := capturedNodeCount + 1
-  let sourceDiagnosticCount := (activeSourceDiagnostics manifest index).size
+  let sourceDiagnosticCount := (activeSourceDiagnostics index).size
   for edge in manifest.frontier.uses do
     unless index.nodesByLabel.contains edge.source.node do continue
     if edge.defaultVisible && unresolved frontier index edge then
@@ -561,11 +562,11 @@ structure ProseBacklogOptions where
   readyOnly : Bool := false
   full : Bool := false
 
-def proseBacklogJson (manifest : ManifestFile) (opts : ProseBacklogOptions := {}) : Json := Id.run do
-  let site := manifest.index
+def proseBacklogJson (site : ManifestIndex) (opts : ProseBacklogOptions := {}) : Json := Id.run do
+  let manifest := site.file
   let index := FrontierIndex.build manifest
   let capturedCount := (manifest.nodes.filter (·.assessment.isSome)).size
-  let work := formalizationWork manifest site index
+  let work := formalizationWork site index
   let cycles := cycleIndex (index.citationCycles (index.checksByTarget.toArray.map Prod.fst))
   let mut totalCount : Nat := 0
   let mut cyclicCount : Nat := 0
@@ -645,9 +646,9 @@ private def isSettledAncestor (index : FrontierIndex) (site : ManifestIndex) (ke
     | none =>
       !reqs.isEmpty
 
-def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
+def frontierJson (site : ManifestIndex) (rootRow : NodeRow)
     (rootNode : NodeOccurrenceMetadata) (rootEntry : Option Entry) (full : Bool := false) : Json := Id.run do
-  let site := manifest.index
+  let manifest := site.file
   let index := FrontierIndex.build manifest
   let display := Informal.RealizationDisplay.Index.ofLookup index.toLookup
   let rootKeys := index.keys[rootRow.label]?.getD #[]
@@ -789,7 +790,7 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
         ("realization", compactRoleRef key),
         ("depth", Json.num visit.distance)
       ] ++ renderedFields ++ modelFields ++ viaFields)
-  let metadata := Json.mkObj (nodeSummaryFields manifest.index rootNode rootEntry ++ [
+  let metadata := Json.mkObj (nodeSummaryFields site rootNode rootEntry ++ [
     ("sourceLocation", (rootEntry.map (toJson ·.sourceLocation)).getD .null),
     ("assessment", compactAssessmentJson (display.node rootRow.label) rootRow
       (manifest.frontier.actionableStageMap.get? rootRow.label) (omitCompletedLinks := !full)),

@@ -39,24 +39,8 @@ private def mkCatalogRow (label : Name) (title : String) (href? : Option String 
     label, authoredLabel := PreviewManifest.labelString label, title, href := href? }
 }
 
-/-- A persisted frontier use, optionally reported as a missing node by capture. -/
-private def mkUseEdge (srcNode srcRole dstNode : Name) (defaultVisible : Bool := true)
-    (missingNode : Bool := false) : Informal.Frontier.UseEdge := {
-  source := { node := srcNode, origin := `verso, format := `prose, role := srcRole }
-  authoredSelector := .bare dstNode
-  selectedTargets := #[]
-  edgePurpose := .validation
-  resolutionOutcome := {
-    diagnostic := if missingNode then some {
-      code := Informal.Realizations.DiagnosticCode.missingNode
-      subject := dstNode.toString, message := "Endpoint node does not exist" } else none }
-  origin := .manual
-  intent := .regular
-  defaultVisible
-}
-
 private def mkDiskGraph (nodes : Array Graph.NodeData)
-    (groups : Array Graph.GroupMetadata := #[]) : Graph.GraphData :=
+    (groups : Array Relation.GroupMetadata := #[]) : Graph.GraphData :=
   ({ nodes, groupMetadata := groups } : Graph.GraphModel).finish "disk-graph" {}
 
 /-- Formal declaration tagged with `@[blueprint]` to test InfoTree and range centering. -/
@@ -375,7 +359,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   let mfMissing := Name.mkSimple "manifest.missing"
   let mfGroup := Name.mkSimple "manifest.group"
   let mkFrontierEdge (srcNode srcRole dstNode : Name) (defaultVisible : Bool := true) :
-      Informal.Frontier.UseEdge := mkUseEdge srcNode srcRole dstNode defaultVisible
+      Informal.Frontier.UseEdge := fixtureUseEdge srcNode srcRole dstNode defaultVisible
         (missingNode := dstNode == mfMissing)
   let zeroGraphManifest : PreviewManifest.File := {
     nodes := #[
@@ -1424,12 +1408,12 @@ Prose proof: the default preview falls back to the proof facet.
   let file : PreviewManifest.File := {
     nodes := #[mkCatalogRow thm "Theorem", mkCatalogRow defn "Definition"]
     frontier := fixtureSnapshot { uses := #[
-      mkUseEdge thm `statement defn,
-      mkUseEdge thm `statement thm,
-      mkUseEdge thm `proof missing (missingNode := true),
-      mkUseEdge thm `proof offsite,
-      mkUseEdge defn `implementation thm,
-      mkUseEdge thm `statement hidden (defaultVisible := false) (missingNode := true)] } }
+      fixtureUseEdge thm `statement defn,
+      fixtureUseEdge thm `statement thm,
+      fixtureUseEdge thm `proof missing (missingNode := true),
+      fixtureUseEdge thm `proof offsite,
+      fixtureUseEdge defn `implementation thm,
+      fixtureUseEdge thm `statement hidden (defaultVisible := false) (missingNode := true)] } }
   let model := file.toGraphModel
   let uses (label : Name) (axis : Graph.NodeData → Array Data.UseRef) :=
     ((model.nodes.find? (·.label == label)).map fun n => (axis n).map (·.label)).getD #[]
@@ -1446,15 +1430,15 @@ Prose proof: the default preview falls back to the proof facet.
 #eval show IO Unit from do
   let src := `caller
   let auto (role target : Name) :=
-    { mkUseEdge src role target with origin := .automatic, intent := .auxiliary }
+    { fixtureUseEdge src role target with origin := .automatic, intent := .auxiliary }
   let manual (role target : Name) :=
-    { mkUseEdge src role target with intent := .technical }
+    { fixtureUseEdge src role target with intent := .technical }
   let file : PreviewManifest.File := {
     nodes := #[mkCatalogRow src "Caller", mkCatalogRow `b "B", mkCatalogRow `a "A"]
     frontier := fixtureSnapshot { uses := #[
       auto `proof `a, auto `statement `b, manual `statement `a, manual `statement `b,
-      auto `statement `a, manual `implementation `c, mkUseEdge src `statement src,
-      mkUseEdge `outside `proof `skipped (missingNode := true)] } }
+      auto `statement `a, manual `implementation `c, fixtureUseEdge src `statement src,
+      fixtureUseEdge `outside `proof `skipped (missingNode := true)] } }
   let (rows, missing) := file.mapNodeDependencies fun row _ deps => (row.label, deps)
   let stmt : Relation.Dependency := { facet := .statement, intent := .technical }
   let automatic : Relation.Dependency := { facet := .proof, origin := .automatic, intent := .auxiliary }
@@ -1480,8 +1464,28 @@ private def projectFiles (graphs : Array (Doc.VersoDoc Genre.Manual))
   let blocks := blocks ++ selections.map fun labels =>
     .other (Informal.Commands.Block.graph { selection := some labels }) #[]
   let (_, state) ← Informal.traverseManualBlocks blocks impls (fun msg => throw <| IO.userError msg)
-  PreviewManifest.buildPreviewDataFiles impls (fun msg => throw <| IO.userError msg)
-    (PreviewManifest.PreparedPreviewState.prepare state)
+  let prepared := PreviewManifest.PreparedPreviewState.prepare state
+  let files ← PreviewManifest.buildPreviewDataFiles impls (fun msg => throw <| IO.userError msg) prepared
+  -- Check against live traversal, which has its own panel order and can see
+  -- captured targets outside the site. Include each facet of the same target.
+  let index := files.manifest.index
+  for row in files.manifest.nodes do
+    let .ok data := RenderingResolution.canonical prepared.state row.label
+      | throw <| IO.userError s!"Missing live occurrence for {row.label}"
+    let panels := index.panels row.label
+    let saved (rows : Array PreviewManifest.RelatedEntry) :=
+      rows.map fun r => (r.label, r.title, r.href, r.dependencies)
+    let live (rows : Array RelatedPanel.PanelEntry) :=
+      rows.map fun r => (r.label, r.previewTitle, r.href, r.dependencies)
+    ensure (saved panels.uses == live (RelatedPanel.usesEntries prepared.state data none) &&
+      saved panels.usedBy == live (RelatedPanel.usedByEntries prepared.state data))
+      s!"Saved panel destinations or dependencies differ from live traversal for {row.label}"
+    if let some entry := index.primaryEntry? row then
+      let group := fun (g : PreviewManifest.GroupRelation) => (g.toGroupMetadata, saved g.entries)
+      let liveGroup := PreviewManifest.groupRelationForEntry? prepared.state entry
+      ensure (entry.parent == data.parent && panels.group?.map group == liveGroup.map group)
+        s!"Saved group differs from live traversal for {row.label}"
+  return files
 
 /-- Keys of two JSON objects whose values differ. -/
 private def differingFields (a b : Json) : Array String :=
@@ -1497,6 +1501,28 @@ private def sortedLabels (labels : Array Name) : Array Name :=
 private def sortedEdges (edges : Array Graph.EdgeData) : Array (String × String × String) :=
   (edges.map fun e => (e.source.toString, e.target.toString, toString (toJson e.axes))).qsort
     fun a b => a.1 < b.1 || (a.1 == b.1 && (a.2.1 < b.2.1 || (a.2.1 == b.2.1 && a.2.2 < b.2.2)))
+
+deriving instance BEq for PreviewManifest.RelatedEntry, PreviewManifest.GroupRelation, PreviewManifest.Panels
+
+private def samePanels (generated copied : PreviewManifest.File) : Bool :=
+  let original := generated.index
+  let saved := copied.index
+  copied.nodes.all fun node => saved.panels node.label == original.panels node.label
+
+-- A group and two consumers share one stored destination, including after a copied-site read.
+private def checkSharedDestination (file : PreviewManifest.File) (encoded : String) : IO Unit := do
+  let base := Name.mkSimple "widget.project.base"
+  let index := file.index
+  let some entry := file.findPrimaryQueryableEntry? base.toString
+    | throw <| IO.userError "Missing shared destination"
+  let panels := index.panels base
+  ensure (panels.usedBy.size == 2 && panels.group?.any (fun g => g.entries.any (·.label == base)))
+    "Fixture must use the same destination in two panels and a group"
+  ensure (countSubstr encoded ("\"title\":" ++ (toJson entry.title).compress) == 1)
+    "A reference copied the destination title"
+  for source in panels.usedBy do
+    ensure ((index.panels source.label).uses.any (fun dep => dep.label == base && dep.title == entry.title))
+      "A reference did not resolve the current destination title"
 
 -- Failures are collected, so one run reports every divergence.
 #eval show IO Unit from do
@@ -1538,20 +1564,16 @@ private def sortedEdges (edges : Array Graph.EdgeData) : Array (String × String
       let path := tmpDir / s!"manifest-{k}.json"
       let json := toJson manifest
       check (!(json.getObjVal? "graphs").isOk) s!"[{k} blocks] manifest duplicated a graph"
-      IO.FS.writeFile path json.compress
+      let encoded := json.compress
+      IO.FS.writeFile path encoded
       let file ← PreviewManifest.readFile path
+      checkSharedDestination file encoded
       check (modelJson file.toGraphModel == reader0)
         s!"[{k} blocks] copied manifest differs from the in-memory project"
       check (modelJson (Widget.DiskGraphSnapshot.ofFile file).model == reader0)
         s!"[{k} blocks] widget disk snapshot differs from the in-memory project"
-      -- Compare each copied node's live panels with the projection of exact uses.
-      -- Panels have their own traversal order and can include off-site targets.
-      let (catalog, _) := file.mapNodeDependencies fun row meta? deps =>
-        (row.label, (meta?.map (·.uses)).getD #[], deps)
-      for (source, entries, targets) in catalog do
-        check (entries.size == targets.size && targets.all fun (target, deps) =>
-          entries.any fun entry => entry.label == target && entry.dependencies == deps)
-          s!"[{k} blocks] visible references for {source} differ from generated uses"
+      check (samePanels manifest file)
+        s!"[{k} blocks] copied panel destinations or dependencies differ"
       -- Producer vs reader, for every prepared project graph.
       let projected := manifest.toGraphModel
       for graph in graphs do

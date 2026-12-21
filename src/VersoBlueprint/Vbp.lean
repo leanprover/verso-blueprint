@@ -14,70 +14,40 @@ open Lean
 open System
 open Internal
 
-private def nodeSummaries (manifest : ManifestFile)
+private def nodeSummaries (index : ManifestIndex)
     (includeNode : NodeRow → NodeOccurrenceMetadata → Option Entry → Bool := fun _ _ _ => true) : Array Json :=
-  let index := manifest.index
-  manifest.nodes.filterMap fun row => do
+  index.file.nodes.filterMap fun row => do
     let node ← index.nodeMetadata? row
     let entry := index.primaryEntry? row
     guard (includeNode row node entry)
     return Json.mkObj (compactNodeSummaryFields index node entry)
 
-private def nodeGroupJson (manifest : ManifestFile) (node : NodeOccurrenceMetadata) : Json :=
-  ((manifest.index.groupForNode? node).map groupRelationJson).getD Json.null
+private def nodeGroupJson (panels : Informal.PreviewManifest.Panels) (label : Name) : Json :=
+  ((panels.siblings? label).map groupRelationJson).getD Json.null
 
-private def entryDetailFields (index : ManifestIndex)
-    (entry : Entry)
-    (group? : Option GroupRelation := none) : List (String × Json) := [
-    ("key", Json.str entry.key),
-    ("targetKind", toJson entry.targetKind),
-    ("label", nameJson entry.label),
-    ("authoredLabel", Json.str entry.authoredLabel),
-    ("facet", toJson entry.facet),
-    ("kind", toJson entry.kind),
-    ("title", Json.str entry.title),
-    ("displayCaption", optionStringJson entry.displayCaption),
-    ("displayLabel", optionStringJson entry.displayLabel),
-    ("href", optionStringJson entry.href),
-    ("parent", optionNameJson entry.parent),
-    ("parentTitle", optionStringJson (index.parentTitle? entry.toNodeOccurrenceMetadata)),
-    ("statementUses", Json.arr (entry.statementUses.map useRefJson)),
-    ("proofUses", Json.arr (entry.proofUses.map useRefJson)),
-    ("leanCodePreviewKeys", stringArrayJson entry.leanCodePreviewKeys),
-    ("codeData", toJson entry.codeData),
-    ("uses", Json.arr (entry.uses.map relatedEntryJson)),
-    ("usedBy", Json.arr (entry.usedBy.map relatedEntryJson)),
-    ("group", group?.map groupRelationJson |>.getD Json.null),
-    ("owner", optionNameJson entry.owner),
-    ("ownerDisplayName", optionStringJson entry.ownerDisplayName),
-    ("tags", stringArrayJson entry.tags),
-    ("priority", optionStringJson entry.priority),
-    ("effort", optionStringJson entry.effort),
-    ("prUrl", optionStringJson entry.prUrl),
-    ("issueUrl", optionStringJson entry.issueUrl),
-    ("issueNumber", optionNatJson entry.issueNumber)
-  ]
-
-private def entryResponseJson (manifest : ManifestFile) (entry : Entry) : Json :=
-  let proof? := (manifest.findBlockEntriesByLabel entry.authoredLabel).find?
-    (·.facet == .proof)
-  responseJson <| entryDetailFields manifest.index entry (manifest.groupForEntry? entry) ++ [
-    ("proof", proof?.map (fun proof => Json.mkObj (entryDetailFields manifest.index proof)) |>.getD Json.null)
-  ]
-
-private def bodylessResponseJson (manifest : ManifestFile) (node : NodeOccurrenceMetadata) : Json :=
-  responseJson <| nodeSummaryFields manifest.index node none ++ [
-    ("targetKind", Json.null),
-    ("displayCaption", Json.null),
-    ("displayLabel", Json.null),
+private def nodeDetailFields (index : ManifestIndex) (node : NodeOccurrenceMetadata) (entry : Option Entry)
+    (panels : Informal.PreviewManifest.Panels) (group : Json) : List (String × Json) :=
+  nodeSummaryFields index node entry ++ [
+    ("targetKind", toJson (entry.map (·.targetKind))),
+    ("displayCaption", optionStringJson (entry.bind (·.displayCaption))),
+    ("displayLabel", optionStringJson (entry.bind (·.displayLabel))),
     ("statementUses", Json.arr (node.statementUses.map useRefJson)),
     ("proofUses", Json.arr (node.proofUses.map useRefJson)),
-    ("codeData", Json.null),
-    ("uses", Json.arr (node.uses.map relatedEntryJson)),
-    ("usedBy", Json.arr (node.usedBy.map relatedEntryJson)),
-    ("group", nodeGroupJson manifest node),
-    ("proof", Json.null)
+    ("codeData", toJson (entry.bind (·.codeData))),
+    ("uses", Json.arr (panels.uses.map relatedEntryJson)),
+    ("usedBy", Json.arr (panels.usedBy.map relatedEntryJson)),
+    ("group", group)
   ]
+
+private def nodeResponseJson (index : ManifestIndex) (node : NodeOccurrenceMetadata)
+    (entry : Option Entry) : Json :=
+  let panels := index.panels node.label
+  let proof? := entry.bind fun primary =>
+    (index.file.findBlockEntriesByLabel primary.authoredLabel).find? (·.facet == .proof)
+  let proof := proof?.map fun resource =>
+    Json.mkObj (nodeDetailFields index resource.toNodeOccurrenceMetadata (some resource) panels .null)
+  responseJson <| nodeDetailFields index node entry panels (nodeGroupJson panels node.label) ++
+    [("proof", proof.getD .null)]
 
 /-- Read captured checks and node assessment alongside the per-facet declaration
 inventory observed at registration. -/
@@ -119,10 +89,10 @@ private def nodeStatusJson (manifest : ManifestFile) (row : NodeRow)
     ("validation", validation),
     ("sourceDeclarationSnapshots", Json.arr declarations)]
 
-private def statsJson (manifest : ManifestFile) : Json :=
-  let index := manifest.index
-  let entries := manifest.nodes.filterMap index.nodeMetadata?
-  let census := siteCensus manifest index
+private def statsJson (index : ManifestIndex) : Json :=
+  let manifest := index.file
+  let entries := index.nodeMetadata
+  let census := siteCensus index
   let byKind := entries.foldl (fun counts entry => incrementCount counts (kindString entry.kind)) {}
   let byOwner := entries.foldl
     (fun counts entry => entry.ownerDisplayName.map (incrementCount counts ·) |>.getD counts)
@@ -162,10 +132,9 @@ def MissingLabel.toJson (missing : MissingLabel) : Json :=
     ("label", Json.str missing.label)
   ]
 
-private def withNode (manifest : ManifestFile) (label : String)
+private def withNode (index : ManifestIndex) (label : String)
     (mkJson : NodeRow → NodeOccurrenceMetadata → Option Entry → Json) :
     Except MissingLabel Json :=
-  let index := manifest.index
   match (do
     let row ← index.findNodeRow? label
     let node ← index.nodeMetadata? row
@@ -281,9 +250,9 @@ private partial def parseProseBacklogOptions :
         parseProseBacklogOptions rest { opts with full := true }
   | arg :: _, _ => .error s!"unknown prose-backlog option '{arg}'"
 
-/-- A validated query of the semantic manifest. -/
+/-- A parsed query. Run many plans against the same `file.index` to share lookups and joins. -/
 structure QueryPlan where
-  run : ManifestFile → Except MissingLabel Json
+  run : ManifestIndex → Except MissingLabel Json
 
 private structure QuerySelector where
   name : String
@@ -292,16 +261,16 @@ private structure QuerySelector where
   parse : List String → Except String QueryPlan
 
 private def QuerySelector.noArg
-    (name : String) (run : ManifestFile → Json) : QuerySelector := {
+    (name : String) (run : ManifestIndex → Json) : QuerySelector := {
   name
   usage := name
   parse := fun
-    | [] => .ok { run := fun manifest => .ok (run manifest) }
+    | [] => .ok { run := fun index => .ok (run index) }
     | _ => .error s!"invalid arguments for query selector '{name}'; expected '{name}'"
 }
 
 private def QuerySelector.oneArg
-    (name argumentName : String) (run : String → ManifestFile → Except MissingLabel Json) :
+    (name argumentName : String) (run : String → ManifestIndex → Except MissingLabel Json) :
     QuerySelector :=
   let usage := s!"{name} <{argumentName}>"
   {
@@ -314,10 +283,10 @@ private def QuerySelector.oneArg
 
 private def QuerySelector.oneNode
     (name : String)
-    (run : ManifestFile → NodeRow → NodeOccurrenceMetadata → Option Entry → Json) :
+    (run : ManifestIndex → NodeRow → NodeOccurrenceMetadata → Option Entry → Json) :
     QuerySelector :=
-  QuerySelector.oneArg name "label" fun label manifest =>
-    withNode manifest label (run manifest)
+  QuerySelector.oneArg name "label" fun label index =>
+    withNode index label (run index)
 
 /-- Reader metadata stays the same in compact and full responses. -/
 private def documentJson (bodies : Informal.RealizationDocuments.Index) (full : Bool)
@@ -345,13 +314,13 @@ private def parseOptionalFullFlag (name : String) : List String → Except Strin
 /-- Both selectors accept one exact label. Register the separator as consuming
 the following argument so the global site parser leaves even `--site` alone. -/
 private def QuerySelector.oneNodeWithFull (name : String)
-    (run : ManifestFile → NodeRow → NodeOccurrenceMetadata → Option Entry → Bool → Json) :
+    (run : ManifestIndex → NodeRow → NodeOccurrenceMetadata → Option Entry → Bool → Json) :
     QuerySelector :=
   let usage := s!"{name} <label> [--full]"
   let invalid := s!"invalid arguments for query selector '{name}'; expected '{usage}'"
   let plan (label : String) (full : Bool) : Except String QueryPlan :=
-    .ok { run := fun manifest =>
-      withNode manifest label fun row node entry => run manifest row node entry full }
+    .ok { run := fun index =>
+      withNode index label fun row node entry => run index row node entry full }
   let plain (label : String) (full : Bool) :=
     if label.startsWith "--" then .error (invalid ++ " (use '--' before labels starting with '--')")
     else plan label full
@@ -375,36 +344,36 @@ private def querySelectors : List QuerySelector := [
     fun args => do
       let filter ← parseLabelFilter args {}
       return {
-        run := fun manifest =>
-          let stageMap := if filter.nativeState?.isSome then manifest.frontier.actionableStageMap else {}
+        run := fun index =>
+          let stageMap := if filter.nativeState?.isSome then index.file.frontier.actionableStageMap else {}
           .ok <| responseJson [
-            ("labels", Json.arr (nodeSummaries manifest fun row node _ =>
+            ("labels", Json.arr (nodeSummaries index fun row node _ =>
               filter.matches row node (stageMap.get? row.label)))
           ]
       },
-  QuerySelector.oneNode "node" fun manifest _ node entry =>
-    match entry with
-    | some resource => entryResponseJson manifest resource
-    | none => bodylessResponseJson manifest node,
-  QuerySelector.oneNode "node-compact" fun manifest row node entry =>
-    nodeCompactJson manifest row node entry,
-  QuerySelector.oneNode "status" fun manifest row _ _ =>
-    nodeStatusJson manifest row (manifest.frontier.actionableStageMap.get? row.label),
-  QuerySelector.oneNodeWithFull "frontier" fun manifest row node entry full =>
-    frontierJson manifest row node entry (full := full),
+  QuerySelector.oneNode "node" fun index _ node entry =>
+    nodeResponseJson index node entry,
+  QuerySelector.oneNode "node-compact" fun index row node entry =>
+    nodeCompactJson index row node entry,
+  QuerySelector.oneNode "status" fun index row _ _ =>
+    nodeStatusJson index.file row (index.file.frontier.actionableStageMap.get? row.label),
+  QuerySelector.oneNodeWithFull "frontier" fun index row node entry full =>
+    frontierJson index row node entry (full := full),
   QuerySelector.custom "outstanding" "outstanding [--offset <n>] [--limit <n>]" ["--offset", "--limit"]
     fun args => do
       let (offset, limit) ← parseOutstandingPage args
-      return { run := fun manifest => .ok (outstandingResponse manifest offset limit) },
+      return { run := fun index => .ok (outstandingResponse index.file offset limit) },
   -- The records a card's realizations section, popups and link pages render.
-  QuerySelector.oneNodeWithFull "realizations" fun manifest row _ _ full =>
+  QuerySelector.oneNodeWithFull "realizations" fun index row _ _ full =>
+    let manifest := index.file
     responseJson [
       ("label", nameJson row.label),
       ("asOf", Json.str (if row.assessment.isSome then "captured-build" else "uncaptured")),
       ("realizations", realizationsJson manifest (manifest.realizationIndex.node row.label) full)
     ],
   -- Selected work and facet-level popup details are independent projections.
-  QuerySelector.oneNode "why-not-complete" fun manifest row node _ =>
+  QuerySelector.oneNode "why-not-complete" fun index row node _ =>
+    let manifest := index.file
     let stage := manifest.frontier.actionableStageMap.get? row.label
     responseJson [
       ("label", nameJson row.label),
@@ -416,31 +385,33 @@ private def querySelectors : List QuerySelector := [
         (row.completion.map (·.total) |>.getD 0))),
       ("explanations", toJson (manifest.realizationIndex.node row.label).explanations)
     ],
-  QuerySelector.oneNode "uses" fun _ row node _ =>
+  QuerySelector.oneNode "uses" fun index row node _ =>
+    let panels := index.panels row.label
     responseJson [
       ("label", nameJson row.label),
       ("statementUses", Json.arr (node.statementUses.map useRefJson)),
       ("proofUses", Json.arr (node.proofUses.map useRefJson)),
-      ("uses", Json.arr (node.uses.map relatedEntryJson))
+      ("uses", Json.arr (panels.uses.map relatedEntryJson))
     ],
-  QuerySelector.oneNode "used-by" fun _ row node _ =>
+  QuerySelector.oneNode "used-by" fun index row _ _ =>
+    let panels := index.panels row.label
     responseJson [
       ("label", nameJson row.label),
-      ("usedBy", Json.arr (node.usedBy.map relatedEntryJson))
+      ("usedBy", Json.arr (panels.usedBy.map relatedEntryJson))
     ],
-  QuerySelector.oneNode "group" fun manifest row node _ =>
+  QuerySelector.oneNode "group" fun index row node _ =>
+    let panels := index.panels row.label
     responseJson [
       ("label", nameJson row.label),
-      ("group", nodeGroupJson manifest node)
+      ("group", nodeGroupJson panels node.label)
     ],
-  QuerySelector.noArg "owners" fun manifest =>
-    responseJson [("owners", stringArrayJson manifest.ownerValues)],
-  QuerySelector.noArg "tags" fun manifest =>
-    responseJson [("tags", stringArrayJson manifest.tagValues)],
-  QuerySelector.noArg "work-queue" fun manifest =>
-    let stageMap := manifest.frontier.actionableStageMap
-    let index := manifest.index
-    let entries := manifest.nodes.filterMap fun row => do
+  QuerySelector.noArg "owners" fun index =>
+    responseJson [("owners", stringArrayJson index.ownerValues)],
+  QuerySelector.noArg "tags" fun index =>
+    responseJson [("tags", stringArrayJson index.tagValues)],
+  QuerySelector.noArg "work-queue" fun index =>
+    let stageMap := index.file.frontier.actionableStageMap
+    let entries := index.file.nodes.filterMap fun row => do
       let (assessment, nextStep) ← workQueueAssessment? stageMap row
       let node ← index.nodeMetadata? row
       let (statementStatus, proofStatus) := Informal.Graph.statusesForAssessment assessment (some nextStep)
@@ -454,24 +425,24 @@ private def querySelectors : List QuerySelector := [
     []
     fun args => do
       let opts ← parseProseBacklogOptions args {}
-      return { run := fun manifest => .ok (proseBacklogJson manifest opts) },
+      return { run := fun index => .ok (proseBacklogJson index opts) },
   QuerySelector.custom "diagnostics" "diagnostics [--full]" [] fun args => do
     let full ← parseOptionalFullFlag "diagnostics" args
-    return { run := fun manifest => .ok (diagnosticsJson manifest (full := full)) },
-  QuerySelector.noArg "metadata" fun manifest =>
+    return { run := fun index => .ok (diagnosticsJson index (full := full)) },
+  QuerySelector.noArg "metadata" fun index =>
     responseJson [
-      ("entries", Json.arr (nodeSummaries manifest fun _ node _ => node.hasTriageMetadata))
+      ("entries", Json.arr (nodeSummaries index fun _ node _ => node.hasTriageMetadata))
     ],
-  QuerySelector.oneArg "search" "text" fun text manifest =>
+  QuerySelector.oneArg "search" "text" fun text index =>
     .ok <| responseJson [
       ("query", Json.str text),
-      ("labels", Json.arr (nodeSummaries manifest fun _ node _ => manifest.index.nodeMatchesText node text))
+      ("labels", Json.arr (nodeSummaries index fun _ node _ => index.nodeMatchesText node text))
     ],
-  QuerySelector.oneArg "code" "decl" fun decl manifest =>
+  QuerySelector.oneArg "code" "decl" fun decl index =>
     .ok <| responseJson [
       ("query", Json.str decl),
-      ("labels", Json.arr (nodeSummaries manifest fun _ node entry =>
-        entry.any (·.matchesCode decl) || (manifest.findBlockEntriesByLabel node.authoredLabel).any
+      ("labels", Json.arr (nodeSummaries index fun _ node entry =>
+        entry.any (·.matchesCode decl) || (index.file.findBlockEntriesByLabel node.authoredLabel).any
           (·.matchesCode decl)))
     ],
   QuerySelector.noArg "stats" statsJson

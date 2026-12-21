@@ -20,7 +20,7 @@ private def executeQueryResult (manifest : ManifestFile) (args : List String) :
     Except String (Except VersoBlueprint.Vbp.MissingLabel Json) :=
   match VersoBlueprint.Vbp.parseQueryPlan args with
   | .ok none => .ok (.ok VersoBlueprint.Vbp.querySelectorsJson)
-  | .ok (some plan) => .ok (plan.run manifest)
+  | .ok (some plan) => .ok (plan.run manifest.index)
   | .error err => .error err
 
 private def executeQuery (manifest : ManifestFile) (args : List String) : Except String Json :=
@@ -32,21 +32,8 @@ private def executeQuery (manifest : ManifestFile) (args : List String) : Except
 private def label (value : String) : Name :=
   Name.mkSimple value
 
-private def related (value title key : String) : RelatedEntry :=
-  {
-    label := label value
-    title := title
-    previewKey := Informal.PreviewKey.ofString? key
-    dependencies := #[{ facet := .statement }]
-  }
-
-private def relatedWithoutPreview (value title : String) : RelatedEntry :=
-  {
-    label := label value
-    title := title
-    href := some s!"{value}/"
-    dependencies := #[{ facet := .statement }]
-  }
+private def statementEdge (source target : Name) : Informal.Frontier.UseEdge :=
+  fixtureUseEdge source `statement target
 
 -- Fixtures list the intended metadata resource first for each label.
 private def withNodeRows (file : ManifestFile)
@@ -67,26 +54,27 @@ private def metadataAssessment (name : Name) : Option Informal.Validation.NodeAs
   else none
 
 private def sampleManifest : ManifestFile := withNodeRows {
+  frontier := fixtureSnapshot { uses := #[statementEdge `addition_assoc `addition_spec] }
   previews := #[
     {
       key := "informal:addition_spec:statement"
       targetKind := .block
+      defaultPreview := true
       label := label "addition_spec"
       facet := .statement
       kind := some .definition
       title := "Definition 1"
-      usedBy := #[related "addition_assoc" "Theorem 2" "informal:addition_assoc:statement"]
       tags := #["starter"]
     },
     {
       key := "informal:addition_assoc:statement"
       targetKind := .block
+      defaultPreview := true
       label := label "addition_assoc"
       facet := .statement
       kind := some .theorem
       title := "Theorem 2"
       statementUses := #[{ label := label "addition_spec" }]
-      uses := #[related "addition_spec" "Definition 1" "informal:addition_spec:statement"]
       leanCodePreviewKeys := #["lean:Nat.add_assoc"]
       ownerDisplayName := some "Project Author"
       tags := #["starter", "arithmetic"]
@@ -104,6 +92,7 @@ private def sampleManifest : ManifestFile := withNodeRows {
 }
 
 private def sampleExternalManifest : ManifestFile := withNodeRows {
+  frontier := fixtureSnapshot { uses := sampleManifest.frontier.uses.push (statementEdge `external_bodyless `addition_spec) }
   previews := sampleManifest.previews.push {
     key := Informal.PreviewManifest.externalMarkupEntryKey (label "external_bodyless")
     targetKind := .externalMarkup
@@ -112,7 +101,6 @@ private def sampleExternalManifest : ManifestFile := withNodeRows {
     kind := some .corollary
     title := "Corollary 3"
     statementUses := #[{ label := label "addition_spec" }]
-    uses := #[related "addition_spec" "Definition 1" "informal:addition_spec:statement"]
     leanCodePreviewKeys := #["lean:Nat.mul_assoc"]
     ownerDisplayName := some "Source Author"
     tags := #["external-source", "starter"]
@@ -139,15 +127,16 @@ private def sampleInlineCodeManifest : ManifestFile := withNodeRows {
 }
 
 private def sampleEmptyRelationManifest : ManifestFile := withNodeRows {
+  frontier := fixtureSnapshot { uses := #[statementEdge `relation_source `relation_target] }
   previews := #[
     {
       key := "informal:relation_source:statement"
       targetKind := .block
+      defaultPreview := true
       label := label "relation_source"
       facet := .statement
       kind := some .theorem
       title := "Theorem 1"
-      uses := #[relatedWithoutPreview "relation_target" "Target without preview"]
     }
   ]
 }
@@ -157,6 +146,7 @@ private def sampleUnfinalizedReferenceManifest : ManifestFile := withNodeRows {
     {
       key := "informal:reference_source:statement"
       targetKind := .block
+      defaultPreview := true
       label := label "reference_source"
       facet := .statement
       kind := some .theorem
@@ -167,28 +157,21 @@ private def sampleUnfinalizedReferenceManifest : ManifestFile := withNodeRows {
         "lean:MissingManifest",
         "lean:MissingCache"
       ]
-      uses := #[
-        related "valid_target" "Valid target" "informal:valid_target:statement",
-        related "cache_only_target" "Cache-only target" "informal:cache_only_target:statement",
-        related "missing_cache_target" "Missing-cache target" "informal:missing_cache_target:statement"
-      ]
-      usedBy := #[
-        related "valid_target" "Valid target" "informal:valid_target:statement",
-        related "cache_only_target" "Cache-only target" "informal:cache_only_target:statement",
-        related "missing_cache_target" "Missing-cache target" "informal:missing_cache_target:statement"
-      ]
     },
     {
       key := "informal:valid_target:statement"
       targetKind := .block
+      defaultPreview := true
       label := label "valid_target"
       facet := .statement
       kind := some .definition
       title := "Valid target"
+      parent := some `reference_group
     },
     {
       key := "informal:missing_cache_target:statement"
       targetKind := .block
+      defaultPreview := true
       label := label "missing_cache_target"
       facet := .statement
       kind := some .definition
@@ -213,12 +196,11 @@ private def sampleUnfinalizedReferenceManifest : ManifestFile := withNodeRows {
     label := label "reference_group"
     title := "Reference group"
     declared := true
-    entries := #[
-      related "valid_target" "Valid target" "informal:valid_target:statement",
-      related "cache_only_target" "Cache-only target" "informal:cache_only_target:statement",
-      related "missing_cache_target" "Missing-cache target" "informal:missing_cache_target:statement"
-    ]
   }]
+  frontier := fixtureSnapshot { uses := #[
+    statementEdge `reference_source `valid_target, statementEdge `valid_target `reference_source,
+    statementEdge `reference_source `cache_only_target, statementEdge `reference_source `markup_target,
+    statementEdge `bodyless_node `reference_source] }
 }
 
 private def sampleUnfinalizedReferenceCache : HtmlCacheFile := {
@@ -523,8 +505,8 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
           externalEntry.key ==
             Informal.PreviewManifest.externalMarkupEntryKey (label "external_bodyless") &&
           externalEntry.isQueryableStatement && blockEntry.isQueryableStatement &&
-          sampleMetadataManifest.ownerValues == #["Alpha", "Zed"] &&
-          sampleMetadataManifest.tagValues == #["alpha", "beta", "zeta"] &&
+          sampleMetadataManifest.index.ownerValues == #["Alpha", "Zed"] &&
+          sampleMetadataManifest.index.tagValues == #["alpha", "beta", "zeta"] &&
           ((sampleMetadataManifest.nodes.filterMap sampleMetadataManifest.index.nodeMetadata?).filter
             (·.hasTriageMetadata)).map (·.authoredLabel) ==
             #["zeta_statement", "alpha_statement"]
@@ -575,6 +557,8 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
       facet := .statement
       kind := some .definition
       title := "Markup target"
+      parent := some `reference_group
+      defaultPreview := true
     }
     let finalizeWith (cache : HtmlCacheFile) (manifest : ManifestFile) :=
       manifest.finalizePreviewReferences
@@ -584,50 +568,29 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
       match finalize manifest with
       | .error message => message.contains needle
       | .ok _ => false
-    let keep (entries : Array Informal.PreviewManifest.RelatedEntry) :=
-      entries.filter (·.label != label "missing_cache_target")
-    -- The reference carries the traversal key, not the external-markup entry's key.
-    let markupRef := related "markup_target" "Markup target" "informal:markup_target:statement"
     let source := sampleUnfinalizedReferenceManifest.previews[0]!
-    let resolvableSource := { source with
-      leanCodePreviewKeys := #["lean:Valid"]
-      uses := (keep source.uses).push markupRef, usedBy := keep source.usedBy }
+    let resolvableSource := { source with leanCodePreviewKeys := #["lean:Valid"] }
     let withSource (source : Informal.PreviewManifest.Entry) :=
-      withNodeRows { sampleUnfinalizedReferenceManifest with
-        previews := (sampleUnfinalizedReferenceManifest.previews.set! 0 source).push markupEntry
-        groups := sampleUnfinalizedReferenceManifest.groups.map fun group =>
-          { group with entries := (keep group.entries).push markupRef } }
+      let previews := (sampleUnfinalizedReferenceManifest.previews.set! 0 source).filter
+        (·.label != `missing_cache_target)
+      let site := withNodeRows { sampleUnfinalizedReferenceManifest with previews := previews.push markupEntry }
+      { site with nodes := site.nodes.push {
+          label := `bodyless_node, assessment := none,
+          bodyless := some { label := `bodyless_node, title := "Bodyless node" } } }
     let resolvedKeys (result : Except String ManifestFile) (markup : Option String) :=
       match result with
       | .ok finalized =>
-        match finalized.findEntry? "informal:reference_source:statement" with
-        | some source =>
-          let groupKeys :=
-            match finalized.groupForEntry? source with
-            | some group => relatedPreviewKeys group.entries
-            | none => #[]
-          relatedPreviewKeys source.uses == #[
-              ("valid_target", some "informal:valid_target:statement"),
-              ("cache_only_target", none),
-              ("markup_target", markup)] &&
-            relatedPreviewKeys source.usedBy == #[
-              ("valid_target", some "informal:valid_target:statement"),
-              ("cache_only_target", none)] &&
-            groupKeys == #[
-              ("valid_target", some "informal:valid_target:statement"),
-              ("cache_only_target", none),
-              ("markup_target", markup)]
-        | none => false
+        let index := finalized.index
+        let panels := index.panels `reference_source
+        let members := (panels.siblings? `reference_source).map (relatedPreviewKeys ·.entries)
+        let valid := ("valid_target", some "informal:valid_target:statement")
+        let semantic := ("markup_target", markup)
+        relatedPreviewKeys panels.uses == #[valid, semantic, ("cache_only_target", none)] &&
+          relatedPreviewKeys panels.usedBy == #[valid, ("bodyless_node", none)] &&
+          members == some #[valid, semantic] &&
+          relatedPreviewKeys (index.panels `bodyless_node).uses ==
+            #[("reference_source", some "informal:reference_source:statement")]
       | .error _ => false
-    -- A bodyless node's own relations are resolved like any other.
-    let bodylessUses := #[related "missing_cache_target" "Missing-cache target"
-      "informal:missing_cache_target:statement"]
-    let bodylessMetadata : Informal.PreviewManifest.NodeOccurrenceMetadata :=
-      { label := label "bodyless_node", title := "Bodyless node", uses := bodylessUses }
-    let bodylessRow : Informal.PreviewManifest.NodeRow :=
-      { label := label "bodyless_node", assessment := none, bodyless := some bodylessMetadata }
-    let resolvableManifest := withSource resolvableSource
-    let bodylessManifest := { resolvableManifest with nodes := resolvableManifest.nodes.push bodylessRow }
     let renderedMarkup := { sampleUnfinalizedReferenceCache with
       entries := sampleUnfinalizedReferenceCache.entries.push
         { key := markupKey, html? := some "<div>markup</div>" } }
@@ -639,10 +602,9 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
         "lean:MissingCache has no body" &&
       fails (withSource { resolvableSource with leanCodePreviewKeys := #["informal:valid_target:statement"] })
         "is not a Lean code preview" &&
-      fails (withSource { resolvableSource with uses := source.uses })
-        "refers to missing_cache_target, but informal:missing_cache_target:statement has no body" &&
-      -- A bodyless node's own relations are resolved like any other.
-      fails bodylessManifest "node bodyless_node refers to missing_cache_target"
+      fails { sampleUnfinalizedReferenceManifest with
+        previews := sampleUnfinalizedReferenceManifest.previews.set! 0 resolvableSource }
+        "informal:missing_cache_target:statement has no body"
 
 -- Serialized cache availability agrees with the browser's blank-body contract,
 -- including Unicode whitespace.
@@ -656,7 +618,9 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
     let cache : HtmlCacheFile := { sampleUnfinalizedReferenceCache with
       entries := sampleUnfinalizedReferenceCache.entries.map fun entry =>
         if entry.key == target then { entry with html? := some body } else entry }
-    let manifest := sampleUnfinalizedReferenceManifest
+    let manifest := { sampleUnfinalizedReferenceManifest with
+      previews := sampleUnfinalizedReferenceManifest.previews.modify 0 fun source =>
+        { source with leanCodePreviewKeys := #["lean:Valid"] } }
     let index := Informal.PreviewManifest.PreviewArtifactIndex.ofArtifacts manifest cache
     unless !index.resolves target do
       throw <| IO.userError "Blank cache body remained available"
@@ -2387,7 +2351,7 @@ open Informal.Realizations Informal.Translations
     let (_, frontier, _) := ({ registry := r, uses := #[] } : Assessment.Snapshot).completionWithFrontier
     let manifest : ManifestFile := { nodes := #[row], frontier }
 
-    let compact := VersoBlueprint.Vbp.Internal.nodeCompactJson manifest row occurrence none
+    let compact := VersoBlueprint.Vbp.Internal.nodeCompactJson manifest.index row occurrence none
     let correspondence := jsonField? compact "status" >>= (jsonField? · "proseCorrespondence")
     expect "Only semantic prose with an explicit contract counts as verified correspondence"
       (let correspondenceCount := if verified then 1 else 0
@@ -2407,7 +2371,7 @@ open Informal.Realizations Informal.Translations
   }
   let (_, frontier, _) := ({ registry := editedRegistry, uses := #[] } : Assessment.Snapshot).completionWithFrontier
   let editedManifest : ManifestFile := { nodes := #[editedRow], frontier }
-  let editedCompact := VersoBlueprint.Vbp.Internal.nodeCompactJson editedManifest editedRow editedOccurrence none
+  let editedCompact := VersoBlueprint.Vbp.Internal.nodeCompactJson editedManifest.index editedRow editedOccurrence none
 
   let editedCorrespondence := jsonField? editedCompact "status" >>= (jsonField? · "proseCorrespondence")
   expect "Edited prose drops verified correspondence on a relation-owned review"

@@ -504,15 +504,17 @@ A fact also has one stored form in generated data. Any other form
 of the same fact is derived when it is read, or appears in the list of
 intentional projections below with the reason it exists. A change that adds
 or moves an owning phase, a persisted record family or a deliberate second form
-updates this table in the same PR. The table lists record families. Lean types define their fields. The
-[Duplication](../AGENTS.md#duplication) rules in `AGENTS.md` say how changes
+updates this table in the same PR. The table lists record families. Lean types
+define their fields. The [manifest inventory](MAINTAINER_GUIDE.md#inspect-manifest-field-ownership)
+traces JSON properties back to Lean declarations, including inherited fields.
+The [Duplication](../AGENTS.md#duplication) rules in `AGENTS.md` say how changes
 are checked against it. Known duplicate forms that still await removal are
 listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 
 | Fact family | Owner | Stored as | Main consumers |
 | --- | --- | --- | --- |
 | Blueprint labels, node kind, declared dependencies, parent/group, owner, tags, priority, effort, PR URL, issue URL | Elaboration | `Environment.State.inventory` compiled nodes; captured `RenderNode` records for rendering | traversal, graph, summary, manifest construction |
-| Visible dependencies | Assessment selects the visible uses. `Relation.byTarget` groups effective references by authored destination and retains metadata per facet. | Exact uses in `File.frontier.uses`. The graph and panels project them in memory. The existing expanded panel rows remain on the [roadmap](ROADMAP.md#data-model-and-status-semantics). | Graph edges and neighborhoods, traversal panels, summary counts, saved-site queries |
+| Visible dependencies | Assessment selects the visible uses. `Relation.byTarget` groups effective references by authored destination and retains metadata per facet. | Exact uses in `File.frontier.uses`. Graph and saved-site panels project these in memory. Occurrence `statementUses` and `proofUses` retain the block renderer’s per-axis inputs. Page and slide markup carries the rows needed to open its own panels. | Graph edges and neighborhoods, traversal panels, summary counts, saved-site queries |
 | Relation and requirement identities | Authors name their own relations and checks. Policy expansion selects the active owner and generates obligation and review keys. A generated key names its obligation. Only authored overrides require a separate association. | `TranslationKey` and `RequirementKey` in the registry and captured site. Only `Validation.BindingEncoding` projects identities into the v6 hash domain. | retirement, approvals, completion, frontier actions, display joins |
 | Attribute-module ownership and first-application order | Attribute elaboration | `Environment.State.blueprintAttributeLabelsByModule`; node semantics remain in `Environment.State.inventory` | `{includeBlueprintModule}`, exact-module diagnostics |
 | Group and author declarations | Elaboration | `Environment.State.groups` and `Environment.State.authors` | block rendering, summary, graph/group panels |
@@ -527,7 +529,8 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Rendered preview bodies | Preview-data emission | `blueprint-html-cache.json` | browser runtime, Slides, custom generated consumers |
 | Semantic preview/catalog entries | Preview-data emission | `blueprint-manifest.json` | browser runtime, Slides, audit/custom UIs |
 | Included node rows | Preview-data emission | `PreviewManifest.File.nodes` (`NodeRow`) | CLI queries and status |
-| Group catalog | Preview-data emission, from the parents of included nodes; a group declaration supplies the title when there is one, and an undeclared group gets `declared = false` | `PreviewManifest.File.groups` (`GroupRelation`); entries refer to it through `Entry.parent` | CLI queries, browser runtime |
+| Ordinary links and popups | Traversal chooses the link. Resource finalization selects an available popup independently. | Primary or bodyless occurrence, with `NodeRow.reference?` for exceptional links. `Entry.defaultPreview` selects the popup. `File.offsiteOrder` places referenced off-site labels in traversal order. | `Index.panels`, CLI, grafts and slides |
+| Group catalog | Preview-data emission collects the groups named by included nodes. A declaration supplies the title when present. | `File.groups` (`Relation.GroupMetadata`) holds group facts. The occurrence’s `parent` determines membership in site order. | Graph, CLI, grafts and slides |
 | Realization, requirement and relation facts | Registry assessment, exported by `Frontier.records`. Admission checks that each generated relation is recoverable from its obligation and target roles. | `Frontier.Snapshot` in the render model and `File.frontier` in the site, including authored endpoints or generated obligations with their ordered target roles, direct selections, evidence and blockers | `RealizationDisplay.Index` derives node results and explanations. Navigation follows semantic endpoints only. |
 | Language views | `RealizationDisplay.Node.views` joins exact endpoint keys to the node’s realizations | Computed on demand | Lean readers and `vbp query realizations` |
 | Realization documents | Admission owns the ordered document keys and text. `Frontier.records` derives selections and shared UTF-8 payloads together from that registry. | Path-free selections on realizations and one `realizationDocuments` table in the render model, restricted to included nodes in the manifest | Offline readers and `vbp query realizations` derive byte counts and optionally inline text |
@@ -1250,10 +1253,10 @@ including its target and provenance; `traversalPreviewCandidateKey?` selects a
 candidate key and can also find code-only or external-markup previews.
 
 For reference presentation, `RenderingResolution.reference` combines the title,
-target, and preview candidate. Live relation panels and manifest relations use
-`referenceOfData` for resolved metadata or `referenceOrLabel` for optional targets.
-Generated JSON still finalizes candidates against manifest/cache coverage
-before exposing them as `previewKey` values. Explicit facet requests use the query's
+target, and preview candidate. Live panels and generation share that choice.
+The saved-site reader joins the occurrence with the selected popup in
+`Index.panels`. Resource finalization checks the default once per node.
+See [Reading dependencies and groups](API.md#reading-dependencies-and-groups). Explicit facet requests use the query's
 facet argument; fixed `PreviewCache.statementKey` and `PreviewCache.proofKey` values
 identify a facet without establishing its presence or artifact availability.
 

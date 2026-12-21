@@ -67,10 +67,11 @@ run_cmd liftTermElabM do
     unless site.frontier.sourceDiagnostics.isEmpty && site.frontier.requirements.size == 2 &&
         site.frontier.requirements.all (·.status == .complete) do
       throw <| IO.userError "Expected two successful reviews without source diagnostics"
+    let index := site.index
     for full in #[false, true] do
       let args := ["frontier", "A"] ++ if full then ["--full"] else []
       let some plan ← IO.ofExcept <| VersoBlueprint.Vbp.parseQueryPlan args | throw <| IO.userError "Missing plan"
-      let .ok result := plan.run site | throw <| IO.userError "Missing consumer"
+      let .ok result := plan.run index | throw <| IO.userError "Missing consumer"
       let deps ← IO.ofExcept (result.getObjValAs? (Array Json) "dependencies")
       let counts ← IO.ofExcept (result.getObjVal? "counts")
       unless deps.size == 2 && (counts.getObjValAs? Nat "omittedCompletedAncestors").toOption == some 0 do
