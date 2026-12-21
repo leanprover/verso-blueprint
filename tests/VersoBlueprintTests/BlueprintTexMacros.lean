@@ -337,7 +337,8 @@ checkRawMathInput(root => renderBlueprintMath(root, {
   let (chapterHtml, state) ← renderManualDocHtmlStringAndState extension_impls% chapterA (model := model)
   let previewFiles ← PreviewManifest.buildPreviewDataFiles extension_impls%
     (fun msg => throw <| IO.userError msg) (PreviewManifest.PreparedPreviewState.prepare state)
-  unless previewFiles.manifest.texPrelude == model.projectTexPrelude do
+  unless Math.projectPreludeChunks? state == some model.projectTexPreludeChunks &&
+      previewFiles.manifest.texPrelude == model.projectTexPrelude do
     throwError "Manifest must carry the assembled project TeX prelude for detached consumers"
   let tableJs := Macros.texPreludeTableJs model.projectTexPrelude
   unless state.extraJs.toArray.any (·.js == tableJs) &&
@@ -458,37 +459,5 @@ private def lualatexAvailable : IO Bool := do
         !hasSubstr tex "swatch.png?v=2" && !hasSubstr tex "swatch.png#fig" &&
         (!pdfEnabled || (← (out / "pdf" / "main.pdf").pathExists)) do
       throw <| IO.userError "Docstring images must include plain local assets, fall back to alt text for non-file URLs, and compile to PDF"
-
--- Checkpoint resumption must use the TeX/HTML assets selected by the original capture.
-#eval show IO Unit from do
-  let model := widgetPreviewDocBlueprint.model
-  let impls : ExtensionImpls := extension_impls%
-  let cfg : RenderConfig := {}
-  let logger : Verso.Logger IO := { (default : Verso.Logger IO) with
-    log := fun severity message _ =>
-      if severity == .error then throw (IO.userError message) else pure () }
-  let some saved ← ((HtmlDocument.traverse .multi cfg chapterA.toPart).run
-      (model.withExtensions impls)).run logger
-    | throw <| IO.userError "Could not capture the compiled math chapter"
-  let suffix ← IO.rand 0 1000000000000
-  let out := System.FilePath.mk ".lake/build/tmp" / s!"compiled-macro-checkpoint-{suffix}"
-  IO.FS.createDirAll out
-  let path := out / "checkpoint.json"
-  let otherPrelude := r#"\def\chapterconflict{ResumeOnly}"#
-  let originalTable := Macros.texPreludeTableJs model.projectTexPrelude
-  try
-    saved.save path
-    for other in #[{ model with projectTexPreludeChunks := #[otherPrelude] }, {}] do
-      let some resumed ← ((HtmlDocument.load .multi cfg path).run
-          (other.withExtensions impls)).run logger
-        | throw <| IO.userError "Could not resume a captured compiled math chapter"
-      unless resumed.text == saved.text && resumed.state == saved.state &&
-          Math.projectPreludeChunks? resumed.state == some model.projectTexPreludeChunks &&
-          resumed.state.extraJs.toArray.any (·.js == originalTable) &&
-          resumed.state.extraJs.toArray.any (·.js == Macros.blueprintMathJs) &&
-          !(resumed.state.extraJs.toArray.any (fun js => hasSubstr js.js "ResumeOnly")) do
-        throw <| IO.userError "The resuming generator replaced the saved project macro assets"
-  finally
-    IO.FS.removeDirAll out
 
 end Verso.VersoBlueprintTests.BlueprintTexMacros

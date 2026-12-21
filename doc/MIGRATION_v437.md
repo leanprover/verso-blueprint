@@ -10,6 +10,34 @@ dependencies together, including any direct overrides of `lean_vir` and
 your site with `lake exe vbp build` to publish the matching VIR runtime and
 program packs together. The new native readers use the existing chunk format.
 
+## Generate each HTML layout in one invocation
+
+`lake exe vbp build` already uses this workflow. If a script runs the
+Blueprint generator directly, replace `--delay-html-single` and
+`--resume-html-single` with one `--with-html-single` invocation. Likewise,
+replace `--delay-html-multi` and `--resume-html-multi` with `--with-html-multi`.
+Multi-page output is enabled by default. For single-page output alone use
+`--with-html-single --without-html-multi`. Discard any saved traversal files.
+
+For Lean callers, set `emitHtmlSingle` and `emitHtmlMulti` to `.immediately`
+or `.no`. Blueprint rejects Verso's `.delay` and `.resumeFrom` modes.
+`Informal.HtmlDocument.save` and `load` are gone. Use `HtmlDocument.traverse`
+for in-memory rendering. To read a generated site in another process, use
+`Informal.PreviewManifest.readFile` on its manifest. The site schema is
+unchanged by this removal.
+
+`Informal.PreviewManifest.parseRenderConfigOptions` now returns
+`Except String RenderConfig`. Handle `.error` directly instead of running
+the parser with extension implementations.
+
+The preview generator now validates rendering options before reading a
+Rosetta bundle. Unknown values of `--external-markup-render` used to disable
+external previews silently. Use `none` to request that explicitly. An unknown
+or missing value now exits with code 2 and leaves the published site intact.
+Lean callers using `parseExternalMarkupRenderOptionsIO` can instead match on
+the result of `parseExternalMarkupRenderOptions`. Pass flags to
+`blueprintMainWithPreviewData` directly. It owns help and dump dispatch.
+
 ## Generated output directories
 
 On your first rebuild after adopting generated directory markers, use a new
@@ -178,7 +206,6 @@ After upgrading, `lake exe vbp query work-queue` can shrink even when the same t
 - **Missing or unusable external declarations** appear in `frontier.sourceDiagnostics` and no longer create a ready queue step. Summary group health and coverage count these unfinished checks as blocked when the node has no other ready native work.
 
 The current internal manifest schema is **41** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
-Saved `--delay-html` and `--delay-html-multi` checkpoints now use version 4 and bind the manifest and graph schema versions. Regenerate older checkpoints before resuming.
 
 `vbp query frontier` review paths now reach the review requirement itself.
 Use the action's requirement key for identity. Its subject supplies the relation. The
@@ -370,7 +397,7 @@ sites receive the standard rebuild instruction from `lake exe vbp`.
 
 ## Requested work and native checks
 
-Rebuild generated sites and saved HTML checkpoints with the current generator.
+Rebuild generated sites with the current generator.
 Custom manifest producers publishing all captured nodes should compute
 `let (index, frontier, realizationDocuments) := snapshot.completionWithFrontier`
 once. Pass this `frontier` to `Completion.foldOutstandingM`. The earlier
@@ -496,9 +523,8 @@ use the `legends` field of the `GraphData` returned by `model.finish`.
 
 ## Structured declaration previews and schema 33
 
-Run `lake exe vbp build` to regenerate the site and recreate any saved traversal
-checkpoints. Schema 33 stores declaration snippets in revisioned chunks.
-Schema 32 checkpoints cannot be resumed with this layout. Deploy the complete
+Run `lake exe vbp build` to regenerate the site. Schema 33 stores declaration
+snippets in revisioned chunks. Deploy the complete
 generated site together, including `-verso-data/snippets/`, the manifest,
 the HTML cache and the browser assets.
 
@@ -510,9 +536,8 @@ hover state. Keep status badges and source links specific to each occurrence.
 
 ## Typed preview bodies and schema 36
 
-Run `lake exe vbp build` and recreate saved traversal checkpoints. Schema 35
-checkpoints are rejected. Deploy `-verso-data/bodies/` with the rest of the
-generated data: inline popups for most prose now read it instead of the HTML cache.
+Run `lake exe vbp build` and deploy `-verso-data/bodies/` with the rest of
+the generated data. Inline popups for most prose now read the body chunks.
 
 Every preview entry now has `typedBody`, a chunk locator into
 `-verso-data/bodies/` or null. It is set when the entry's prose renders
@@ -588,8 +613,7 @@ JSON fields. The browser chunk cache is `createChunkCache` in
 
 ## Declaration popup rows and schema 34
 
-Run `lake exe vbp build` and recreate saved traversal checkpoints. Schema 34
-removes `entry.declSnippet`. Schema 33 checkpoints are rejected. The chunk
+Run `lake exe vbp build`. Schema 34 removes `entry.declSnippet`. The chunk
 format is unchanged.
 
 Read `entry.declPopupItems` in order. To find the locator for a single
@@ -642,9 +666,7 @@ is now an error. Nodes, dependencies and statuses always come from the
 project, so a block can no longer add nodes, rename them or override their
 statuses. `GraphApi.saveData` and `GraphApi.resolveModel` take the selection,
 and `CachedGraphData.model` is now `selection`. `{blueprint_graph}` is
-unchanged and still shows the whole project. Saved `--delay-html` checkpoints move to
-version 4, because a version 3 checkpoint stores custom graph models; regenerate
-them before resuming.
+unchanged and still shows the whole project.
 
 Graph-only catalog rows are gone: the manifest node catalog lists the site's
 rendered occurrences, whatever graph blocks the site has. Regenerate sites

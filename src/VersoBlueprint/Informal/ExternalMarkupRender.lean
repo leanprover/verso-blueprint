@@ -79,7 +79,7 @@ def Mode.parse? (raw : String) : Option Mode :=
   | "none" | "off" | "hidden" => some .none
   | "source" | "raw" => some .source
   | "markdown" | "md" => some .markdown
-  | _ => none
+  | _ => Option.none
 
 def Mode.cliValues : String :=
   "markdown, source, none"

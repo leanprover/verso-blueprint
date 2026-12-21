@@ -520,7 +520,7 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Group and author declarations | Elaboration | `Environment.State.groups` and `Environment.State.authors` | block rendering, summary, graph/group panels |
 | Inline Lean and foreign attachments | Elaboration plus traversal | semantic code refs in environment; render-time code-panel indexes in `TraversalIndex.InlineCode` and `TraversalIndex.ForeignInlineCode` | block renderers, code panels, manifest entries |
 | External Lean declaration snapshots | Elaboration / declaration snapshot registration | `ExternalRef` records on semantic nodes, enriched with presence/status/source/render data | block renderers, code-summary badges, summary, graph, manifest |
-| Numbering, hrefs, anchors, preview keys, and placement folding policy | Traversal | `TraverseState` and `TraversalIndex` domains, projected into semantic preview entries where rendering needs them | page rendering, preview manifest, browser triggers |
+| Numbering, hrefs, anchors, preview keys, and placement folding policy | Traversal for each HTML layout | In-memory `TraverseState` and `TraversalIndex` domains in the checked `HtmlDocument`. Emission projects the fields needed by site readers into the manifest and pages. | page rendering, preview manifest, browser triggers |
 | Statement/proof preview source blocks | Traversal | `TraversalIndex.TraversalPreviews` | manifest/cache emission, same-document manual grafts |
 | Public graph data | Elaboration plus completed traversal | shared captured `Informal.Graph.GraphModel` plus occurrence label selection/options in `TraversalIndex.Graphs`, then finalized once through `Informal.GraphApi.finishData` into private-constructor `GraphData`, after the artifact index has resolved each node's default preview | graph command rendering, browser runtime, custom graph consumers |
 | Lean code preview fragments | Traversal | `TraversalIndex.LeanCodePreviews` | Lean links, manifest/cache emission |
@@ -889,8 +889,8 @@ Lean/Verso source modules
 Traversal domains are richer than rendered page HTML. They carry semantic
 payloads for the current generator process, including bodyless directives whose
 visible text comes from an external source. The standard renderer first checks a fixed point
-through `HtmlDocument`, then applies Blueprint's HTML asset patches and relation
-indexes through `PreparedRendererState`. HTML emission and post-render steps use
+through `HtmlDocument`, then computes block part joins and relation indexes
+through `PreparedRendererState`. HTML emission and post-render steps use
 the text, state, mode, and configuration retained in that wrapper. Preview-enabled
 generation also retains the finalized manifest/cache pair there, built once before
 pages. Embedded graph JSON reuses its graph objects, including resource availability,
@@ -900,8 +900,8 @@ remove preview triggers, without erasing node links or relation rows and badges.
 Single relations without a body use the regular panel's unavailable state.
 Blank resource panels
 remain omitted; external markup can retain semantic entries without cache bodies.
-Neither case removes graph topology or accepted node facts. Plain generation and
-delayed checkpoints do not prepare resources. Hover-table merging remains after
+Neither case removes graph topology or accepted node facts. Plain generation
+skips resource preparation. Hover-table merging remains after
 page emission. Direct preview-data callers retain the narrower
 `PreparedPreviewState` API, which only prepares indexes and supports synthetic
 states used in tests. Cached bodies remain structured HTML until availability is
@@ -917,25 +917,22 @@ semantic lookup or body rendering, and leaves raw external HTML opaque. Availabi
 preview affordances, not whether an authored body exists. Plain/direct rendering
 and custom renderers outside this hook retain runtime availability diagnostics.
 
-A Blueprint HTML checkpoint stores the unpatched document and captured state
-alongside its serializable configuration. Resume preserves that document and
-project snapshot, checks the requested layout/configuration, and reruns the
-fixed-point check before applying renderer patches. Output destination and
-scheduling may change. Old unbound Verso checkpoints require regeneration.
-This keeps one saved document/model pair rather than copying the original source
-or inventing a second semantic snapshot. It is a consistency boundary, not an
-integrity check for arbitrary modified files or extension code.
+Each requested HTML layout uses the document, project model and extension
+implementations of the current invocation. Keeping the checked document in
+memory prevents a later invocation from silently rendering earlier inputs.
+To reuse a build across processes, copy the complete generated site.
+Verso Manual also supports split generation for mutually linked books. That
+workflow needs cross-references before page rendering. Blueprint publishes
+the links and pages together in the same output transaction.
 
-Completion verification currently costs one additional Manual traversal pass;
-Verso's existing traversal result does not distinguish convergence from exhausted
-fuel. UPC-0002 tracks exposing that result and a TeX emit-from-state hook. TeX's
-separate pipeline remains outside this HTML boundary. Function-valued render
-hooks also remain runtime inputs and cannot be compared through the checkpoint.
+Completion verification costs one additional Manual traversal pass because
+Verso's traversal result does not distinguish convergence from exhausted
+fuel. UPC-0002 tracks exposing that result and a TeX emit-from-state hook.
+TeX's separate pipeline remains outside this HTML boundary.
 
 For `a` HTML assets, `b` stored blocks, and `e` dependency uses, renderer-state
-preparation remains `O(a + b + e)`. Immediate and resumed emission perform one
-preparation pass; delayed generation saves checked, unpatched state and defers
-preparation until resume. The wrapper's preview-state projection is `O(1)`.
+preparation takes one `O(a + b + e)` pass per layout. The wrapper's preview-state
+projection is `O(1)`.
 Reverse panels invert the same target rows used by forward panels, in
 source traversal order. An entry with no dependents has an empty cached
 row. Both prepared and unprepared traversal use the same construction.
@@ -1126,17 +1123,14 @@ silently using stale local preview HTML.
 
 ### Blueprint render entry point
 
-Blueprint generators call
-`Informal.PreviewManifest.blueprintMainWithPreviewData`, not Verso's
-`manualMain` directly. That wrapper is intentionally a thin orchestration
-layer:
+`Informal.PreviewManifest.blueprintMainWithPreviewData` resolves the requested
+site or dump before replaying Rosetta data. It shares render configuration
+parsing and site emission with `blueprintMain`.
 
-- Blueprint owns its extra CLI flags, Blueprint asset injection, post-traversal
-  asset normalization, preview-data emission, and public xref
-  filtering.
-- Verso still owns document traversal, TeX emission, word counts, saved
-  traversal-state serialization, search generation, the page shell, and the
-  single-page/multi-page HTML emitters.
+- Blueprint owns its extra CLI flags, asset configuration, stylesheet order
+  during page emission, preview data and public xref filtering.
+- Verso owns document traversal, TeX emission, word counts, search generation,
+  the page shell and the single-page and multi-page HTML emitters.
 
 The important boundary is that Blueprint may adapt `TraverseState` and
 `HtmlAssets` after traversal and before HTML emission, but it should not fork
@@ -1401,8 +1395,9 @@ panel's own inputs. `BlockData` keeps mathematical kind and occurrence facet
 separate. A transient `NodeDisplay` resolves the optional document number,
 preventing captured-only metadata from acquiring a displayed elaboration number.
 Public `xref.json` exports only anchored nodes and projects their resolved
-metadata without code rendering payloads. Saved traversal state retains the
-complete registry so rendering can resume without a Lean environment.
+metadata without code rendering payloads. The in-memory traversal state retains
+the complete registry so rendering can resolve references without consulting
+a Lean environment.
 
 Most traversal payloads use compact internal JSON to keep repeated preview and
 cross-reference data small. That JSON is not a public interchange schema:

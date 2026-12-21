@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprint.PreviewManifest
 import VersoBlueprintTests.Blueprint.Support
 import VersoBlueprintTests.BlueprintExternalDocstring.Owner
+import VersoBlueprintTests.FrontierFixture
 
 namespace Verso.VersoBlueprintTests.BlueprintMainWrapper
 
@@ -315,153 +316,93 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
   unless rejected.isNone && errors.any (· == "synthetic traversal error") do
     throw <| IO.userError "Stable traversal diagnostics did not prevent HTML admission"
 
--- The saved document and captured model remain authoritative. Resume can move
--- output and change logging, but cannot reinterpret an existing layout.
-#eval show IO Unit from do
-  let root ← freshBlueprintMainWrapperRoot "checked-html-checkpoint"
-  IO.FS.createDirAll root
-  let path := root / "checkpoint.json"
-  let cfg : RenderConfig := { features := {}, htmlDepth := 2 }
-  let model : Informal.RenderModel := {
-    nodes := #[Informal.RenderNode.ofBlockData { label := `savedSnapshot, count := 0, owner := some `alice },
-      Informal.RenderNode.ofBlockData { label := Lean.Name.mkSimple "pdf.adopted", count := 0 }] }
-  let (some document, errors) ← runHtmlCheck
-    (Informal.HtmlDocument.traverse .multi cfg pdfSmokeDoc.toPart)
-    (model.withExtensions extension_impls%)
-    | throw <| IO.userError "Could not create a completed HTML document"
-  unless errors.isEmpty do throw <| IO.userError s!"Unexpected traversal errors: {errors}"
-  document.save path
-  let (some restored, errors) ← runHtmlCheck
-    (Informal.HtmlDocument.load .multi { cfg with destination := root / "moved", verbose := true } path)
-    extension_impls%
-    | throw <| IO.userError "Could not resume with the saved project capture"
-  unless errors.isEmpty && restored.text == document.text && restored.state == document.state do
-    throw <| IO.userError "Checkpoint round trip changed the completed document/state"
-  let overview := Informal.TraversalIndex.RenderOverviews.spec.name
-  unless (restored.state.getDomainObject? overview "frontier").any (fun row =>
-      row.data == Lean.toJson (default : Informal.Frontier.Snapshot)) do
-    throw <| IO.userError "Round-tripped checkpoint did not preserve the explicit empty frontier"
-  for maxTraversals in #[0, 1, cfg.maxTraversals + 1] do
-    let (some resumed, errors) ← runHtmlCheck
-      (Informal.HtmlDocument.load .multi { cfg with maxTraversals } path)
-      extension_impls%
-      | throw <| IO.userError "Resume rejected a changed traversal limit"
-    unless errors.isEmpty && resumed.text == document.text && resumed.state == document.state do
-      throw <| IO.userError "Changing the resume traversal limit changed the saved pair"
-  for (mode, changed) in #[(Mode.single, cfg), (.multi, { cfg with htmlDepth := 1 }),
-      (.multi, { cfg with draft := true }), (.multi, { cfg with features := {.KaTeX} }),
-      (.multi, { cfg with extraJs := ["console.log('changed asset');"] }),
-      (.multi, { cfg with extraHead := #[.raw "changed head"] })] do
-    let (result, errors) ← runHtmlCheck (Informal.HtmlDocument.load mode changed path)
-    unless result.isNone && errors.any (hasSubstr · "layout/configuration") do
-      throw <| IO.userError "Resume accepted an incompatible layout/configuration"
-  let checkpoint ← IO.FS.readFile path
-  let .ok json := Lean.Json.parse checkpoint | throw <| IO.userError "Malformed test checkpoint"
-  unless (json.getObjValAs? Nat "version").toOption == some 4 &&
-      (json.getObjValAs? Nat "manifestSchemaVersion").toOption == some PreviewManifest.manifestInternalSchemaVersion &&
-      (json.getObjValAs? Nat "graphSchemaVersion").toOption == some Graph.graphDataSchemaVersion do
-    throw <| IO.userError "Current checkpoint did not bind version 4 to the current data schemas"
-  for (contents, diagnostic) in #[
-      ("{", "Invalid Blueprint HTML checkpoint"),
-      ((json.setObjVal! "version" (Lean.toJson (2 : Nat))).compress,
-        "Unsupported Blueprint HTML checkpoint version 2"),
-      -- Version 3 graph blocks stored a custom `model`; reading one as a selection
-      -- would show the whole project instead.
-      ((json.setObjVal! "version" (Lean.toJson (3 : Nat))).compress,
-        "Unsupported Blueprint HTML checkpoint version 3"),
-      ((json.setObjVal! "manifestSchemaVersion" (Lean.toJson (30 : Nat))).compress, "data schemas do not match"),
-      ((json.setObjVal! "manifestSchemaVersion" (Lean.toJson (PreviewManifest.manifestInternalSchemaVersion - 1))).compress,
-        "data schemas do not match"),
-      ((json.setObjVal! "graphSchemaVersion" (Lean.toJson (11 : Nat))).compress, "data schemas do not match")] do
-    IO.FS.writeFile path contents
-    let (result, errors) ← runHtmlCheck (Informal.HtmlDocument.load .multi cfg path)
-    unless result.isNone && errors.any (hasSubstr · diagnostic) &&
-        errors.any (hasSubstr · "regenerate") do
-      throw <| IO.userError "Invalid checkpoint was accepted or lost its recovery diagnostic"
-  let .ok saved := json.getObjVal? "saved" | throw <| IO.userError "Missing saved traversal"
-  let missingFrontier ← IO.ofExcept do
-    let state ← saved.getObjVal? "traverseState"
-    let domains ← state.getObjVal? "domains"
-    let overviews ← domains.getObjVal? overview.toString
-    let objects ← (← overviews.getObjVal? "objects").getObj?
-    let overviews := overviews.setObjVal! "objects" (.obj (objects.erase "frontier"))
-    let domains := domains.setObjVal! overview.toString overviews
-    return saved.setObjVal! "traverseState" (state.setObjVal! "domains" domains)
-  IO.FS.writeFile path (json.setObjVal! "saved" missingFrontier).compress
-  let (result, errors) ← runHtmlCheck (Informal.HtmlDocument.load .multi cfg path)
-  unless result.isNone && errors.any (hasSubstr · "Missing captured Blueprint frontier") do
-    throw <| IO.userError "Resume accepted a checkpoint missing its captured frontier"
-  let corrupt := saved.setObjVal! "text" (Lean.toJson pdfSmokeDoc.toPart)
-  IO.FS.writeFile path (json.setObjVal! "saved" corrupt).compress
-  let (result, errors) ← runHtmlCheck (Informal.HtmlDocument.load .multi cfg path)
-  unless result.isNone && errors.any (hasSubstr · "has not converged") do
-    throw <| IO.userError "Resume accepted untraversed text paired with a completed state"
-  (SavedState.mk document.text document.state).save path
-  let (result, errors) ← runHtmlCheck (Informal.HtmlDocument.load .multi cfg path)
-  unless result.isNone && errors.any (hasSubstr · "regenerate") do
-    throw <| IO.userError "Resume accepted a legacy unbound checkpoint"
+-- Each requested layout gets its own checked traversal. Post-render steps
+-- see the staged pages and xrefs before either layout is published.
+#eval show IO Unit from IO.FS.withTempDir fun root => do
+  let output := root / "site"
+  let cfg : RenderConfig := { features := {}, destination := output }
+  let seen ← IO.mkRef #[]
+  let step : PreviewManifest.BlueprintExtraStep := fun prepared => do
+    let layout : String := match prepared.mode with | .single => "html-single" | .multi => "html-multi"
+    let staged := prepared.config.destination / layout
+    unless prepared.text.titleString == "PDF Smoke" && !(← output.pathExists) &&
+        (← (staged / "index.html").pathExists) && (← (staged / "xref.json").pathExists) do
+      throw <| IO.userError s!"Missing checked document or staged files for {layout}"
+    seen.modify (·.push layout)
+    IO.FS.writeFile (staged / "post-render.txt") "ready"
+  let (messages, code) ← IO.FS.withIsolatedStreams <|
+    PreviewManifest.blueprintMain pdfSmokeDoc.toPart (options := ["--with-html-single"])
+      (config := cfg) (extraSteps := [step])
+  unless code == 0 && (← seen.get) == #["html-single", "html-multi"] do
+    throw <| IO.userError s!"Did not render both layouts in order: {messages}"
+  for layout in ← seen.get do
+    unless (← IO.FS.readFile (output / layout / "post-render.txt")) == "ready" do
+      throw <| IO.userError s!"Missing published post-render output for {layout}"
+  let destination := root / "incomplete"
+  let (_, code) ← IO.FS.withIsolatedStreams <|
+    PreviewManifest.blueprintMain pdfSmokeDoc.toPart (options := [])
+      (config := { cfg with destination, maxTraversals := 0 })
+  unless code != 0 && !(← destination.pathExists) do
+    throw <| IO.userError "An incomplete traversal emitted files"
 
--- Resume must reject diagnostics even when the saved text/state remain a fixed
--- point under the current extension implementations.
-#eval show IO Unit from do
-  let text := { pdfSmokeDoc.toPart with content := #[.other { name := `resumeLogging } #[]] }
-  let impls := (({} : Informal.RenderModel).withExtensions extension_impls%).insertBlock `resumeLogging {
-    traverse := fun _ _ _ => pure none
-    toHtml := none, toTeX := none }
-  let (some document, errors) ← runHtmlCheck (Informal.HtmlDocument.traverse .multi {} text) impls
-    | throw <| IO.userError "Could not prepare the resume diagnostic fixture"
-  unless errors.isEmpty do throw <| IO.userError s!"Unexpected fixture errors: {errors}"
-  IO.FS.withTempFile fun _ path => do
-    document.save path
-    let logging := impls.insertBlock `resumeLogging {
-      traverse := fun _ _ _ => do
-        Verso.reportError "synthetic resume error"
-        return none
-      toHtml := none, toTeX := none }
-    let (result, errors) ← runHtmlCheck (Informal.HtmlDocument.load .multi {} path) logging
-    unless result.isNone && errors == #["synthetic resume error"] do
-      throw <| IO.userError "Stable resumed traversal errors did not prevent admission"
-
--- Exercise the public dispatcher: failed checks write no HTML/xrefs, and delayed
--- generation writes only a checkpoint. Resume uses the saved text and output
--- destination while post-render steps receive that same checked pair.
-#eval show IO Unit from do
-  let root ← freshBlueprintMainWrapperRoot "checked-html-dispatch"
-  IO.FS.createDirAll root
-  let path := root / "checkpoint.json"
+-- Verso also offers split HTML generation. Reject it before running any
+-- requested output, including a valid first layout or an external word count.
+#eval show IO Unit from IO.FS.withTempDir fun root => do
+  let file := root / "traversal.json"
+  let words := root / "words.txt"
   let cfg : RenderConfig := {
-    features := {}
-    destination := root / "delayed"
-    emitHtmlSingle := .no
-    emitHtmlMulti := .delay path }
-  let (_, code) ← IO.FS.withIsolatedStreams <|
-    Informal.PreviewManifest.blueprintMain pdfSmokeDoc.toPart (options := []) (config := cfg)
-  unless code == 0 && (← path.pathExists) && !(← cfg.destination.pathExists) do
-    throw <| IO.userError "Delayed HTML emitted output or failed to save a checkpoint"
-  let output := root / "resumed"
-  let seen ← IO.mkRef false
-  let step : Informal.PreviewManifest.BlueprintExtraStep := fun prepared => do
-    let staged := prepared.config.destination
-    seen.set (prepared.text.titleString == "PDF Smoke" && staged != output &&
-      (← (staged / "html-multi" / "index.html").pathExists) && !(← output.pathExists))
-    IO.FS.writeFile (staged / "html-multi" / "post-render.txt") "ready"
-  let (_, code) ← IO.FS.withIsolatedStreams <|
-    Informal.PreviewManifest.blueprintMain highlightedStartupPatchDoc.toPart (options := [])
-      (config := { cfg with destination := output, emitHtmlMulti := .resumeFrom path })
-      (extraSteps := [step])
-  unless code == 0 && (← seen.get) && (← IO.FS.readFile (output / "html-multi" / "post-render.txt")) == "ready" &&
-      (← (output / "html-multi" / "index.html").pathExists) &&
-      (← (output / "html-multi" / "xref.json").pathExists) do
-    throw <| IO.userError "Resume did not emit the checked document and xrefs"
-  for (name, config) in #[
-      ("incomplete", { cfg with emitHtmlMulti := .immediately, maxTraversals := 0 }),
-      ("wrong-layout", { cfg with emitHtmlMulti := .resumeFrom path, htmlDepth := cfg.htmlDepth + 1 })] do
-    let destination := root / name
-    let (_, code) ← IO.FS.withIsolatedStreams <|
-      Informal.PreviewManifest.blueprintMain pdfSmokeDoc.toPart (options := [])
-        (config := { config with destination })
-    unless code != 0 && !(← destination.pathExists) do
-      throw <| IO.userError "Rejected HTML inputs still emitted files"
+    destination := root / "site", emitHtmlSingle := .immediately, wordCount := some words }
+  -- Only the final mode after parsing counts.
+  let .ok applied := PreviewManifest.parseRenderConfigOptions { cfg with emitHtmlMulti := .delay file }
+      ["--without-html-multi", "--with-html-multi"]
+    | throw <| IO.userError "Generator ignored a command-line override"
+  let .immediately := applied.emitHtmlMulti
+    | throw <| IO.userError "Last HTML option did not win"
+  let called ← IO.mkRef false
+  let step : PreviewManifest.BlueprintExtraStep := fun _ => called.set true
+  for how in #[EmitHtml.delay file, .resumeFrom file] do
+    for (field, config) in #[("emitHtmlSingle", { cfg with emitHtmlSingle := how }),
+        ("emitHtmlMulti", { cfg with emitHtmlMulti := how })] do
+      let (messages, code) ← IO.FS.withIsolatedStreams <|
+        PreviewManifest.blueprintMain pdfSmokeDoc.toPart (options := [])
+          (config := config) (extraSteps := [step])
+      unless code == 2 && hasSubstr messages field && hasSubstr messages ".immediately or .no" &&
+          !(← called.get) &&
+          !(← file.pathExists) && !(← words.pathExists) && !(← cfg.destination.pathExists) do
+        throw <| IO.userError s!"Unsupported HTML output reached generation: {messages}"
+  for flag in ["--delay-html-single", "--resume-html-single", "--delay-html-multi", "--resume-html-multi"] do
+    let (messages, code) ← IO.FS.withIsolatedStreams <|
+      PreviewManifest.blueprintMainWithPreviewData pdfSmokeDoc.toPart
+        [flag, file.toString] extension_impls% (config := cfg)
+    unless code == 2 && hasSubstr messages s!"Unknown option {flag}" &&
+        !hasSubstr PreviewManifest.helpText flag && !(← cfg.destination.pathExists) &&
+        !(← file.pathExists) && !(← words.pathExists) do
+      throw <| IO.userError s!"Unexpected handling of {flag}: {messages}"
+
+-- Site generation and dumps must reject invalid requests before opening a bundle.
+#eval show IO Unit from IO.FS.withTempDir fun root => do
+  let file := root / "old.json"
+  let cfg : RenderConfig := { destination := root / "site" }
+  let replay := ["--rosetta-bundle", (root / "missing.bundle").toString]
+  let obsolete := { cfg with emitHtmlMulti := EmitHtml.resumeFrom file }
+  let run (config : RenderConfig) (args : List String) := IO.FS.withIsolatedStreams <|
+    PreviewManifest.blueprintMainWithPreviewData pdfSmokeDoc.toPart args extension_impls% (config := config)
+  for (config, args, diagnostic) in #[
+      (cfg, ["--depth", "abc"], "Expected a natural number"),
+      (cfg, ["--external-markup-render", "markdwon"], "Unknown value"),
+      (cfg, ["--external-markup-render"], "Missing value"),
+      (cfg, replay ++ ["--resume-html-multi", file.toString], "Unknown option"),
+      (obsolete, replay, "emitHtmlMulti"),
+      (obsolete, ["--dump-manifest"], "emitHtmlMulti"),
+      ({ cfg with emitHtmlSingle := .delay file }, ["--dump-html-cache"], "emitHtmlSingle")] do
+    let (messages, code) ← run config args
+    unless code == 2 && hasSubstr messages diagnostic && !(← cfg.destination.pathExists) &&
+        !(← file.pathExists) do
+      throw <| IO.userError s!"Expected a usage error for {args}, got {code}: {messages}"
+  -- A valid override reaches replay. The absent bundle is a build error.
+  let (messages, code) ← run obsolete (replay ++ ["--with-html-multi"])
+  unless code == 1 && hasSubstr messages "missing.bundle" && !(← cfg.destination.pathExists) do
+    throw <| IO.userError s!"Unexpected replay result after overriding the mode: {messages}"
 
 -- Errors after the renderer has written its output still abort the build.
 #eval show IO Unit from do
@@ -635,72 +576,39 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
         !hasSubstr messages "\"previews\"" && !hasSubstr messages "\"entries\"" do
       throw <| IO.userError "CLI dump exported an incomplete traversal"
 
-private theorem checkpointPendingProof : True := by sorry
+private theorem pendingNativeProof : True := by sorry
 
-#docs (Manual) checkpointPendingDoc "Pending checkpoint" :=
+#docs (Manual) pendingNativeDoc "Pending native proof" :=
 :::::::
-:::theorem "checkpoint.pending" (lean := "checkpointPendingProof")
+:::theorem "native.pending" (lean := "pendingNativeProof")
 This statement has a pending native proof.
 :::
 :::::::
 
 #eval show IO Unit from do
   let cfg : RenderConfig := { features := {}, emitHtmlSingle := .no }
-  let text := checkpointPendingDoc.toPart
+  let text := pendingNativeDoc.toPart
   let model : RenderModel := blueprint_render_model%
-  let label := Lean.Name.mkSimple "checkpoint.pending"
-  let some key := model.frontier.actions.findSome? (fun row =>
-    match row.action with
-    | .finishNative key =>
-      if key.subject.realization?.any (·.node == label) then some key else none
-    | _ => none)
-    | throw <| IO.userError "Checkpoint fixture must have a pending native action"
+  let label := Lean.Name.mkSimple "native.pending"
   let (some document, errors) ← runHtmlCheck (HtmlDocument.traverse .multi cfg text)
     (model.withExtensions extension_impls%)
-    | throw <| IO.userError "Could not traverse the pending checkpoint fixture"
-  unless errors.isEmpty do throw <| IO.userError s!"Unexpected traversal errors: {errors}"
-  IO.FS.withTempFile fun _ path => do
-    document.save path
-    let (result, errors) ← runHtmlCheck (HtmlDocument.load .multi cfg path) extension_impls%
-    unless result.isSome && errors.isEmpty do
-      throw <| IO.userError s!"A valid pending checkpoint could not resume: {errors}"
-    let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile path))
-    let rewriteFrontier (change : Lean.Json → Except String Lean.Json) := IO.ofExcept do
-      let saved ← json.getObjVal? "saved"
-      let state ← saved.getObjVal? "traverseState"
-      let domains ← state.getObjVal? "domains"
-      let overview := TraversalIndex.RenderOverviews.spec.name.toString
-      let overviews ← domains.getObjVal? overview
-      let objects ← overviews.getObjVal? "objects"
-      let object ← objects.getObjVal? "frontier"
-      let frontier ← object.getObjVal? "data"
-      let frontier ← change frontier
-      let objects := objects.setObjVal! "frontier" (object.setObjVal! "data" frontier)
-      let domains := domains.setObjVal! overview (overviews.setObjVal! "objects" objects)
-      let saved := saved.setObjVal! "traverseState" (state.setObjVal! "domains" domains)
-      return json.setObjVal! "saved" saved
-    let completed ← rewriteFrontier fun frontier => do
-      let requirements ← frontier.getObjValAs? (Array Lean.Json) "requirements"
-      let some i := requirements.findIdx? (fun req => (req.getObjVal? "key").toOption == some (Lean.toJson key))
-        | throw "Saved checkpoint is missing the exact action requirement"
-      unless (requirements[i]!.getObjValAs? String "status").toOption == some "pending" do
-        throw "Expected a pending saved requirement"
-      let requirements := requirements.modify i (·.setObjVal! "status" (.str "complete"))
-      return frontier.setObjVal! "requirements" (.arr requirements)
-    let missing ← rewriteFrontier fun frontier => do
-      let actions ← frontier.getObjValAs? (Array Lean.Json) "actions"
-      let action := Lean.toJson (Frontier.Action.finishNative key)
-      let retained := actions.filter (fun row => (row.getObjVal? "action").toOption != some action)
-      unless retained.size + 1 == actions.size do
-        throw "Expected to remove exactly one saved action"
-      return frontier.setObjVal! "actions" (.arr retained)
-    for (corrupted, diagnostic) in #[
-        (completed, "requires an existing pending requirement"),
-        (missing, "missing finishNative action for pending ordinary requirement")] do
-      IO.FS.writeFile path corrupted.compress
-      let (result, errors) ← runHtmlCheck (HtmlDocument.load .multi cfg path) extension_impls%
-      unless result.isNone && errors.any (hasSubstr · diagnostic) do
-        throw <| IO.userError s!"Load did not reject invalid saved native work with '{diagnostic}': {errors}"
+    | throw <| IO.userError "Could not traverse the pending native proof fixture"
+  let frontier ← IO.ofExcept <|
+    TraversalIndex.RenderOverviews.required (α := Frontier.Snapshot) document.state `frontier
+  let isPendingProof (row : Frontier.ActionRow) := match row.action with
+    | .finishNative key => key.subject.realization?.any (·.node == label)
+    | _ => false
+  unless errors.isEmpty && frontier.actions.any isPendingProof do
+    throw <| IO.userError s!"Traversal lost the pending native action: {errors}"
+
+  -- A custom render model must pass native admission even before any site
+  -- manifest is assembled.
+  let actions := frontier.actions.filter fun row => !isPendingProof row
+  let invalid := { model with frontier := fixtureSnapshot { frontier.toWork with actions } frontier }
+  let (bad, diagnostics) ← runHtmlCheck (HtmlDocument.traverse .multi cfg text)
+    (invalid.withExtensions extension_impls%)
+  unless bad.isNone && diagnostics.any (hasSubstr · "missing finishNative action") do
+    throw <| IO.userError s!"Accepted a pending native proof without its action: {diagnostics}"
 
   -- The frontier alone is valid. The prepared catalog must reject the action
   -- once it sees the inconsistent node assessment, before either output path.
