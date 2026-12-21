@@ -2630,9 +2630,11 @@ private def buildLeanCodeEntries
       let fragment? ← match panel.preview.source with
         | .externalDecl .. => pure none
         | .inlineBlocks _ blocks _ =>
-          if LeanCodePreview.supportsCast blocks then pure none
+          if LeanCodePreview.supportsCast blocks then
+            inlineBodies := inlineBodies.push (key, blocks)
+            pure none
           else
-            some <$> LeanCodePreview.renderWithState panel.preview impls state snippets.snippet?
+            some <$> renderManualBlocksHtmlWithStateAndHovers blocks impls state
               (logError := logError) (hoverState := hoverState)
       let renderFinish ← if verbose then IO.monoMsNow else pure 0
       if let some rendered := fragment? then hoverState := rendered.hoverState
@@ -2644,9 +2646,7 @@ private def buildLeanCodeEntries
         else
           let baseEntry := leanCodePreviewManifestEntry state snippets sourceRefs key panel
           match panel.preview.source with
-          | .inlineBlocks _ blocks _ =>
-              if LeanCodePreview.supportsCast blocks then
-                inlineBodies := inlineBodies.push (key, blocks)
+          | .inlineBlocks .. =>
               let sourceLocation ←
                 Informal.Data.SourceLocationResult.reconcileForModule workspaceRoot
                   panel.preview.sourceModule? baseEntry.sourceLocation

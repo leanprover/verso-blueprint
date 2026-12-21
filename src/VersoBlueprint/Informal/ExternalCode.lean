@@ -215,7 +215,7 @@ def withResolvedRenderError (hasSnippet : Name → Bool)
   | .error err => { decl with renderError? := some err }
 
 /-- Compute the declaration header status badge for one external reference
-occurrence (shared by live page/panel rendering and cache-backed grafts). -/
+occurrence (shared by live page/panel rendering and native grafts). -/
 def headerBadgeForDecl (decl : Data.ExternalRef) : ExternalDeclHeaderBadge :=
   Data.declarationBadge decl.provedStatus decl.present
 
@@ -302,7 +302,7 @@ Render external declaration rows while leaving the declaration body strategy
 abstract.
 
 Isolated preview rendering passes the self-contained body renderer. Normal page
-rendering and generated-cache rendering pass direct hover-table body renderers,
+rendering and graft rendering pass direct hover-table body renderers,
 but all paths share the row status, anchors, and footer layout.
 -/
 private def renderExternalDeclRowsWith [Monad m]
@@ -326,15 +326,14 @@ private def renderExternalDeclRows
 private def renderExternalDeclList (rows : Array Output.Html) : Output.Html :=
   html%{<ul class="bp_code_hover_list bp_external_decl_list">{Output.Html.seq rows}</ul>}
 
-private abbrev ExternalDeclCacheHoverRender :=
+private abbrev ExternalDeclHoverRender :=
   StateM (Verso.Code.Hover.State Output.Html)
 
 /--
 Render the canonical hover-preview body for external Lean code references.
 
-This is the standalone variant for callers that do not have a page or generated
-cache hover table. Generated HTML-cache entries should use
-`renderPreviewHtmlWithCacheHovers` instead. `adoptedDocstring?` names a declaration
+Callers with a destination hover table use `renderPreviewHtmlWithHovers`.
+This standalone variant embeds the hovers. `adoptedDocstring?` names a declaration
 whose docstring the block shows as its statement.
 -/
 def renderPreviewHtml
@@ -350,16 +349,12 @@ def renderPreviewHtml
     renderExternalDeclList <| renderExternalDeclRows lookupSnippet linkedDecls adoptedDocstring?
 
 /--
-Render external Lean code references into
-the generated HTML-cache hover table.
-
-Unlike `renderPreviewHtml`, this registers highlighted-code hovers directly in
-`hoverState` so generated cache entries carry normal `data-verso-hover` attributes
-and the payloads live in `HtmlCache.hoverDocs`, matching other cached Lean fragments.
+Register highlighted-code hovers in the destination document's `hoverState`.
+Grafts and Slides continue the same table across panels and rendered fragments.
 Canonical entries retain the docstring. A facet that shows it as prose can
 request a separate panel with the adoption note.
 -/
-def renderPreviewHtmlWithCacheHovers
+def renderPreviewHtmlWithHovers
     (externalDecls : Array Data.ExternalRef)
     (hoverState : Verso.Code.Hover.State Output.Html)
     (lookupSnippet : DeclSnippetLookup)
@@ -371,7 +366,7 @@ def renderPreviewHtmlWithCacheHovers
   else
     let linkedDecls := externalDecls.map (linkedExternalDecl getDeclHref (fun _ => #[]))
     let (rows, hoverState) :=
-      (renderExternalDeclRowsWith (m := ExternalDeclCacheHoverRender) lookupSnippet
+      (renderExternalDeclRowsWith (m := ExternalDeclHoverRender) lookupSnippet
         renderWithHovers linkedDecls adoptedDocstring?).run hoverState
     (renderExternalDeclList rows, hoverState)
 

@@ -258,7 +258,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     }
 
     const dataApi = Object.freeze({
-      manifestEntry: key => manifestStore.map.get(key),
+      manifestEntry: key => manifestStore.map?.get(key),
       dataUrl,
       fetchJson: fetchData,
       readManifestStatus: () => ({ ...readStatus(manifestStore) }),

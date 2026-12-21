@@ -64,8 +64,7 @@ private def readRows (entry : Js.Any) : DomM (Option (Array Panel)) := do
 
 /-- Read group members from the same ready manifest, applying only the occurrence
 differences. A malformed member fails the whole preview. -/
-private def popupPanels? (bridge : HostBridge) (entry : Js.Any) : DomM (Option (Array Panel)) := do
-  unless ← jsBoolField entry "codeOnlyPreview" do return ← readRows entry
+private def groupPanels? (bridge : HostBridge) (entry : Js.Any) : DomM (Option (Array Panel)) := do
   let some lookup := bridge.manifestEntry? | return none
   let some rawKeys ← jsFieldOpt entry "leanCodePreviewKeys" | return none
   let some keys ← jsAsArray? rawKeys | return none
@@ -91,7 +90,7 @@ private def popupPanels? (bridge : HostBridge) (entry : Js.Any) : DomM (Option (
       | some #[panel] => result := result.push panel
       | some #[] => if kind == "inlineLeanCode" then result := result.push (.inr key) else return none
       | _ => return none
-  return if result.isEmpty then none else some result
+  return some result
 
 private def decodeTypedBody? (manifestEntry : Js.Any) : DomM (Option ChunkLocator) := do
   let some raw ← jsFieldOpt manifestEntry "typedBody" | return none
@@ -123,6 +122,10 @@ private def loadedHandle? (result : Js.Any) : DomM (Option Js.Any) := do
   unless ← jsBoolField result "ok" do return none
   jsFieldOpt result "value"
 
+private def loadedBody? (result : Js.Any) (loc : ChunkLocator) : DomM (Option (Array ManualBlock)) := do
+  let some handle ← loadedHandle? result | return none
+  return (← bodyChunkOfHandle handle).find? loc.recordKey
+
 private def resolveMathComponent (bridge : HostBridge) : DomM Js.Any := do
   match bridge.resolveMathComponent? with
   | some fn => fn.call (← jsNull)
@@ -147,8 +150,7 @@ private def loadedRows? (items : Array Panel) (results : Array Js.Any) :
     | .renderError written msg href => rows := rows.push (.renderError written msg href)
     | .inlineCode loc =>
       let some result := results[next]? | return none
-      let some handle ← loadedHandle? result | return none
-      let some blocks := (← bodyChunkOfHandle handle).find? loc.recordKey | return none
+      let some blocks ← loadedBody? result loc | return none
       rows := rows.push (.inlineCode (.inl blocks))
       next := next + 1
     | .snippet loc badge origin =>
@@ -192,9 +194,7 @@ private def loadBody
   let prom ← requestChunk loadChunk VersoBlueprint.previewBodyStore loc
   discard <| DomM.onSettled prom
     (onFulfilled := fun result => do
-      if !(← isCurrent) then return ()
-      let some handle ← loadedHandle? result | return ← onDone none
-      onDone ((← bodyChunkOfHandle handle).find? loc.recordKey))
+      if ← isCurrent then onDone (← loadedBody? result loc))
     (onRejected := fun _ => do
       if ← isCurrent then onDone none)
 
@@ -207,17 +207,17 @@ private def whenReactHostReady (ensureHost : Js.Function0 (Js.Promise Js.Any)) (
 
 /-- Wrap a typed popup so the page's preview hydrators run on it once React commits it,
 as they run on rendered fragments: Slides, for example, point its links at the
-Blueprint site. Cast renders math itself. -/
+Blueprint site. The math hydrator targets Blueprint markers in rich members.
+Cast renders its own formula leaves without those markers. -/
 private def withPreviewHydrators (bridge : HostBridge) (isCurrent : DomM Bool)
     (node : Lean.Vir.React.ReactM Lean.Vir.React.Node) (onCommitted : DomM Unit) :
     DomM (Lean.Vir.React.ReactM Lean.Vir.React.Node) := do
-  let opts ← js%{ "renderMath" := ← JsValue.ofBool false }
   let onCommit ← domFn1Void fun (element : Js.Any) => do
     -- React passes `null` when it detaches the element.
     if let some element ← Element.fromAny element then
       -- React can commit after the user has selected another preview.
       if !(← isCurrent) then return ()
-      bridge.hydrate.callVoid element (toAny opts)
+      bridge.hydrate.callVoid element (← jsNull)
       onCommitted
   return do
     let props ← js%{ "ref" := onCommit }
@@ -289,7 +289,12 @@ def TypedPreviews.resolve
             let cast ← CastRenderState.getOrCreate castStateRef mathFn portalTarget?
             view cast
           display (.inl (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge isCurrent node onCommitted))) title
-        let some items ← popupPanels? bridge entry | return ← showHtml "" title
+        let group ← jsBoolField entry "codeOnlyPreview"
+        let some items ← (if group then groupPanels? bridge entry else readRows entry)
+          | return ← showHtml "" title
+        if group && items.isEmpty then
+          if showBodyless then showHtml "" title
+          return ()
         if !items.isEmpty then
           return ← whenReactHostReady ensureHost isCurrent (onFail := showHtml "" title) do
             loadDeclRows bridge loadChunk isCurrent items fun
@@ -298,8 +303,7 @@ def TypedPreviews.resolve
         if let some loc ← decodeTypedBody? entry then
           return ← whenReactHostReady ensureHost isCurrent (onFail := showHtml "" title) do
             loadBody loadChunk isCurrent loc fun
-              | some blocks => render fun cast =>
-                VersoCast.Renderer.renderBlocks cast.styles blocks { chrome := .bare } cast.renderers
+              | some blocks => render fun cast => cast.renderBlocks blocks
               | none => showHtml "" title
         fallback)
       (onRejected := fun _ => do

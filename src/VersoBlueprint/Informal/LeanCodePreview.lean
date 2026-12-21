@@ -10,18 +10,21 @@ import VersoManual
 import VersoManual.InlineLean.Block
 import VersoBlueprint.Data
 import VersoBlueprint.Informal.LeanCodePreviewKey
-import VersoBlueprint.Informal.ExternalCode
-import VersoBlueprint.PreviewRender
 import VersoBlueprint.TraversalIndex
 
 namespace Informal.LeanCodePreview
 
 open Lean
 
-/-- Lean blocks preserved by traversal and rendered by Cast in code previews. -/
+/-- Only these Manual extensions support native replay from a Cast block payload
+without the original traversal state. Use the same registry for admission and replay. -/
+def leanBlockImpls : Verso.Genre.Manual.ExtensionImpls :=
+  .fromLists [] [
+    (``Verso.Genre.Manual.InlineLean.Block.lean, Verso.Genre.Manual.InlineLean.Block.lean.descr),
+    (``Verso.Genre.Manual.Block.lean, Verso.Genre.Manual.Block.lean.descr)]
+
 def isLeanBlock (container : Verso.Genre.Manual.Block) : Bool :=
-  container.name == ``Verso.Genre.Manual.InlineLean.Block.lean ||
-    container.name == ``Verso.Genre.Manual.Block.lean
+  (leanBlockImpls.getBlock? container.name).isSome
 
 abbrev ManualBlock := Verso.Doc.Block Verso.Genre.Manual
 
@@ -103,23 +106,6 @@ def shouldUpgradeExternalDecl (existing? : Option Informal.Data.ExternalRef)
 
 def title (decl : Name) : String :=
   s!"Lean declaration {decl}"
-
-def renderWithState
-    (entry : Entry)
-    (impls : Verso.Genre.Manual.ExtensionImpls)
-    (state : Verso.Genre.Manual.TraverseState)
-    (lookupSnippet : ExternalCode.DeclSnippetLookup)
-    (logError : String → IO Unit := fun _ => pure ())
-    (hoverState : Verso.Code.Hover.State Verso.Output.Html := {}) :
-    IO Informal.RenderedManualHtml := do
-  match entry.source with
-  | .inlineBlocks _label blocks _sourceLocation =>
-    Informal.renderManualBlocksHtmlWithStateAndHovers blocks impls state
-      (logError := logError) (hoverState := hoverState)
-  | .externalDecl decl =>
-    let (html, hoverState) := Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[decl] hoverState
-      lookupSnippet
-    pure { html, hoverState }
 
 end Informal.LeanCodePreview
 

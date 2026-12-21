@@ -103,16 +103,14 @@ private def renderOrigin? (origin? : Option DeclHeaderOrigin) : ReactM (Option N
       </span>
     })
 
-private def renderDocBlocks?
-    (styles : VersoCast.Renderer.Styles)
-    (renderers : VersoCast.Renderer.Renderers Verso.Genre.Manual)
+private def renderDocBlocks? (cast : CastRenderState)
     (key : String)
     (blocks? : Option (Array (Verso.Doc.Block Verso.Genre.Manual)))
     (wrapDocs : Bool := false) :
     ReactM (Option Node) := do
   let some blocks := blocks? | return none
   if blocks.isEmpty then return none
-  let body ← VersoCast.Renderer.renderBlocks styles blocks { chrome := .bare } renderers
+  let body ← cast.renderBlocks blocks
   if wrapDocs then
     let inner ← jsx%{<div key={← JsValue.ofString s!"{key}:ds"} className="docstring">{pure body}</div>}
     return some (← jsx%{<div key={← JsValue.ofString key} className="docs">{pure inner}</div>})
@@ -128,7 +126,7 @@ private def renderMember
   let sigNode ← match ← cast.highlighter.codeExport exports.tokens exports.code member.signature (some s!"{key}:sig") with
     | some node => pure node
     | none => jsx%{<code key={← JsValue.ofString s!"{key}:sig"} className="hl lean">{ProofWidgets.Html.text member.name}</code>}
-  let docs? ← renderDocBlocks? cast.styles cast.renderers s!"{key}:docs" member.docstring? (wrapDocs := true)
+  let docs? ← renderDocBlocks? cast s!"{key}:docs" member.docstring? (wrapDocs := true)
   match sectionKind with
   | .constructors =>
     let mut children : Array Node := #[
@@ -218,7 +216,7 @@ def renderDeclSnippet
   if let some originNode ← renderOrigin? origin? then
     endChildren := endChildren.push originNode
   let mut bodyChildren : Array Node := #[]
-  if let some docNode ← renderDocBlocks? cast.styles cast.renderers "doc" snippet.docstring? (wrapDocs := false) then
+  if let some docNode ← renderDocBlocks? cast "doc" snippet.docstring? (wrapDocs := false) then
     bodyChildren := bodyChildren.push docNode
   for idx in [:snippet.sections.size] do
     if let some secNode ← renderSection cast exports panelKey snippet.decl rowIdx idx snippet.sections[idx]! then
@@ -268,7 +266,7 @@ def renderDeclList
       })
     | .inlineCode blocks =>
       let code ← match blocks with
-        | .inl body => VersoCast.Renderer.renderBlocks cast.styles body { chrome := .bare } cast.renderers
+        | .inl body => cast.renderBlocks body
         | .inr html => do
           let content ← js%{ "__html" := ← JsValue.ofString html }
           let props ← js%{ "dangerouslySetInnerHTML" := content }

@@ -607,10 +607,13 @@ Regenerate the site with `lake exe vbp build` and deploy its HTML cache,
 manifest and browser modules together. Custom grafts should use
 `Graft.RenderContext.codeHtmlEntries` with the selected facet.
 
-If you call `Informal.LeanCodePreview.renderWithState` directly, pass a
-snippet lookup after the traversal state. For a single preview use
-`Informal.TraversalIndex.ExternalDeclSnippets.lookupSnippet? state`.
-For a batch, build `Informal.DeclSnippet.Lookup.ofChunks` once from the
+Replace `Informal.LeanCodePreview.renderWithState` with
+`Graft.RenderContext.bodyHtml?` for a generated panel. To render a rich
+inline extension during generation, call
+`Informal.renderManualBlocksHtmlWithStateAndHovers` with the original traversal state.
+Rename `ExternalCode.renderPreviewHtmlWithCacheHovers` to
+`ExternalCode.renderPreviewHtmlWithHovers` and pass the destination hover state.
+For a batch of declaration snippets, build `Informal.DeclSnippet.Lookup.ofChunks` once from the
 name lookup and decoded chunks, and pass `lookup.snippet?`. For an existing
 locator, use `lookup.resolve? loc` in place of `EmittedDeclChunk.locate?`.
 It returns the export table together with the selected record after checking

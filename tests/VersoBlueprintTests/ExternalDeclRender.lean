@@ -250,9 +250,9 @@ private def htmlTestContext :
         exports snippet).run {}
     let payloadCount := singleHoverState.dedup.contentId.size
     let previewHtml := Informal.ExternalCode.renderPreviewHtml #[ref, ref] lookupSnippet |>.render
-    let (cacheHtml, cacheHoverState) :=
-      Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[ref, ref] {} lookupSnippet
-    let cacheHtml := cacheHtml.render
+    let (graftHtml, graftHoverState) :=
+      Informal.ExternalCode.renderPreviewHtmlWithHovers #[ref, ref] {} lookupSnippet
+    let graftHtml := graftHtml.render
     let renderPage (decls : Array Informal.Data.ExternalRef) :
         Verso.Doc.Html.HtmlT Verso.Genre.Manual Id Verso.Output.Html :=
       Informal.ExternalCode.renderPanelWithPageHovers
@@ -279,9 +279,9 @@ private def htmlTestContext :
       "Render failed: Ext.external.strategy_render_fail: synthetic render failure"
     let previewErrorHtml :=
       Informal.ExternalCode.renderPreviewHtml #[failedRef] lookupSnippet |>.render
-    let (cacheErrorHtml, _) :=
-      Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[failedRef] {} lookupSnippet
-    let cacheErrorHtml := cacheErrorHtml.render
+    let (graftErrorHtml, _) :=
+      Informal.ExternalCode.renderPreviewHtmlWithHovers #[failedRef] {} lookupSnippet
+    let graftErrorHtml := graftErrorHtml.render
     let (pageErrorHtml, _) :=
       Id.run <| (renderPage #[failedRef] htmlTestContext).run {}
     let pageErrorHtml := pageErrorHtml.render
@@ -289,20 +289,17 @@ private def htmlTestContext :
     pure <|
       payloadCount > 0 &&
       hoverState.dedup.contentId.size == payloadCount &&
-      cacheHoverState.dedup.contentId.size == payloadCount &&
-      pageHtml.contains "data-verso-hover=\"" &&
-      cacheHtml.contains "data-verso-hover=\"" &&
-      !pageHtml.contains "data-bp-external-hover-local=\"" &&
-      !pageHtml.contains "data-bp-external-hover-inline-local=\"" &&
-      !pageHtml.contains "class=\"hover-info\"" &&
+      graftHoverState.dedup.contentId.size == payloadCount &&
+      #[pageHtml, graftHtml].all (fun html =>
+        html.contains "data-verso-hover=\"" &&
+        !html.contains "data-bp-external-hover-local=\"" &&
+        !html.contains "data-bp-external-hover-inline-local=\"" &&
+        !html.contains "class=\"hover-info\"") &&
       !pageHtml.contains "bp_external_decl_footer_status" &&
-      !cacheHtml.contains "data-bp-external-hover-local=\"" &&
-      !cacheHtml.contains "data-bp-external-hover-inline-local=\"" &&
-      !cacheHtml.contains "class=\"hover-info\"" &&
       previewHtml.contains "class=\"hover-info\"" &&
       !previewHtml.contains "data-bp-external-hover-local=\"" &&
       !previewHtml.contains "data-bp-external-hover-inline-local=\"" &&
-      #[previewErrorHtml, cacheErrorHtml, pageErrorHtml].all (fun errorHtml =>
+      #[previewErrorHtml, graftErrorHtml, pageErrorHtml].all (fun errorHtml =>
         errorHtml.contains "bp_external_decl_render_error" && errorHtml.contains expectedError &&
           errorHtml.contains errorFooter && errorHtml.contains "https://example.invalid/Lean.lean#L7")
 

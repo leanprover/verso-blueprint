@@ -119,24 +119,21 @@ public def ofFiles (files : Files) (manifest : File := files.manifest)
       return chunk) logError
 
 private def panelHtml? (ctx : RenderContext) (facet panel : Entry) : IO (Option String) := do
-  let some hovers := ctx.hovers? | return ctx.htmlCacheIndex.findHtml? panel.key
+  if panel.declPopupItems.isEmpty then return ctx.htmlCacheIndex.findHtml? panel.key
+  let some hovers := ctx.hovers? | return none
   let state ← hovers.get
   match panel.declPopupItems with
   | #[.inlineCode loc] =>
     let some blocks := ctx.typedBodies[loc.recordKey]? | return none
-    let impls := ({} : Verso.Genre.Manual.ExtensionImpls)
-      |>.insertBlock ``Verso.Genre.Manual.InlineLean.Block.lean Verso.Genre.Manual.InlineLean.Block.lean.descr
-      |>.insertBlock ``Verso.Genre.Manual.Block.lean Verso.Genre.Manual.Block.lean.descr
-    let rendered ← renderManualBlocksHtmlWithStateAndHovers blocks impls
+    let rendered ← renderManualBlocksHtmlWithStateAndHovers blocks LeanCodePreview.leanBlockImpls
       (Verso.Genre.Manual.TraverseState.initialize {}) (logError := ctx.logError) (hoverState := state)
     hovers.set rendered.hoverState
     return some rendered.html.render
-  | #[] => return ctx.htmlCacheIndex.findHtml? panel.key
   | _ =>
     let some decl := facet.declarationFor? panel <|> panel.declarationFor? panel | return none
     let adopted := if facet.codeOnlyPreview || facet.sourceBackedPreview then none
       else facet.codeData.bind (·.adoptedDocstring)
-    let (html, next) := ExternalCode.renderPreviewHtmlWithCacheHovers #[decl] state
+    let (html, next) := ExternalCode.renderPreviewHtmlWithHovers #[decl] state
       ctx.snippets.snippet? (adoptedDocstring? := adopted)
     hovers.set next
     return some html.render
@@ -172,11 +169,14 @@ private def codeOnlyGroupProblem?
   for key in entry.leanCodePreviewKeys do
     if Informal.PreviewResources.textIsBlank key then return some "empty code preview key"
     if key == entry.key then return some s!"{key} (references itself)"
+    let available := panels.any (·.1 == key)
     if let some index := ctx.manifestIndex? then
       let some member := index.findEntry? key | return some s!"{key} (missing from manifest)"
       unless member.isLeanCodePreview do
         return some s!"{key} (not a Lean code preview entry)"
-    unless panels.any (·.1 == key) do
+      if !member.declPopupItems.isEmpty && !available then
+        return some s!"{key} (unavailable typed code panel)"
+    unless available do
       let some body := ctx.htmlCacheIndex.findHtml? key
         | return some s!"{key} (missing from HTML cache)"
       if Informal.PreviewResources.textIsBlank body then
@@ -204,7 +204,7 @@ private def resolveRenderedContent
   let codeEntries ← if node.compact then pure #[] else ctx.codeHtmlEntries entry
   if !node.compact && entry.codeOnlyPreview then
     if let some problem := ctx.codeOnlyGroupProblem? entry codeEntries then
-      ctx.logError s!"Blueprint HTML cache: incomplete code-only group for {entry.key}: {problem}"
+      ctx.logError s!"Blueprint preview: incomplete code-only group for {entry.key}: {problem}"
       return .error {
         title := "Blueprint code-only group incomplete"
         detail := s!"{entry.key}: {problem}"

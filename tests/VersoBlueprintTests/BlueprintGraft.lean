@@ -975,6 +975,16 @@ end CanonicalSpellingFixture
       !hasSubstr missingRendered "inline-first" do
     throw <| IO.userError s!"Missing-member graft diagnostic was misleading or partial: {missingRendered}"
 
+  -- An absent typed body cannot be replaced by a fragment with the same key.
+  let typedInline := { inlineEntry with declPopupItems := #[.inlineCode {
+    chunkName := "inline.json", revision := "v1", recordKey := inlineKey }] }
+  let typedManifest := { manifest with previews := #[groupEntry, typedInline, declEntry] }
+  let typedCtx := Informal.Graft.RenderContext.ofPreviewData? (some typedManifest) (some fullCache) (logError := logError)
+  let typedRendered := (← Informal.Graft.renderNodeFromManifestCache {} typedCtx fullNode).render
+  unless hasSubstr typedRendered inlineKey && hasSubstr typedRendered "unavailable typed code panel" &&
+      !hasSubstr typedRendered "HTML cache" && !hasSubstr typedRendered "inline-first" do
+    throw <| IO.userError s!"Unavailable typed panel used the fragment path: {typedRendered}"
+
   -- Compact graft and prose graft on the same cache remain valid.
   logs.set #[]
   let some compactContent ← missingCtx.renderedContent? compactNode groupEntry

@@ -20,7 +20,7 @@ from conftest import (
     resolve_prebuilt_showcase_dir,
     serve_site,
 )
-from support import PACKAGE_ROOT, lake_build_lock
+from support import PACKAGE_ROOT, lake_build_lock, route_rich_code_group
 
 
 @pytest.fixture(scope="session")
@@ -782,33 +782,26 @@ def test_code_only_preview_popup_keeps_the_whole_group(
         assert not page_errors, page_errors
 
 
-def test_code_group_uses_only_the_changed_occurrence_and_rich_fragment(page, external_markup_manifest):
+@pytest.mark.parametrize("failure", [None, "absent", "fetch"])
+def test_code_group_uses_only_the_changed_occurrence_and_rich_fragment(page, external_markup_manifest, failure):
     key = "panel_ordered_mixed--statement"
     requests = []
     page.on("request", lambda req: requests.append(req.url))
-    inline = None
-
-    def rich_member(route):
-        nonlocal inline
-        manifest = route.fetch().json()
-        entries = {row["key"]: row for row in manifest["previews"]}
-        group = entries[key]
-        inline, decl = sorted(group["leanCodePreviewKeys"], key=lambda k: entries[k]["targetKind"])
-        entries[inline]["declPopupItems"] = []
-        group["panelOverrides"] = [[decl, {"kind": "missing", "value": "OccurrenceOnly"}]]
-        route.fulfill(json=manifest)
-
-    def fragment(route):
-        route.fulfill(json={"entries": [{"key": inline, "html": "<pre>rich panel</pre>"}]})
-
+    route_rich_code_group(page, key, failure)
     with serve_site(external_markup_manifest.parent.parent) as url:
-        page.route("**/blueprint-manifest.json", rich_member)
-        page.route("**/blueprint-html-cache.json", fragment)
         page.goto(f"{url}/Code-Panels/index.html", wait_until="networkidle")
         page.locator(f'.bp_inline_preview_ref[data-bp-preview-key="{key}"]').first.hover()
         panel = page.locator("#bp-inline-preview-panel")
-        expect(panel.locator(".bp_inline_code_item pre")).to_have_text("rich panel", timeout=15000)
-        expect(panel.locator(".bp_external_decl_item")).to_contain_text("OccurrenceOnly")
+        if failure:
+            expect(panel.locator('[data-bp-preview-message="error"]')).to_contain_text(key, timeout=15000)
+            expect(panel.locator(".bp_external_decl_item, .bp_inline_code_item")).to_have_count(0)
+        else:
+            expect(panel.locator(".bp_inline_code_item pre")).to_have_text("rich panel", timeout=15000)
+            expect(panel.locator(".bp_external_decl_item")).to_contain_text("OccurrenceOnly")
+            for mode, source in [("inline", "a^2"), ("display", "b^2")]:
+                math = panel.locator(f".bp_inline_code_item .bp_math.{mode}")
+                expect(math.locator(".katex")).to_have_count(1)
+                expect(math.locator("annotation")).to_have_text(source)
         assert not any("/snippets/" in u or "/bodies/" in u for u in requests), requests
 
 

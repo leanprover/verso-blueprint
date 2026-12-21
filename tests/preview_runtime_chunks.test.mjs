@@ -241,6 +241,7 @@ test("page preview shares one private data context for custom dataBaseUrl, fetch
     dataApi.dataUrl("snippets/decls-0-r1.json"),
     "/site/-verso-data/snippets/decls-0-r1.json",
   );
+  assert.equal(dataApi.manifestEntry("cold"), undefined);
   await dataApi.loadManifest();
   assert.equal(dataApi.readManifestTexPrelude(), "\\newcommand{\\R}{\\mathbb{R}}");
   assert.equal(seenUrls[0], "/site/-verso-data/blueprint-manifest.json");
