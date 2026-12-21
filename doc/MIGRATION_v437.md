@@ -177,7 +177,7 @@ After upgrading, `lake exe vbp query work-queue` can shrink even when the same t
 - **Blocked native nodes** whose prerequisites lack complete native contracts (for example, a prose-only prerequisite or an unfinished proof-axis dependency) are omitted from `query work-queue` when no sibling native check is ready. The blocker remains visible on the node's own status report.
 - **Missing or unusable external declarations** appear in `frontier.sourceDiagnostics` and no longer create a ready queue step. Summary group health and coverage count these unfinished checks as blocked when the node has no other ready native work.
 
-The current internal manifest schema is **40** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
+The current internal manifest schema is **41** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
 Saved `--delay-html` and `--delay-html-multi` checkpoints now use version 4 and bind the manifest and graph schema versions. Regenerate older checkpoints before resuming.
 
 `vbp query frontier` review paths now reach the review requirement itself.
@@ -751,3 +751,20 @@ the source node in `node` and the relation kind in `subject`.
 
 Preserve existing v6 review fingerprints.
 Changing the content covered by the review still requires reassessment.
+
+## Dependency panels in manifest schema 41
+
+Rebuild with `lake exe vbp build` and deploy the generated files together.
+The CLI selectors `uses`, `used-by`, `group`, `node` and `node-compact` keep
+their response shapes. Direct readers of the old manifest should switch
+to these queries or [the Lean panel API](API.md#reading-dependencies-and-groups).
+
+- Bind `let index := file.index` once. Change `plan.run file` to `plan.run index`
+  and use `index.ownerValues` and `index.tagValues` for the catalog.
+- Replace `entry.uses` and `entry.usedBy` with the corresponding fields of
+  `index.panels entry.label`. This also works for a bodyless row.
+- Read the full member list through `Index.findGroup?`. Replace
+  `file.groupForEntry? entry` with `(index.panels entry.label).siblings? entry.label`.
+- `Informal.Relation.GroupMetadata` is shared by the site catalog and the
+  graph model. It replaces `Informal.Graph.GroupMetadata`. Finalized graph
+  data still has its own child list and stays at schema 12.

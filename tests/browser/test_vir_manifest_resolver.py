@@ -688,8 +688,6 @@ def test_data_api_large_manifest_stays_instant_with_zero_copy_handles(page, vir_
                 sourceLocation: {ok: true, location: {path: 'Blueprint.lean', range: {start: {line: i, character: 0}, end: {line: i, character: 5}}}},
                 codeData: {highlighted: heavyBlob},
                 externalMarkup: [{language: 'markdown', slot: 'statement', raw: heavyBlob}],
-                uses: [{label: 'node_0', title: 'Node 0'}],
-                usedBy: [],
                 sources: [{document: 'paper', spans: [{page: String(i)}]}],
             });
             previews.push({
@@ -701,8 +699,6 @@ def test_data_api_large_manifest_stays_instant_with_zero_copy_handles(page, vir_
                 href: `Chapter/#${label}--proof`,
                 sourceLocation: {ok: false},
                 codeData: {highlighted: heavyBlob},
-                uses: [],
-                usedBy: [],
                 sources: [],
             });
         }

@@ -113,11 +113,11 @@ private def renderGroupExtra?
       { title := group.title, label := group.label }
       group.entries entry entry.label statusOf
 
-private def renderUsesExtra (cfg : RelationPanelsConfig) (entry : Entry)
+private def renderUsesExtra (cfg : RelationPanelsConfig) (entry : Entry) (panels : Panels)
     (statusOf : Informal.RelatedPanel.StatusLookup) : Informal.HeaderExtra :=
   Informal.HeaderExtra.uses <| renderRelatedPanel cfg .uses
     (Informal.RelatedPanel.usesPanelConfigForBlock entry.blockData)
-    (entryOwner entry) entry.usesForFacet entry Name.anonymous statusOf
+    (entryOwner entry) (panels.usesForFacet entry.facet) entry Name.anonymous statusOf
 
 private def renderCodeExtra (entry : Entry) (blockData : Informal.BlockData) :
     Informal.HeaderExtra :=
@@ -125,23 +125,23 @@ private def renderCodeExtra (entry : Entry) (blockData : Informal.BlockData) :
     blockData { source := entry.codeData } (fun _ => none)
   Informal.HeaderExtra.code parts.codeEntry
 
-private def renderUsedByExtra (cfg : RelationPanelsConfig) (entry : Entry)
+private def renderUsedByExtra (cfg : RelationPanelsConfig) (entry : Entry) (panels : Panels)
     (statusOf : Informal.RelatedPanel.StatusLookup) : Informal.HeaderExtra :=
   Informal.HeaderExtra.usedBy <| renderRelatedPanel cfg .usedBy
     (Informal.RelatedPanel.usedByPanelConfig (some entry.label))
-    (entryOwner entry) entry.usedBy entry Name.anonymous statusOf
+    (entryOwner entry) panels.usedBy entry Name.anonymous statusOf
 
 private def renderHeaderExtras
     (cfg : RelationPanelsConfig)
     (entry : Entry)
     (blockData : Informal.BlockData)
-    (group? : Option GroupRelation)
+    (panels : Panels)
     (statusOf : Informal.RelatedPanel.StatusLookup) :
     Informal.HeaderExtras :=
-  Informal.HeaderExtras.forFacet blockData.isProof (renderUsesExtra cfg entry statusOf) fun _ => {
-    group? := renderGroupExtra? cfg entry group? statusOf
+  Informal.HeaderExtras.forFacet blockData.isProof (renderUsesExtra cfg entry panels statusOf) fun _ => {
+    group? := renderGroupExtra? cfg entry panels.group? statusOf
     code? := some (renderCodeExtra entry blockData)
-    usedBy? := some (renderUsedByExtra cfg entry statusOf)
+    usedBy? := some (renderUsedByExtra cfg entry panels statusOf)
     markup? := Informal.renderExternalMarkupHeaderExtra? entry.externalMarkup
   }
 
@@ -194,7 +194,7 @@ def renderWithRenderedContent
     (cfg : RenderConfig)
     (entry : Entry)
     (content : RenderedContent)
-    (group? : Option GroupRelation := none)
+    (panels : Panels := {})
     (opts : RenderOptions := {})
     (statusOf : Informal.RelatedPanel.StatusLookup := fun _ => none) :
     Html :=
@@ -211,7 +211,7 @@ def renderWithRenderedContent
       context := Informal.InformalBlockRenderContext.forBlock blockData heading
         (proofOf? := some heading.title)
         (titleRowAttrs? := cfg.titleRowAttrs? entry)
-        (headerExtras := renderHeaderExtras cfg.relationPanels entry blockData group? statusOf)
+        (headerExtras := renderHeaderExtras cfg.relationPanels entry blockData panels statusOf)
         (sourceRefs := entry.sources)
         (sourceDocuments := cfg.sourceDocuments)
         (folded := blockData.foldInformalShell)

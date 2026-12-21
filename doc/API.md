@@ -657,7 +657,7 @@ When neither facet has a resource, `primaryKey` is null and `bodyless` supplies
 the occurrence metadata and canonical link. The node still participates in
 status, counts and the work queue.
 
-The internal manifest schema is version 40. Lean/VBP manifest readers check the
+The internal manifest schema is version 41. Lean/VBP manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 
@@ -891,7 +891,10 @@ Option parsing happens first. Use `«--site»` to address a node named
 `--site` with any selector. Both `frontier` and `realizations` also accept
 a literal label after `--`, as in `vbp query realizations --full -- --site`.
 
-In Lean, `VersoBlueprint.Vbp.QueryPlan.run` returns `Except MissingLabel Json`.
+In Lean, bind `let index := file.index` once per loaded site. For each
+`VersoBlueprint.Vbp.QueryPlan`, `plan.run index` returns `Except MissingLabel Json`.
+The first panel query computes the forward, reverse and group views. Later
+queries on that index share the result.
 For CLI callers, check the exit status and the output stream together.
 
 | Query result | Exit status | Output |
@@ -910,8 +913,8 @@ raw HTML disabled and falls back to escaped source if MD4Lean cannot render the
 fragment; TeX falls back to escaped source. `.source` always emits escaped
 source; `.none` keeps
 external-markup entries semantic-only with no generated HTML-cache fragment.
-A relation to such a node is serialized without a preview key, unless the
-node has another facet that resolves, such as a proof.
+A relation to such a node has no preview key unless the node has another
+facet that resolves, such as a proof.
 Every other relation, graph and Lean code preview reference must resolve, or
 generation fails, as described under "Keyed source and realization data".
 Plain/direct renderers without prepared resource data may still start from
@@ -935,21 +938,41 @@ Manifest entries serialize several label-like fields with distinct roles:
   should prefer it when presenting or round-tripping labels that contain
   punctuation.
 
-Group membership is normalized: an informal block or source-backed
-external-markup entry's optional `parent` names one record in the manifest's
-top-level `groups` array. Each group stores its traversal-ordered statement
-members once. Group labels are unique, each member label belongs to at most one
-group, and participating manifest entries and bodyless node rows must agree with the catalog on group
-ownership and `parentTitle`. Every group member joins either a matching
-block/external-markup preview entry or a `nodes[*].bodyless` row.
-Generation builds the group catalog from the included nodes, so these joins
-hold by construction; nothing re-checks them after the files are written.
-Use `PreviewManifest.File.groupForEntry?` in Lean to exclude the current entry.
+#### Reading dependencies and groups
 
-Relation entries in `uses`, `usedBy`, and top-level `groups[*].entries` carry
-their own `previewKey` field. That field is either a non-empty key that resolves
-(`PreviewArtifactIndex.resolves`), or `null` when the related node has no
-preview by design. Fresh generated data does not use an empty string as a no-preview sentinel.
+In Lean, keep one `PreviewManifest.File.index` for repeated lookups. Pass the
+node's structural label to `Index.panels`. This example reads both directions
+and the group for a `row` in `file.nodes`.
+
+```lean
+let index := file.index
+let panels := index.panels row.label
+let statement := panels.usesForFacet .statement
+let dependents := panels.usedBy
+let group := panels.group?
+let peers := panels.siblings? row.label
+```
+
+`uses` groups the visible dependencies by target in traversal order. The
+statement and proof facets keep their own origins and intents. `usedBy`
+lists the referring site nodes in site order. An absent target still has
+a forward reference. `file.offsiteOrder` places captured off-site targets
+among the site nodes by recording how many site nodes precede each one.
+Unknown labels sort last. Use `file.findNodeRow?` to distinguish a missing
+site node from one with empty panels.
+
+An ordinary click uses the primary occurrence's title and link, or the
+bodyless occurrence when there is no resource. A row's optional `reference`
+selects a different facet or a separate anchor, for example when the
+statement is blank and the proof has a preview. A popup independently
+uses the resource marked `defaultPreview`. The CLI returns `previewKey: null`
+when there is no popup.
+
+`file.groups` holds a label, a title and a `declared` flag per group.
+The primary occurrence's `parent` (or the bodyless occurrence's `parent`)
+selects the group. `Index.findGroup?` and `panels.group?` include the current
+member, as a group popup does. `panels.siblings?` and `vbp query group`
+exclude that member. A group can be undeclared and still have members.
 
 A manifest entry's `leanCodePreviewKeys` come from the same resolver that
 traversal uses to record a node's Lean code, including a bodyless directive's

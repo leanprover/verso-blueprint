@@ -18,4 +18,20 @@ def fixtureSnapshot (work : Work) (base : Snapshot := default) : Snapshot :=
   | .ok snapshot => snapshot
   | .error err => panic! err
 
+/-- A persisted frontier use, optionally reported as a missing node by capture. -/
+def fixtureUseEdge (srcNode srcRole dstNode : Name) (defaultVisible : Bool := true)
+    (missingNode : Bool := false) : Informal.Frontier.UseEdge := {
+  source := { node := srcNode, origin := `verso, format := `prose, role := srcRole }
+  authoredSelector := .bare dstNode
+  selectedTargets := #[]
+  edgePurpose := .validation
+  resolutionOutcome := {
+    diagnostic := if missingNode then some {
+      code := Informal.Realizations.DiagnosticCode.missingNode
+      subject := dstNode.toString, message := "Endpoint node does not exist" } else none }
+  origin := .manual
+  intent := .regular
+  defaultVisible
+}
+
 end Verso.VersoBlueprintTests

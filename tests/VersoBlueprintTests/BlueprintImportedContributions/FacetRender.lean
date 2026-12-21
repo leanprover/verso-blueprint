@@ -207,16 +207,16 @@ run_cmd liftTermElabM do
       (PreviewCache.Entry.ofBlocks `facet_consumer .statement #[])
       | throw <| IO.userError "Could not resolve manifest facet"
     let consumer := PreviewManifest.blockEntryOfFacet relationState resolved
-    let some relation := consumer.uses[0]?
+    let some relation := (PreviewManifest.traversalPanels relationState consumer).uses[0]?
       | throw <| IO.userError "Missing manifest relation to selected facet"
     unless relation.title == reference.title && relation.href == reference.href &&
         relation.previewKey == reference.previewKey do
-      throw <| IO.userError "Manifest relation target and preview disagree with node references"
+      throw <| IO.userError "Manual graft relation target and preview disagree with node references"
     let .ok consumerData := RenderingResolution.canonical relationState `facet_consumer
       | throw <| IO.userError "Missing relation consumer"
     let panel ← renderManualHtmlWithState (pure (RelatedPanel.renderUsesExtra relationState consumerData))
       extension_impls% relationState
-    -- Compare the actual live panel's serialized row with the exported relation.
+    -- Compare the actual live panel's serialized row with the manual graft relation.
     let rowPrefix := (toJson #[toJson relation.title, toJson relation.previewKey,
       toJson relation.label.toString, toJson relation.href]).compress.dropEnd 1 |>.toString
     unless hasSubstr panel.render rowPrefix do

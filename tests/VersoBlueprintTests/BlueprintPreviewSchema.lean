@@ -6,11 +6,18 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSchema
 open Lean
 open Informal.PreviewManifest
 
+-- Count a flattened key once and attribute it to the original projection.
+run_meta do
+  let fields ← schemaFieldSources
+  for (record, key, projection) in #[
+      (``Informal.Frontier.Snapshot, "uses", ``Informal.Frontier.Work.uses),
+      (``Entry, "label", ``Informal.BlockMetadata.label)] do
+    let matchesKey := fields.filter fun (name, k, _) => name == record && k == key
+    unless matchesKey == #[(record, key, projection)] do
+      throwError "Unexpected field source for {record}.{key}: {repr matchesKey}"
+
 private def stringSchema (schema : Json) : Bool :=
   (schema.getObjValAs? String "type" |>.toOption) == some "string"
-
-private def stringSchemaHasMinLengthOne (schema : Json) : Bool :=
-  stringSchema schema && (schema.getObjValAs? Nat "minLength" |>.toOption) == some 1
 
 private def integerSchema (schema : Json) : Bool :=
   (schema.getObjValAs? String "type" |>.toOption) == some "integer"
@@ -34,9 +41,6 @@ private def schemaHasValueNull (valueSchema : Json → Bool) (schema : Json) : B
           (schema.getObjValAs? String "type" |>.toOption) == some "null")
 
 private def schemaHasStringNull : Json → Bool := schemaHasValueNull stringSchema
-
-private def schemaHasNonEmptyStringNull : Json → Bool :=
-  schemaHasValueNull stringSchemaHasMinLengthOne
 
 private def schemaHasIntegerNull : Json → Bool := schemaHasValueNull integerSchema
 
@@ -89,18 +93,7 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
       let entryRequired? := do
         let requiredJson ← entrySchema.getObjVal? "required" |>.toOption
         fromJson? (α := Array String) requiredJson |>.toOption
-      let some relatedEntrySchema := defs.get? "Informal.PreviewManifest.RelatedEntry" | return false
       let schemaText := schema.compress
-      let previewKeySchemaHasNonEmptyStringNull (schema : Json) : Bool :=
-        match Json.getObjVal? schema "properties" with
-        | Except.error _ => false
-        | Except.ok propsJson =>
-            match propsJson.getObj? with
-            | Except.error _ => false
-            | Except.ok props =>
-                match props.get? "previewKey" with
-                | none => false
-                | some previewKeyJson => schemaHasNonEmptyStringNull previewKeyJson
       let internalSchemaDesc? := do
         let internalSchemaJson ← fileProps.get? "vbpInternalSchemaVersion"
         internalSchemaJson.getObjValAs? String "description" |>.toOption
@@ -151,7 +144,7 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 40 &&
+        manifestInternalSchemaVersion == 41 &&
         fileProps.contains "nodes" && fileProps.contains "completion" &&
         nodeRowProps?.any (·.contains "completion") &&
         fileProps.contains "frontier" && fileRequired.contains "frontier" &&
@@ -197,8 +190,9 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         !entryProps.contains "source" &&
         !entryProps.contains "blocks" &&
         !entryProps.contains "leanCode" &&
-        entryProps.contains "uses" &&
-        entryProps.contains "usedBy" &&
+        fileProps.contains "offsiteOrder" &&
+        !entryProps.contains "uses" &&
+        !entryProps.contains "usedBy" &&
         !entryProps.contains "group" &&
         entryProps.contains "ownerDisplayName" &&
         entryProps.contains "ownerUrl" &&
@@ -226,16 +220,13 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         !schemaText.contains "Lean `Name`" &&
         entryKindText.contains "inlineLeanCode" &&
         entryKindText.contains "externalMarkup" &&
-        previewKeySchemaHasNonEmptyStringNull relatedEntrySchema &&
-        (relatedEntrySchema.compress.contains "dependencies") &&
-        !(relatedEntrySchema.compress.contains "\"axes\"") &&
         defs.contains "Informal.PreviewManifest.EntryKind" &&
         defs.contains "Informal.Data.UseRef" &&
         defs.contains "Informal.Data.UseOrigin" &&
         defs.contains "Informal.Data.UseIntent" &&
-        defs.contains "Informal.PreviewManifest.RelatedEntry" &&
-        defs.contains "Informal.PreviewManifest.GroupRelation" &&
-        defs.contains "Informal.Relation.Dependency" &&
+        !defs.contains "Informal.PreviewManifest.RelatedEntry" &&
+        !defs.contains "Informal.PreviewManifest.GroupRelation" &&
+        !defs.contains "Informal.Relation.Dependency" &&
         !defs.contains "Informal.PreviewManifest.RelationAxis" &&
         defs.contains "Informal.Data.ExternalMarkup" &&
         defs.contains "Informal.Data.ExternalMarkupLanguage" &&
@@ -252,7 +243,8 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
 
 #guard_msgs in
 #eval checkObjectSchema "Informal.PreviewManifest.File" #[
-  ("nodes", arrayOfRef "#/$defs/Informal.PreviewManifest.NodeRow")
+  ("nodes", arrayOfRef "#/$defs/Informal.PreviewManifest.NodeRow"),
+  ("groups", arrayOfRef "#/$defs/Informal.Relation.GroupMetadata")
 ]
 
 #guard_msgs in
@@ -264,9 +256,15 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
 #eval checkObjectSchema "Informal.PreviewManifest.NodeRow" #[
   ("label", stringSchema),
   ("primaryKey", schemaHasStringNull),
+  ("reference", refSchema "#/$defs/Informal.PreviewManifest.ReferenceOverride"),
   ("bodyless", schemaHasRefNull "#/$defs/Informal.PreviewManifest.NodeOccurrenceMetadata"),
   ("assessment", schemaHasRefNull "#/$defs/Informal.Validation.NodeAssessment")
-]
+] #[] #["reference"]
+
+#guard_msgs in
+#eval checkObjectSchema "Informal.Relation.GroupMetadata" #[
+  ("label", stringSchema), ("title", stringSchema)
+] #["entries"]
 
 private def standingSchema (schema : Json) : Bool :=
   (schema.getObjVal? "enum").toOption == some (toJson Informal.Validation.Standing.all)
@@ -497,10 +495,8 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     bodyless := some {
       label, authoredLabel := labelString label, title, href := some href, parent := parent?
       parentTitle := parent?.map fun _ => "Custom Demo Group" } }
-  let member : RelatedEntry :=
-    { label := `custom_assessed, title := "Custom Assessed Node", href := some "https://example.invalid/custom" }
-  let group : GroupRelation :=
-    { label := `custom_demo_group, title := "Custom Demo Group", declared := true, entries := #[member] }
+  let group : Informal.Relation.GroupMetadata :=
+    { label := `custom_demo_group, title := "Custom Demo Group", declared := true }
   let capturedRows := #[
     bodylessRow `custom_assessed "Custom Assessed Node" "https://example.invalid/custom"
       (some `custom_demo_group) customAssessment,

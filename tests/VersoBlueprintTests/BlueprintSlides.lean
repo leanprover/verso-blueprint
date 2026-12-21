@@ -522,17 +522,18 @@ private def writeSlidesPreviewDataFiles
     let key := Informal.PreviewCache.statementKey (Lean.Name.mkSimple "def:group.target")
     let some entry := file.previews.find? (fun entry => entry.key == key)
       | return false
+    let panels := file.index.panels entry.label
     let groupManifestOk :=
-      match file.groupForEntry? entry with
+      match panels.siblings? entry.label with
       | some group =>
         group.declared &&
           group.entries.size == 2 &&
           !group.entries.any (fun related => related.label == entry.label)
       | none => false
     let usedByManifestOk :=
-      match entry.usedBy[0]? with
+      match panels.usedBy[0]? with
       | some related =>
-        entry.usedBy.size == 1 &&
+        panels.usedBy.size == 1 &&
           related.dependencies.any (·.facet == .statement)
       | none => false
     let ctx ← Informal.Graft.RenderContext.ofFiles files (manifest := file)
@@ -567,8 +568,9 @@ private def writeSlidesPreviewDataFiles
     let key := Informal.PreviewCache.statementKey (Lean.Name.mkSimple "def:group.missing.target")
     let some entry := file.previews.find? (fun entry => entry.key == key)
       | return false
+    let panels := file.index.panels entry.label
     let groupManifestOk :=
-      match file.groupForEntry? entry with
+      match panels.siblings? entry.label with
       | some group => !group.declared && group.entries.size == 1
       | none => false
     let ctx ← Informal.Graft.RenderContext.ofFiles files (manifest := file)

@@ -102,6 +102,7 @@ private def cachedStatement
     | .error _ => false
     | .ok resolved =>
       let targetManifestEntry := Informal.PreviewManifest.blockEntryOfFacet cacheOnlyState resolved
+      let panels := Informal.PreviewManifest.traversalPanels cacheOnlyState targetManifestEntry
       let groupedTargetEntry := { targetManifestEntry with parent := some group }
       let cachedGroup? :=
         Informal.PreviewManifest.groupRelationForEntry? cacheOnlyState groupedTargetEntry
@@ -116,8 +117,8 @@ private def cachedStatement
                 sourceEntries.map Array.isEmpty == some true &&
                 emptyEntries.map Array.isEmpty == some true &&
                 groupMembers == some #[source] &&
-                targetManifestEntry.usedBy.map (·.label) == #[source] &&
-                targetManifestEntry.usedBy.map (fun entry => entry.dependencies.map (·.facet)) == #[#[.statement]] &&
+                panels.usedBy.map (·.label) == #[source] &&
+                panels.usedBy.map (fun entry => entry.dependencies.map (·.facet)) == #[#[.statement]] &&
                 cachedGroup?.map (fun relation => relation.entries.map (·.label)) == some #[source]
           | _ => false
       | _ => false
@@ -198,39 +199,6 @@ private def cachedStatement
     punctuatedLabel.displayLabel == "Chapter2:Introduction" &&
       unlabeledWithPreview.displayLabel == "externalMarkup:Chapter2" &&
       unlabeledWithoutPreview.displayLabel == "unlabeled relation"
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  show Bool from
-    let baseFields := [
-      ("label", Lean.toJson (Lean.Name.mkSimple "target")),
-      ("title", Lean.Json.str "Target"),
-      ("dependencies", Lean.toJson (#[] : Array Informal.Relation.Dependency))
-    ]
-    let decode (previewKey? : Option Lean.Json) :=
-      let fields :=
-        match previewKey? with
-        | none => baseFields
-        | some previewKey => baseFields ++ [("previewKey", previewKey)]
-      Lean.fromJson? (α := Informal.PreviewManifest.RelatedEntry) (Lean.Json.mkObj fields)
-    let missingOk :=
-      match decode none with
-      | .ok entry => entry.previewKey.isNone
-      | .error _ => false
-    let nullOk :=
-      match decode (some Lean.Json.null) with
-      | .ok entry => entry.previewKey.isNone
-      | .error _ => false
-    let stringOk :=
-      match decode (some (Lean.Json.str "externalMarkup:Chapter2")) with
-      | .ok entry => entry.previewKey == Informal.PreviewKey.ofString? "externalMarkup:Chapter2"
-      | .error _ => false
-    let emptyRejected :=
-      match decode (some (Lean.Json.str "")) with
-      | .ok _ => false
-      | .error message => message.contains "expected non-empty preview key"
-    missingOk && nullOk && stringOk && emptyRejected
 
 /-- info: true -/
 #guard_msgs in

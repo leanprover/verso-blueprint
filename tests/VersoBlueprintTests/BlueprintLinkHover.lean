@@ -459,7 +459,7 @@ The target is elaborated after the reference.
         (PreviewCache.Entry.ofBlocks `qualified_consumer .statement #[])
         | throw <| IO.userError "Could not resolve manifest facet"
       let consumer := PreviewManifest.blockEntryOfFacet relationState resolved
-      let some relation := consumer.uses.find? (·.label == qualified)
+      let some relation := (PreviewManifest.traversalPanels relationState consumer).uses.find? (·.label == qualified)
         | throw <| IO.userError "Missing qualified relation"
       let .ok data := RenderingResolution.canonical relationState `qualified_consumer
         | throw <| IO.userError "Missing qualified relation consumer"

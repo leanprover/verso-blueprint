@@ -580,6 +580,7 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
       Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ())
         (preparePreviewState showcaseState)
     let manifest := showcaseFiles.manifest
+    let index := manifest.index
     let nativeKey := Informal.PreviewCache.statementKey (Name.mkSimple "showcase.visible.attachments")
     let theorem21Key := Informal.PreviewCache.statementKey (Name.mkSimple "ImportedPaper:Theorem2.1")
     let selectedMarkdownKey :=
@@ -668,7 +669,7 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
       ("theorem 2.1 markdown badge", hasSubstr theorem21Shell "bp_external_markup_badge_markdown"),
       ("theorem 2.1 source preview", htmlHasSourcePreview theorem21Shell "imported-paper" "p. 12"),
       ("theorem 2.1 used-by code-backed preview key",
-        theorem21Entry.usedBy.any (fun entry =>
+        (index.panels theorem21Entry.label).usedBy.any (fun entry =>
           entry.label == Name.mkSimple "ImportedPaper:Proposition2.4" &&
             entry.previewKey == proposition24PreviewKey)),
       ("theorem 2.1 rendered markdown", hasSubstr theorem21Html "<h1>Theorem 2.1</h1>"),
@@ -721,7 +722,7 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
       ("proposition 2.4 source preview", htmlHasSourcePreview proposition24Shell "imported-paper" "pp. 15, 16"),
       ("proposition 2.4 statement use", proposition24Entry.statementUses.any (fun use => use.label == Name.mkSimple "ImportedPaper:Theorem2.1")),
       ("proposition 2.4 use preview key",
-        proposition24Entry.uses.any (fun entry =>
+        (index.panels proposition24Entry.label).uses.any (fun entry =>
           entry.label == Name.mkSimple "ImportedPaper:Theorem2.1" &&
             entry.previewKey == theorem21PreviewKey)),
       ("proposition 2.4 rendered markdown", hasSubstr proposition24Html "<h3>Proposition 2.4</h3>")
@@ -735,7 +736,7 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
       ("rewrite source preview", htmlHasSourcePreview showcaseHtml "imported-paper" "p. 17"),
       ("rewrite statement use", rewriteEntry.statementUses.any (fun use => use.label == Name.mkSimple "ImportedPaper:Theorem2.1")),
       ("rewrite use preview key",
-        rewriteEntry.uses.any (fun entry =>
+        (index.panels rewriteEntry.label).uses.any (fun entry =>
           entry.label == Name.mkSimple "ImportedPaper:Theorem2.1" &&
             entry.previewKey == theorem21PreviewKey))
     ]
@@ -754,6 +755,7 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
       Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ())
         (preparePreviewState showcaseState)
         ({ mode := .none } : Informal.ExternalMarkupRender.Config)
+    let index := showcaseFiles.manifest.index
     let theorem21Label := Name.mkSimple "ImportedPaper:Theorem2.1"
     let proposition24Label := Name.mkSimple "ImportedPaper:Proposition2.4"
     let rewriteLabel := Name.mkSimple "showcase.native.rewrite"
@@ -780,15 +782,15 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
         theorem21Entry.leanCodePreviewKeys.any (hasSubstr · "Nat.add") &&
           theorem21Entry.leanCodePreviewKeys.any (hasSubstr · "Nat.mul")),
       ("proposition 2.4 use preview retained",
-        proposition24Entry.uses.any (fun entry =>
+        (index.panels proposition24Entry.label).uses.any (fun entry =>
           entry.label == theorem21Label &&
             entry.previewKey == Informal.PreviewKey.ofString? theorem21Key)),
       ("theorem 2.1 used-by preview retained",
-        theorem21Entry.usedBy.any (fun entry =>
+        (index.panels theorem21Entry.label).usedBy.any (fun entry =>
           entry.label == proposition24Label &&
             entry.previewKey == Informal.PreviewKey.ofString? proposition24Key)),
       ("native rewrite external use preview retained",
-        rewriteEntry.uses.any (fun entry =>
+        (index.panels rewriteEntry.label).uses.any (fun entry =>
           entry.label == theorem21Label &&
             entry.previewKey == Informal.PreviewKey.ofString? theorem21Key))
     ]

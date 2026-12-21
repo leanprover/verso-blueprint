@@ -756,7 +756,7 @@ requiring them to parse Lean pretty-name syntax.
 -/
 def labelString : Name → String := Data.Label.publicString
 
-/-- Manifest-owned related informal node metadata for slide and tooling consumers. -/
+/-- One resolved relation for a slide or query. Never stored in the manifest. -/
 structure RelatedEntry where
   /-- Informal label for the related node. -/
   label : Name
@@ -768,34 +768,19 @@ structure RelatedEntry where
   previewKey : Option Informal.PreviewKey := none
   /-- Facet-bound origin and intent of each dependency connecting these nodes. -/
   dependencies : Array Relation.Dependency := #[]
-deriving Inhabited, Repr, ToJson
+deriving Inhabited, Repr
 
-private def jsonObjValAsD [FromJson α] (json : Json) (field : String) (fallback : α) :
-    Except String α :=
-  match json.getObjVal? field with
-  | .ok value => fromJson? value
-  | .error _ => pure fallback
-
-instance : FromJson RelatedEntry where
-  fromJson? json := do
-    let label ← json.getObjValAs? Name "label"
-    let title ← json.getObjValAs? String "title"
-    let href ← jsonObjValAsD json "href" (none : Option String)
-    let previewKey ← jsonObjValAsD json "previewKey" (none : Option Informal.PreviewKey)
-    let dependencies ← json.getObjValAs? (Array Relation.Dependency) "dependencies"
-    pure { label, title, href, previewKey, dependencies }
-
-/-- Manifest-owned group metadata shared by all informal nodes in the group. -/
-structure GroupRelation where
-  /-- Parent/group label. -/
-  label : Name
-  /-- Resolved group title, or the parent label when no group declaration exists. -/
-  title : String
-  /-- Whether a matching `:::group` declaration was present. -/
-  declared : Bool := false
-  /-- Traversal-ordered statement members in this group. -/
+/-- A group with its members, in traversal order. -/
+structure GroupRelation extends Relation.GroupMetadata where
   entries : Array RelatedEntry := #[]
-deriving Inhabited, Repr, ToJson, FromJson
+  deriving Inhabited, Repr
+
+/-- A reader view for one node. A group includes the current node. -/
+structure Panels where
+  uses : Array RelatedEntry := #[]
+  usedBy : Array RelatedEntry := #[]
+  group? : Option GroupRelation := none
+  deriving Inhabited
 
 /-- A node's display information, independent of a rendered preview resource. A
 manifest entry extends it; a node without a resource keeps it alone. -/
@@ -810,19 +795,14 @@ structure NodeOccurrenceMetadata extends Informal.BlockMetadata where
   href : Option String := none
   /-- Resolved display title for the parent/group, if any. -/
   parentTitle : Option String := none
-  /-- Informal nodes used by this node, with facet-bound dependency facts and preview keys. -/
-  uses : Array RelatedEntry := #[]
-  /-- Informal statement nodes that depend on this node, with dependency axes and preview keys. -/
-  usedBy : Array RelatedEntry := #[]
 deriving Inhabited, Repr, ToJson, FromJson
 
 /--
 Semantic preview entry consumed by generated renderers and custom tools.
 
-This is the authoritative home for portable Blueprint facts: labels, facets,
-titles, hrefs, relations, code associations, ownership, tags, and other
-metadata. Do not add rendered HTML bodies here; put reusable presentation in
-`HtmlCache.Entry` and join it to this semantic entry by `key` at render time.
+Each entry describes one resource. The site catalog selects the primary
+resource. Ordinary links, popup defaults and dependency membership are
+independent choices. Join cached HTML by the resource key.
 -/
 structure Entry extends NodeOccurrenceMetadata where
   /-- Composite manifest lookup key for this target family. -/
@@ -878,9 +858,9 @@ structure Entry extends NodeOccurrenceMetadata where
 deriving Inhabited, Repr, ToJson, FromJson
 
 /-- Related dependencies that belong to this manifest entry's selected facet. -/
-def Entry.usesForFacet (entry : Entry) : Array RelatedEntry :=
-  entry.uses.filterMap fun related =>
-    let dependencies := related.dependencies.filter (·.facet == entry.facet)
+def Panels.usesForFacet (panels : Panels) (facet : PreviewCache.Facet) : Array RelatedEntry :=
+  panels.uses.filterMap fun related =>
+    let dependencies := related.dependencies.filter (·.facet == facet)
     if dependencies.isEmpty then none else some { related with dependencies }
 
 /-- Primary source ref for internal block-rendering paths that still accept one source attachment. -/
@@ -921,12 +901,22 @@ def Entry.heading (entry : Entry) (displayLabelOverride? : Option String := none
   let displayLabel := ((displayLabelOverride? <|> entry.displayLabel).getD fallbackLabel).trimAscii.toString
   { caption, displayLabel }
 
+/-- Exceptional ordinary links. Usually both title and destination come from
+the primary resource. A click can select another facet, or a statement anchor
+can exist even when only the proof has a preview. Hover is independent. -/
+inductive ReferenceOverride where
+  | facet (target : PreviewCache.Facet)
+  | anchor (title : String) (href : Option String)
+  deriving Inhabited, Repr, ToJson, FromJson
+
 /-- One included label and its independently captured assessment. A resource
 supplies its display metadata when present; an occurrence without a resource
 retains its own metadata and has no preview key. -/
 structure NodeRow where
   label : Name
   primaryKey : Option String := none
+  /-- Only present when the ordinary occurrence differs from its primary resource. -/
+  reference? : Option ReferenceOverride := none
   bodyless : Option NodeOccurrenceMetadata := none
   assessment : Option Validation.NodeAssessment
   completion : Option Realizations.Assessment.Completion.Counts := none
@@ -949,11 +939,11 @@ structure File where
   Lean preview key, or citation key.
   -/
   previews : Array Entry := #[]
-  /--
-  Group metadata keyed by `GroupRelation.label`. Entries refer to this catalog
-  through `Entry.parent`; each group stores its statement members once.
-  -/
-  groups : Array GroupRelation := #[]
+  /-- Groups referenced by node parent links, in first appearance order. -/
+  groups : Array Relation.GroupMetadata := #[]
+  /-- Referenced off-site labels in traversal order paired with the number
+  of preceding site nodes. Unknown labels have no placement. -/
+  offsiteOrder : Array (Name × Nat) := #[]
   /-- Unique document bodies for selections on the included realization rows. -/
   realizationDocuments : Array RealizationDocuments.Payload := #[]
   /-- Original source documents referenced by source provenance entries. -/
@@ -1281,22 +1271,21 @@ abbrev BlueprintExtraStep :=
 def emitBuildMetadata (metadata : BuildMetadata) : BlueprintExtraStep := fun prepared => do
   writeBuildMetadataHtml metadata (outDirForMode prepared.config.toConfig prepared.mode / "index.html")
 
-structure Index where
+private structure PanelIndex where
+  uses : Std.HashMap Name (Array RelatedEntry) := {}
+  usedBy : Std.HashMap Name (Array RelatedEntry) := {}
+  members : Std.HashMap Name (Array RelatedEntry) := {}
+  deriving Inhabited
+
+/-- Prepared reader for one immutable site. Reuse it across lookups and
+query plans. Panel joins are lazy, so graph and ordinary lookups skip them. -/
+structure Index where private mk ::
+  file : File
   entriesByKey : Std.HashMap String Entry := {}
   nodesByLabel : Std.HashMap Name NodeRow := {}
-  groupsByLabel : Std.HashMap Name GroupRelation := {}
-  sourceDocuments : Array Informal.Source.Document := #[]
+  groupsByLabel : Std.HashMap Name Relation.GroupMetadata := {}
+  private related : Thunk PanelIndex := Thunk.pure {}
 deriving Inhabited
-
-def Index.ofFile (file : File) : Index := {
-  sourceDocuments := file.sourceDocuments
-  entriesByKey := file.previews.foldl (fun entries entry => entries.insert entry.key entry) {}
-  nodesByLabel := file.nodes.foldl (fun nodes row => nodes.insert row.label row) {}
-  groupsByLabel := file.groups.foldl (fun groups group => groups.insert group.label group) {}
-}
-
-def File.index (file : File) : Index :=
-  Index.ofFile file
 
 def Index.findEntry? (index : Index) (key : String) : Option Entry :=
   index.entriesByKey.get? key
@@ -1314,11 +1303,9 @@ private def lookupNode? {α : Type} (find? : Name → Option α) (label : String
 def Index.findNodeRow? (index : Index) (label : String) : Option NodeRow :=
   lookupNode? index.nodesByLabel.get? label
 
-def File.findEntry? (file : File) (key : String) : Option Entry :=
-  file.index.findEntry? key
-
-def Index.findGroup? (index : Index) (label : Name) : Option GroupRelation :=
-  index.groupsByLabel.get? label
+def Index.findGroup? (index : Index) (label : Name) : Option GroupRelation := do
+  let group ← index.groupsByLabel[label]?
+  return { toGroupMetadata := group, entries := index.related.get.members.getD label #[] }
 
 private def primaryEntryWith?
     (findEntry? : String → Option Entry) (row : NodeRow) : Option Entry :=
@@ -1330,32 +1317,24 @@ def Index.primaryEntry? (index : Index) (row : NodeRow) : Option Entry :=
 def Index.nodeMetadata? (index : Index) (row : NodeRow) : Option NodeOccurrenceMetadata :=
   (index.primaryEntry? row).map Entry.toNodeOccurrenceMetadata <|> row.bodyless
 
-private def GroupRelation.withoutMember (group : GroupRelation) (label : Name) : GroupRelation :=
-  { group with entries := group.entries.filter (fun member => member.label != label) }
+def Index.panels (index : Index) (label : Name) : Panels :=
+  let data := index.related.get
+  let group? := do
+    let row ← index.nodesByLabel[label]?
+    index.findGroup? (← (← index.nodeMetadata? row).parent)
+  { uses := data.uses.getD label #[], usedBy := data.usedBy.getD label #[], group? }
 
-/-- The group an entry belongs to, with every member including the entry itself, as
-its group popup lists them. -/
-def Index.groupOfEntry? (index : Index) (entry : Entry) : Option GroupRelation := do
-  index.findGroup? (← entry.parent)
-
-def Index.groupForNode? (index : Index) (node : NodeOccurrenceMetadata) : Option GroupRelation := do
-  let parent ← node.parent
-  let group ← index.findGroup? parent
-  pure (group.withoutMember node.label)
-
-/-- Group metadata for an entry, with the current node removed from the member list. -/
-def File.groupForEntry? (file : File) (entry : Entry) : Option GroupRelation := do
-  let parent ← entry.parent
-  let group ← file.groups.find? (fun group => group.label == parent)
-  pure (group.withoutMember entry.label)
+/-- Tooling omits the current member. Popups include it. -/
+def Panels.siblings? (panels : Panels) (label : Name) : Option GroupRelation :=
+  panels.group?.map fun group => { group with entries := group.entries.filter (·.label != label) }
 
 /-- Select visible authored uses once, preserving each axis's order.
 Graph canonicalization and the relation projection each apply manual
 priority at their own boundary. -/
-private def File.mapNodeUses (file : File)
+private def Index.mapNodeUses (index : Index)
     (project : NodeRow → Option NodeOccurrenceMetadata →
       Array Data.UseRef → Array Data.UseRef → α) : Array α × Array Name := Id.run do
-  let index := file.index
+  let file := index.file
   let mut uses : Std.HashMap (Name × Name) (Array Data.UseRef) := {}
   let mut unknownTargets : Array Name := #[]
   let mut unknownSeen : NameSet := {}
@@ -1379,6 +1358,88 @@ private def File.mapNodeUses (file : File)
     project row (index.nodeMetadata? row) (refs `statement) (refs `proof)
   return (nodes, unknownTargets)
 
+private def Index.projectDependencies (index : Index)
+    (project : NodeRow → Option NodeOccurrenceMetadata →
+      Array (Data.Label × Array Relation.Dependency) → α) : Array α × Array Name :=
+  index.mapNodeUses fun row meta? statement proof =>
+    project row meta? (Relation.byTarget (Data.UseRef.mergeByLabel #[] statement)
+      (Data.UseRef.mergeByLabel #[] proof))
+
+private def File.defaultEntries (file : File) : Std.HashMap Name Entry :=
+  file.previews.foldl (init := {}) fun acc entry =>
+    if entry.defaultPreview && !acc.contains entry.label then acc.insert entry.label entry else acc
+
+/-- Interleave captured off-site targets with the site catalog. Truly missing
+labels sort last, in the same name order used by live panels. -/
+private def File.traversalRanks (file : File) : Std.HashMap Name Nat := Id.run do
+  let mut ranks : Std.HashMap Name Nat := {}
+  let mut outside := file.offsiteOrder.toList
+  for row in file.nodes, i in [:file.nodes.size] do
+    while let (label, slot) :: rest := outside do
+      if slot > i then break
+      ranks := ranks.insert label ranks.size
+      outside := rest
+    ranks := ranks.insert row.label ranks.size
+  for (label, _) in outside do ranks := ranks.insert label ranks.size
+  return ranks
+
+private def Index.destination (index : Index) (row : NodeRow)
+    (occurrence : NodeOccurrenceMetadata) (popup? : Option Entry) : RelatedEntry :=
+  let (title, href) := match row.reference? with
+    | none => (occurrence.title, occurrence.href)
+    | some (.anchor title href) => (title, href)
+    | some (.facet facet) =>
+      (occurrence.title, (index.findEntry? (PreviewCache.key row.label facet)).bind (·.href))
+  { label := row.label, title, href, previewKey := popup?.bind (PreviewKey.ofString? ·.key) }
+
+/-- Join the exact site edges to ordinary occurrences once, on first panel
+access. The reverse and group views follow source order, independently of
+forward target order. Graph-only and lookup-only callers avoid this work. -/
+private def Index.panelIndex (index : Index) : PanelIndex := Id.run do
+  let file := index.file
+  let ranks := file.traversalRanks
+  let defaults := file.defaultEntries
+  let mut targets : Std.HashMap Name RelatedEntry := {}
+  let mut members : Std.HashMap Name (Array RelatedEntry) := {}
+  for row in file.nodes do
+    let some occurrence := index.nodeMetadata? row | continue
+    let target := index.destination row occurrence defaults[row.label]?
+    targets := targets.insert row.label target
+    if let some parent := occurrence.parent then
+      members := members.alter parent fun prior => some ((prior.getD #[]).push target)
+  let (rows, _) := index.projectDependencies fun row _ deps => (row.label, deps)
+  let mut uses : Std.HashMap Name (Array RelatedEntry) := {}
+  let mut usedBy : Std.HashMap Name (Array RelatedEntry) := {}
+  for (source, deps) in rows do
+    let some caller := targets[source]? | continue
+    let sorted := deps.qsort fun a b =>
+      let x := ranks.getD a.1 ranks.size
+      let y := ranks.getD b.1 ranks.size
+      x < y || (x == y && a.1.toString < b.1.toString)
+    let mut entries := #[]
+    for (label, dependencies) in sorted do
+      let target := match targets.get? label with
+        | some target => target
+        | none => { label, title := (RenderingResolution.Reference.labelOnly label).title }
+      entries := entries.push { target with dependencies }
+      usedBy := usedBy.alter label fun prior => some ((prior.getD #[]).push { caller with dependencies })
+    uses := uses.insert source entries
+  return { uses, usedBy, members }
+
+def Index.ofFile (file : File) : Index :=
+  let index : Index := {
+    file
+    entriesByKey := file.previews.foldl (fun entries entry => entries.insert entry.key entry) {}
+    nodesByLabel := file.nodes.foldl (fun nodes row => nodes.insert row.label row) {}
+    groupsByLabel := file.groups.foldl (fun groups group => groups.insert group.label group) {} }
+  { index with related := Thunk.mk fun _ => index.panelIndex }
+
+def File.index (file : File) : Index :=
+  Index.ofFile file
+
+def File.findEntry? (file : File) (key : String) : Option Entry :=
+  file.index.findEntry? key
+
 /-- Visit the node catalog in site order, with the effective dependencies
 of each node grouped by target. The second result lists missing labels in
 first-use order. A captured off-site target remains a reference without
@@ -1386,9 +1447,7 @@ being classified as missing. No graph, native actions or styling are built. -/
 def File.mapNodeDependencies (file : File)
     (project : NodeRow → Option NodeOccurrenceMetadata →
       Array (Data.Label × Array Relation.Dependency) → α) : Array α × Array Name :=
-  file.mapNodeUses fun row meta? statement proof =>
-    project row meta? (Relation.byTarget (Data.UseRef.mergeByLabel #[] statement)
-      (Data.UseRef.mergeByLabel #[] proof))
+  file.index.projectDependencies project
 
 /--
 Derive the project-wide semantic `GraphModel` directly from manifest nodes,
@@ -1401,9 +1460,8 @@ the full project graph even when a Blueprint has zero or multiple graph blocks.
 -/
 def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
   let stageMap := file.frontier.actionableStageMap
-  let defaultEntries : Std.HashMap Name Entry := file.previews.foldl (init := {}) fun acc entry =>
-    if entry.defaultPreview && !acc.contains entry.label then acc.insert entry.label entry else acc
-  let (nodes, unknownTargets) := file.mapNodeUses fun row nodeMeta? statementUses proofUses =>
+  let defaultEntries := file.defaultEntries
+  let (nodes, unknownTargets) := file.index.mapNodeUses fun row nodeMeta? statementUses proofUses =>
     let default? := defaultEntries[row.label]?
     let rawTitle := ((nodeMeta?.map (·.title)).getD "").trimAscii.toString
     let title := if rawTitle.isEmpty then labelString row.label else rawTitle
@@ -1419,9 +1477,7 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
       (actionableStage := if row.assessment.isSome then stageMap.get? row.label else none)
   let unknownNodes := unknownTargets.map fun label =>
     Informal.Graph.NodeData.ofMetadata label (labelString label) (warnings := { unknownRef := true })
-  let groupMetadata := file.groups.map fun group =>
-    ({ label := group.label, title := group.title, declared := group.declared } : Informal.Graph.GroupMetadata)
-  return ({ nodes := nodes ++ unknownNodes, groupMetadata } : Informal.Graph.GraphModel).canonicalize
+  return ({ nodes := nodes ++ unknownNodes, groupMetadata := file.groups } : Informal.Graph.GraphModel).canonicalize
 
 /--
 Indexes over the generated preview data used to decide whether a serialized
@@ -1531,34 +1587,6 @@ private def Index.unavailableReason (manifest : Index) (key : String) : String :
     if entry.codeOnlyPreview then s!"{key} is a code-only preview without its Lean code"
     else s!"{key} has no body"
 
-/-- The preview that a reference to another node opens. It is the node's default
-preview when that resolves, or the key the reference carries when that resolves.
-Three targets have none by design: a label outside the site, a node recorded
-without a body (`NodeRow.bodyless`), and a node whose primary entry is
-semantic-only external markup (generated with `ExternalMarkupRender.Mode.none`).
-Any other target must resolve, so a lost preview fails generation here instead
-of silently becoming a reference without a popup. -/
-private def RelatedEntry.finalizePreviewReferences
-    (index : PreviewArtifactIndex) (manifest : Index) (context : String)
-    (entry : RelatedEntry) : Except String RelatedEntry := do
-  if let some key := index.defaultKey? entry.label then
-    return { entry with previewKey := some key }
-  if let some key := entry.previewKey.filter (index.resolves ·.value) then
-    return { entry with previewKey := some key }
-  let some row := manifest.nodesByLabel[entry.label]? | return { entry with previewKey := none }
-  if row.bodyless.isSome then return { entry with previewKey := none }
-  if let some primary := (manifest.primaryEntry? row).filter (·.isExternalMarkup) then
-    return { entry with previewKey := if index.resolves primary.key then PreviewKey.ofString? primary.key else none }
-  let reason := match entry.previewKey with
-    | some key => manifest.unavailableReason key.value
-    | none => "it has no default preview"
-  throw s!"{context} refers to {entry.label}, but {reason}"
-
-private def RelatedEntry.finalizeAll
-    (index : PreviewArtifactIndex) (manifest : Index) (context : String)
-    (entries : Array RelatedEntry) : Except String (Array RelatedEntry) :=
-  entries.mapM (RelatedEntry.finalizePreviewReferences index manifest context)
-
 private def Entry.finalizePreviewReferences
     (index : PreviewArtifactIndex) (manifest : Index) (entry : Entry) :
     Except String Entry := do
@@ -1567,12 +1595,7 @@ private def Entry.finalizePreviewReferences
       throw s!"preview {entry.key} refers to Lean code preview {key}, but {manifest.unavailableReason key}"
     unless (manifest.findEntry? key).any (·.isLeanCodePreview) do
       throw s!"preview {entry.key} lists {key} as Lean code, but it is not a Lean code preview"
-  return {
-    entry with
-      defaultPreview := (index.defaultKey? entry.label).any (·.value == entry.key)
-      uses := ← RelatedEntry.finalizeAll index manifest s!"preview {entry.key}" entry.uses
-      usedBy := ← RelatedEntry.finalizeAll index manifest s!"preview {entry.key}" entry.usedBy
-  }
+  return { entry with defaultPreview := (index.defaultKey? entry.label).any (·.value == entry.key) }
 
 /-- Resolve every preview reference against the artifacts that will be written.
 A node's default preview, which its graph node, links and relations open, must
@@ -1583,21 +1606,12 @@ def File.finalizePreviewReferences
   for (label, key) in index.defaultKeys do
     unless index.resolves key.value do
       throw s!"the default preview of {label} does not resolve: {manifest.unavailableReason key.value}"
-  let rows ← file.nodes.mapM fun row => do
-    let some node := row.bodyless | return row
-    let context := s!"node {row.label}"
-    return { row with bodyless := some { node with
-      uses := ← RelatedEntry.finalizeAll index manifest context node.uses
-      usedBy := ← RelatedEntry.finalizeAll index manifest context node.usedBy } }
-  let groups ← file.groups.mapM fun group => do
-    return { group with entries :=
-      ← RelatedEntry.finalizeAll index manifest s!"group {group.label}" group.entries }
-  return {
-    file with
-      nodes := rows
-      previews := ← file.previews.mapM (Entry.finalizePreviewReferences index manifest)
-      groups
-  }
+  let previews ← file.previews.mapM (Entry.finalizePreviewReferences index manifest)
+  for row in file.nodes do
+    let some primary := manifest.primaryEntry? row | continue
+    if (index.defaultKey? row.label).isNone && !primary.isExternalMarkup then
+      throw s!"node {row.label} has no default preview: {manifest.unavailableReason primary.key}"
+  return { file with previews }
 
 /-- Whether this manifest entry represents an informal Blueprint block. -/
 def Entry.isBlock (entry : Entry) : Bool :=
@@ -1651,9 +1665,8 @@ def File.nodeEntries (file : File) : Array Entry :=
 def File.findNodeRow? (file : File) (label : String) : Option NodeRow :=
   lookupNode? (fun target => file.nodes.find? (·.label == target)) label
 
-private def File.nodeMetadata (file : File) : Array NodeOccurrenceMetadata :=
-  let index := file.index
-  file.nodes.filterMap index.nodeMetadata?
+def Index.nodeMetadata (index : Index) : Array NodeOccurrenceMetadata :=
+  index.file.nodes.filterMap index.nodeMetadata?
 
 /-- All block entries matching the authored public label string, including non-statement facets. -/
 def File.findBlockEntriesByLabel (file : File) (label : String) : Array Entry :=
@@ -1692,16 +1705,16 @@ def File.findPrimaryQueryableEntry? (file : File) (label : String) : Option Entr
   (file.findNodeRow? label).bind (primaryEntryWith? fun key => file.previews.find? (·.key == key))
 
 /-- Sorted owner names present on queryable statement entries. -/
-def File.ownerValues (file : File) : Array String :=
-  let owners := file.nodeMetadata.foldl (init := #[]) fun owners entry =>
+def Index.ownerValues (index : Index) : Array String :=
+  let owners := index.nodeMetadata.foldl (init := #[]) fun owners entry =>
       match entry.ownerDisplayName with
       | none => owners
       | some owner => pushUnique owners owner
   owners.qsort (· < ·)
 
 /-- Sorted tag values present on queryable statement entries. -/
-def File.tagValues (file : File) : Array String :=
-  let tags := file.nodeMetadata.foldl (init := #[]) fun tags entry =>
+def Index.tagValues (index : Index) : Array String :=
+  let tags := index.nodeMetadata.foldl (init := #[]) fun tags entry =>
       entry.tags.foldl pushUnique tags
   tags.qsort (· < ·)
 
@@ -1811,6 +1824,10 @@ private def File.validateNodes (file : File) : Except String Unit := do
       unless data.label == row.label && data.authoredLabel == labelString row.label do
         throw s!"incorrect bodyless metadata for Blueprint node {row.label}"
     | _, _ => throw s!"expected either a primary resource or bodyless metadata for Blueprint node {row.label}"
+    if let some (.facet facet) := row.reference? then
+      let key := PreviewCache.key row.label facet
+      unless (index.findEntry? key).any (fun e => e.label == row.label && e.facet == facet) do
+        throw s!"missing ordinary reference facet {key}"
     if let some assessment := row.assessment then
       if assessment.axiomLike && !assessment.hasNative then
         throw s!"prose-only node {row.label} cannot set axiomLike"
@@ -1833,6 +1850,7 @@ def readFile (path : System.FilePath) : IO File := do
   | .error err => throw <| IO.userError s!"could not decode Blueprint manifest {path}: {err}"
 
 private structure SchemaState where
+  fieldSources? : Option (Array (Name × String × Name)) := none
   seen : Std.HashSet Name := {}
   defs : Array (String × Json) := #[]
 
@@ -1912,8 +1930,6 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
       pure <| Json.mkObj [("type", Json.str "string")]
   | .const ``Name _ =>
       pure <| Json.mkObj [("type", Json.str "string")]
-  | .const ``Informal.PreviewKey _ =>
-      pure <| Json.mkObj [("type", Json.str "string"), ("minLength", Json.num 1)]
   | .const ``Bool _ =>
       pure <| Json.mkObj [("type", Json.str "boolean")]
   | .const ``Nat _ =>
@@ -1999,6 +2015,8 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
             | some docs => schemaWithDescription schema docs
             | none => schema
           properties := properties.concat (key, schema)
+          if (← get).fieldSources?.isSome then
+            modify fun state => { state with fieldSources? := state.fieldSources?.map (·.push (name, key, projection)) }
           unless isOptional do
             required := required.push (Json.str key)
         let schema := Json.mkObj [
@@ -2064,6 +2082,13 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
             throwError "Unsupported schema type: {ty}"
   | _ =>
       throwError "Unsupported schema type: {ty}"
+
+/-- Report ordinary structure fields reached by the manifest schema generator.
+Each row names the wire structure, JSON key and originating Lean projection.
+Custom codecs and constructor payloads are outside this inventory. -/
+def schemaFieldSources : MetaM (Array (Name × String × Name)) := do
+  let (_, st) ← (schemaForType (mkConst ``File)).run { fieldSources? := some #[] }
+  return st.fieldSources?.getD #[]
 
 syntax (name := previewManifestSchema) "previewManifestSchema%" : term
 
@@ -2285,12 +2310,6 @@ private def RelatedEntry.ofPanel (entry : Informal.RelatedPanel.PanelEntry) : Re
   dependencies := entry.dependencies
 }
 
-private def buildUsesRelations (state : TraverseState) (data : Informal.BlockData) : Array RelatedEntry :=
-  (Informal.RelatedPanel.usesEntries state data none).map RelatedEntry.ofPanel
-
-private def buildUsedByRelations (state : TraverseState) (data : Informal.BlockData) : Array RelatedEntry :=
-  (Informal.RelatedPanel.usedByEntries state data).map RelatedEntry.ofPanel
-
 /--
 Resolve traversal-backed group metadata from the member index installed by the
 standard Blueprint traversal pipeline. Every member is listed, including the entry
@@ -2303,6 +2322,12 @@ def groupRelationForEntry? (state : TraverseState) (entry : Entry) : Option Grou
     (RenderingResolution.canonical state label).toOption.map (relatedEntryForBlock state)
   let (title, declared) := Informal.TraversalIndex.Groups.header state parent
   pure { label := parent, title, declared, entries }
+
+/-- Manual grafts can use live traversal without first serializing a site. -/
+def traversalPanels (state : TraverseState) (entry : Entry) : Panels :=
+  { uses := (Informal.RelatedPanel.usesEntries state entry.blockData none).map RelatedEntry.ofPanel
+    usedBy := (Informal.RelatedPanel.usedByEntries state entry.blockData).map RelatedEntry.ofPanel
+    group? := groupRelationForEntry? state entry }
 
 private def blockSemanticManifestEntry
     (state : TraverseState)
@@ -2335,8 +2360,6 @@ private def blockSemanticManifestEntry
     sources := match preview.sourceRef with
       | some sourceRef => if sourceRef.validationErrors.isEmpty then #[sourceRef] else #[]
       | none => #[]
-    uses := buildUsesRelations state blockData
-    usedBy := buildUsedByRelations state blockData
   }
 
 /-- Project a resolved facet into the manifest shell without repeating semantic lookup. -/
@@ -2373,11 +2396,18 @@ private def SiteNode.row (state : TraverseState) (node : SiteNode) : NodeRow := 
     some {
       toBlockMetadata := data.toBlockMetadata
       kind := some data.kind, title := reference.title, href := reference.href
-      parentTitle := blockParentTitle? state data
-      uses := buildUsesRelations state data, usedBy := buildUsedByRelations state data }
+      parentTitle := blockParentTitle? state data }
   return {
     label := data.label, assessment := data.assessment, completion := data.completion
-    primaryKey := primary.map (·.1.key), bodyless }
+    primaryKey := primary.map (·.1.key), bodyless
+    reference? := primary.bind fun (entry, _) =>
+      let ref := RenderingResolution.referenceOfData state data
+      if entry.title == ref.title && entry.href == ref.href then none
+      -- A statement, including an external witness, is always primary when
+      -- present. Only the proof can supply a different facet's link.
+      else if entry.title == ref.title && node.proof?.any (fun (proof, _) => proof.href == ref.href) then
+        some (.facet .proof)
+      else some (.anchor ref.title ref.href) }
 
 /-- Among available facets prefer prose, then code alone, then a source witness.
 Statement comes first on ties, independently of how the body is delivered. -/
@@ -2387,20 +2417,36 @@ private def SiteNode.defaultKey? (node : SiteNode) : Option PreviewKey := do
     available.find? (·.codeOnlyPreview) <|> available[0]?
   PreviewKey.ofString? selected.key
 
-private def buildGroupRelations (state : TraverseState) (nodes : Array SiteNode) : Array GroupRelation := Id.run do
-  let mut groups : Array GroupRelation := #[]
-  let mut indexes : Lean.NameMap Nat := {}
+private def siteGroups (state : TraverseState) (nodes : Array SiteNode) :
+    Array Relation.GroupMetadata := Id.run do
+  let mut groups := #[]
+  let mut seen : NameSet := {}
   for node in nodes do
-    let data := node.canonical
-    let some parent := data.parent | continue
-    let member := relatedEntryForBlock state data
-    match indexes.get? parent with
-    | some index => groups := groups.modify index fun group => { group with entries := group.entries.push member }
-    | none =>
-      let (title, declared) := Informal.TraversalIndex.Groups.header state parent
-      indexes := indexes.insert parent groups.size
-      groups := groups.push { label := parent, title, declared, entries := #[member] }
+    let some label := node.canonical.parent | continue
+    if seen.contains label then continue
+    seen := seen.insert label
+    let (title, declared) := Informal.TraversalIndex.Groups.header state label
+    groups := groups.push { label, title, declared }
   return groups
+
+/-- Only the traversal knows where an unpublished target belongs relative
+to the catalog. Without a rendered occurrence its ordinary reference is
+label-only. The canonical uses already select the visible graph axes. -/
+private def offsiteOrder (state : TraverseState) (nodes : Array SiteNode) (included : NameSet) :
+    Array (Name × Nat) := Id.run do
+  let mut outside : NameSet := {}
+  for node in nodes do
+    for ref in node.canonical.statementUses ++ node.canonical.proofUses do
+      unless included.contains ref.label do outside := outside.insert ref.label
+  let targets := outside.toArray.filterMap (TraversalIndex.Nodes.capturedData? state)
+  if targets.isEmpty then return #[]
+  let mut order := #[]
+  let mut cursor := 0
+  for target in targets.qsort BlockData.traversalOrderLess do
+    while nodes[cursor]?.any (BlockData.traversalOrderLess ·.canonical target) do
+      cursor := cursor + 1
+    order := order.push (target.label, cursor)
+  return order
 
 private def reconcileCodeDeclSourceLocations (workspaceRoot : System.FilePath)
     (sourceModule? : Option Name) (codeData? : Option Informal.BlockCodeData) :
@@ -2850,7 +2896,8 @@ def buildPreviewDataFiles
     frontier
     nodes, previews, sourceDocuments, realizationDocuments
     texPrelude := (Informal.Math.projectPrelude? state).getD ""
-    groups := buildGroupRelations state siteNodes }
+    groups := siteGroups state siteNodes
+    offsiteOrder := offsiteOrder state siteNodes included }
   let defaultKeys := siteNodes.foldl (init := ({} : Lean.NameMap PreviewKey)) fun keys node =>
     match node.defaultKey? with
     | some key => keys.insert node.canonical.label key

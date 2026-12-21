@@ -43,8 +43,8 @@ private def enrichNode (state : TraverseState) (node : Informal.Graph.NodeData) 
   let previewKey := Informal.PreviewSource.traversalPreviewCandidateKey? state node.label
   { node with title, href, previewKey }
 
-private def enrichGroup (state : TraverseState) (group : Informal.Graph.GroupMetadata) :
-    Informal.Graph.GroupMetadata :=
+private def enrichGroup (state : TraverseState) (group : Informal.Relation.GroupMetadata) :
+    Informal.Relation.GroupMetadata :=
   match Informal.TraversalIndex.Groups.header state group.label with
   | (title, true) => { group with title, declared := true }
   | (_, false) => group

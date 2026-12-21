@@ -172,11 +172,6 @@ private def facetProjectionEntry
     displayCaption := some "Theorem"
     displayLabel := some "7"
     parent := some (Lean.Name.mkSimple "grp:graft.facet")
-    uses := #[
-      facetRelated "def:graft.statement.dep" .statement,
-      facetRelated "def:graft.proof.dep" .proof
-    ]
-    usedBy := #[facetRelated "def:graft.used.by" .statement]
   }
 
 private def facetProjectionGroup : Informal.PreviewManifest.GroupRelation :=
@@ -198,7 +193,12 @@ private def facetProjectionGroup : Informal.PreviewManifest.GroupRelation :=
       {}
       (facetProjectionEntry facet)
       content
-      (some facetProjectionGroup)
+      { group? := some facetProjectionGroup
+        uses := #[
+          facetRelated "def:graft.statement.dep" .statement,
+          facetRelated "def:graft.proof.dep" .proof
+        ]
+        usedBy := #[facetRelated "def:graft.used.by" .statement] }
       |>.render
   let statement := render .statement
   let proof := render .proof

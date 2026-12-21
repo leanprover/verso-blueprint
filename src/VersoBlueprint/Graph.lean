@@ -164,13 +164,6 @@ structure EdgeData where
   axes : Array EdgeAxis := #[]
 deriving Inhabited, Repr, DecidableEq, ToJson, FromJson
 
-/-- Group metadata carried by a semantic graph model before membership is derived. -/
-structure GroupMetadata where
-  label : Name
-  title : String
-  declared : Bool := false
-deriving Inhabited, Repr, DecidableEq, ToJson, FromJson
-
 /-- Finalized public group metadata and its node-derived membership projection. -/
 structure GroupData where
   label : Name
@@ -249,7 +242,7 @@ then delegates to `finish`.
 -/
 structure GraphModel where
   nodes : Array NodeData := #[]
-  groupMetadata : Array GroupMetadata := #[]
+  groupMetadata : Array Relation.GroupMetadata := #[]
 deriving Inhabited, Repr, ToJson, FromJson
 
 def graphDataSchemaVersion : Nat := 12
@@ -601,14 +594,14 @@ private def groupTitle (groupTitles : Lean.NameMap String) (parent : Name) : Str
   let title := (groupTitles.getD parent fallback).trimAscii.toString
   if title.isEmpty then fallback else title
 
-private def groupMetadataFromTitles (groupTitles : Array (Name × String)) : Array GroupMetadata :=
+private def groupMetadataFromTitles (groupTitles : Array (Name × String)) : Array Relation.GroupMetadata :=
   groupTitles.map fun (label, title) => {
     label
     title
     declared := true
   }
 
-private def normalizeGroupMetadata (group : GroupMetadata) : GroupMetadata :=
+private def normalizeGroupMetadata (group : Relation.GroupMetadata) : Relation.GroupMetadata :=
   let title := group.title.trimAscii.toString
   {
     group with
@@ -620,8 +613,8 @@ Merge duplicate group metadata records without consulting their derived child
 arrays. The first declared record wins; a later declared record replaces an
 earlier undeclared fallback.
 -/
-private def groupMetadataMap (groups : Array GroupMetadata) : Lean.NameMap GroupMetadata :=
-  groups.foldl (init := ({} : Lean.NameMap GroupMetadata)) fun acc incoming =>
+private def groupMetadataMap (groups : Array Relation.GroupMetadata) : Lean.NameMap Relation.GroupMetadata :=
+  groups.foldl (init := ({} : Lean.NameMap Relation.GroupMetadata)) fun acc incoming =>
     let incoming := normalizeGroupMetadata incoming
     match acc.get? incoming.label with
     | none => acc.insert incoming.label incoming
@@ -746,7 +739,7 @@ private def GraphModel.groupTitleMap (model : GraphModel) : Lean.NameMap String 
 Derive group membership from node parents while retaining group title and
 declaration metadata. Metadata for groups with no selected children is omitted.
 -/
-private def groupDataForGraphFromMetadata (nodes : Array NodeData) (groups : Array GroupMetadata) :
+private def groupDataForGraphFromMetadata (nodes : Array NodeData) (groups : Array Relation.GroupMetadata) :
     Array GroupData :=
   let metadata := groupMetadataMap groups
   graphParentChildren nodes |>.toArray
@@ -1376,7 +1369,7 @@ instance : FromJson GraphData where
     let decoded ← fromJson? (α := GraphDataJson) json
     if decoded.schemaVersion != graphDataSchemaVersion then
       throw s!"unsupported graph schema version {decoded.schemaVersion}; expected {graphDataSchemaVersion}"
-    let metadata : Array GroupMetadata := decoded.groups.map fun group => {
+    let metadata : Array Relation.GroupMetadata := decoded.groups.map fun group => {
       label := group.label
       title := group.title
       declared := group.declared

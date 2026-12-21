@@ -193,14 +193,14 @@ public def renderNodeWithContent
     (node : BlueprintNode)
     (entry : Informal.PreviewManifest.Entry)
     (content : Informal.PreviewManifest.BlockRender.RenderedContent)
-    (group? : Option Informal.PreviewManifest.GroupRelation := none)
+    (panels : Informal.PreviewManifest.Panels)
     (statusOf : Informal.RelatedPanel.StatusLookup := fun _ => none) : Html :=
   .element "div" (cfg.nodeAttrs node) <|
     Informal.PreviewManifest.BlockRender.renderWithRenderedContent
       cfg.blockRenderConfig
       entry
       content
-      group?
+      panels
       {
         displayLabelOverride? := node.displayLabel?
         compact := node.compact
@@ -226,9 +226,9 @@ public def renderNodeFromManifestCache
             pure <| cfg.renderMissingNode node diag.title diag.detail
         | .ok content =>
             let blockRenderConfig :=
-              { cfg.blockRenderConfig with sourceDocuments := index.sourceDocuments }
+              { cfg.blockRenderConfig with sourceDocuments := index.file.sourceDocuments }
             pure <| renderNodeWithContent { cfg with blockRenderConfig } node entry content
-              (index.groupOfEntry? entry) index.statusOf
+              (index.panels entry.label) index.statusOf
 
 public def readBlueprintManifest (path : System.FilePath) :
     IO Informal.PreviewManifest.File :=
