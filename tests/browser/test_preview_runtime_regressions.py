@@ -1444,15 +1444,12 @@ class TestPreviewRuntimeRegressions:
         cache = page.evaluate(
             preview_store_script(
                 """
-                // Typed prose never reads the HTML cache: retry with a rendered fragment.
-                let previewKey = "";
-                for (const trigger of document.querySelectorAll(
-                    ".bp_summary_preview_wrap_active[data-bp-preview-key]"
-                )) {
-                    const key = (trigger.getAttribute("data-bp-preview-key") || "").trim();
-                    const entry = await api.dataApi.loadManifestEntry(key);
-                    if (entry && !entry.typedBody) { previewKey = key; break; }
-                }
+                // This native extension needs a fragment. Code groups also lack
+                // typedBody, but read their members from chunks.
+                const trigger = document.querySelector(
+                    '.bp_summary_preview_wrap_active[data-bp-preview-key="typed_native_only--statement"]'
+                );
+                const previewKey = trigger.dataset.bpPreviewKey;
                 const first = await resolveBlueprintPreview(previewKey, api.dataApi);
                 const statusAfterFirst = api.dataApi.readHtmlCacheStatus();
                 const firstHtml = first.diagnosticHtml;
