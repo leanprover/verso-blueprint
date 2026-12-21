@@ -25,10 +25,9 @@ native readers beside the writers for prose chunks, declaration rows and
 declaration chunks. The native prose path uses the generated reader. The
 declaration tests check byte-for-byte re-encoding and semantic validation.
 
-Graft and Slides still read cached declaration HTML. Removing it requires
-replaying occurrence overrides with `PreviewManifest.renderFacetCode` and
-checking that rendered hovers reuse published IDs, including in mixed groups.
-This is a separate rendering change.
+Grafts and Slides read highlighted inline blocks and declaration snippets
+from the same stores as the browser. The render pass applies occurrence
+evidence and registers hovers in the table for its own output.
 
 ## Reproduction Status
 

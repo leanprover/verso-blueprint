@@ -94,6 +94,7 @@ function buildHostBridge(preview, expectedGen) {
   return {
     ensureReactHost: ensureReactHostReady,
     loadManifestEntry: dataApi.loadManifestEntry,
+    manifestEntry: dataApi.manifestEntry,
     resolveLabel: dataApi.resolveLabel,
     resolvePreview(key) {
       return resolveBlueprintPreview(key, dataApi);

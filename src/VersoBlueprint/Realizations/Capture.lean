@@ -82,8 +82,8 @@ structure NativeRequest where
   moduleName? : Option Name := none
   /-- An adopted source must still be owned by this imported Lake package. -/
   package? : Option String := none
-  range? : Option DeclarationRange := none
-  selectionRange? : Option DeclarationRange := none
+  range? : Option Lsp.Range := none
+  selectionRange? : Option Lsp.Range := none
   deriving Inhabited, BEq
 
 instance : Hashable NativeRequest := ⟨fun request => hash (request.context, request.name, request.moduleName?, request.package?)⟩
@@ -766,8 +766,8 @@ private def associatedMatches (request : NativeRequest) (prepared : NativeSource
   request.present && prepared.canonical == request.name &&
     prepared.declaration == ⟨⟨some `lean, request.context.project⟩, request.name.toString⟩ &&
     request.moduleName?.all (fun owner => !owner.isAnonymous && owner == prepared.moduleName) &&
-    request.range?.all (· == prepared.ranges.range) &&
-    request.selectionRange?.all (· == prepared.ranges.selectionRange)
+    request.range?.all (· == prepared.ranges.range.toLspRange) &&
+    request.selectionRange?.all (· == prepared.ranges.selectionRange.toLspRange)
 
 /-- Replay the plan with one request-keyed table per observation family.
 Table construction rejects duplicate requests. The recipe looks up each request

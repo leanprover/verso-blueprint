@@ -22,11 +22,11 @@ private def issue (code : String) (label : Name) (message : String) : Diagnostic
 /-- Compare optional accepted snapshot ranges with the environment's current
 native ranges for that same canonical declaration. This pure check does not fill
 in or mutate any accepted record. -/
-def checkedSourceRanges (label : Name) (snapshotRange snapshotSelection : Option DeclarationRange)
+def checkedSourceRanges (label : Name) (snapshotRange snapshotSelection : Option Lsp.Range)
     (native : Option DeclarationRanges) : Except Diagnostic DeclarationRanges := do
   let some ranges := native
     | throw <| issue DiagnosticCode.sourceAssociationUnavailable label "Accepted declaration has no native source ranges"
-  if snapshotRange.any (· != ranges.range) || snapshotSelection.any (· != ranges.selectionRange) then
+  if snapshotRange.any (· != ranges.range.toLspRange) || snapshotSelection.any (· != ranges.selectionRange.toLspRange) then
     throw <| issue DiagnosticCode.sourceAssociationUnavailable label "Accepted snapshot and current native ranges disagree"
   return ranges
 
@@ -38,8 +38,8 @@ structure Request where
   canonical : Name
   moduleName : Name
   package? : Option String := none
-  range? : Option DeclarationRange := none
-  selectionRange? : Option DeclarationRange := none
+  range? : Option Lsp.Range := none
+  selectionRange? : Option Lsp.Range := none
 
 /-- A declaration as the compiled environment establishes it. It carries no
 source document: its content is the checked declaration, not the owning file. -/

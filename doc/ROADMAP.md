@@ -118,7 +118,7 @@ Work:
     for joining source references with documents in the preview client.
 11. keep the landed runtime-side semantic-only preview handling aligned with
    generated-data finalization. Generated JSON clears traversal preview
-   candidates that lack cache bodies. Preview-enabled HTML generation now
+   candidates that lack a typed body, complete code group or rendered fragment. Preview-enabled HTML generation now
    prepares resources before pages and reuses the finalized graphs for embedded
    graph JSON. Page-local relation panels and inline references now share the
    prepared availability index; missing bodies retain their semantic links,
@@ -148,7 +148,7 @@ destinations for each occurrence. Static HTML and VersoCast own their respective
 hover IDs and rendering resources. [UPC-0014](./roadmap/cards/UPC-0014-portable-hover-fragment-transfer/README.md)
 records why the old hover marker transfer is retired.
 
-Work through these changes independently, starting with keyboard access.
+See the [preview duplication inventory](#preview-duplication-inventory) for remaining parallel paths and their removal criteria.
 
 - [ ] **Navigation and Markdown.** Resolve docstring references through the
   manifest in the current document. Render a link for a valid destination, a
@@ -156,10 +156,9 @@ Work through these changes independently, starting with keyboard access.
   Preserve custom text, math, quoted names and proof-only targets. Test Tab,
   activation, nested Escape, focus restoration and unavailable destinations.
   Review Markdown token hovers and link handling with the same navigation rules.
-- [ ] **Shared Manual rendering.** Integrate the Infoview widget's shared Manual
-  renderer once. Share the highlighter, math and image extension handling and
-  reference semantics across Cast consumers. Keep static HTML and React output
-  separate. Check both the browser and the widget with project-specific macros.
+- [x] **Shared Manual rendering.** The page and Infoview use
+  `Manual.createBlueprintManualRenderers`. The widget specializes link handling
+  for the editor. Page previews share a `CastRenderState` per portal target.
 - [x] **Typed prose bodies.** Schema 36 adds `typedBody`: inline prose popups
   render Manual blocks whose references, citations and section references the
   generator resolved with the native resolvers, with no HTML recovery path.
@@ -167,9 +166,10 @@ Work through these changes independently, starting with keyboard access.
 - [x] **Typed prose everywhere.** Relation, template and graph previews, grafts
   and Slides read typed bodies, and typed prose has no rendered fragment.
   Slide decks copy the chunk stores.
-- [ ] **Retire the rendered-fragment cache.** Remove the declaration popups'
-  HTML fallback and move code panels to typed inputs. Give remaining extensions
-  (`tech`, remote references, project blocks) typed renderers or lowerings.
+- [x] **Typed code panels.** Schema 42 stores highlighted inline Lean in
+  body chunks and declarations in snippet chunks. Cast, grafts and Slides
+  replay the same records in panel order. A missing typed member fails the group.
+  Only rich inline members outside the supported subset read a fragment.
 - [ ] **Measure typed popups.** Compare cold and warm hover latency and output
   size against rendered fragments on a reference site before optimizing React
   host and chunk loading.
@@ -181,12 +181,9 @@ Work through these changes independently, starting with keyboard access.
   the manifest share `ExternalCode.resolveDeclRow`. VIR resolves the locator
   to a loaded snippet before rendering the same row type. See the
   [manifest API](API.md) and [migration guide](MIGRATION_v437.md).
-- [x] **Cache-backed grafts.** Resolve declaration occurrences while the
-  producer has the snippets and the cache's hover table. Share canonical
-  panels and emit a [facet-specific fragment](API.md#lean-graft-and-render-apis)
-  only for a different badge, source, diagnostic or adopted docstring.
-  Grafts and browser fallback use these opaque fragments in manifest order,
-  including when React or a chunk is unavailable.
+- [x] **Native replay.** Grafts and Slides render from the selected facet
+  and register hovers in the destination document. The rendered-fragment file
+  contains neither declaration HTML nor occurrence-specific HTML overrides.
 - [ ] **Producer organization.** Separate capture, dense export validation,
   packing, codecs and static HTML as those areas change. Share an effectful
   traversal of code indices and deterministic chunk partitioning and emission.
@@ -202,6 +199,27 @@ Work through these changes independently, starting with keyboard access.
   chunk decoding. Use those results to decide whether to cache native chunks
   or load declaration code separately while sharing the VIR runtime.
 
+### Preview duplication inventory
+
+For each change to these paths, update the affected row or remove it when the
+second implementation disappears. The [ownership table](DESIGN_RATIONALE.md#workflow-sources-of-truth)
+records intentional projections. Keep measurements and validation in tests.
+
+| Remaining overlap | Where it lives | How to remove it and what to verify |
+| --- | --- | --- |
+| Manifest fields are decoded independently | `Commands/preview-runtime-data.mjs` checks preview keys, defaults and source documents. `Runtime.ManifestResolver.decodeEntries` reads a second representation for the conformance oracle. | Generate the browser reader from Lean one record family at a time. Retire the matching JS checks and oracle reader together. Keep the shared `ManifestPolicy` selectors and test cold direct-key lookup without a label scan. |
+| Group traversal and missing-member handling | `PreviewArtifactIndex.ofKeys` decides availability during generation. `TypedPopup.groupPanels?` and `Graft.RenderContext.codeOnlyGroupProblem?` each inspect ordered members again. | Move the common member classification and ordering rules into a pure Lean helper. Keep load failures at the consumer. Test empty, mixed, missing and compact groups, and reject partial full previews. |
+| Declaration and reference markup | Native `DeclSnippet.renderDeclSnippetHtmlWithHovers` and VIR `DeclSnippet.renderDeclSnippet` assemble parallel trees. `PreviewBody.resolvedReferenceDescr` and VIR `Manual.renderResolvedReference` emit parallel links. | Pilot the [shared renderer](DESIGN_RATIONALE.md#shared-rendering-plan) on one complete block. Require readable static output, matching links and labels, working keyboard navigation and destination-local hovers before deleting native markup. |
+| Rich extensions require a separate delivery path | `PreviewManifest` emits fragments for unsupported Manual content, citations and external markup. `preview-runtime-render.mjs` inserts standalone HTML, `DeclSnippet.renderDeclList` inserts rich group members and `Graft.RenderContext` reads fragments natively. | Give each remaining kind a typed lowering or renderer. Check rich math, references and disposal. Remove the HTML store, fetches, deck copy and insertion paths together when no caller requires them. |
+| Promise lifetime guard | `blueprint-vir-client.mjs` overrides `js.promise.thenVoidWithRejection` with `thenWhileLive` for VIR callbacks. Request freshness is separately owned by each surface. | Qualify the upstream VIR guard on both settlement paths, live callback exceptions, pagehide and restored pages. Remove the local binding while keeping stale-request checks. |
+| Group title stored on each occurrence | `PreviewManifest.NodeOccurrenceMetadata.parentTitle` repeats the group catalog title. | Read the title from the catalog in [#661](https://github.com/leanprover/verso-blueprint/pull/661). Cover search and bodyless entries. |
+
+Two distinct outputs can share one input. A canonical snippet and a different
+occurrence badge are both needed. `panelOverrides` projects only changed rows
+for the browser, while native readers use the facet's evidence. Likewise,
+Cast formula leaves and `.bp_math` fragments share the project's TeX prelude
+and math options. The fragment hydrator only processes unrendered markers.
+
 ### Data Model and Status Semantics
 
 Goal: make Blueprint state, traversal stores, and status rendering share one
@@ -212,15 +230,7 @@ Work:
 1. remove the known duplicate stored forms, so that each fact keeps the one
    stored form that [Workflow Sources Of Truth](DESIGN_RATIONALE.md#workflow-sources-of-truth)
    requires:
-   - declaration content and occurrence facts overlap across `externalDecls`,
-     popup items, snippet chunks, rendered-cache HTML and `sourceLocation`.
-     Keep canonical content in the shared snippet. Keep occurrence facts
-     (status, missing or render error, origin and placement-specific source)
-     on each occurrence, including a missing declaration that has a row but no
-     snippet. Derive the badge's presentation record from status in one place,
-     and unify ranges only where they describe the same span. The cache's
-     declaration HTML goes last, with the rendered-fragment cache in
-     [Declaration previews](#declaration-previews-after-587)
+   - [preview readers and rendering paths](#preview-duplication-inventory)
    - the dependency graph's page JSON repeats preview fields that the manifest
      stores
    - server-rendered pages repeat per-link preview attributes that the preview

@@ -203,7 +203,7 @@ run_cmd liftTermElabM do
   let some range := association.reference.range? | throwError "Expected a recorded declaration range"
   -- A stale recorded range fails source preparation, never the native check.
   let stale := { association with reference := { association.reference with
-    range? := some { range with charUtf16 := range.charUtf16 + 1 } } }
+    range? := some { range with start.character := range.start.character + 1 } } }
   let plan := Capture.plan { raw with nodes := raw.nodes.map fun (label, accepted) =>
     (label, if label == resolved then { accepted with nativeAssociations := #[stale] } else accepted) }
   let snapshot ← obtain (Assessment.evaluate plan (← obtain (← Capture.observe plan)))

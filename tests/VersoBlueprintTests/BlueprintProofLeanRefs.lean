@@ -16,6 +16,23 @@ open Verso.VersoBlueprintTests.Blueprint.Support
 
 namespace Verso.VersoBlueprintTests.BlueprintProofLeanRefs
 
+-- Two occurrences share a declaration, but can carry different evidence.
+#guard Id.run do
+  let ref : Data.ExternalRef := { written := `Nat.add, canonical := `Nat.add }
+  let proved := { ref with provedStatus := some .proved }
+  let hole := { ref with provedStatus := some (.incomplete {
+    knownSorry := #[{ location := .proof, origin := .direct }] }) }
+  let badge := ExternalCode.headerBadgeForDecl
+  return badge proved == .proved && badge hole == .containsSorry &&
+    (badge hole).title == s!"{statusMeaning "⚠"} (contains sorry)" &&
+    (declarationStatusPresentation hole.provedStatus true).summaryText == "sorry in proof" &&
+    badge ref == .awaiting && badge { proved with present := false } == .missing &&
+    badge { ref with provedStatus := some (.incomplete {}) } == .unverified &&
+    badge { ref with provedStatus := some .axiomLike } == .axiomLike &&
+    badge { ref with provedStatus := some (.incomplete {
+      knownSorry := #[{ location := .statement, origin := .dependency }] }) } == .dependsOnSorry
+
+
 @[blueprint "proof.inferred.dep"]
 theorem inferredDependency : True := True.intro
 
@@ -318,7 +335,7 @@ run_meta do
     throw <| IO.userError "Manifest retained rendered external declaration HTML outside htmlCache"
   for key in proof.leanCodePreviewKeys do
     unless (← previewBodyHtml? files key).any (fun html => !html.isEmpty) do
-      throw <| IO.userError s!"HTML cache missing rendered external declaration preview for {key}"
+      throw <| IO.userError s!"Missing rendered external declaration preview for {key}"
   let noRefs := Name.mkSimple "proof.without.references"
   unless (files.manifest.findEntry? (PreviewCache.proofKey noRefs)).any
       (fun entry => entry.codeData.isNone && entry.leanCodePreviewKeys.isEmpty) do

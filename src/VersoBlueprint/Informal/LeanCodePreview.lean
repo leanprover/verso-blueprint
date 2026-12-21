@@ -7,17 +7,34 @@ Author: Emilio J. Gallego Arias
 import Lean
 import Verso
 import VersoManual
+import VersoManual.InlineLean.Block
 import VersoBlueprint.Data
 import VersoBlueprint.Informal.LeanCodePreviewKey
-import VersoBlueprint.Informal.ExternalCode
-import VersoBlueprint.PreviewRender
 import VersoBlueprint.TraversalIndex
 
 namespace Informal.LeanCodePreview
 
 open Lean
 
+/-- Only these Manual extensions support native replay from a Cast block payload
+without the original traversal state. Use the same registry for admission and replay. -/
+def leanBlockImpls : Verso.Genre.Manual.ExtensionImpls :=
+  .fromLists [] [
+    (``Verso.Genre.Manual.InlineLean.Block.lean, Verso.Genre.Manual.InlineLean.Block.lean.descr),
+    (``Verso.Genre.Manual.Block.lean, Verso.Genre.Manual.Block.lean.descr)]
+
+def isLeanBlock (container : Verso.Genre.Manual.Block) : Bool :=
+  (leanBlockImpls.getBlock? container.name).isSome
+
 abbrev ManualBlock := Verso.Doc.Block Verso.Genre.Manual
+
+/-- Cast reads highlighted Lean from the extension payload. Verso may also
+supply the raw source as one code child. Preserve any richer content by
+leaving that panel to the native renderer. -/
+def supportsCast (blocks : Array ManualBlock) : Bool :=
+  !blocks.isEmpty && blocks.all fun
+    | .other ext #[] | .other ext #[.code _] => isLeanBlock ext
+    | _ => false
 
 /--
 Dedicated traversal domain for Lean code previews emitted as preview data.
@@ -89,23 +106,6 @@ def shouldUpgradeExternalDecl (existing? : Option Informal.Data.ExternalRef)
 
 def title (decl : Name) : String :=
   s!"Lean declaration {decl}"
-
-def renderWithState
-    (entry : Entry)
-    (impls : Verso.Genre.Manual.ExtensionImpls)
-    (state : Verso.Genre.Manual.TraverseState)
-    (lookupSnippet : ExternalCode.DeclSnippetLookup)
-    (logError : String → IO Unit := fun _ => pure ())
-    (hoverState : Verso.Code.Hover.State Verso.Output.Html := {}) :
-    IO Informal.RenderedManualHtml := do
-  match entry.source with
-  | .inlineBlocks _label blocks _sourceLocation =>
-    Informal.renderManualBlocksHtmlWithStateAndHovers blocks impls state
-      (logError := logError) (hoverState := hoverState)
-  | .externalDecl decl =>
-    let (html, hoverState) := Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[decl] hoverState
-      lookupSnippet
-    pure { html, hoverState }
 
 end Informal.LeanCodePreview
 

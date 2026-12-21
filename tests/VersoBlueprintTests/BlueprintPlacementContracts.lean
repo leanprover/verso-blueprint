@@ -357,8 +357,10 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
   let #[codeEntry] := index.codeEntries inlineEntry
     | throw <| IO.userError "Bodyless theorem did not export exactly one included code fragment"
   unless inlineEntry.codeOnlyPreview && inlineEntry.defaultPreview &&
-      resources.resolves inlineKey && (htmlCache.index.findEntry? inlineKey).isNone &&
-      inlineEntry.declPopupItems.isEmpty && codeEntry.declPopupItems.isEmpty &&
+      resources.resolves inlineKey &&
+      (htmlCache.index.findEntry? inlineKey).isNone &&
+      inlineEntry.declPopupItems.isEmpty && (htmlCache.findHtml? codeEntry.key).isNone &&
+      (match codeEntry.declPopupItems with | #[.inlineCode loc] => loc.recordKey == codeEntry.key | _ => false) &&
       codeEntry.targetKind == .inlineLeanCode && codeEntry.matchesCode "siteNodeInlineWitness" &&
       resources.resolves codeEntry.key do
     throw <| IO.userError "Inline-only statement lost its declaration, code fragment, or default"
@@ -366,12 +368,28 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
   let some mixed := index.findEntry? (PreviewCache.statementKey `site_node_mixed)
     | throw <| IO.userError "Missing mixed inline and external declaration preview"
   let fragments := index.codeEntries mixed
-  unless mixed.codeOnlyPreview && mixed.declPopupItems.isEmpty &&
+  unless mixed.codeOnlyPreview && mixed.declPopupItems.isEmpty && fragments.size == 2 &&
+      fragments.all (fun e => (htmlCache.findHtml? e.key).isNone) &&
       (htmlCache.findHtml? mixed.key).isNone && resources.resolves mixed.key &&
       fragments.any (·.targetKind == .inlineLeanCode) &&
       fragments.any (fun e => e.targetKind == .leanDecl && e.declPopupItems.size == 1) &&
       fragments.all (fun e => resources.resolves e.key) do
-    throw <| IO.userError "Mixed groups must preserve all HTML fragments without a partial list of rows"
+    throw <| IO.userError "Mixed groups must keep the order of all inline and declaration rows"
+
+  -- A new reader gets only the files we just wrote, without traversal state.
+  let context ← Graft.RenderContext.ofDataDirectory path
+  let native ← context.codeHtmlEntries mixed
+  unless native.map (·.1) == mixed.leanCodePreviewKeys &&
+      native.any (fun (_, body) => body.contains "siteNodeMixedInline") &&
+      native.any (fun (_, body) => body.contains "siteNodeMixedExternal") do
+    throw <| IO.userError "Native replay changed the mixed group order or content"
+  let some hovers := context.hovers? | throw <| IO.userError "Missing native hover table"
+  let docs := (← hovers.get).dedup.contentId.toArray
+  for (_, body) in native do
+    let ids := (body.splitOn "data-verso-hover=\"").drop 1
+    unless !ids.isEmpty && ids.all (fun suffix =>
+        docs.any fun (id, _) => suffix.startsWith (toString id ++ "\"")) do
+      throw <| IO.userError "A native panel lost its hover payloads"
 
   let parent := `site_node_group
   -- Typed prose reaches readers from the written body chunks, not the HTML cache.
@@ -450,12 +468,9 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
 #eval show IO Unit from do
   let blank := String.ofList [Char.ofNat 0x00A0, Char.ofNat 0x2003, Char.ofNat 0xFEFF]
   let cache : PreviewManifest.HtmlCache.File := { entries := #[
-    { key := "blank", html? := some blank },
-    { key := "visible", html? := some (blank ++ "<code>True</code>") }] }
-  let statement : PreviewManifest.Entry := {
-    label := `site_node_inline, key := PreviewCache.statementKey `site_node_inline, title := "Lean statement"
-    targetKind := .block, facet := .statement, leanCodePreviewKeys := #["blank", "visible"] }
-  unless cache.index.codeHtmlEntries statement == #[("visible", blank ++ "<code>True</code>")] do
+    { key := "blank", html := blank },
+    { key := "visible", html := (blank ++ "<code>True</code>") }] }
+  unless (cache.entries.filter (·.hasBody)).map (·.key) == #["visible"] do
     throw <| IO.userError "The cache treated Unicode whitespace as a rendered Lean fragment"
 
 end Verso.VersoBlueprintTests.BlueprintPlacementContracts

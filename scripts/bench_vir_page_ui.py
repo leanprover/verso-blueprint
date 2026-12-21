@@ -324,6 +324,14 @@ def classify_manifest_snippet_entry(
         return None, "missing-manifest-entry"
     target_kind = str(entry.get("targetKind") or "unknown")
     items = entry.get("declPopupItems")
+    if entry.get("codeOnlyPreview"):
+        items = []
+        overrides = dict(entry.get("panelOverrides", []))
+        for key in entry["leanCodePreviewKeys"]:
+            rows = previews.get(key, {}).get("declPopupItems", [])
+            if len(rows) != 1:
+                return None, f"{target_kind}/no-decl-popup-items"
+            items.append(overrides.get(key, rows[0]))
     if not isinstance(items, list) or len(items) == 0:
         return None, f"{target_kind}/no-decl-popup-items"
 

@@ -119,14 +119,24 @@ def ProvedStatus.sorryLocationText (status : ProvedStatus) : String :=
       known ++ "; other locations unknown" else known
     if status.hasUnverifiedCoverage then known ++ "; coverage unverified" else known
 
+/-- Reduce an occurrence to the semantic distinction its declaration header shows.
+Absence takes precedence over stale evidence. Unknown coverage is not a known hole. -/
+def declarationBadge (status : Option ProvedStatus) (present : Bool) :
+    VersoBlueprint.DeclSnippet.DeclHeaderBadge :=
+  if !present then .missing else
+  match status with
+  | none => .awaiting
+  | some .proved => .proved
+  | some .missing => .missing
+  | some .axiomLike => .axiomLike
+  | some (s@(.incomplete _)) =>
+    if s.containsExplicitSorry then .containsSorry
+    else if s.dependsOnSorry then .dependsOnSorry
+    else if s.hasKnownSorry then .sorryDetected
+    else .unverified
+
 def ProvedStatus.statusLabel (status : ProvedStatus) : String :=
-  if status.isProved then "proved"
-  else if status.isMissing then "missing"
-  else if status.isAxiomLike then "axiom-like"
-  else if status.containsExplicitSorry then "contains sorry"
-  else if status.dependsOnSorry then "depends on sorry"
-  else if status.hasKnownSorry then "sorry detected"
-  else "unverified"
+  if status.isProved then "proved" else (declarationBadge status true).headerText
 
 /-- Machine verdict derived from the semantic status, without presentation parsing. -/
 def ProvedStatus.verdict (status : ProvedStatus) : String :=
@@ -155,12 +165,10 @@ structure ProvedStatusPresentation where
   summaryText : String
   /-- Status text used in expanded external-code panel rows. -/
   externalPanelText : String
-  /-- Short status text used in rendered external declaration headers. -/
-  externalHeaderText : String
+  /-- Occurrence status for the native and Cast declaration headers. -/
+  badge : VersoBlueprint.DeclSnippet.DeclHeaderBadge
   /-- CSS class used by compact declaration-summary rows. -/
   codeDeclClass : String
-  /-- CSS class used by external declaration badges. -/
-  externalDeclClass : String
 deriving Repr, Inhabited
 
 /--
@@ -171,12 +179,12 @@ stored semantic status has not already been normalized to `.missing`.
 -/
 def ProvedStatus.presentation (status : ProvedStatus) (present : Bool := true) :
     ProvedStatusPresentation :=
+  let badge := declarationBadge status present
   let missingView : ProvedStatusPresentation := {
     summaryText := "missing declaration"
     externalPanelText := "missing declaration"
-    externalHeaderText := "missing"
+    badge
     codeDeclClass := "bp_code_decl_status_missing"
-    externalDeclClass := "bp_external_decl_missing"
   }
   if !present || status.isMissing then
     missingView
@@ -186,9 +194,8 @@ def ProvedStatus.presentation (status : ProvedStatus) (present : Bool := true) :
       {
         summaryText := "complete"
         externalPanelText := "complete"
-        externalHeaderText := "complete"
+        badge
         codeDeclClass := "bp_code_decl_status_ok"
-        externalDeclClass := "bp_external_decl_ok"
       }
     | .missing =>
       missingView
@@ -196,21 +203,18 @@ def ProvedStatus.presentation (status : ProvedStatus) (present : Bool := true) :
       {
         summaryText := "axiom-like (no body)"
         externalPanelText := "axiom-like (no body)"
-        externalHeaderText := "axiom-like"
+        badge
         codeDeclClass := "bp_code_decl_status_axiom"
-        externalDeclClass := "bp_external_decl_sorry"
       }
     | .incomplete _ =>
       let locationText := status.sorryLocationText
       let direct := status.containsExplicitSorry
-      let dependency := status.dependsOnSorry
-      let compact := if direct then "sorry" else status.statusLabel
+      let compact := if direct then "sorry" else badge.headerText
       {
         summaryText := if status.isUnverified then "unverified" else s!"{compact} {locationText}"
-        externalPanelText := if status.isUnverified then "unverified" else s!"{status.statusLabel} {locationText}"
-        externalHeaderText := if direct then "contains sorry" else if dependency then "depends on sorry" else status.statusLabel
+        externalPanelText := if status.isUnverified then "unverified" else s!"{badge.headerText} {locationText}"
+        badge
         codeDeclClass := "bp_code_decl_status_warning"
-        externalDeclClass := "bp_external_decl_sorry"
       }
 
 /-- Aggregate observed per-axis source counts. Zero alone never certifies absence. -/

@@ -188,14 +188,18 @@ class TestBlueprintSlidesRuntime:
             html_cache = json.load(response)
         with urllib.request.urlopen(f"{slides_server}/-verso-docs.json") as response:
             verso_docs = json.load(response)
-        html_by_key = {
-            entry["key"]: entry["html"] for entry in html_cache["entries"] if "html" in entry
-        }
+        cached_keys = {entry["key"] for entry in html_cache["entries"]}
+        previews = {entry["key"]: entry for entry in manifest["previews"]}
 
         def typed_body(entry) -> str:
-            """The deck's copy of a typed body, as encoded JSON text."""
-            locator = entry["typedBody"]
-            assert entry["key"] not in html_by_key
+            """Read prose and highlighted inline code from the deck's own body store."""
+            assert entry["key"] not in cached_keys
+            if entry["targetKind"] == "inlineLeanCode":
+                row, = entry["declPopupItems"]
+                assert row["kind"] == "inlineCode"
+                locator = row["value"]
+            else:
+                locator = entry["typedBody"]
             with urllib.request.urlopen(
                 f"{slides_server}/-verso-data/bodies/{locator['chunkName']}"
             ) as response:
@@ -206,16 +210,8 @@ class TestBlueprintSlidesRuntime:
                 if record["fst"] == locator["recordKey"]
             )
 
-        hover_docs = html_cache["hoverDocs"]
         assert "traverseState" not in manifest
-        assert hover_docs
-        assert all(doc["id"] >= 1_000_000 for doc in hover_docs)
-        assert any(str(doc["id"]) in verso_docs for doc in hover_docs)
-        collatz_entry = next(
-            entry
-            for entry in manifest["previews"]
-            if entry["key"] == "collatz_step--statement"
-        )
+        collatz_entry = previews["collatz_step--statement"]
         assert "uses" not in collatz_entry
         assert "usedBy" not in collatz_entry
         collatz_group = next(
@@ -225,16 +221,8 @@ class TestBlueprintSlidesRuntime:
         assert "entries" not in collatz_group
         assert collatz_entry["parent"] == "collatz_core"
         assert "group" not in collatz_entry
-        multiplication_entry = next(
-            entry
-            for entry in manifest["previews"]
-            if entry["key"] == "multiplication_one_right--statement"
-        )
-        multiplication_proof_entry = next(
-            entry
-            for entry in manifest["previews"]
-            if entry["key"] == "multiplication_one_right--proof"
-        )
+        multiplication_entry = previews["multiplication_one_right--statement"]
+        multiplication_proof_entry = previews["multiplication_one_right--proof"]
         multiplication_href = multiplication_entry["href"]
         page.goto(f"{slides_server}/project-template-blueprint/html-multi/{multiplication_href}")
         occurrence_id = multiplication_href.rsplit("#", 1)[1]
@@ -246,24 +234,16 @@ class TestBlueprintSlidesRuntime:
         multiplication_proof_title = f"Proof of {multiplication_title}"
         assert multiplication_entry["title"] == multiplication_title
         assert multiplication_proof_entry["title"] == multiplication_proof_title
-        assert len(multiplication_entry["leanCodePreviewKeys"]) == 1
-        assert multiplication_entry["leanCodePreviewKeys"][0].startswith(
-            "Informal.LeanCodePreview.Inline."
-        )
         assert multiplication_proof_entry["leanCodePreviewKeys"] == []
         assert "n * 1 = n" in typed_body(multiplication_entry)
         assert "Unfold the definition of multiplication" in typed_body(multiplication_proof_entry)
-        assert "simp" in html_by_key[multiplication_entry["leanCodePreviewKeys"][0]]
-        code_entries = [
-            entry
-            for entry in manifest["previews"]
-            if entry["key"] in collatz_entry["leanCodePreviewKeys"]
-        ]
-        assert len(code_entries) == 1
-        assert code_entries[0]["targetKind"] == "inlineLeanCode"
-        assert all("leanCode" not in entry for entry in code_entries)
-        assert all("class=\"hl lean block\"" in html_by_key[entry["key"]] for entry in code_entries)
-        assert all("data-verso-hover=" in html_by_key[entry["key"]] for entry in code_entries)
+        for entry, token in [(multiplication_entry, "simp"), (collatz_entry, "collatzStep")]:
+            code_key, = entry["leanCodePreviewKeys"]
+            assert code_key.startswith("Informal.LeanCodePreview.Inline.")
+            panel = previews[code_key]
+            assert panel["targetKind"] == "inlineLeanCode"
+            assert "leanCode" not in panel
+            assert token in typed_body(panel)
 
         errors = record_runtime_errors(page)
         # A deck must initialize and hydrate without either public preview client.
@@ -374,6 +354,11 @@ class TestBlueprintSlidesRuntime:
             )
         ).to_contain_text("complete")
         expect(node.locator(".bp_slide_code_body code.hl.lean.block")).to_have_count(1)
+        # Native replay registers code hovers in the destination deck.
+        hover_ids = node.locator(".bp_slide_code_body [data-verso-hover]").evaluate_all(
+            "tokens => tokens.map(token => token.dataset.versoHover)"
+        )
+        assert hover_ids and all(key in verso_docs for key in hover_ids)
         assert node.locator(".bp_slide_code_body .keyword.token").count() >= 2
         expect(node.locator(".bp_slide_code_body")).to_contain_text("collatzStep")
         lean_token = (

@@ -355,3 +355,12 @@ External definition panel sample with a structural Verso docstring.
 :::definition "panel_external_verso_structure_docstring" (lean := "PreviewRuntimeShowcase.CodePanelDecls.PreviewVersoDocstringedStructure")
 External structure panel sample with structural declaration and field docstrings.
 :::
+
+:::theorem "panel_ordered_mixed" (lean := "PreviewRuntimeShowcase.CodePanelDecls.previewExternalTheorem")
+:::
+
+```lean "panel_ordered_mixed"
+theorem panelInlineInMixed : True := by trivial
+```
+
+See {bpref "panel_ordered_mixed"}[both code panels].
