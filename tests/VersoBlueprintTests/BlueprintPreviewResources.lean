@@ -11,6 +11,11 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewResources
 open Lean Verso Genre Manual Informal
 open Verso.VersoBlueprintTests.Blueprint.Support
 
+-- A typo must never silently select the manifest-only mode.
+#guard ExternalMarkupRender.Mode.parse? "markdwon" = Option.none
+#guard ExternalMarkupRender.Mode.parse? "none" = some .none
+#guard ExternalMarkupRender.Mode.parse? " MD " = some .markdown
+
 -- Choices carry their own branches: fragments from independent producers can
 -- be composed, copied, and resolved repeatedly without a shared mutable session.
 #eval show IO Unit from do
