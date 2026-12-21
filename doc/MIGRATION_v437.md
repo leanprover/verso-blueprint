@@ -205,7 +205,7 @@ After upgrading, `lake exe vbp query work-queue` can shrink even when the same t
 - **Blocked native nodes** whose prerequisites lack complete native contracts (for example, a prose-only prerequisite or an unfinished proof-axis dependency) are omitted from `query work-queue` when no sibling native check is ready. The blocker remains visible on the node's own status report.
 - **Missing or unusable external declarations** appear in `frontier.sourceDiagnostics` and no longer create a ready queue step. Summary group health and coverage count these unfinished checks as blocked when the node has no other ready native work.
 
-The current internal manifest schema is **41** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
+The current internal manifest schema is **42** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
 
 `vbp query frontier` review paths now reach the review requirement itself.
 Use the action's requirement key for identity. Its subject supplies the relation. The
@@ -549,15 +549,13 @@ a `tech` term or a remote reference, has no typed body. Its popup uses the
 rendered fragment as before. Inline popups for an entry with a typed body read
 only that body. If it cannot load, the popup shows a diagnostic.
 
-Prose with a typed body has no rendered fragment in the HTML cache. If its
-code panels need overrides, its cache record holds only `codeOverrides`, with no
-`html` field. Relation, template and graph previews read typed bodies like inline
+Prose with a typed body has no rendered fragment in the HTML cache.
+Relation, template and graph previews read typed bodies like inline
 popups do. Custom native readers should get a prose body from
 `Graft.RenderContext.bodyHtml?`, with a context from
 `RenderContext.ofDataDirectory` or `RenderContext.ofFiles`, rather than
 `HtmlCache.File.findHtml?`. `RenderContext.ofPreviewData?` takes the decoded
-typed bodies before `logError`; pass `logError` by name. `HtmlCache.Entry.html`
-is now `html? : Option String`. Write generated data with
+typed bodies before `logError`. Pass `logError` by name. Write generated data with
 `PreviewManifest.Files.writeTo`, which also writes the chunk stores.
 `PreviewArtifactIndex.hasCacheKey` has been removed; use `resolves`.
 `PreviewManifest.PersistedFiles` and `PreviewArtifactIndex.ofPersistedFiles`
@@ -624,22 +622,22 @@ const row = entry.declPopupItems[0];
 const locator = row?.kind === "snippet" ? row.fields.locator : undefined;
 ```
 
-For groups, retain `missing` and `renderError` rows in display order. Use the
-complete HTML preview when the array is empty. The [manifest API](API.md)
+For groups, retain `missing` and `renderError` rows in display order. For schema 42 and later, follow the panel keys as described below. The [manifest API](API.md)
 describes the tagged options, including the origin link's literal `href?` key.
 
-## Cached declaration panels
+## Rendering declaration panels
 
 Regenerate the site with `lake exe vbp build` and deploy its HTML cache,
-manifest and browser modules together. Custom grafts that rewrote badge
-markup should use `HtmlCache.File.codeHtmlBodies` with the selected facet.
-The bundled preview runtime resolves code-only groups in display order.
-See the [cache lookup rules](API.md#lean-graft-and-render-apis).
+manifest and browser modules together. Custom grafts should use
+`Graft.RenderContext.codeHtmlEntries` with the selected facet.
 
-If you call `Informal.LeanCodePreview.renderWithState` directly, pass a
-snippet lookup after the traversal state. For a single preview use
-`Informal.TraversalIndex.ExternalDeclSnippets.lookupSnippet? state`.
-For a batch, build `Informal.DeclSnippet.Lookup.ofChunks` once from the
+Replace `Informal.LeanCodePreview.renderWithState` with
+`Graft.RenderContext.bodyHtml?` for a generated panel. To render a rich
+inline extension during generation, call
+`Informal.renderManualBlocksHtmlWithStateAndHovers` with the original traversal state.
+Rename `ExternalCode.renderPreviewHtmlWithCacheHovers` to
+`ExternalCode.renderPreviewHtmlWithHovers` and pass the destination hover state.
+For a batch of declaration snippets, build `Informal.DeclSnippet.Lookup.ofChunks` once from the
 name lookup and decoded chunks, and pass `lookup.snippet?`. For an existing
 locator, use `lookup.resolve? loc` in place of `EmittedDeclChunk.locate?`.
 It returns the export table together with the selected record after checking
@@ -698,8 +696,6 @@ Regenerate the site with `lake exe vbp build` and deploy its HTML and generated
 data together. Code-only blocks no longer emit a hidden span in the HTML cache.
 Use `PreviewArtifactIndex.resolves` to decide whether a preview can open.
 A code-only group requires its ordered Lean panels and has no body of its own.
-If a panel needs an occurrence-specific badge, source link or docstring policy,
-the parent cache record carries just `codeOverrides`. Otherwise the record is absent.
 
 ## Policy identities and manifest schema 40
 
@@ -790,3 +786,28 @@ to these queries or [the Lean panel API](API.md#reading-dependencies-and-groups)
 - `Informal.Relation.GroupMetadata` is shared by the site catalog and the
   graph model. It replaces `Informal.Graph.GroupMetadata`. Finalized graph
   data still has its own child list and stays at schema 12.
+
+## Code previews and source ranges in manifest schema 42
+
+A code-only preview can mix inline Lean and external declarations. An
+`inlineCode` row locates highlighted blocks in the body store. The popup
+loads all rows in panel order and reports a failure for the whole group
+if a required record is unavailable. Grafts and Slides now read those same
+chunks. Use `Graft.RenderContext.ofDataDirectory` on disk or `ofFiles` in
+memory. The HTML cache no longer stores typed panel fragments or overrides.
+Every remaining `HtmlCache.Entry` requires `html : String`.
+For a group, read `leanCodePreviewKeys` in order and use each panel's
+`declPopupItems` row unless `panelOverrides` supplies a replacement.
+
+A snippet row's optional badge carries the status of this occurrence. Native
+HTML, Cast and the widget derive the mark, style and tooltip in Lean. The
+declaration's proof evidence and source link stay on the occurrence. Regenerate
+the site with `lake exe vbp build` and deploy its HTML and data together.
+
+External declaration ranges and name selections now use Lean's `Lsp.Range`.
+Lines and UTF-16 character offsets are zero-based. A declaration preview
+keeps its full span in `sourceLocation` and omits an identical nested range.
+A block's own location and the declarations it cites remain independent.
+Source link templates keep one-based line numbers. Column placeholders
+now count UTF-16 code units, which changes offsets after characters outside
+the basic multilingual plane.

@@ -215,7 +215,12 @@ private def readFiles (root : System.FilePath) : IO EmittedFiles := do
     traverse := fun _ _ _ => pure none
     toHtml := some fun _ _ _ _ _ => do
       renders.modify (· + 1)
-      pure (.raw "resource-probe")
+      -- This extension owns a rendered fragment. Typed code panels no longer
+      -- seed the fragment table as a side effect.
+      let id ← modifyGet fun (st : Verso.Code.Hover.State Output.Html) =>
+        let (id, dedup) := st.dedup.insert (.text "probe hover")
+        (id, { st with dedup })
+      pure (.element "span" #[("data-verso-hover", toString id)] (.text "resource-probe"))
     toTeX := none }
   let impls := impls.insertBlock `blankResource {
     traverse := fun _ _ _ => pure none
@@ -291,7 +296,7 @@ private def readFiles (root : System.FilePath) : IO EmittedFiles := do
           hasSubstr cached s!"<a href=\"{href}\" title=\"resource_missing\">Nested unavailable target</a>" do
         throw <| IO.userError "Cached references changed links or retained unavailable previews"
       for entry in files.htmlCache.entries do
-        unless !(entry.html?.any (hasSubstr · "verso-blueprint-preview-choice")) do
+        if hasSubstr entry.html "verso-blueprint-preview-choice" then
           throw <| IO.userError "Deferred render marker leaked into a serialized resource"
       for doc in files.htmlCache.hoverDocs do
         unless !(hasSubstr doc.html "verso-blueprint-preview-choice") do
@@ -605,7 +610,7 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
     label, key, targetKind, facet, title := key, defaultPreview, codeOnlyPreview, leanCodePreviewKeys
   }
   let mkBody (key : String) : PreviewManifest.HtmlCache.Entry :=
-    { key, html? := some s!"<p>{key}</p>" }
+    { key, html := s!"<p>{key}</p>" }
   let files : EmittedFiles := {
     manifest := {
       previews := #[

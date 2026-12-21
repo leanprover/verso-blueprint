@@ -129,12 +129,10 @@ The browser indexes previews and source documents. Lean builds the node
 and group catalogs during generation. Preview lookup skips both catalogs.
 Lean also owns assessment and realization decoding.
 
-A code-only group needs no parent HTML fragment. When a group uses the
-fragment renderer,
-`VersoBlueprint.Manifest.codeGroup` reads member keys in order and requires
-a canonical code entry and body before accepting an override. The result
-contains references to the original HTML strings. The group fails as a unit
-on the first invalid member. Direct single-fragment reads and rendering can
+`TypedPopup` looks up a group's ordered keys in the loaded manifest, applies
+sparse occurrence changes and requests the required chunks concurrently.
+A rich inline member can request its own fragment. The group fails as a unit
+if a required member is unavailable. Direct single-fragment reads and rendering can
 still skip VIR. Code-only composition, non-direct label resolution, declaration
 lookups, and source-metadata resolution require the matching generated-site
 runtime served over HTTP. Direct Node file loading does not provide that browser

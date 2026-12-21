@@ -75,7 +75,7 @@ private def slidesMainWithBlueprintRenderer
     (config : VersoSlides.Config)
     (manifest? : Option Informal.PreviewManifest.File)
     (htmlCache? : Option Informal.PreviewManifest.HtmlCache.File)
-    (typedBodies : Std.HashMap String (Array Informal.PreviewSource.ManualBlock))
+    (dataDir? : Option System.FilePath)
     (doc : Verso.Doc.Part VersoSlides.Slides) : IO UInt32 := do
   let config := withBlueprintSlideTexPrelude config manifest?
   let assetPlan ← collectSlideAssets config
@@ -92,8 +92,10 @@ private def slidesMainWithBlueprintRenderer
     errors := pure #[]
     warnings := pure #[]
   }
-  let renderContext := Informal.Graft.RenderContext.ofPreviewData? manifest? htmlCache? typedBodies
-    (logError := logError)
+  let renderContext ← match manifest?, dataDir? with
+    | some manifest, some dataDir =>
+      Graft.RenderContext.ofSite dataDir manifest (htmlCache?.getD {}) logError
+    | _, _ => pure (Graft.RenderContext.ofPreviewData? manifest? htmlCache? (logError := logError))
   let traverseDoc : VersoSlides.TraverseM (Verso.Doc.Part VersoSlides.Slides) :=
     let _ : Verso.Doc.Traverse VersoSlides.Slides VersoSlides.TraverseM :=
       blueprintSlidesTraverse renderContext
@@ -107,7 +109,9 @@ private def slidesMainWithBlueprintRenderer
     linkTargets := {}
     codeOptions := {}
   }
-  let initialHoverState := htmlCache?.map (·.hoverState) |>.getD {}
+  let initialHoverState ← match renderContext.hovers? with
+    | some hovers => hovers.get
+    | none => pure (htmlCache?.map (·.hoverState) |>.getD {})
   let render : Verso.Doc.Html.HtmlT VersoSlides.Slides (Verso.BuildLogT IO) Verso.Output.Html :=
     VersoSlides.renderDocument config doc
   let (slidesHtml, hoverState) ←
@@ -150,17 +154,13 @@ public def slidesMainWithBlueprintPreviews
   let manifest? ← previewManifest?.mapM Informal.Graft.readBlueprintManifest
   let htmlCache? ← htmlCachePath?.mapM Informal.Graft.readBlueprintHtmlCache
   let dataDir? := previewManifest?.map fun path => path.parent.getD "."
-  let typedBodies ← match manifest?, dataDir? with
-    | some manifest, some dataDir =>
-      Informal.PreviewBody.readBodies dataDir (manifest.previews.filterMap (·.typedBody))
-    | _, _ => pure {}
   if let some metadata ← VersoBlueprint.OutputTransaction.symlinkMetadataIfExists config.outputDir then
     unless metadata.type == .dir do
       throw <| IO.userError s!"Expected a plain slide output directory at {config.outputDir}"
   let destination ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath config.outputDir
   let rc ← VersoBlueprint.OutputTransaction.run destination (deck := true) fun stage => pure do
     let rc ← slidesMainWithBlueprintRenderer { config with outputDir := stage }
-      manifest? htmlCache? typedBodies doc
+      manifest? htmlCache? dataDir? doc
     if rc == 0 then
       Informal.PreviewManifest.writeBlueprintRuntimeModules (stage / "-verso-data")
       writeBlueprintSlidesRuntimeModules stage

@@ -206,10 +206,10 @@ private def sampleUnfinalizedReferenceManifest : ManifestFile := withNodeRows {
 
 private def sampleUnfinalizedReferenceCache : HtmlCacheFile := {
   entries := #[
-    { key := "informal:reference_source:statement", html? := some "<div>reference source</div>" },
-    { key := "informal:valid_target:statement", html? := some "<div>valid target</div>" },
-    { key := "informal:cache_only_target:statement", html? := some "<div>cache only target</div>" },
-    { key := "lean:Valid", html? := some "<pre>Valid</pre>" }
+    { key := "informal:reference_source:statement", html := "<div>reference source</div>" },
+    { key := "informal:valid_target:statement", html := "<div>valid target</div>" },
+    { key := "informal:cache_only_target:statement", html := "<div>cache only target</div>" },
+    { key := "lean:Valid", html := "<pre>Valid</pre>" }
   ]
 }
 
@@ -594,7 +594,7 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
       | .error _ => false
     let renderedMarkup := { sampleUnfinalizedReferenceCache with
       entries := sampleUnfinalizedReferenceCache.entries.push
-        { key := markupKey, html? := some "<div>markup</div>" } }
+        { key := markupKey, html := "<div>markup</div>" } }
     resolvedKeys (finalize (withSource resolvableSource)) none &&
       resolvedKeys (finalizeWith renderedMarkup (withSource resolvableSource)) (some markupKey) &&
       fails (withSource { resolvableSource with leanCodePreviewKeys := #["lean:Valid", "lean:MissingManifest"] })
@@ -618,7 +618,7 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
   for body in blankBodies do
     let cache : HtmlCacheFile := { sampleUnfinalizedReferenceCache with
       entries := sampleUnfinalizedReferenceCache.entries.map fun entry =>
-        if entry.key == target then { entry with html? := some body } else entry }
+        if entry.key == target then { entry with html := body } else entry }
     let manifest := { sampleUnfinalizedReferenceManifest with
       previews := sampleUnfinalizedReferenceManifest.previews.modify 0 fun source =>
         { source with leanCodePreviewKeys := #["lean:Valid"] } }
@@ -633,7 +633,7 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
     | .ok _ => throw <| IO.userError "Reference resolution accepted a blank body's preview key"
   for body in #["<span></span>", " body ", String.singleton (Char.ofNat 0x200B)] do
     unless (Informal.PreviewManifest.PreviewArtifactIndex.ofArtifacts sampleUnfinalizedReferenceManifest
-        { entries := #[{ key := target, html? := some body }] }).resolves target do
+        { entries := #[{ key := target, html := body }] }).resolves target do
       throw <| IO.userError "Blank-body check rejected a nonblank fragment"
 
 private partial def freshVbpFixtureRoot : IO System.FilePath := do
@@ -1066,12 +1066,12 @@ and never through itself. -/
     key, targetKind := .block, label := label "code_shell", facet := .statement
     title := "Code shell", codeOnlyPreview := true }
   let member := { entry with key := "member", targetKind := .leanDecl, codeOnlyPreview := false }
-  let panel : Informal.PreviewManifest.HtmlCache.Entry := { key := member.key, html? := some "<pre>x</pre>" }
+  let panel : Informal.PreviewManifest.HtmlCache.Entry := { key := member.key, html := "<pre>x</pre>" }
   let resolves (keys : Array String) (cache : Array Informal.PreviewManifest.HtmlCache.Entry) :=
     (Informal.PreviewManifest.PreviewArtifactIndex.ofArtifacts
       { previews := #[{ entry with leanCodePreviewKeys := keys }, member] } { entries := cache }).resolves key
   resolves #[member.key] #[panel] && !resolves #[] #[panel] && !resolves #[member.key] #[] &&
-    !resolves #[key, member.key] #[panel, { key, html? := some "<p>self</p>" }]
+    !resolves #[key, member.key] #[panel, { key, html := "<p>self</p>" }]
 
 /-- info: true -/
 #guard_msgs in

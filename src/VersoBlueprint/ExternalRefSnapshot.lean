@@ -38,13 +38,11 @@ private def instantiateSourceLinkTemplate (template : String) (vars : Array (Str
   vars.foldl (init := template) fun acc kv =>
     acc.replace ("{" ++ kv.1 ++ "}") kv.2
 
-private def sourceLineFragment? (range? : Option Lean.DeclarationRange) : Option String := do
+private def sourceLineFragment? (range? : Option Lean.Lsp.Range) : Option String := do
   let range ← range?
-  let startLine := range.pos.line
-  let endLine := range.endPos.line
-  if startLine == 0 then
-    none
-  else if endLine > startLine then
+  let startLine := range.start.line + 1
+  let endLine := range.end.line + 1
+  if endLine > startLine then
     some s!"#L{startLine}-L{endLine}"
   else
     some s!"#L{startLine}"
@@ -54,13 +52,13 @@ private def gitRootForSource? (sourcePath : System.FilePath) : IO (Option System
   RuntimeCache.cachedGitRoot? sourceDir (Git.toplevelAt? sourceDir)
 
 private def gitHubSourceHref? (workspaceRoot sourcePath : System.FilePath)
-    (range? : Option Lean.DeclarationRange) : IO (Option String) := do
+    (range? : Option Lean.Lsp.Range) : IO (Option String) := do
   let fragment := sourceLineFragment? range? |>.getD ""
   return (← RuntimeCache.pinnedUrl? (workspaceRoot / sourcePath)).map (· ++ fragment)
 
 private def sourceLinkHref? (opts : Lean.Options) (workspaceRoot : System.FilePath)
     (moduleName? : Option Lean.Name) (sourcePath? : Option System.FilePath)
-    (range? : Option Lean.DeclarationRange) : IO (Option String) := do
+    (range? : Option Lean.Lsp.Range) : IO (Option String) := do
   let some sourcePath := sourcePath? | return none
   let template := (externalSourceLinkTemplate opts).trimAscii.toString
   if template.isEmpty then
@@ -83,10 +81,10 @@ private def sourceLinkHref? (opts : Lean.Options) (workspaceRoot : System.FilePa
       return none
     let relPath := relPath?.getD ""
     let repoRelPath := repoRelPath?.getD ""
-    let line := (range?.map (fun r => toString r.pos.line)).getD ""
-    let column := (range?.map (fun r => toString r.pos.column)).getD ""
-    let endLine := (range?.map (fun r => toString r.endPos.line)).getD ""
-    let endColumn := (range?.map (fun r => toString r.endPos.column)).getD ""
+    let line := (range?.map (fun r => toString (r.start.line + 1))).getD ""
+    let column := (range?.map (fun r => toString r.start.character)).getD ""
+    let endLine := (range?.map (fun r => toString (r.end.line + 1))).getD ""
+    let endColumn := (range?.map (fun r => toString r.end.character)).getD ""
     let href :=
       instantiateSourceLinkTemplate template #[
         ("path", relPath),
@@ -128,25 +126,15 @@ private inductive SelectionRangeMatch where
   | mismatch
 deriving DecidableEq
 
-private def selectionRangeBounds? (contents : String) (selectionRange : Lean.DeclarationRange) :
+private def selectionRangeBounds? (contents : String) (selectionRange : Lean.Lsp.Range) :
     Option (String.Pos.Raw × String.Pos.Raw) :=
-  if selectionRange.pos.line == 0 || selectionRange.endPos.line == 0 then
-    none
-  else
-    let fileMap := Lean.FileMap.ofString contents
-    if selectionRange.pos.line >= fileMap.positions.size ||
-        selectionRange.endPos.line >= fileMap.positions.size then
-      none
-    else
-      let startPos := fileMap.ofPosition selectionRange.pos
-      let endPos := fileMap.ofPosition selectionRange.endPos
-      if startPos.byteIdx >= endPos.byteIdx || endPos.byteIdx > contents.utf8ByteSize then
-        none
-      else if fileMap.toPosition startPos != selectionRange.pos ||
-          fileMap.toPosition endPos != selectionRange.endPos then
-        none
-      else
-        some (startPos, endPos)
+  let fileMap := Lean.FileMap.ofString contents
+  let span := fileMap.lspRangeToUtf8Range selectionRange
+  -- FileMap can clip or advance past an invalid column. Accept only exact spans.
+  if span.start.byteIdx < span.stop.byteIdx && span.stop.byteIdx <= contents.utf8ByteSize &&
+      fileMap.utf8RangeToLspRange span == selectionRange then
+    some (span.start, span.stop)
+  else none
 
 private def isCompleteTokenSpan (contents : String) (startPos endPos : String.Pos.Raw) : Bool :=
   let prevOk :=
@@ -260,7 +248,7 @@ private def declarationSyntaxKeywords : Array String := #[
 ]
 
 private def classifySelectionRange (contents : String) (canonical : Lean.Name)
-    (selectionRange : Lean.DeclarationRange) : SelectionRangeMatch :=
+    (selectionRange : Lean.Lsp.Range) : SelectionRangeMatch :=
   match selectionRangeBounds? contents selectionRange with
   | none => .mismatch
   | some (startPos, endPos) =>
@@ -283,8 +271,8 @@ private structure CandidateEvidenceScore where
   extraMismatches : Nat := 0
 
 private def readCandidateMatch (path : System.FilePath) (canonical : Lean.Name)
-    (selectionRange : Lean.DeclarationRange)
-    (extraEvidence : Array (Lean.Name × Lean.DeclarationRange) := #[]) :
+    (selectionRange : Lean.Lsp.Range)
+    (extraEvidence : Array (Lean.Name × Lean.Lsp.Range) := #[]) :
     IO CandidateEvidenceScore := do
   try
     let contents ← IO.FS.readFile path
@@ -304,8 +292,8 @@ private def readCandidateMatch (path : System.FilePath) (canonical : Lean.Name)
 
 private def resolveModuleSourcePathWithCandidates? (candidates : Array System.FilePath)
     (pkgRoot? : Option System.FilePath) (canonical? : Option Lean.Name := none)
-    (selectionRange? : Option Lean.DeclarationRange := none)
-    (extraEvidence : Array (Lean.Name × Lean.DeclarationRange) := #[]) :
+    (selectionRange? : Option Lean.Lsp.Range := none)
+    (extraEvidence : Array (Lean.Name × Lean.Lsp.Range) := #[]) :
     IO (Option System.FilePath × Bool) := do
   let anchored : Array System.FilePath := match pkgRoot? with
     | some pkgRoot => candidates.filter (SourcePath.isDirectDescendant pkgRoot)
@@ -390,8 +378,8 @@ an unconflicted `.olean` package anchor). -/
 def resolveModuleSourcePath? (workspaceRoot : System.FilePath)
     (srcSearchPath : Lean.SearchPath) (oleanPath? : Option System.FilePath)
     (moduleName : Lean.Name) (canonical? : Option Lean.Name := none)
-    (selectionRange? : Option Lean.DeclarationRange := none)
-    (extraEvidence : Array (Lean.Name × Lean.DeclarationRange) := #[]) :
+    (selectionRange? : Option Lean.Lsp.Range := none)
+    (extraEvidence : Array (Lean.Name × Lean.Lsp.Range) := #[]) :
     IO (Option System.FilePath × Bool) := do
   let some ⟨pkgRoot?, candidates⟩ ←
       SourceResolution.search? workspaceRoot srcSearchPath oleanPath? moduleName (declaration := true)
@@ -399,10 +387,10 @@ def resolveModuleSourcePath? (workspaceRoot : System.FilePath)
   resolveModuleSourcePathWithCandidates? candidates pkgRoot? canonical? selectionRange? extraEvidence
 
 private def moduleExtraEvidence (env : Environment) (moduleIdx? : Option Lean.ModuleIdx)
-    (skip : Lean.Name) : Lean.CoreM (Array (Lean.Name × Lean.DeclarationRange)) := do
+    (skip : Lean.Name) : Lean.CoreM (Array (Lean.Name × Lean.Lsp.Range)) := do
   let some idx := moduleIdx? | return #[]
   let some modData := env.header.moduleData[idx.toNat]? | return #[]
-  let mut out : Array (Lean.Name × Lean.DeclarationRange) := #[]
+  let mut out : Array (Lean.Name × Lean.Lsp.Range) := #[]
   for name in modData.constNames do
     if out.size >= 4 then
       break
@@ -415,13 +403,13 @@ private def moduleExtraEvidence (env : Environment) (moduleIdx? : Option Lean.Mo
     if !eligible then
       continue
     if let some ranges ← findDeclarationRanges? name then
-      out := out.push (name, ranges.selectionRange)
+      out := out.push (name, ranges.selectionRange.toLspRange)
   return out
 
 private def validatedCachedModuleSourcePath? (workspaceRoot : System.FilePath)
     (searchCandidates : Array System.FilePath) (pkgRoot? : Option System.FilePath)
     (moduleName : Lean.Name) (canonical : Lean.Name)
-    (selectionRange? : Option Lean.DeclarationRange) :
+    (selectionRange? : Option Lean.Lsp.Range) :
     Lean.CoreM (Option System.FilePath) := do
   let some path ← RuntimeCache.lookupModuleSourcePath? workspaceRoot moduleName
     | return none
@@ -435,8 +423,8 @@ private def validatedCachedModuleSourcePath? (workspaceRoot : System.FilePath)
 
 private def resolveCachedModuleSourcePathWith? (workspaceRoot : System.FilePath)
     (srcSearchPath : Lean.SearchPath) (oleanPath? : Option System.FilePath)
-    (moduleName canonical : Lean.Name) (selectionRange? : Option Lean.DeclarationRange)
-    (extraEvidence : Lean.CoreM (Array (Lean.Name × Lean.DeclarationRange)))
+    (moduleName canonical : Lean.Name) (selectionRange? : Option Lean.Lsp.Range)
+    (extraEvidence : Lean.CoreM (Array (Lean.Name × Lean.Lsp.Range)))
     (prior : Data.ExternalDeclProvenance := .unknown) :
     Lean.CoreM (Option System.FilePath) := do
   let external := prior matches .outWorkspace ..
@@ -460,15 +448,15 @@ current search inputs and match the current declaration's selection range. -/
 def resolveCachedModuleSourcePath? (workspaceRoot : System.FilePath)
     (srcSearchPath : Lean.SearchPath) (oleanPath? : Option System.FilePath)
     (moduleName : Lean.Name) (canonical : Lean.Name)
-    (selectionRange? : Option Lean.DeclarationRange)
-    (extraEvidence : Array (Lean.Name × Lean.DeclarationRange) := #[]) :
+    (selectionRange? : Option Lean.Lsp.Range)
+    (extraEvidence : Array (Lean.Name × Lean.Lsp.Range) := #[]) :
     Lean.CoreM (Option System.FilePath) := do
   resolveCachedModuleSourcePathWith? workspaceRoot srcSearchPath oleanPath? moduleName canonical
     selectionRange? (pure extraEvidence)
 
 private def sourcePathForModule? (workspaceRoot : System.FilePath)
     (moduleName : Lean.Name) (moduleIdx? : Option Lean.ModuleIdx)
-    (canonical : Lean.Name) (selectionRange? : Option Lean.DeclarationRange)
+    (canonical : Lean.Name) (selectionRange? : Option Lean.Lsp.Range)
     (prior : Data.ExternalDeclProvenance := .unknown) :
     Lean.CoreM (Option System.FilePath) := do
   let env ← getEnv
@@ -722,7 +710,8 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
       kind := Data.DeclarationKind.ofConstantInfo env cinfo
     }
     let ranges? ← findDeclarationRanges? canonical
-    let selectionRange? := ranges?.map (fun r => r.selectionRange)
+    let range? := ranges?.map (·.range.toLspRange)
+    let selectionRange? := ranges?.map (·.selectionRange.toLspRange)
     let moduleName? := ExternalModuleSource.moduleNameForDecl? env canonical
     let sourcePath? ←
       match moduleName? with
@@ -732,7 +721,7 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
       | none => pure none
     let provenance ← liftM <| mkProvenance workspaceRoot moduleName? sourcePath?
     let sourceHref? ←
-      liftM <| sourceLinkHref? opts workspaceRoot moduleName? sourcePath? (ranges?.map (fun r => r.range))
+      liftM <| sourceLinkHref? opts workspaceRoot moduleName? sourcePath? range?
     let renderError? ←
       if (externalDeclSnippetLookup? env canonical).isSome then
         pure none
@@ -746,7 +735,7 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
     pure {
       ref with
       provenance
-      range? := ranges?.map (fun r => r.range)
+      range?
       selectionRange?
       sourceHref?
       renderError?

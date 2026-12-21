@@ -135,6 +135,15 @@ private def xrefTargets (state : TraverseState) : Except String Json := do
       hasSubstr baseline.html "source: Lemma 2.1(1)" do
     throw <| IO.userError "Fixture must separate Blueprint numbering, source citation, and informal markup"
   let codeKey := TraversalIndex.LeanCodePreviews.lookupKey `Nat.add_assoc
+  let some page := baseline.files.manifest.findEntry? codeKey
+    | throw <| IO.userError "Missing declaration preview"
+  let some location := page.sourceLocation.location
+    | throw <| IO.userError "Missing declaration source location"
+  let some snapshot := page.codeData.bind (·.externalDecls[0]?)
+    | throw <| IO.userError "Missing declaration snapshot"
+  unless snapshot.range?.isNone && snapshot.selectionRange?.isSome &&
+      (primary.codeData.bind (·.externalDecls[0]?)).bind (·.range?) == some location.range do
+    throw <| IO.userError "Declaration and occurrence ranges lost their distinct owners"
   let baselineTargets ← IO.ofExcept (xrefTargets baseline.state)
   for (name, source) in sourceCases do
     let result ← render source

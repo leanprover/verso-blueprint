@@ -1195,7 +1195,7 @@ private def withDifferentRange (association : SourceData.NativeAssociation) :
     TermElabM SourceData.NativeAssociation := do
   let some ranges ← findDeclarationRanges? association.reference.canonical
     | throwError "Missing compiled ranges for replay control"
-  let range? := if association.reference.range?.isSome then none else some ranges.range
+  let range? := if association.reference.range?.isSome then none else some ranges.range.toLspRange
   return { association with reference := { association.reference with range? } }
 
 -- Two distinct range snapshots of one declaration must agree when both prepare.

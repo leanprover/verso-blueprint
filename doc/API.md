@@ -27,7 +27,8 @@ The generator writes private data under `-verso-data/`.
   associations, a shared group catalog, ownership, tags, priority, effort,
   status metadata, display metadata, and the folding policy needed by reusable
   block renderers.
-- `bodies/` holds typed prose bodies, located by each entry's `typedBody`.
+- `bodies/` holds typed prose and highlighted Lean in separate chunks.
+  A prose entry uses `typedBody`. An inline code row carries its own locator.
 - `blueprint-html-cache.json` contains rendered body fragments keyed by
   preview keys for entries that have generated preview bodies and no typed
   body. Some semantic entries, such as source-backed external markup generated
@@ -51,8 +52,8 @@ In practice:
   produced the manifest entry; source location is an explicit result object
   with `{ ok, location, error }`, not an optional field
 - use `Graft.RenderContext.bodyHtml?` when you already know a preview entry and
-  want its rendered statement or proof body, and the HTML cache for its code
-  fragments
+  want its rendered statement or proof body, and `RenderContext.codeHtmlEntries`
+  for its ordered panels
 - keep the manifest and cache from the same generated site; keys are shared,
   but the rendered HTML is not a portable semantic source
 
@@ -509,7 +510,7 @@ candidates and finalizes their nested views and manifest references against one
 resource index, producing the emission-ready semantic manifest/rendered-fragment-cache
 `Files` pair. This is the sole construction path for emission-ready resources.
 A preview key resolves (`PreviewArtifactIndex.resolves`) when it has a manifest
-entry and a body: an HTML cache fragment, typed prose, or, for a code-only
+entry and a body: an HTML fragment, typed prose, a canonical code row or, for a code-only
 preview, every one of its Lean code panels.
 `File.finalizePreviewReferences` first requires every node's default preview
 to resolve, then resolves every relation, group entry and Lean code key against
@@ -532,9 +533,8 @@ editing or mixing generated files by hand is unsupported. Rebuild instead.
 Preview keys are unique within each file; matching keys across the two files
 are expected. A cache key with an empty or whitespace-only body is unavailable.
 Blank detection agrees with the browser's `String.trim()` contract, including
-Unicode whitespace. Typed prose
-and code-only groups omit the cache body. The generator writes a record for
-them only when the occurrence has panel overrides.
+Unicode whitespace. Typed prose, typed panels and code-only groups have no
+cache record.
 
 Source-provenance data also lives in the manifest. Declared source documents
 are exported as `sourceDocuments`. Each manifest entry carries a `sources` array
@@ -650,25 +650,26 @@ When neither facet has a resource, `primaryKey` is null and `bodyless` supplies
 the occurrence metadata and canonical link. The node still participates in
 status, counts and the work queue.
 
-The internal manifest schema is version 41. Lean/VBP manifest readers check the
+The internal manifest schema is version 42. Lean/VBP manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 
-Each preview entry has an ordered `declPopupItems` array. A `leanDecl` entry
-has one row. A code-only block with exclusively external declarations has
-one row per occurrence, in the order of `leanCodePreviewKeys`. Other entries,
-including groups that mix inline and external code, have no rows. A
-diagnostic row occupies its place in the list.
+A canonical Lean panel owns its `declPopupItems` row. Groups carry an empty
+array and select panels in `leanCodePreviewKeys` order. The optional
+`panelOverrides` array pairs a key with a different row for this occurrence.
+Diagnostic rows keep their place in the list.
+A block with prose still opens its prose without fetching linked code.
 
 | `BlueprintDeclPopupItem.kind` | Payload |
 | --- | --- |
 | `snippet` | `fields.locator` identifies the chunk and record. `fields.badge` and `fields.origin` describe this occurrence. |
+| `inlineCode` | `value` locates the inline Lean blocks in the body store. |
 | `missing` | `value` is the written name that could not be resolved. |
 | `renderError` | `fields.written`, `fields.message` and optional `fields.sourceHref` describe the failure. |
 
 The row format follows VIR `json-safe-v1`. Every optional field is present
 as `{kind: "none"}` or `{kind: "some", value: ...}`. The origin link uses
-the literal key `href?`. Only displayed snippet rows require chunks.
+the literal key `href?`. Only snippet and inline code rows require chunks.
 Use `codeData` for the underlying declaration facts, including declarations
 whose preview failed. A row describes one occurrence, so two rows can
 share a locator and display different badges.
@@ -683,16 +684,16 @@ with any other extension has no typed body and keeps its rendered fragment.
 
 Inline popups, child popups, relation panels, template previews and callers
 of `surface.showPreview({previewKey, ...})` share one selection rule. They use
-declaration rows first, then typed prose, then rendered fragments. If a
+ordered code rows first, then typed prose, then rendered fragments. If a
 selected row or typed body fails to load, the surface shows a diagnostic.
 A graph node without an available preview opens nothing.
 
 A code-only block has no body of its own. Its preview comes from its ordered
-Lean panels. When the block has no declaration rows, the fragment renderer
-composes those panels even if the parent has no cache record.
+Lean panels. A rich inline extension outside the Cast subset retains a
+rendered fragment for that panel alone.
 
-Native readers (grafts and Slides) render typed bodies with
-`Graft.RenderContext.bodyHtml?`. Use `ofDataDirectory` for a written site
+Grafts and Slides read the same body and snippet stores as Cast.
+Use `ofDataDirectory` for a written site
 or `ofFiles` for data generated in the same process. Generated data is
 private to one VBP version. Readers trust it and do not repair it.
 
@@ -1258,7 +1259,7 @@ def renderAuditNode
 
 Use `PreviewManifest.File.findEntry?` and `RenderContext.bodyHtml?` when you
 need direct lookup. `PreviewManifest.HtmlCache.File.findHtml?` finds only
-rendered fragments, so it misses prose with a typed body. For
+rendered fragments. Use the context for typed prose and code. For
 client-facing node lists, use `PreviewManifest.File.nodes` or `vbp query labels`.
 `nodeEntries` and `findPrimaryQueryableEntry?` select existing display resources.
 A bodyless occurrence has a node row even when it supplies no preview resource.
@@ -1266,18 +1267,15 @@ For code-only blocks, `RenderContext.bodyHtml?` returns `none`. Use
 `PreviewArtifactIndex.resolves` for availability. Full grafts and Slides require
 every panel in the group. Compact nodes omit the panels.
 
-A declaration can have different badges or source links in two blocks. The
-HTML cache entry for a block may carry `codeOverrides`, an array of
-`[codeKey, html]` pairs for just the panels whose presentation differs.
-Each key must be unique within the entry. Both values must be nonblank strings.
-Omit the field or use an empty array when all panels are shared. An explicit
-`null` is invalid.
-
-Lean grafts and the bundled preview runtime select these fragments automatically. Custom
-renderers should walk `leanCodePreviewKeys` in order, require the matching
-canonical fragments and substitute any override from the selected block.
-Keep the cache's hover table with its fragments. A missing snippet chunk
-does not prevent rendering the complete cached group.
+A declaration can have different statuses or source links in two blocks.
+Each occurrence carries a compact `DeclHeaderBadge` value. The shared Lean
+renderer derives its mark, classes and title from this value. Use
+`RenderContext.codeHtmlEntries` to render the selected facet with the
+appropriate badge, link and adopted docstring policy. The render pass owns
+the hover table. Slides continues this table when rendering the deck.
+For custom HTML output, use a fresh context per document. After rendering
+all its panels, read the state from `ctx.hovers?` and include
+`state.dedup.docJson` in the document's hover data.
 
 `PreviewManifest.Files.writeTo` writes generated data into a data directory,
 with the chunk stores its locators name.

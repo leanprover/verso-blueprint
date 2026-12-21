@@ -36,7 +36,7 @@ deriving Repr, DecidableEq, Inhabited
 def declSnippetStore : ChunkStore :=
   { directory := "snippets", decoder := "VersoBlueprint.DeclSnippet.decodeChunk", chunkPrefix := "decls" }
 
-/-- Typed prose body chunks for site prose popups. -/
+/-- Typed prose and inline Lean chunks for site popups. -/
 def previewBodyStore : ChunkStore :=
   { directory := "bodies", decoder := "VersoBlueprint.PreviewBody.decodeChunk", chunkPrefix := "bodies" }
 

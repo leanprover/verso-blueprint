@@ -93,7 +93,7 @@ private def declSummaryStatusText (item : DeclSummaryItem) : String :=
 private def renderDeclSummaryItems (items : Array DeclSummaryItem) : Array Output.Html :=
   items.map fun item =>
     let view := declarationStatusPresentation item.status item.present
-    let (markSuffix, markSymbol) := declarationStatusMark item.status item.present
+    let mark := view.badge.mark
     -- An axiom's status already says it is axiom-like; its kind would repeat that.
     let kindText :=
       if item.kindText == Data.DeclarationKind.axiom.text && item.status.any (·.isAxiomLike) then ""
@@ -109,13 +109,13 @@ private def renderDeclSummaryItems (items : Array DeclSummaryItem) : Array Outpu
       | none => txt
     -- The ✓ says complete; only other states need a word.
     let statusNode : Output.Html :=
-      if markSuffix == "proved" then .empty else
+      if mark.classSuffix == "proved" then .empty else
         html%{<span class={s!"bp_code_decl_status {view.codeDeclClass}"}>{.text view.summaryText}</span>}
     html%{
       <li class="bp_code_decl_item">
-        <span class={s!"bp_code_decl_mark bp_code_link_status_{markSuffix}"} aria-hidden="true"
-            title={statusMeaning markSymbol}>
-          <span class="bp_code_status_symbol">{.text markSymbol}</span>
+        <span class={s!"bp_code_decl_mark bp_code_link_status_{mark.classSuffix}"} aria-hidden="true"
+            title={mark.meaning}>
+          <span class="bp_code_status_symbol">{.text mark.symbol}</span>
         </span>
         <span class="bp_code_decl_name">{nameNode}</span>
         {if kindText.isEmpty then .empty else
@@ -378,8 +378,8 @@ private def panelStatusNode (items : Array DeclSummaryItem) : Output.Html :=
   let singleView : Option (String × String × String) := match items with
     | #[item] =>
       let view := declarationStatusPresentation item.status item.present
-      let (suffix, symbol) := declarationStatusMark item.status item.present
-      some (suffix, symbol, view.summaryText)
+      let mark := view.badge.mark
+      some (mark.classSuffix, mark.symbol, view.summaryText)
     | _ => none
   let (suffix, symbol, statusText) : String × String × String :=
     if missing > 0 then

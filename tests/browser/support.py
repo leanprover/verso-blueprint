@@ -99,6 +99,36 @@ def wait_for_blueprint_render_api(page: Page) -> None:
     page.evaluate(blueprint_render_api_script("return true;"))
 
 
+def route_rich_code_group(page: Page, key: str, failure: str | None = None) -> None:
+    """Give one mixed group a rich fragment and an occurrence-specific diagnostic."""
+    inline = None
+
+    def rich_member(route):
+        nonlocal inline
+        manifest = route.fetch().json()
+        entries = {row["key"]: row for row in manifest["previews"]}
+        group = entries[key]
+        members = {entries[k]["targetKind"]: k for k in group["leanCodePreviewKeys"]}
+        inline = members["inlineLeanCode"]
+        entries[inline]["declPopupItems"] = []
+        group["panelOverrides"] = [[members["leanDecl"], {"kind": "missing", "value": "OccurrenceOnly"}]]
+        route.fulfill(json=manifest)
+
+    def fragment(route):
+        if failure == "fetch":
+            route.fulfill(status=503, body="unavailable")
+            return
+        html = (
+            '<pre>rich panel</pre><span class="bp_math inline">a^2</span>'
+            '<div class="bp_math display">b^2</div>'
+        )
+        entries = [] if failure == "absent" else [{"key": inline, "html": html}]
+        route.fulfill(json={"entries": entries})
+
+    page.route("**/blueprint-manifest.json", rich_member)
+    page.route("**/blueprint-html-cache.json", fragment)
+
+
 @contextmanager
 def hold_preview_response(page: Page, resource: str, trigger):
     """Run the interaction while a real response is held at the fetch boundary."""

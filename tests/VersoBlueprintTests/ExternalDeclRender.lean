@@ -250,9 +250,9 @@ private def htmlTestContext :
         exports snippet).run {}
     let payloadCount := singleHoverState.dedup.contentId.size
     let previewHtml := Informal.ExternalCode.renderPreviewHtml #[ref, ref] lookupSnippet |>.render
-    let (cacheHtml, cacheHoverState) :=
-      Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[ref, ref] {} lookupSnippet
-    let cacheHtml := cacheHtml.render
+    let (graftHtml, graftHoverState) :=
+      Informal.ExternalCode.renderPreviewHtmlWithHovers #[ref, ref] {} lookupSnippet
+    let graftHtml := graftHtml.render
     let renderPage (decls : Array Informal.Data.ExternalRef) :
         Verso.Doc.Html.HtmlT Verso.Genre.Manual Id Verso.Output.Html :=
       Informal.ExternalCode.renderPanelWithPageHovers
@@ -279,9 +279,9 @@ private def htmlTestContext :
       "Render failed: Ext.external.strategy_render_fail: synthetic render failure"
     let previewErrorHtml :=
       Informal.ExternalCode.renderPreviewHtml #[failedRef] lookupSnippet |>.render
-    let (cacheErrorHtml, _) :=
-      Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[failedRef] {} lookupSnippet
-    let cacheErrorHtml := cacheErrorHtml.render
+    let (graftErrorHtml, _) :=
+      Informal.ExternalCode.renderPreviewHtmlWithHovers #[failedRef] {} lookupSnippet
+    let graftErrorHtml := graftErrorHtml.render
     let (pageErrorHtml, _) :=
       Id.run <| (renderPage #[failedRef] htmlTestContext).run {}
     let pageErrorHtml := pageErrorHtml.render
@@ -289,20 +289,17 @@ private def htmlTestContext :
     pure <|
       payloadCount > 0 &&
       hoverState.dedup.contentId.size == payloadCount &&
-      cacheHoverState.dedup.contentId.size == payloadCount &&
-      pageHtml.contains "data-verso-hover=\"" &&
-      cacheHtml.contains "data-verso-hover=\"" &&
-      !pageHtml.contains "data-bp-external-hover-local=\"" &&
-      !pageHtml.contains "data-bp-external-hover-inline-local=\"" &&
-      !pageHtml.contains "class=\"hover-info\"" &&
+      graftHoverState.dedup.contentId.size == payloadCount &&
+      #[pageHtml, graftHtml].all (fun html =>
+        html.contains "data-verso-hover=\"" &&
+        !html.contains "data-bp-external-hover-local=\"" &&
+        !html.contains "data-bp-external-hover-inline-local=\"" &&
+        !html.contains "class=\"hover-info\"") &&
       !pageHtml.contains "bp_external_decl_footer_status" &&
-      !cacheHtml.contains "data-bp-external-hover-local=\"" &&
-      !cacheHtml.contains "data-bp-external-hover-inline-local=\"" &&
-      !cacheHtml.contains "class=\"hover-info\"" &&
       previewHtml.contains "class=\"hover-info\"" &&
       !previewHtml.contains "data-bp-external-hover-local=\"" &&
       !previewHtml.contains "data-bp-external-hover-inline-local=\"" &&
-      #[previewErrorHtml, cacheErrorHtml, pageErrorHtml].all (fun errorHtml =>
+      #[previewErrorHtml, graftErrorHtml, pageErrorHtml].all (fun errorHtml =>
         errorHtml.contains "bp_external_decl_render_error" && errorHtml.contains expectedError &&
           errorHtml.contains errorFooter && errorHtml.contains "https://example.invalid/Lean.lean#L7")
 
@@ -356,8 +353,13 @@ private def importedSourceLinkControl : CoreM Bool := do
   let options := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate template
   let custom ← Informal.registerExternalRef options workspace reference
   let some range := custom.range? | return false
-  let expected := s!"https://source.example.invalid/{relative}#L{range.pos.line}"
-  return custom.provenance == .inWorkspace `VersoBlueprintTests.SorryImport.Provider relative &&
+  let expected := s!"https://source.example.invalid/{relative}#L{range.start.line + 1}"
+  let fullTemplate := "https://source.example.invalid/{repoRelpath}#L{line}:{column}-L{endLine}:{endColumn}"
+  let fullOptions := options.set `verso.blueprint.externalCode.sourceLinkTemplate fullTemplate
+  let multi := { custom with range? := some ⟨⟨1, 3⟩, ⟨4, 7⟩⟩ }
+  let link ← Informal.resolveExternalRefSourceHref? fullOptions workspace multi
+  return link == some s!"https://source.example.invalid/{relative}#L2:3-L5:7" &&
+    custom.provenance == .inWorkspace `VersoBlueprintTests.SorryImport.Provider relative &&
     custom.selectionRange?.isSome && custom.sourceHref? == some expected
 
 /-- info: true -/
@@ -415,7 +417,7 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
     IO.FS.writeFile md4Main "import MD4Lean\ndef main : IO Unit := pure ()\n"
     IO.FS.writeFile otherMain "def otherEntry : Nat := 2\n"
     IO.FS.writeFile grhMain <|
-      "-- comment\n/- αβγ -/ theorem riemannHypothesis : True := trivial\n" ++
+      "-- comment\n/- α😀 -/ theorem riemannHypothesis : True := trivial\n" ++
       "instance : Inhabited Unit := ⟨()⟩\n" ++
       "def Nat.add : Nat := 0\n" ++
       "def _root_.rootOnly : Nat := 0\n" ++
@@ -457,12 +459,7 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
     let (res2, cache2) ←
       Informal.resolveModuleSourcePath? realRoot [md4Dir] (some grhOlean) `Main
     -- 3. Cache-in-place (`oleanPath? = none`): `selectionRange` on Unicode-prefixed line disambiguates cleanly.
-    let selRange : Lean.DeclarationRange := {
-      pos := { line := 2, column := 18 }
-      charUtf16 := 18
-      endPos := { line := 2, column := 35 }
-      endCharUtf16 := 35
-    }
+    let selRange : Lean.Lsp.Range := ⟨⟨1, 18⟩, ⟨1, 35⟩⟩
     let (res3, cache3) ←
       Informal.resolveModuleSourcePath? realRoot sp none `Main (some `riemannHypothesis) (some selRange)
     -- 4. Stale wrong `.olean` (pointing at MD4Lean) is rescued by `selectionRange` when true file is present.
@@ -484,60 +481,30 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
     --    ambiguous without range -> `(none, false)`; disambiguated with range -> `demo-toml/Main.lean`.
     let (res9a, cache9a) ←
       Informal.resolveModuleSourcePath? realSubRoot [] none `Main
-    let demoBSel : Lean.DeclarationRange := {
-      pos := { line := 1, column := 4 }
-      charUtf16 := 4
-      endPos := { line := 1, column := 9 }
-      endCharUtf16 := 9
-    }
+    let demoBSel : Lean.Lsp.Range := ⟨⟨0, 4⟩, ⟨0, 9⟩⟩
     let (res9b, cache9b) ←
       Informal.resolveModuleSourcePath? realSubRoot [] none `Main (some `demoB) (some demoBSel)
     -- 10. Partial identifier prefix (`riemann` covering first 7 chars of `riemannHypothesis`)
     --     MUST NOT verify or cache `src/Main.lean`.
-    let prefixSel : Lean.DeclarationRange := {
-      pos := { line := 2, column := 18 }
-      charUtf16 := 18
-      endPos := { line := 2, column := 25 }
-      endCharUtf16 := 25
-    }
+    let prefixSel : Lean.Lsp.Range := ⟨⟨1, 18⟩, ⟨1, 25⟩⟩
     let (res10, cache10) ←
       Informal.resolveModuleSourcePath? realRoot sp none `Main (some `riemann) (some prefixSel)
     -- 11. Uncorroborated `instance` keyword without `.olean` anchor or corroborating
     --     `exactName` evidence MUST return `(none, false)`.
-    let instSel : Lean.DeclarationRange := {
-      pos := { line := 3, column := 0 }
-      charUtf16 := 0
-      endPos := { line := 3, column := 8 }
-      endCharUtf16 := 8
-    }
-    let badExtra : Lean.DeclarationRange := {
-      pos := { line := 1, column := 0 }
-      charUtf16 := 0
-      endPos := { line := 1, column := 5 }
-      endCharUtf16 := 5
-    }
+    let instSel : Lean.Lsp.Range := ⟨⟨2, 0⟩, ⟨2, 8⟩⟩
+    let badExtra : Lean.Lsp.Range := ⟨⟨0, 0⟩, ⟨0, 5⟩⟩
     let (res11, cache11) ←
       Informal.resolveModuleSourcePath? realRoot [grhSrcDir] none `Main
         (some `unrelatedInst) (some instSel) #[(`nonexistentDecl, badExtra)]
     -- 12. Columns past the end of line 1 (`-- comment` = 10 chars) wrapping onto line 2
     --     MUST NOT verify `riemannHypothesis` on line 2.
-    let overflowSel : Lean.DeclarationRange := {
-      pos := { line := 1, column := 29 }
-      charUtf16 := 29
-      endPos := { line := 1, column := 46 }
-      endCharUtf16 := 46
-    }
+    let overflowSel : Lean.Lsp.Range := ⟨⟨0, 29⟩, ⟨0, 46⟩⟩
     let (res12, cache12) ←
       Informal.resolveModuleSourcePath? realRoot [grhSrcDir] none `Main
         (some `riemannHypothesis) (some overflowSel)
     -- 13. Conflicting qualified name (`Int.add` against written `Nat.add` on line 4)
     --     MUST NOT match as an exact name; matching `Nat.add` MUST succeed.
-    let natAddSel : Lean.DeclarationRange := {
-      pos := { line := 4, column := 4 }
-      charUtf16 := 4
-      endPos := { line := 4, column := 11 }
-      endCharUtf16 := 11
-    }
+    let natAddSel : Lean.Lsp.Range := ⟨⟨3, 4⟩, ⟨3, 11⟩⟩
     let (res13a, cache13a) ←
       Informal.resolveModuleSourcePath? realRoot [grhSrcDir] none `Main
         (some `Int.add) (some natAddSel)
@@ -546,18 +513,8 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
         (some `Nat.add) (some natAddSel)
     -- 14. Unquoted leading `_root_.` is an absolute qualifier matching only the
     --     full canonical name, while quoted `«_root_»` is a literal namespace.
-    let rootOnlySel : Lean.DeclarationRange := {
-      pos := { line := 5, column := 4 }
-      charUtf16 := 4
-      endPos := { line := 5, column := 19 }
-      endCharUtf16 := 19
-    }
-    let quotedRootSel : Lean.DeclarationRange := {
-      pos := { line := 6, column := 4 }
-      charUtf16 := 4
-      endPos := { line := 6, column := 23 }
-      endCharUtf16 := 23
-    }
+    let rootOnlySel : Lean.Lsp.Range := ⟨⟨4, 4⟩, ⟨4, 19⟩⟩
+    let quotedRootSel : Lean.Lsp.Range := ⟨⟨5, 4⟩, ⟨5, 23⟩⟩
     let (res14a, cache14a) ←
       Informal.resolveModuleSourcePath? realRoot [grhSrcDir] none `Main
         (some `rootOnly) (some rootOnlySel)
@@ -573,18 +530,8 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
     -- 15. A search-path tie-break (`sharedDecl` in both `old-wt` and `new-wt`)
     --     must stay provisional (not cached), and even a pre-cached `old-wt`
     --     path must be rechecked and rejected when `onlyInNew` is looked up next.
-    let sharedSel : Lean.DeclarationRange := {
-      pos := { line := 1, column := 4 }
-      charUtf16 := 4
-      endPos := { line := 1, column := 14 }
-      endCharUtf16 := 14
-    }
-    let onlyNewSel : Lean.DeclarationRange := {
-      pos := { line := 2, column := 4 }
-      charUtf16 := 4
-      endPos := { line := 2, column := 13 }
-      endCharUtf16 := 13
-    }
+    let sharedSel : Lean.Lsp.Range := ⟨⟨0, 4⟩, ⟨0, 14⟩⟩
+    let onlyNewSel : Lean.Lsp.Range := ⟨⟨1, 4⟩, ⟨1, 13⟩⟩
     let (res15Tie, cache15Tie) ←
       Informal.resolveModuleSourcePath? realRoot [oldSrcDir, newSrcDir] (some oldWtOlean) `Main
         (some `sharedDecl) (some sharedSel)
@@ -636,18 +583,8 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
     IO.FS.writeFile oldWeakOlean ""
     IO.FS.writeFile newExactMain "def shared : Nat := 0\ndef       value : Nat := 1\n"
     let realNewExactMain ← IO.FS.realPath newExactMain
-    let shared18Sel : Lean.DeclarationRange := {
-      pos := { line := 1, column := 4 }
-      charUtf16 := 4
-      endPos := { line := 1, column := 10 }
-      endCharUtf16 := 10
-    }
-    let groupValSel : Lean.DeclarationRange := {
-      pos := { line := 2, column := 10 }
-      charUtf16 := 10
-      endPos := { line := 2, column := 15 }
-      endCharUtf16 := 15
-    }
+    let shared18Sel : Lean.Lsp.Range := ⟨⟨0, 4⟩, ⟨0, 10⟩⟩
+    let groupValSel : Lean.Lsp.Range := ⟨⟨1, 10⟩, ⟨1, 15⟩⟩
     -- Cold lookup selects `new-exact/Main.lean` (2 exact vs 1 exact + 1 owner).
     let (res18Cold, cache18Cold) ←
       Informal.resolveModuleSourcePath? realRoot [oldWeakDir, newExactDir] (some oldWeakOlean) `Main
@@ -679,12 +616,7 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
     IO.FS.writeFile newTieOlean ""
     let realOldTieMain ← IO.FS.realPath oldTieMain
     let realNewTieMain ← IO.FS.realPath newTieMain
-    let witnessSel : Lean.DeclarationRange := {
-      pos := { line := 2, column := 4 }
-      charUtf16 := 4
-      endPos := { line := 2, column := 11 }
-      endCharUtf16 := 11
-    }
+    let witnessSel : Lean.Lsp.Range := ⟨⟨1, 4⟩, ⟨1, 11⟩⟩
     Informal.RuntimeCache.storeModuleSourcePath realRoot `Main realOldTieMain
     let res18TieAnchored ←
       Informal.resolveCachedModuleSourcePath? realRoot [oldTieDir, newTieDir] (some newTieOlean) `Main
@@ -792,9 +724,7 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
   let lib := owner / ".lake" / "build" / "lib" / "lean"
   let olean := lib / "Claims.olean"
   let shadow := root / "Claims.lean"
-  let sel : Lean.DeclarationRange := {
-    pos := { line := 1, column := 8 }, charUtf16 := 8
-    endPos := { line := 1, column := 13 }, endCharUtf16 := 13 }
+  let sel : Lean.Lsp.Range := ⟨⟨0, 8⟩, ⟨0, 13⟩⟩
   try
     IO.FS.createDirAll lib
     IO.FS.writeFile olean ""

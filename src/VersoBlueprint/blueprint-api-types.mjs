@@ -171,7 +171,7 @@
 
 /**
  * Status at this occurrence of the declaration.
- * @typedef {{className: string, markSuffix: string, symbol: string, title: string}} BlueprintDeclHeaderBadge
+ * @typedef {"proved" | "awaiting" | "missing" | "axiomLike" | "containsSorry" | "dependsOnSorry" | "sorryDetected" | "unverified"} BlueprintDeclHeaderBadge
  */
 
 /**
@@ -180,8 +180,8 @@
  */
 
 /**
- * Ordered declaration preview row. Only a snippet row requires a chunk load.
- * @typedef {{kind: "snippet", fields: {locator: BlueprintChunkLocator, badge: BlueprintWireOption<BlueprintDeclHeaderBadge>, origin: BlueprintWireOption<BlueprintDeclHeaderOrigin>}} | {kind: "missing", value: string} | {kind: "renderError", fields: {written: string, message: string, sourceHref: BlueprintWireOption<string>}}} BlueprintDeclPopupItem
+ * Ordered code preview row. Snippets and inline code each use a chunk locator.
+ * @typedef {{kind: "snippet", fields: {locator: BlueprintChunkLocator, badge: BlueprintWireOption<BlueprintDeclHeaderBadge>, origin: BlueprintWireOption<BlueprintDeclHeaderOrigin>}} | {kind: "inlineCode", value: BlueprintChunkLocator} | {kind: "missing", value: string} | {kind: "renderError", fields: {written: string, message: string, sourceHref: BlueprintWireOption<string>}}} BlueprintDeclPopupItem
  */
 
 /**
@@ -190,7 +190,8 @@
  *
  * @typedef {Object} BlueprintManifestEntry
  * @property {BlueprintCodeData|null} codeData Declaration status facts for this facet as of generation.
- * @property {BlueprintDeclPopupItem[]} declPopupItems Ordered external declaration rows. When non-empty, popups render only these rows and never fall back to the HTML cache. Other previews, including mixed inline and external groups, have no rows.
+ * @property {BlueprintDeclPopupItem[]} declPopupItems Canonical panel rows. Groups use leanCodePreviewKeys in order.
+ * @property {Array<[string, BlueprintDeclPopupItem]>} [panelOverrides] Only changed occurrences, keyed by panel.
  * @property {BlueprintChunkLocator | null} typedBody Typed prose body in the `bodies` store, or null. It is present when the entry's prose renders faithfully in the browser, and popups then render only this body. Without it, popups use the entry's rendered fragment.
  * @property {string} key Canonical manifest key.
  * @property {"block" | "leanDecl" | "inlineLeanCode" | "citation" | "externalMarkup"} targetKind Target family for interpreting `key` and `label`.
@@ -313,8 +314,7 @@
  *
  * @typedef {Object} BlueprintHtmlCacheEntry
  * @property {string} key Canonical cache key.
- * @property {string} [html] Rendered HTML fragment. Typed prose and code-only groups have a record only for `codeOverrides`.
- * @property {string[][]} [codeOverrides] Two-item `[codeKey, html]` pairs for panels that differ from their canonical fragments.
+ * @property {string} html Rendered fragment for content without a typed renderer.
  */
 
 /**
@@ -464,7 +464,7 @@
  *
  * @typedef {Object} BlueprintManifestFile
  * @property {BlueprintProgress | null} completion Progress across the entire blueprint.
- * @property {41} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {42} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.

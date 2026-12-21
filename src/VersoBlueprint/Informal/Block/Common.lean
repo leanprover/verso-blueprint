@@ -125,34 +125,6 @@ register_option verso.blueprint.foldCodeBlocks : Bool := {
   descr := "Render VersoBlueprint Lean, Rust, and external code panels as collapsed details blocks"
 }
 
-/-- One Lean status mark: its symbol, the status class suffix that colours it, and what it
-means in a few words. -/
-structure StatusKeyEntry where
-  symbol : String
-  classSuffix : String
-  meaning : String
-deriving Repr, Inhabited
-
-/-- Every Lean status mark a page shows, in the order a legend lists them. Headings, rows,
-popups, tooltips and the summary's legend all read their wording here. -/
-def statusKey : Array StatusKeyEntry := #[
-  { symbol := "✓", classSuffix := "proved",
-    meaning := "complete: the Lean code checks, and so does everything it relies on" },
-  { symbol := "◐", classSuffix := "requirements_open",
-    meaning := "the Lean code checks, but something it relies on is unfinished" },
-  { symbol := "⚠", classSuffix := "warning", meaning := "the Lean code is unfinished" },
-  { symbol := "A", classSuffix := "axiom",
-    meaning := "relies on an axiom-like declaration, so it is assumed rather than proved" },
-  { symbol := "!", classSuffix := "missing", meaning := "a Lean declaration named here was not found" },
-  { symbol := "?", classSuffix := "warning", meaning := "the Lean code has not been assessed" },
-  { symbol := "…", classSuffix := "awaiting", meaning := "the declaration awaits capture" },
-  { symbol := "○", classSuffix := "absent", meaning := "no Lean code yet" }
-]
-
-/-- What a status mark means, for its tooltip. -/
-def statusMeaning (symbol : String) : String :=
-  ((statusKey.find? (·.symbol == symbol)).map (·.meaning)).getD ""
-
 /-- The legend of status marks: each symbol, coloured as on the page, and its meaning. -/
 def statusKeyHtml : Output.Html :=
   let items := statusKey.map fun entry => html%{
@@ -176,22 +148,8 @@ def declarationStatusPresentation (status : Option Data.ProvedStatus) (present :
   else {
     summaryText := "awaiting capture"
     externalPanelText := "awaiting capture"
-    externalHeaderText := "awaiting capture"
-    codeDeclClass := "bp_code_decl_status_awaiting"
-    externalDeclClass := "bp_external_decl_awaiting" }
-
-/-- The mark a declaration row shows: its status class suffix and symbol, matching
-the heading marks. -/
-def declarationStatusMark (status : Option Data.ProvedStatus) (present : Bool) : String × String :=
-  match present, status with
-  | false, _ => ("missing", "!")
-  | true, none => ("awaiting", "…")
-  | true, some status =>
-    if status.isMissing then ("missing", "!")
-    else match status with
-      | .proved => ("proved", "✓")
-      | .axiomLike => ("axiom", "A")
-      | _ => ("warning", "⚠")
+    badge := .awaiting
+    codeDeclClass := "bp_code_decl_status_awaiting" }
 
 def externalCodeEntryTitle (found total missing withGaps : Nat) : String :=
   if missing > 0 then

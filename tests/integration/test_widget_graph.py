@@ -8,6 +8,7 @@ from playwright.sync_api import expect
 
 
 ROOT = Path(__file__).resolve().parents[2]
+PROVED_DECLARATION = "Example.«sum.even» — complete: the Lean code checks, and so does everything it relies on"
 
 
 @cache
@@ -130,7 +131,7 @@ def test_split_layout_and_navigation(page):
     run("ide.holdDocument = true; ide.change(2)")
     run("ide.progress(2, [])")
     expect(graph.locator("#graph")).to_have_text("graph 2")
-    expect(doc.get_by_role("button", name="Example.«sum.even» — Proved")).to_be_disabled()
+    expect(doc.get_by_role("button", name=PROVED_DECLARATION)).to_be_disabled()
     run("ide.holdDocument = false; ide.resumeDocument()")
     expect(proof).to_have_attribute("open", "")
     run("ide.restart()")
@@ -257,7 +258,7 @@ def test_widget_graph(page):
     expect(statement.locator("math")).to_have_count(1)
     page.set_viewport_size({"width": 280, "height": 800})
     assert statement.evaluate("el => el.scrollWidth <= el.clientWidth")
-    decl = statement.get_by_role("button", name="Example.«sum.even» — Proved")
+    decl = statement.get_by_role("button", name=PROVED_DECLARATION)
     decl.press("Enter")
     assert run("ide.lastTarget.range.line") == 42
     run("ide.move(12)")
@@ -313,7 +314,7 @@ def test_widget_graph(page):
     expect(doc.locator("math")).to_have_count(1)
     expect(doc.locator('[data-verso-kind="unsupported-extension"]')).to_have_count(0)
     assert doc.evaluate("el => el.scrollWidth <= el.clientWidth")
-    doc.get_by_role("button", name="Example.«sum.even» — Proved").press("Enter")
+    doc.get_by_role("button", name=PROVED_DECLARATION).press("Enter")
     assert run("ide.lastTarget.range.line") == 42
     doc.get_by_text("A sum in", exact=False).last.dblclick()
     assert run("ide.lastTarget.range.start.line") == 22
@@ -384,7 +385,7 @@ def test_widget_graph(page):
     run("ide.change(7)")
     assert abs(doc.bounding_box()["y"] - top) <= 1
     expect(doc).to_be_focused()
-    expect(doc.get_by_role("button", name="Example.«sum.even» — Proved")).to_be_disabled()
+    expect(doc.get_by_role("button", name=PROVED_DECLARATION)).to_be_disabled()
     before = run("ide.jumps")
     page.keyboard.press("Enter")
     assert run("ide.jumps") == before

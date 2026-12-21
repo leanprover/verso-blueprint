@@ -31,17 +31,6 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
     );
   }
 
-  function codeOnlyGroupMemberDiagnosticHtml(parent, key, detail) {
-    return (
-      '<div class="bp_html_cache_preview_notice">' +
-      "<p><strong>Code-only preview group incomplete.</strong></p>" +
-      "<p>Requested preview: <code>" + escapeHtml(parent) + "</code></p>" +
-      "<p>Affected code preview: <code>" + escapeHtml(String(key || "(empty)")) + "</code> (" +
-      escapeHtml(detail) + ")</p>" +
-      "<p>Rebuild the site so the manifest and HTML cache match.</p></div>"
-    );
-  }
-
   export async function resolveBlueprintPreview(previewKey, dataApi) {
     const key = typeof previewKey === "string" ? previewKey.trim() : "";
     if (!key) {
@@ -62,7 +51,7 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
     const manifestEntry = results[0] || null;
     const htmlCacheEntry = results[1] || null;
     const rawHtml = readHtml(htmlCacheEntry);
-    let html = rawHtml.trim() ? rawHtml : "";
+    const html = rawHtml.trim() ? rawHtml : "";
     if (!manifestEntry) {
       return {
         ok: false,
@@ -73,18 +62,6 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
         html: "",
         diagnosticHtml: dataApi.manifestDiagnosticHtml(key)
       };
-    }
-    // A group can have overrides but never needs a parent fragment.
-    if (manifestEntry.codeOnlyPreview === true && dataApi.readHtmlCacheStatus().state === "ready") {
-      const group = await dataApi.resolveCodeGroup(key, manifestEntry, htmlCacheEntry);
-      if (group.reason) {
-        return {
-          ok: false, key, manifestEntry, htmlCacheEntry, html: "",
-          reason: group.reason,
-          diagnosticHtml: codeOnlyGroupMemberDiagnosticHtml(key, group.key, group.detail)
-        };
-      }
-      html = group.fragments.join("\n");
     }
     if (!html) {
       if (semanticOnlyPreviewBodyMissing(manifestEntry, dataApi)) {

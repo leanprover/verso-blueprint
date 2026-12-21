@@ -92,6 +92,7 @@ def main() -> int:
         ("unknown popup row", (0, "kind"), "unknown"),
         ("incomplete locator", (0, "fields", "locator"), {"recordKey": "Foo.bar"}),
         ("untagged badge", (0, "fields", "badge"), None),
+        ("unknown declaration status", (0, "fields", "badge", "value"), "notAssessed"),
         ("missing option value", (0, "fields", "origin"), {"kind": "some"}),
         ("untagged origin link", (0, "fields", "origin", "value", "href?"), "link"),
         ("invalid missing declaration", (2, "value"), 23),
@@ -187,18 +188,18 @@ def main() -> int:
     reject("unknown formalization status", invalid)
 
     def position(data):
-        return data["previews"][primary_index]["codeData"]["externalDecls"][0]["range"]["pos"]
+        return data["previews"][primary_index]["codeData"]["externalDecls"][0]["range"]["start"]
 
-    for field in ("line", "column"):
+    for field in ("line", "character"):
         invalid = deepcopy(manifest)
         del position(invalid)[field]
-        reject(f"missing Lean position {field}", invalid)
+        reject(f"missing LSP position {field}", invalid)
         invalid = deepcopy(manifest)
         position(invalid)[field] = "invalid"
-        reject(f"non-numeric Lean position {field}", invalid)
+        reject(f"non-numeric LSP position {field}", invalid)
     invalid = deepcopy(manifest)
-    invalid["previews"][primary_index]["codeData"]["externalDecls"][0]["range"]["pos"] = [1, 0]
-    reject("obsolete Lean position tuple", invalid)
+    invalid["previews"][primary_index]["codeData"]["externalDecls"][0]["range"]["start"] = [1, 0]
+    reject("obsolete LSP position tuple", invalid)
     print(f"Source schema: {len(cases)} serialized manifests, "
           f"{len(fixture['statusCases'])} status payloads and {rejection_count} rejection cases passed")
     return 0

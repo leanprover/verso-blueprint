@@ -112,12 +112,14 @@ structure PackedChunk where
   json : String
 deriving Repr
 
-/-- Pack bodies into bounded, content-hashed chunks and return each key's locator. -/
-def pack (bodies : Array (String × Array PreviewSource.ManualBlock)) (perChunk : Nat := 32) :
+/-- Append a batch of bodies to the store, returning locators for this batch.
+Each batch starts a fresh chunk so prose never loads highlighted code. -/
+def pack (bodies : Array (String × Array PreviewSource.ManualBlock)) (perChunk : Nat := 32)
+    (previous : Array PackedChunk := #[]) :
     Array PackedChunk × Std.HashMap String ChunkLocator := Id.run do
   let sorted := bodies.qsort (·.1 < ·.1)
   let limit := max 1 perChunk
-  let mut chunks := #[]
+  let mut chunks := previous
   let mut locators := {}
   let mut start := 0
   while start < sorted.size do
@@ -136,17 +138,18 @@ def pack (bodies : Array (String × Array PreviewSource.ManualBlock)) (perChunk 
 Slides and grafts use the generated reader for the same Manual blocks that Cast
 receives in the browser. Reading a saved site requires no traversal state. -/
 
-/-- Typed bodies by record key, from the chunk files of a generated data directory. -/
-def readBodies (dataDir : System.FilePath) (locators : Array ChunkLocator) :
+/-- Load each addressed chunk once for both prose and highlighted inline panels.
+Use the same generated decoder for both. -/
+def loadBodies (locators : Array ChunkLocator) (load : String → IO String) :
     IO (Std.HashMap String (Array PreviewSource.ManualBlock)) := do
   let mut bodies := {}
   let mut read : Std.HashSet String := {}
   for loc in locators do
     if read.contains loc.chunkName then continue
     read := read.insert loc.chunkName
-    let path := dataDir / VersoBlueprint.previewBodyStore.directory / loc.chunkName
-    let json ← IO.ofExcept <| Json.parse (← IO.FS.readFile path)
-    let chunk ← IO.ofExcept <| (readChunk json).mapError (s!"Blueprint body chunk {path}: " ++ ·)
+    let bytes ← load loc.chunkName
+    let chunk ← IO.ofExcept <| (Json.parse bytes >>= readChunk).mapError
+      (s!"Blueprint body chunk {loc.chunkName}: " ++ ·)
     for (key, blocks) in chunk.records do
       bodies := bodies.insert key blocks
   return bodies

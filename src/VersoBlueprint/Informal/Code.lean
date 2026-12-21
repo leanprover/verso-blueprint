@@ -31,10 +31,6 @@ open Lean Lean.Elab
 namespace Informal
 open CodeSummary
 
-private def preservePreviewBlock (container : Verso.Genre.Manual.Block) : Bool :=
-  container.name == ``Manual.InlineLean.Block.lean ||
-    container.name == ``Manual.Block.lean
-
 private partial def previewCodeBlocks
     (id : Verso.Multi.InternalId)
     (blocks : Array (Verso.Doc.Block Verso.Genre.Manual)) :
@@ -45,7 +41,7 @@ private partial def previewCodeBlocks
       | .concat contents =>
         previewCodeBlocks id contents
       | .other container contents =>
-        if preservePreviewBlock container then
+        if LeanCodePreview.isLeanBlock container then
           #[.other { container with id := some id } contents]
         else if contents.isEmpty then
           #[block]

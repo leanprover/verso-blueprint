@@ -58,8 +58,7 @@ def main (args : List String) : IO Unit := do
   let statement : StatementData := {
     heading := { caption := "Lemma", displayLabel := "" }
     label := "sum_even"
-    decls := #[{ name := "Example.«sum.even»", canReveal := true, badge := some {
-      className := "bp_external_decl_proved", markSuffix := "proved", symbol := "✓", title := "Proved" } }]
+    decls := #[{ name := "Example.«sum.even»", canReveal := true, badge := some .proved }]
     blocks := #[.para #[.text "A sum in ", .math .inline "\\mathbb{N}", .text " is even."]] }
   let document : DocumentData := {
     page := {

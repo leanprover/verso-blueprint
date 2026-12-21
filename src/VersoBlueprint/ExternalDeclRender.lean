@@ -101,9 +101,9 @@ abbrev ExternalDeclHeaderBadge := VersoBlueprint.DeclSnippet.DeclHeaderBadge
 
 def ExternalDeclHeaderBadge.renderHtml (badge : ExternalDeclHeaderBadge) : ExternalDeclHtml :=
   .element "span" #[
-    ("class", s!"bp_external_status_badge bp_external_decl_header_status {badge.className} bp_code_link_status_{badge.markSuffix}"),
+    ("class", badge.classes),
     ("title", badge.title)
-  ] (.element "span" #[("class", "bp_code_status_symbol")] (.text badge.symbol))
+  ] (.element "span" #[("class", "bp_code_status_symbol")] (.text badge.mark.symbol))
 
 /-- Where a declaration comes from: a short origin label, its source path and its link.
 Shared with the VIR browser renderer. -/

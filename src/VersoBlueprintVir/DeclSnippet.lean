@@ -78,10 +78,10 @@ private def renderSignatureWrap
 
 private def renderBadge? (badge? : Option DeclHeaderBadge) : ReactM (Option Node) := do
   let some badge := badge? | return none
-  let cls := s!"bp_external_status_badge bp_external_decl_header_status {badge.className} bp_code_link_status_{badge.markSuffix}"
+  let cls := badge.classes
   return some (← jsx%{
     <span key="badge" className={← JsValue.ofString cls} title={← JsValue.ofString badge.title}>
-      <span className="bp_code_status_symbol">{ProofWidgets.Html.text badge.symbol}</span>
+      <span className="bp_code_status_symbol">{ProofWidgets.Html.text badge.mark.symbol}</span>
     </span>
   })
 
@@ -103,16 +103,14 @@ private def renderOrigin? (origin? : Option DeclHeaderOrigin) : ReactM (Option N
       </span>
     })
 
-private def renderDocBlocks?
-    (styles : VersoCast.Renderer.Styles)
-    (renderers : VersoCast.Renderer.Renderers Verso.Genre.Manual)
+private def renderDocBlocks? (cast : CastRenderState)
     (key : String)
     (blocks? : Option (Array (Verso.Doc.Block Verso.Genre.Manual)))
     (wrapDocs : Bool := false) :
     ReactM (Option Node) := do
   let some blocks := blocks? | return none
   if blocks.isEmpty then return none
-  let body ← VersoCast.Renderer.renderBlocks styles blocks { chrome := .bare } renderers
+  let body ← cast.renderBlocks blocks
   if wrapDocs then
     let inner ← jsx%{<div key={← JsValue.ofString s!"{key}:ds"} className="docstring">{pure body}</div>}
     return some (← jsx%{<div key={← JsValue.ofString key} className="docs">{pure inner}</div>})
@@ -128,7 +126,7 @@ private def renderMember
   let sigNode ← match ← cast.highlighter.codeExport exports.tokens exports.code member.signature (some s!"{key}:sig") with
     | some node => pure node
     | none => jsx%{<code key={← JsValue.ofString s!"{key}:sig"} className="hl lean">{ProofWidgets.Html.text member.name}</code>}
-  let docs? ← renderDocBlocks? cast.styles cast.renderers s!"{key}:docs" member.docstring? (wrapDocs := true)
+  let docs? ← renderDocBlocks? cast s!"{key}:docs" member.docstring? (wrapDocs := true)
   match sectionKind with
   | .constructors =>
     let mut children : Array Node := #[
@@ -218,7 +216,7 @@ def renderDeclSnippet
   if let some originNode ← renderOrigin? origin? then
     endChildren := endChildren.push originNode
   let mut bodyChildren : Array Node := #[]
-  if let some docNode ← renderDocBlocks? cast.styles cast.renderers "doc" snippet.docstring? (wrapDocs := false) then
+  if let some docNode ← renderDocBlocks? cast "doc" snippet.docstring? (wrapDocs := false) then
     bodyChildren := bodyChildren.push docNode
   for idx in [:snippet.sections.size] do
     if let some secNode ← renderSection cast exports panelKey snippet.decl rowIdx idx snippet.sections[idx]! then
@@ -245,7 +243,7 @@ def renderDeclSnippet
   jsx%{<div @props={rootProps}>{Js.Array.ofArray rootChildren}</div>}
 
 /-- A complete row ready for Cast. All chunk and record lookups have succeeded. -/
-abbrev LoadedDeclRow := DeclRow (DenseSubVersoExport × ManualDeclSnippet)
+abbrev LoadedDeclRow := DeclRow (DenseSubVersoExport × ManualDeclSnippet) (Array (Verso.Doc.Block Verso.Genre.Manual) ⊕ String)
 
 /-- Render one or more declaration rows (from `.leanDecl` or `codeOnlyPreview` statement popups)
 into a `<ul class="bp_code_hover_list bp_external_decl_list">` React tree with one hoisted
@@ -265,6 +263,16 @@ def renderDeclList
         <li key={← JsValue.ofString key} className="bp_external_decl_item bp_external_decl_item_rendered">
           <div className="bp_external_decl_rendered">{pure declNode}</div>
         </li>
+      })
+    | .inlineCode blocks =>
+      let code ← match blocks with
+        | .inl body => cast.renderBlocks body
+        | .inr html => do
+          let content ← js%{ "__html" := ← JsValue.ofString html }
+          let props ← js%{ "dangerouslySetInnerHTML" := content }
+          jsx%{<div @props={props}></div>}
+      items := items.push (← jsx%{
+        <li key={← JsValue.ofString key} className="bp_inline_code_item">{pure code}</li>
       })
     | .missing written =>
       items := items.push (← jsx%{

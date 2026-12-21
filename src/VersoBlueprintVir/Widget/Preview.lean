@@ -63,7 +63,7 @@ private def renderHeading (title label : String) (decls : Array StatementDecl)
   for (decl, idx) in decls.zipIdx do
     let status := (decl.badge.map (·.title)).getD "Status unknown"
     let title := s!"{decl.name} — {status}"
-    let symbol := (decl.badge.map (·.symbol)).getD "?"
+    let symbol := (decl.badge.map (·.mark.symbol)).getD "?"
     let attrs ← js%{
       "key" := (← JsValue.ofString s!"decl:{idx}"), "title" := (← JsValue.ofString title),
       "className" := (← js#"decl")

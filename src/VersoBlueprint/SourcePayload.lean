@@ -425,10 +425,10 @@ structure ExternalRef where
   -/
   provenance : ExternalDeclProvenance := .unknown
   /--
-  Snapshot of declaration source ranges (if known at registration time).
+  Declaration and name spans in zero-based UTF-16 coordinates, when known.
   -/
-  range? : Option Lean.DeclarationRange := none
-  selectionRange? : Option Lean.DeclarationRange := none
+  range? : Option Lean.Lsp.Range := none
+  selectionRange? : Option Lean.Lsp.Range := none
   /--
   What the declaration is, read from the environment at registration: the same kind
   that inline declarations record.

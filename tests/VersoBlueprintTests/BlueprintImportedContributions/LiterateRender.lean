@@ -44,13 +44,14 @@ def literateBlueprint : BlueprintDocument := .capture
       | throw <| IO.userError "Missing literate declaration data"
     unless code.literateDeclarations.declarations.size == 2 do
       throw <| IO.userError "Declaration index lost a literate theorem"
+    let renderContext ← Graft.RenderContext.ofFiles files
     for decl in #[`inlineAttached, `inlineSecond] do
       let some block := TraversalIndex.InlineCode.forDecl? state `key_theorem decl
         | throw <| IO.userError s!"Missing declaration {decl}"
       let key := TraversalIndex.LeanCodePreviews.lookupInlineKey block.blockId
       let some preview := files.manifest.findEntry? key
         | throw <| IO.userError s!"Missing preview {key}"
-      let some cached := files.htmlCache.findHtml? key
+      let some cached ← renderContext.bodyHtml? preview
         | throw <| IO.userError s!"Missing code HTML {key}"
       unless statement.leanCodePreviewKeys.contains key && preview.sourceLocation.ok &&
           preview.title == "Lean code for key_theorem" && preview.sources == #[source] &&

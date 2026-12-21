@@ -14,7 +14,7 @@ def main (args : List String) : IO Unit := do
     pure <| Json.mkObj [("name", toJson name), ("manifest", toJson snapshot.files.manifest)]
   let popupRows : Array VersoBlueprint.DeclSnippet.DeclPopupItem := #[
     .snippet { chunkName := "decls-0-abc.json", revision := "abc", recordKey := "Foo.bar" }
-      (some { className := "bp_external_decl_ok", markSuffix := "proved", symbol := "✓", title := "complete" })
+      (some .proved)
       (some { origin := "Lean core", text := "Init/Prelude.lean", href? := some "https://example.com" }),
     .snippet { chunkName := "decls-0-abc.json", revision := "abc", recordKey := "Foo.baz" } none none,
     .missing "MissingDecl",
