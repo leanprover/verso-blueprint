@@ -126,14 +126,12 @@ Update or remove each row when the second implementation disappears (see
 
 ### Data Model and Authoring Gaps
 
-- Remove remaining duplicate stored forms and styles:
+- Remove the remaining duplicate data and processing steps
   - dependency graph page JSON repeating preview fields from the manifest
   - server-rendered pages repeating per-link preview attributes and
     code-summary templates repeating manifest declaration data
   - `authoredLabel` duplicating `label`, and graft-only folding flags
     (`foldCodeBlock`, `foldProofBlock`, `relationPanelsOpenOnHover`) on entries
-  - duplicate Blueprint stylesheets until Verso orders inline stylesheets
-    ([`UPC-0027`](./roadmap/cards/UPC-0027-ordered-manual-inline-stylesheets/README.md))
   - repeated traversal-store decoding and validation-message assembly
 - Extend `ProvedStatus.presentation` into a unified node-health record derived
   from `Data.NodeInventory` + external declaration checks.

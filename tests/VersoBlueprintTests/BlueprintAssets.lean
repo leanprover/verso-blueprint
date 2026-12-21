@@ -109,31 +109,33 @@ private def markedBlock : String := mark featureRank ".bp_block {}"
 /-- A project stylesheet that styles Blueprint classes alongside its own. -/
 private def projectSheet : String := ".bp_heading { color: red; }\n.project_note {}"
 
-/-- Blueprint's cascade is fixed by rank, whatever order the stylesheets arrive in, and
-holds only Blueprint's own sheets: Verso's and the project's stay out, even when they
-mention Blueprint classes. -/
-private def cascadeFixture : String :=
-  "\n\n".intercalate [markedTokens, markedShell, markedBlock]
+open Verso.Genre.Manual
 
-/-- info: true -/
-#guard_msgs in
-#eval
-  Informal.PreviewManifest.blueprintCascadeCss
-      #[markedBlock, ".verso {}", projectSheet, markedShell, markedTokens] == cascadeFixture &&
-    Informal.PreviewManifest.blueprintCascadeCss
-      #[markedTokens, projectSheet, markedBlock, ".verso {}", markedShell] == cascadeFixture
+private def cascadeState (sheets : Array String) : TraverseState :=
+  TraverseState.initialize { extraCss := .ofArray (sheets.map CSS.mk) }
 
--- Ranks compare as numbers, not text: rank 10 comes after rank 2.
+private def checkCascade (sheets : Array String) (expected : String) : Bool :=
+  let filename := s!"blueprint-{Informal.SHA256.text expected}.css"
+  let (state, head) := Informal.PreviewManifest.withBlueprintCascade (cascadeState sheets) #[]
+  state.extraDataFiles.size == 1 &&
+    state.extraDataFiles.contains { filename, contents := expected.toUTF8 } &&
+    head.size == 1 && head[0]!.render.contains s!"href=\"-verso-data/{filename}\""
+
+-- The same single file regardless of registration order. Ranks compare as
+-- numbers, ties by content, and duplicate registrations add no extra rules.
 /-- info: true -/
 #guard_msgs in
 #eval
   let late := Informal.Stylesheet.mark 10 ".bp_late {}"
   let early := Informal.Stylesheet.mark 2 ".bp_early {}"
-  Informal.Stylesheet.rank? late == some 10 && Informal.Stylesheet.rank? ".bp_x {}" == none &&
-    Informal.PreviewManifest.blueprintCascadeCss #[late, early] == s!"{early}\n\n{late}"
+  let other := Informal.Stylesheet.mark 2 ".bp_other {}"
+  let fixture := "\n\n".intercalate [markedTokens, markedShell, markedBlock]
+  checkCascade #[markedBlock, ".verso {}", projectSheet, markedShell, markedTokens] fixture &&
+    checkCascade #[markedTokens, projectSheet, markedBlock, ".verso {}", markedShell] fixture &&
+    checkCascade #[late, other, early, other] s!"{early}\n\n{other}\n\n{late}"
 
 -- Every stylesheet Blueprint registers is marked, so none of them is left out of the
--- ordered copy.
+-- ordered file.
 /-- info: true -/
 #guard_msgs in
 #eval
@@ -143,15 +145,22 @@ private def cascadeFixture : String :=
         Informal.ExternalMarkupRender.css]).all
     fun css => Informal.Stylesheet.isMarked css || css == Verso.Genre.Manual.docstringStyle
 
--- The ordered copy goes ahead of the project's own head entries, so a project
--- override placed there still wins a tie against Blueprint's rules.
+-- Keep project and Verso sheets inline, preserve other files and head entries,
+-- and leave the captured traversal unchanged.
 /-- info: true -/
 #guard_msgs in
 #eval
-  let head := Informal.PreviewManifest.withBlueprintCascade
-    #[.raw "<style>.bp_block { color: red; }</style>"] #[".verso {}", markedBlock]
-  head.size == 2 &&
-    head[0]!.render == s!"<style>{markedBlock}</style>" &&
-    head[1]!.render == "<style>.bp_block { color: red; }</style>"
+  let project := Lean.Html.raw "<style>.bp_block { color: red; }</style>"
+  let keep : DataFile := { filename := "project.txt", contents := "custom".toUTF8 }
+  let original := (cascadeState #[".verso {}", markedBlock, projectSheet]).modifyHtmlAssets
+    fun assets => { assets with extraDataFiles := {keep} }
+  let (state, head) := Informal.PreviewManifest.withBlueprintCascade original #[project]
+  let (again, sameHead) := Informal.PreviewManifest.withBlueprintCascade state head
+  original.extraCss.size == 3 && original.extraDataFiles.size == 1 &&
+    state.extraCss == (cascadeState #[".verso {}", projectSheet]).extraCss &&
+    state.extraDataFiles.size == 2 && state.extraDataFiles.contains keep &&
+    head.size == 2 && head[0]!.render.startsWith "<link rel=\"stylesheet\"" &&
+    head[1]!.render == project.render && again == state &&
+    sameHead.map (fun (tag : Lean.Html) => tag.render) == head.map (fun (tag : Lean.Html) => tag.render)
 
 end Verso.VersoBlueprintTests.BlueprintAssets

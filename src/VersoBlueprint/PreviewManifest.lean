@@ -46,6 +46,7 @@ import VersoBlueprint.TeX.Cleanup
 import VersoBlueprint.TeX.Pdf
 import VersoBlueprint.TraversalIndex
 import VersoBlueprint.Stylesheet
+import VersoBlueprint.Util.SHA256
 
 namespace Informal.PreviewManifest
 
@@ -3004,36 +3005,38 @@ def emitBlueprintPreviewData : BlueprintExtraStep := fun preparedState => do
   withTimedBuildProgress cfg.verbose s!"writing {modeDescription} public xref" <|
     emitPublicXref outDir state
 
-/--
-Blueprint's own stylesheets, the ones marked by `Informal.Stylesheet.mark`, in a fixed
-order: by rank, then by content. Emitted last, these win specificity ties against
-Verso's rules. Stylesheets from Verso or the project are left where they are, even
-when they style Blueprint classes.
-
-Verso keeps `extraCss` in a `HashSet` and emits it in hash order, so without this the
-content of one stylesheet decides the cascade order of all the others. `extraCss` cannot
-be rewritten here, so each page carries these rules twice until Verso orders it
-(roadmap card UPC-0027).
--/
-def blueprintCascadeCss (blocks : Array String) : String :=
-  let ranked := blocks.filterMap fun css => (Informal.Stylesheet.rank? css).map (·, css)
-  let ordered := ranked.qsort fun (rank, css) (rank', css') => rank < rank' || (rank == rank' && css < css')
-  "\n\n".intercalate (ordered.map (·.2)).toList
-
-/-- Head entries with Blueprint's ordered stylesheet first. Verso emits `extraHead` after
-its own styles, so Blueprint rules follow Verso's, and a project's own head entries
-still follow Blueprint's and win ties against them. -/
-def withBlueprintCascade (extraHead : Array Html) (extraCss : Array String) : Array Html :=
-  #[Lean.Html.element "style" #[] (.raw (blueprintCascadeCss extraCss))] ++ extraHead
+/-- Move Blueprint's self-contained rules out of Verso's unordered inline styles
+into one file per layout. Verso writes `extraCssFiles` before inline rules, so
+use a data file and place its link after those rules, ahead of project head
+overrides. The page's `base` resolves the link on nested pages too. Only the
+emission copy changes. See UPC-0027. -/
+def withBlueprintCascade (state : TraverseState) (extraHead : Array Html) :
+    TraverseState × Array Html := Id.run do
+  let mut inlineCss := state.extraCss
+  let mut ranked := #[]
+  for sheet in state.extraCss do
+    if let some rank := Informal.Stylesheet.rank? sheet.css then
+      inlineCss := inlineCss.erase sheet
+      ranked := ranked.push (rank, sheet.css)
+  if ranked.isEmpty then return (state, extraHead)
+  let ordered := ranked.qsort fun (rank, css) (rank', css') =>
+    rank < rank' || (rank == rank' && css < css')
+  let contents := ("\n\n".intercalate (ordered.map (·.2)).toList).toUTF8
+  let filename := s!"blueprint-{Informal.SHA256.digest contents}.css"
+  let state := state.modifyHtmlAssets fun assets =>
+    { assets with
+      extraCss := inlineCss
+      extraDataFiles := assets.extraDataFiles.insert { filename, contents } }
+  let link := Lean.Html.element "link" #[("rel", "stylesheet"), ("href", s!"-verso-data/{filename}")] .empty
+  return (state, #[link] ++ extraHead)
 
 /-- Emit only the document/layout pair admitted by the checked boundary. -/
 private def PreparedRendererState.emit (prepared : PreparedRendererState) : EmitM Unit := do
-  let extraHead := withBlueprintCascade prepared.config.extraHead
-    (prepared.state.extraCss.toArray.map (·.css))
+  let (state, extraHead) := withBlueprintCascade prepared.state prepared.config.extraHead
   let config := { prepared.config with extraHead }
   match prepared.mode with
-  | .single => emitHtmlSingle config prepared.text prepared.state
-  | .multi => emitHtmlMulti config prepared.text prepared.state
+  | .single => emitHtmlSingle config prepared.text state
+  | .multi => emitHtmlMulti config prepared.text state
 
 private def emitBlueprintHtml
     (extraSteps : List BlueprintExtraStep)

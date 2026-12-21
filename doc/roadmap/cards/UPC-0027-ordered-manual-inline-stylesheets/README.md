@@ -4,12 +4,12 @@ Status: open
 Kind: upstream-api
 Priority: medium
 Origin: upstream-verso
-Last reviewed: 2026-11-05
+Last reviewed: 2026-12-19
 Owner: none
 Issue: none linked
 PR: none linked
 Upstream timing: next supported-toolchain bump
-Removal target: `Informal.PreviewManifest.blueprintCascadeCss` and its `extraHead` re-emission in `PreparedRendererState.emit`
+Removal target: local cascade ordering in `Informal.PreviewManifest.withBlueprintCascade` once upstream supports the same placement and sharing
 Related cards: UPC-0004, BPC-0001
 
 ## Summary
@@ -26,7 +26,8 @@ can change which rule wins in unrelated stylesheets.
 
 ## Roadmap Decision
 
-Track upstream. Keep the local re-emission until Verso orders `extraCss`.
+Keep tracking order upstream. Blueprint can already share its rules across
+pages. A replacement must preserve ordering, file sharing and project overrides.
 
 ## Reproduction Status
 
@@ -41,8 +42,10 @@ across 21 pages showed the effect.
 The same `HashSet` holds styles contributed by Verso features, by Blueprint
 block and command descriptors, and by downstream projects. An insertion-ordered
 collection that still removes duplicates would preserve the current
-deduplication. `TraverseState` has a private constructor, so extensions cannot
-reorder `extraCss` before emission.
+deduplication. The public `TraverseState.modifyHtmlAssets` lets an extension
+remove its own rules before emission. It cannot order the remaining set.
+Verso writes ordinary `extraCssFiles` before all inline rules, which would
+let Verso rules win ties against Blueprint.
 
 ## Scope Boundary
 
@@ -59,12 +62,14 @@ duplicates are still removed.
 
 - `feat/visual-design` commit 915dad9c: `fix: emit Blueprint styles in a fixed
   cascade order`.
-- `VersoBlueprintTests.BlueprintAssets` pins the local order.
+- `VersoBlueprintTests.BlueprintAssets` pins the local order and project overrides.
+- `test_manual_pages_share_the_ordered_blueprint_stylesheet` checks that root
+  and nested pages load the same file without inline copies.
 
 ## Current Workaround
 
-`PreparedRendererState.emit` appends one `<style>` element with every Blueprint
-stylesheet, in sorted order, to `extraHead`, which Verso writes after all
-`extraCss` blocks. Each page therefore carries the Blueprint rules twice: the
-starter Addition page grew from 210 KB to 268 KB. Delete the re-emission and
-`blueprintCascadeCss` once Verso orders `extraCss`.
+`PreparedRendererState.emit` uses `withBlueprintCascade` to move marked rules
+into one content-addressed file via `extraDataFiles`. The first `extraHead`
+entry links it after Verso's inline rules and before the project's own head
+entries. Each HTML layout shares one stylesheet. Each additional page
+needs only a link to it.
