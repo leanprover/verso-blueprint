@@ -7,6 +7,7 @@ import Lean
 import VersoBlueprint.Validation.Semantic
 import VersoBlueprint.Validation.Lean
 import VersoBlueprint.Translations
+import VersoBlueprint.Realizations.Assessment
 import VersoBlueprintTests.SorryImport.PrivateProvider
 
 /-! Structural Merkle fingerprint controls. These test deterministic structure,
@@ -78,6 +79,42 @@ run_cmd liftCoreM do
       required := #[relationReview] }]
     requirements := input.requirements.push (producer `alignmentReview {
       key := relationReview, expected := .review `statementAgreement `mockReviewer }) }
+  -- The same object can be checked locally and selected by a durable review.
+  let asFresh (i : Translations.Input) : Translations.Input := { i with
+    bindingInputs := #[]
+    requirements := i.requirements.map fun r =>
+      if r.value.key == check then { r with provenance.generated := true } else r }
+  let fresh := ({} : Std.HashSet RequirementKey).insert check
+  let localOnly := asFresh input
+  ensure (!(localOnly.renderDemand fresh).contains object &&
+      (localOnly.renderDemand {}).contains object &&
+      ((asFresh (inputWithRole .semantic)).renderDemand fresh).contains object &&
+      (input.renderDemand fresh).contains object)
+    "Only a fresh native check without another content consumer may skip its descriptor"
+  for name in #[statementContext, sourceContext] do
+    let explicit := { localOnly with bindingInputs := #[producer `explicit {
+      subject := check.subject, name, content := "Conflicting descriptor" }] }
+    ensure ((explicit.renderDemand fresh).contains object)
+      "A supplied descriptor must still be checked against the native provider"
+  let supplied := { localOnly with evidence := #[producer `prior {
+    id := `old, requirement := check, binding := "old"
+    observation := .check { validator := statementValidator, declaration := some object, outcome := .failed } }] }
+  ensure ((supplied.renderDemand fresh).contains object)
+    "A fresh observation must not bypass an existing evidence binding"
+  let foreignContext : Realizations.Context := ⟨some `isabelle, `goldenProject⟩
+  let foreignObject : ObjectKey := ⟨foreignContext, object.native⟩
+  let mixed := inputWithRole .semantic
+  let mixed := { mixed with
+    objects := mixed.objects.push (producer `foreignObject { key := foreignObject, resolution := .resolved })
+    realizations := mixed.realizations.map fun record =>
+      if record.value.key == additionalSource then
+        { record with
+          value.context := foreignContext
+          value.body := .materialized #[{ object := foreignObject, projection := .statement }] #[] }
+      else record }
+  let demand := (asFresh mixed).renderDemand fresh
+  ensure (demand.size == 1 && demand.contains object)
+    "Foreign endpoints must not count toward Lean fingerprint demand"
   let .ok targetBinding := Translations.admit (inputWithRole .semantic)
     | throwError "Target endpoint failed golden admission"
   let .ok contextBinding := Translations.admit (inputWithRole .context)
@@ -236,6 +273,12 @@ run_cmd liftCoreM do
     | .ok digest => pure digest
     | .error diagnostic => throwError s!"Unexpected semantic context error: {repr diagnostic}"
 
+  let availability ← Semantic.newAvailabilityCheck
+  ensure ((← availability .statement project roots).isNone &&
+    (← availability .implementation project roots).isNone)
+    "Available dependencies were rejected during render"
+  ensure ((← availability .implementation project #[`Missing.SemanticFingerprintRoot, diamond]).any
+    (·.code == "semantic-context-unavailable")) "Missing root passed availability checking"
   let first ← getContext session project roots
   ensure (first.utf8ByteSize == 64) "Semantic context must remain a fixed-size digest"
   let firstSizes ← session.sizes
@@ -272,6 +315,8 @@ run_cmd liftCoreM do
     | .ok _ => throwError "A semantic session was reused across checked environments"
     | .error diagnostic =>
       ensure (diagnostic.code == "semantic-session-mismatch") "Wrong stale-session diagnostic"
+    ensure ((← availability .implementation project roots).any
+      (·.code == "semantic-session-mismatch")) "Availability reused a different environment"
     let newEnvironmentSession ← Semantic.newSession
     ensure ((← getContext newEnvironmentSession project roots) == first)
       "An unrelated declaration changed the selected semantic digest"
@@ -471,7 +516,7 @@ run_cmd liftTermElabM do
         let warmSizes ← session.sizes
         let nextValid := names[i + 1]!
         -- Root validation fails before traversal. The hidden-dependency test
-        -- below exercises rollback after collecting new expressions.
+        -- below exercises rollback after discovering new declarations.
         let bad ← session.context project #[nextValid, `Missing.DeltaRollbackRoot] .implementation
         ensure (!bad.isOk) "Missing second root in warm multi-root request was accepted"
         ensure ((← session.sizes) == warmSizes)
@@ -505,8 +550,8 @@ run_cmd liftTermElabM do
   finally
     setEnv original
 
--- Late dependency failure during BFS (after at least one entry and its
--- expressions are collected in request-local deltas) must fail closed on a
+-- Late dependency failure during BFS (after at least one entry has
+-- been discovered in this request) must fail closed on a
 -- hidden imported dependency, leave committed warm caches unchanged, and allow
 -- a subsequent valid retry to match a fresh session.
 private unsafe def withExportedPrivateProvider (action : CoreM Unit) : CoreM Unit := do
@@ -544,17 +589,39 @@ private unsafe def withExportedPrivateProvider (action : CoreM Unit) : CoreM Uni
   addDecl <| .defnDecl {
     name := failingRoot, levelParams := [], type := mkConst ``Nat
     -- Place `validHelper` after `hiddenName` so the LIFO BFS stack visits and
-    -- encodes `validHelper` first (`collected=1`, populating request-local
+    -- discovers `validHelper` first (`collected=1`, populating request-local
     -- deltas) before hitting the unavailable imported body of `hiddenName`.
     value := mkApp2 (mkConst ``Nat.add) (mkConst hiddenName) (mkConst validHelper)
     hints := .abbrev, safety := .safe }
+  -- A fresh native check can skip encoding, but must publish the same
+  -- transitive source failure as the reusable assessment.
+  withEnv ((← getEnv).setMainModule `LateRollback) <| Meta.MetaM.run' <| Term.TermElabM.run' do
+    addDeclarationRanges failingRoot { range := default, selectionRange := default }
+    let node := `hiddenDependency
+    let source : Informal.SourceData.SourceSelection := {
+      destination := ⟨⟨node, project, `lean⟩, none⟩
+      document := ⟨⟨some `lean, project⟩, "LateRollback.lean"⟩
+      source := .found { path := "LateRollback.lean", range := default }
+      payload := .leanInline { moduleName := ← getMainModule, definedDefs := #[{ kind := .defn, name := failingRoot }] } }
+    let some _ ← Informal.Environment.contribute node {
+        introduces := true, kind := some .definition, sources := #[source] }
+      | throwError "Hidden dependency registration failed"
+    let .ok eager ← Informal.Realizations.Assessment.run | throwError "Unavailable dependency rejected capture"
+    let _ ← Informal.Realizations.Assessment.elabRender fun projected => do
+      unless projected.registry.bindingInputs.size < eager.registry.bindingInputs.size &&
+          projected.sourceDiagnostics == eager.sourceDiagnostics &&
+          projected.sourceDiagnostics.nodes.any (fun (label, issue) =>
+            label == node && issue.subject == hiddenName.toString && issue.code == "semantic-context-unavailable") do
+        throwError "Rendering omitted a hidden imported dependency diagnostic"
+      return mkConst ``Unit.unit
+    pure ()
   let session ← Semantic.newSession
   let .ok _ ← session.context project #[warmBase] .implementation
     | throwError "Warm base capture failed"
   let warmSizes ← session.sizes
   ensure (warmSizes.1 > 0 && warmSizes.2 > 0) "Warm base did not populate semantic caches"
   -- `failingRoot` and `validHelper` both have available bodies, so BFS collects
-  -- at least one entry and its expressions before reaching `hiddenName`.
+  -- at least one entry before reaching `hiddenName`.
   let checkFailure (res : Except Informal.Realizations.Diagnostic String) : CoreM Unit := do
     match res with
     | .ok _ => throwError "Hidden imported dependency was unexpectedly accepted"
@@ -565,6 +632,11 @@ private unsafe def withExportedPrivateProvider (action : CoreM Unit) : CoreM Uni
         s!"Unexpected diagnostic subject: {diagnostic.subject}"
       ensure (diagnostic.message == "Imported semantic dependency body is unavailable")
         s!"Unexpected diagnostic message: {diagnostic.message}"
+  let availability ← Semantic.newAvailabilityCheck
+  for _ in [:2] do
+    let some diagnostic ← availability .implementation project #[failingRoot]
+      | throwError "A failed availability check cached partial success"
+    checkFailure (.error diagnostic)
   checkFailure (← session.context project #[failingRoot] .implementation)
   ensure ((← session.sizes) == warmSizes)
     "Late dependency failure leaked partial entries into committed semantic caches"

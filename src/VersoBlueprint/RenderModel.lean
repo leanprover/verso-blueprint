@@ -40,16 +40,10 @@ def RenderModel.fromJsonString! (serialized : String) : RenderModel :=
   | .error error => panic! s!"Invalid Blueprint render model: {error}"
   | .ok model => model
 
-/-- Capture runtime data without carrying a Lean environment into the generator. -/
-elab "blueprint_render_model%" : term => do
-  Environment.reportImportedConflicts
-  let externalDeclSnippets ← checkedExternalDeclSnippetStore
+private def elabRenderModel (externalDeclSnippets : DeclSnippet.RenderExternalDeclSnippets)
+    (snapshot : Realizations.Assessment.Snapshot) : Lean.Elab.Term.TermElabM Expr := do
   let env ← getEnv
   let state := Environment.informalExt.getState env
-  let snapshot ← Realizations.Assessment.run
-  let snapshot ← match snapshot with
-    | .ok snapshot => pure snapshot
-    | .error issues => throwError m!"Cannot capture Blueprint realization state: {repr issues}"
   let (completion, frontier, realizationDocuments) := snapshot.completionWithFrontier
   let actionableStages := frontier.actionableStageMap
   let assessments := snapshot.assessmentMap
@@ -98,6 +92,11 @@ elab "blueprint_render_model%" : term => do
   let serialized := (toJson model).compress
   Lean.Elab.Term.elabTerm (← `(RenderModel.fromJsonString! $(quote serialized))) none
 
+/-- Capture runtime data without carrying a Lean environment into the generator. -/
+elab "blueprint_render_model%" : term => do
+  Environment.reportImportedConflicts
+  let externalDeclSnippets ← checkedExternalDeclSnippetStore
+  Realizations.Assessment.elabRender (elabRenderModel externalDeclSnippets)
 
 def RenderModel.resolveStatementBlocks? (model : RenderModel) (ref : StatementBlocksRef) :
     Option Realizations.Capture.PreparedBlocks :=

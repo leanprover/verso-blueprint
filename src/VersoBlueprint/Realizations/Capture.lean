@@ -833,12 +833,8 @@ private def entries [BEq κ] [Hashable κ] (answers : Std.HashMap κ α) : Array
 initialize registerTraceClass `blueprint.capture.inspection
 initialize registerTraceClass `blueprint.capture.docstring
 
-/-- One effect scope for all providers, including dependent expected goals.
-The supplied reader is a byte-reading seam for tests, not a native-success hook.
-Physical reads are shared for authored external documents. Lean observations
-come from the compiled environment.
-Environment, metavariables and info state are restored even on exceptions. -/
-def observe (p : Plan) (readFile : System.FilePath → IO String := IO.FS.readFile) :
+private def observeCore (p : Plan) (readFile : System.FilePath → IO String)
+    (demand? : Option (Facts → Except (Array Diagnostic) (Std.HashSet ObjectKey))) :
     TermElabM (Except (Array Diagnostic) Observations) := withObservationState do
     let snapshot ← liftM <| IO.mkRef (#[] : Array (System.FilePath × String))
     let reader (path : System.FilePath) : IO String := do
@@ -850,6 +846,7 @@ def observe (p : Plan) (readFile : System.FilePath → IO String := IO.FS.readFi
       snapshot.modify (·.push (physical, text))
       return text
     let semantics ← NativeLean.newSemanticContext
+    let checkAvailability ← NativeLean.Semantic.newAvailabilityCheck
     let inspection ← Data.newSorryInspectionSession
     let preparedBatch ← liftM <| IO.mkRef false
     let documents ← liftM <| IO.mkRef ({} : Std.HashMap DocumentRequest (Document × Array Diagnostic))
@@ -869,11 +866,13 @@ def observe (p : Plan) (readFile : System.FilePath → IO String := IO.FS.readFi
       native := fun job => answerOnce native job do
         match ← request job with
         | .error issue => pure (.error issue)
-        | .ok request => NativeSource.prepare request semantics
+        | .ok request => if demand?.isSome then NativeSource.identify request
+                         else NativeSource.prepare request semantics
       documented := fun job => answerOnce documented job do
         match ← request job with
         | .error issue => pure (.error issue)
-        | .ok request => NativeSource.prepareDocumented request semantics compileDocstring
+        | .ok request => if demand?.isSome then NativeSource.identifyDocumented request compileDocstring
+                         else NativeSource.prepareDocumented request semantics compileDocstring
       check := fun job => answerOnce checks job do
         unless ← preparedBatch.get do
           NativeLean.prepareDeclarations inspection p.scheduledChecks
@@ -888,15 +887,54 @@ def observe (p : Plan) (readFile : System.FilePath → IO String := IO.FS.readFi
     -- Its temporary inventory is not admitted and never escapes this boundary.
     match ← (assemble providers p).run with
     | .error issues => return .error issues
-    | .ok _ =>
+    | .ok inventory =>
       if ← isTracingEnabledFor `blueprint.capture.inspection then
         let work ← inspection.work
         trace[blueprint.capture.inspection] "Declaration inspections: {work.declarationInspections}; dependency edge visits: {work.edgeVisits}; certificate scans: {work.certificateScans}"
+      -- The inventory contains all source associations, observations, and use edges.
+      -- Only the private render path may defer encoding their semantic descriptors.
+      let mut nativeEntries := entries (← native.get)
+      if let some planDemand := demand? then
+        let demand ← match planDemand inventory with
+          | .ok demand => pure demand
+          | .error issues => return .error issues
+        let finish (source : NativeSource.Prepared) : CoreM NativeSource.Prepared := do
+          if demand.contains source.declaration then
+            return ← source.withSemantics semantics
+          let project := source.declaration.context.project
+          let statement ← checkAvailability .statement project #[source.canonical]
+          let value ← checkAvailability .implementation project #[source.canonical]
+          return { source with semanticDiagnostics := canonical (statement.toArray ++ value.toArray) }
+        nativeEntries ← nativeEntries.mapM fun entry => do
+          let .ok source := entry.result | return entry
+          return { entry with result := .ok (← liftM (finish source)) }
+        trace[blueprint.capture.inspection] "Native objects selected for fingerprints: {demand.size}"
       return .ok {
-        documents := entries (← documents.get), native := entries (← native.get)
+        documents := entries (← documents.get), native := nativeEntries
+        -- Replay consumes the compiled comment and owner here. Native
+        -- contracts select their declarations through nativeEntries.
         documented := entries (← documented.get)
         checks := entries (← checks.get), specifications := entries (← specifications.get)
         goals := entries (← goals.get), expected := entries (← expected.get) }
+
+/-- One effect scope for all providers, including dependent expected goals.
+The supplied reader is a byte-reading seam for tests, not a native-success hook.
+Physical reads are shared for authored external documents. Lean observations
+come from the compiled environment.
+Environment, metavariables and info state are restored even on exceptions. -/
+def observe (p : Plan) (readFile : System.FilePath → IO String := IO.FS.readFile) :
+    TermElabM (Except (Array Diagnostic) Observations) :=
+  observeCore p readFile none
+
+/-- Internal render hook. Both callbacks are trusted. They must not save the
+facts or embed transient bindings in the term. Use `observe` or `collect` for
+reusable observations or standalone inventories with full descriptors. -/
+def elabProjection (raw : Raw)
+    (demand : Facts → Except (Array Diagnostic) (Std.HashSet ObjectKey))
+    (render : Facts → CaptureM Expr) : CaptureM Expr := do
+  let p := plan raw
+  let answers ← ExceptT.mk (observeCore p IO.FS.readFile (some demand))
+  render (← full (replay p answers))
 
 /-- Collect checked source facts without resolving policies or admitting a registry.
 Use replay directly when working with recorded provider answers. -/

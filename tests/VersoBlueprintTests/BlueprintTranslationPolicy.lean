@@ -7,6 +7,7 @@ import VersoBlueprint.Realizations.Completion
 import VersoBlueprint.Informal.RealizationDisplay
 import VersoBlueprintTests.BlueprintRealizations
 import VersoBlueprint.Realizations.Assessment
+import VersoBlueprint.Realizations.Authoring
 import VersoBlueprintTests.BlueprintTranslationPolicy.DependencyOwner
 
 namespace VersoBlueprintTests.BlueprintTranslationPolicy
@@ -536,6 +537,55 @@ The computational definition statement.
 
 private def verify (condition : Bool) (message : MessageData) : TermElabM Unit :=
   unless condition do throwError message
+
+-- The only durable consumer of this definition is a policy-generated
+-- correspondence. Change its body in a second environment with the same
+-- declaration identity, prose, review and source association.
+run_cmd liftTermElabM do
+  let node := `policyBodyChange
+  let decl := `PolicyProject.bodyChange
+  let review := Policies.reviewKey (key node .statement) `statement_correspondence `MockReviewer
+  let evaluate (value : Nat) (prior : Option String) : TermElabM String := withoutModifyingEnv do
+    addDecl <| .defnDecl {
+      name := decl, levelParams := [], type := mkConst ``Nat, value := mkNatLit value
+      hints := .abbrev, safety := .safe }
+    addDeclarationRanges decl { range := default, selectionRange := default }
+    let text ← Environment.sourceAt node policy.sourceOrigin (some `statement) none `verso
+      (.text "A constant.") (← getRef)
+    let code ← Environment.sourceAt node policy.targetOrigin none (some `lean) `lean
+      (.leanInline { moduleName := ← getMainModule, definedDefs := #[{ kind := .defn, name := decl }] })
+      (← getRef)
+    let some _ ← Environment.contribute node {
+        introduces := true, kind := some .definition, sources := #[text, code] }
+      | throwError "Policy test registration failed"
+    Authoring.configureProject policy.targetOrigin
+    if let some binding := prior then
+      Authoring.stage `approval {
+        reviews := #[{
+          id := `approval, requirement := review, binding
+          observation := { criterion := `statement_correspondence, reviewer := `MockReviewer, outcome := .passed } }]
+        reviewSelections := #[{ requirement := review, judgment := some `approval }] }
+    let .ok eager ← Assessment.run | throwError "Policy assessment failed"
+    let some binding := eager.registry.bindingFor review | throwError "Missing policy review binding"
+    verify (!eager.uses.any (·.source == node)) "The review must be the only reason to fingerprint"
+    let evidence (snapshot : Assessment.Snapshot) := Id.run do
+      let (_, frontier, _) := snapshot.completionWithFrontier
+      return (frontier.requirements.find? (·.key == review)).map (·.evidence)
+    let _ ← Assessment.elabRender fun projected => do
+      verify (projected.registry.bindingFor review == some binding &&
+          toJson (evidence projected) == toJson (evidence eager))
+        "Rendering lost the policy-selected binding or changed published review evidence"
+      if let some old := prior then
+        let some #[row] := evidence projected | throwError "Missing selected review"
+        verify (row.current == (old == binding) && (row.current || row.mismatch == DiagnosticCode.staleContent))
+          "The published review did not follow the selected body"
+      return mkConst ``Unit.unit
+    return binding
+  withOptions (·.set `verso.blueprint.policies (toJson #[policy]).compress) do
+    let original ← evaluate 1 none
+    let same ← evaluate 1 (some original)
+    let changed ← evaluate 2 (some original)
+    verify (original == same && original != changed) "Changing only the implementation must stale the review"
 
 private def captureRaw (raw : Capture.Raw) (policies : Array TranslationPolicy := #[]) : TermElabM Assessment.Snapshot := do
   match (← Capture.collect raw).bind (Elaboration.evaluate · policies) with

@@ -46,6 +46,15 @@ track open design work on source relocation and shared prerequisite queries.
   backing array. Verify the test detects a deliberately retained reference to
   the committed cache during insertion.
 
+- [ ] **Measure render cost on densely linked blueprints.** Count how many
+  declarations still need fingerprints for dependency selections when most
+  nodes cite earlier work. Compare capture time and peak memory with full
+  assessment and verify that all selected bindings match.
+- [ ] **Measure repeated walks through unavailable imports.** Exercise many
+  declarations that share a hidden dependency. Check that each still reports
+  the right source diagnostic and that failed walks cannot seed a successful
+  cache entry or affect a retry in another environment.
+
 ### Verification of Accepted Blueprint Data
 
 The verification lane owns proofs connecting identified contribution evidence
