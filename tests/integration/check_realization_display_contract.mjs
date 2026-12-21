@@ -16,7 +16,7 @@ const check = {
 };
 const missing = { status: "pending", codes: ["witness-unavailable"], blockedBy: [] };
 const manifest = {
-  vbpInternalSchemaVersion: 42, offsiteOrder: [],
+  vbpInternalSchemaVersion: 41, offsiteOrder: [],
   completion: { blueprint: { satisfied: 1, total: 3 }, nodes: { satisfied: 0, total: 1 }, unassessedNodes: 0 },
   groups: [], previews: [], realizationDocuments: [], sourceDocuments: [], texPrelude: "",
   frontier: {

@@ -125,7 +125,7 @@ if ("authored" in realizedLink.spec) {
   void [invalidRole, invalidStanding];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 42, offsiteOrder: [], completion: null,
+  vbpInternalSchemaVersion: 41, offsiteOrder: [], completion: null,
   nodes: [row], previews: [], groups: [], realizationDocuments: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{
