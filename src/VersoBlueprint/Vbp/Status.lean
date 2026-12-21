@@ -209,7 +209,7 @@ def nodeCompactJson (index : ManifestIndex) (row : NodeRow)
     if edge.defaultVisible && edge.authoredSelector.node == row.label && !seenUsedBy.contains edge.source.node then
       seenUsedBy := seenUsedBy.insert edge.source.node
       usedByLabels := usedByLabels.push (nameJson edge.source.node)
-  return responseJson <| nodeSummaryFields node entry ++ [
+  return responseJson <| nodeSummaryFields index node entry ++ [
     ("sourceLocation", sourceLocation),
     ("sources", sources),
     ("statementUses", Json.arr (node.statementUses.map useRefJson)),

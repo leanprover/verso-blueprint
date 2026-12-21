@@ -152,7 +152,6 @@ private def sampleUnfinalizedReferenceManifest : ManifestFile := withNodeRows {
       kind := some .theorem
       title := "Reference source"
       parent := some (label "reference_group")
-      parentTitle := some "Reference group"
       leanCodePreviewKeys := #[
         "lean:Valid",
         "lean:MissingManifest",
@@ -942,6 +941,32 @@ private def queryExamples : List (String × List String) := [
               !jsonArrayHasStringField labels "label" "addition_spec"
         | none => false
     | .error _ => false
+
+-- The group title lives only in the catalog: a bodyless member is found by it,
+-- and the CLI reports it as `parentTitle`.
+/-- info: true -/
+#guard_msgs in
+#eval
+  show Bool from
+    let member := label "bodyless_member"
+    let group := label "commutative_group"
+    let manifest := { sampleManifest with
+      groups := #[{ label := group, title := "Commutative laws", declared := true }]
+      nodes := sampleManifest.nodes.push {
+        label := member, assessment := none
+        bodyless := some { label := member, title := "Bodyless member", parent := some group } } }
+    let found := match executeQuery manifest ["search", "commutative laws"] with
+      | .ok json =>
+        match jsonArrayField? json "labels" with
+        | some labels =>
+          jsonArrayHasStringField labels "label" "bodyless_member" &&
+            !jsonArrayHasStringField labels "label" "addition_assoc"
+        | none => false
+      | .error _ => false
+    let reported := match executeQuery manifest ["node", "bodyless_member"] with
+      | .ok json => jsonStringField? json "parentTitle" == some "Commutative laws"
+      | .error _ => false
+    found && reported
 
 /-- info: true -/
 #guard_msgs in

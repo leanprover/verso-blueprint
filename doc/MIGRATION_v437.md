@@ -205,7 +205,7 @@ After upgrading, `lake exe vbp query work-queue` can shrink even when the same t
 - **Blocked native nodes** whose prerequisites lack complete native contracts (for example, a prose-only prerequisite or an unfinished proof-axis dependency) are omitted from `query work-queue` when no sibling native check is ready. The blocker remains visible on the node's own status report.
 - **Missing or unusable external declarations** appear in `frontier.sourceDiagnostics` and no longer create a ready queue step. Summary group health and coverage count these unfinished checks as blocked when the node has no other ready native work.
 
-The current internal manifest schema is **42** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
+The current internal manifest schema is **43** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
 
 `vbp query frontier` review paths now reach the review requirement itself.
 Use the action's requirement key for identity. Its subject supplies the relation. The
@@ -811,3 +811,15 @@ A block's own location and the declarations it cites remain independent.
 Source link templates keep one-based line numbers. Column placeholders
 now count UTF-16 code units, which changes offsets after characters outside
 the basic multilingual plane.
+
+## Group titles in manifest schema 43
+
+Rebuild with `lake exe vbp build`. Manifest entries and bodyless node rows no
+longer store `parentTitle`; the group's title lives only in `file.groups`.
+`vbp query` still reports `parentTitle`, read from the catalog.
+
+- Replace `entry.parentTitle` or `node.parentTitle` with
+  `index.parentTitle? node`. It reads the group catalog without building
+  the dependency panels.
+- Replace `node.matchesText query` with `index.nodeMatchesText node query`,
+  which also searches the group title.

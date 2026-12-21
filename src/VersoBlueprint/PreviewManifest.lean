@@ -615,7 +615,7 @@ def manifestFilename : String := "blueprint-manifest.json"
 def htmlCacheFilename : String := "blueprint-html-cache.json"
 
 /-- Internal format marker for generated manifests. -/
-def manifestInternalSchemaVersion : Nat := 42
+def manifestInternalSchemaVersion : Nat := 43
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -794,8 +794,6 @@ structure NodeOccurrenceMetadata extends Informal.BlockMetadata where
   title : String
   /-- Canonical link target for the rendered informal node. -/
   href : Option String := none
-  /-- Resolved display title for the parent/group, if any. -/
-  parentTitle : Option String := none
 deriving Inhabited, Repr, ToJson, FromJson
 
 /--
@@ -1274,6 +1272,13 @@ def Index.panels (index : Index) (label : Name) : Panels :=
 def Panels.siblings? (panels : Panels) (label : Name) : Option GroupRelation :=
   panels.group?.map fun group => { group with entries := group.entries.filter (·.label != label) }
 
+/-- Display title of the node's group, read from the group catalog without
+building the dependency panels. -/
+def Index.parentTitle? (index : Index) (node : NodeOccurrenceMetadata) : Option String := do
+  let parent ← node.parent
+  let group ← index.groupsByLabel.get? parent
+  return group.title
+
 /-- Select visible authored uses once, preserving each axis's order.
 Graph canonicalization and the relation projection each apply manual
 priority at their own boundary. -/
@@ -1674,12 +1679,12 @@ def NodeOccurrenceMetadata.hasTriageMetadata (node : NodeOccurrenceMetadata) : B
 private def containsSearchText (text value : String) : Bool :=
   value.toLower.contains text
 
-/-- Case-insensitive text search over user-facing block manifest fields. -/
-def NodeOccurrenceMetadata.matchesText (entry : NodeOccurrenceMetadata) (query : String) : Bool :=
+/-- Case-insensitive text search over a node's user-facing fields and its group title. -/
+def Index.nodeMatchesText (index : Index) (entry : NodeOccurrenceMetadata) (query : String) : Bool :=
   let text := query.toLower
   containsSearchText text entry.authoredLabel ||
     containsSearchText text entry.title ||
-    entry.parentTitle.any (containsSearchText text) ||
+    (index.parentTitle? entry).any (containsSearchText text) ||
     entry.tags.any (containsSearchText text) ||
     entry.ownerDisplayName.any (containsSearchText text)
 
@@ -2111,9 +2116,6 @@ private def externalMarkupArray (state : TraverseState) (label : Name) :
     Array Informal.Data.ExternalMarkup :=
   (Informal.TraversalIndex.ExternalMarkup.data? state label).map (·.markup.toArray) |>.getD #[]
 
-private def blockParentTitle? (state : TraverseState) (blockData : Informal.BlockData) : Option String :=
-  blockData.parent.map fun parent => (Informal.TraversalIndex.Groups.header state parent).1
-
 private def externalDeclsFromLeanPreviewKeys
     (state : TraverseState)
     (keys : Array String) : Array Informal.Data.ExternalRef :=
@@ -2300,7 +2302,6 @@ private def blockSemanticManifestEntry
     displayLabel := heading?.map (·.displayLabel)
     href := reference.href
     sourceLocation := preview.sourceLocation
-    parentTitle := blockParentTitle? state blockData
     leanCodePreviewKeys := codeKeys
     codeData
     issueNumber := blockData.issueUrl.bind fun url => (Informal.issueNumberSegment? url).bind String.toNat?
@@ -2345,8 +2346,7 @@ private def SiteNode.row (state : TraverseState) (node : SiteNode) : NodeRow := 
     let reference := RenderingResolution.referenceOfData state data
     some {
       toBlockMetadata := data.toBlockMetadata
-      kind := some data.kind, title := reference.title, href := reference.href
-      parentTitle := blockParentTitle? state data }
+      kind := some data.kind, title := reference.title, href := reference.href }
   return {
     label := data.label, assessment := data.assessment, completion := data.completion
     primaryKey := primary.map (·.1.key), bodyless

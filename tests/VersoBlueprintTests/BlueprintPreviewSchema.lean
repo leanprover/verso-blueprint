@@ -144,7 +144,7 @@ private def checkObjectSchema (name : String) (fields : Array (String Ã— (Json â
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 42 &&
+        manifestInternalSchemaVersion == 43 &&
         fileProps.contains "nodes" && fileProps.contains "completion" &&
         nodeRowProps?.any (Â·.contains "completion") &&
         fileProps.contains "frontier" && fileRequired.contains "frontier" &&
@@ -168,7 +168,7 @@ private def checkObjectSchema (name : String) (fields : Array (String Ã— (Json â
         entryProps.contains "sourceLocation" &&
         entryRequired.contains "sourceLocation" &&
         entryProps.contains "parent" &&
-        entryProps.contains "parentTitle" &&
+        !entryProps.contains "parentTitle" &&
         entryProps.contains "statementUses" &&
         entryProps.contains "proofUses" &&
         !entryProps.contains "statementDeps" &&
@@ -494,8 +494,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
       (assessment : Informal.Validation.NodeAssessment) : NodeRow := {
     label, assessment := some assessment, primaryKey := none
     bodyless := some {
-      label, authoredLabel := labelString label, title, href := some href, parent := parent?
-      parentTitle := parent?.map fun _ => "Custom Demo Group" } }
+      label, authoredLabel := labelString label, title, href := some href, parent := parent? } }
   let group : Informal.Relation.GroupMetadata :=
     { label := `custom_demo_group, title := "Custom Demo Group", declared := true }
   let capturedRows := #[

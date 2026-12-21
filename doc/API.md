@@ -650,7 +650,7 @@ When neither facet has a resource, `primaryKey` is null and `bodyless` supplies
 the occurrence metadata and canonical link. The node still participates in
 status, counts and the work queue.
 
-The internal manifest schema is version 42. Lean/VBP manifest readers check the
+The internal manifest schema is version 43. Lean/VBP manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 
@@ -707,7 +707,7 @@ node counts. Use the queryable helpers for the
 same node selection as `lake exe vbp query`; use the block-only helpers when a
 consumer explicitly needs rendered block entries and should exclude
 source-backed bodyless external-markup nodes. Entry- and node-level helpers
-`Entry.hasSourceDocument`, `NodeOccurrenceMetadata.matchesText`, and
+`Entry.hasSourceDocument`, `Index.nodeMatchesText`, and
 `Entry.matchesCode` provide
 the same source filtering and search predicates used by the `lake exe vbp query`
 interface.
@@ -967,6 +967,9 @@ The primary occurrence's `parent` (or the bodyless occurrence's `parent`)
 selects the group. `Index.findGroup?` and `panels.group?` include the current
 member, as a group popup does. `panels.siblings?` and `vbp query group`
 exclude that member. A group can be undeclared and still have members.
+Entries and bodyless rows do not store the group title. `Index.parentTitle?`
+reads it from `file.groups` without building the panels, and `vbp query`
+reports it as `parentTitle`.
 
 A manifest entry's `leanCodePreviewKeys` come from the same resolver that
 traversal uses to record a node's Lean code, including a bodyless directive's

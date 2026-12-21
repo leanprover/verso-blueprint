@@ -420,7 +420,7 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
       | throw <| IO.userError s!"Missing occurrence metadata for {label}"
     let actual := group.entries.find? (·.label == label)
     unless row.primaryKey == primary && row.bodyless.isSome == primary.isNone &&
-        metadata.parent == some parent && metadata.parentTitle == some group.title &&
+        metadata.parent == some parent && index.parentTitle? metadata == some group.title &&
         actual.any (fun member => member.previewKey.map (·.value) == defaultKey) do
       throw <| IO.userError s!"Wrong primary resource, group, or default for {label}"
   let some statement := index.findEntry? attachedKey | throw <| IO.userError "Missing attached statement"
