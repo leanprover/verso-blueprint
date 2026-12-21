@@ -1473,11 +1473,18 @@ private def projectFiles (graphs : Array (Doc.VersoDoc Genre.Manual))
     let .ok data := RenderingResolution.canonical prepared.state row.label
       | throw <| IO.userError s!"Missing live occurrence for {row.label}"
     let panels := index.panels row.label
-    let saved (rows : Array PreviewManifest.RelatedEntry) := rows.map fun r => (r.label, r.dependencies)
-    let live (rows : Array RelatedPanel.PanelEntry) := rows.map fun r => (r.label, r.dependencies)
+    let saved (rows : Array PreviewManifest.RelatedEntry) :=
+      rows.map fun r => (r.label, r.title, r.href, r.dependencies)
+    let live (rows : Array RelatedPanel.PanelEntry) :=
+      rows.map fun r => (r.label, r.previewTitle, r.href, r.dependencies)
     ensure (saved panels.uses == live (RelatedPanel.usesEntries prepared.state data none) &&
       saved panels.usedBy == live (RelatedPanel.usedByEntries prepared.state data))
-      s!"Saved panel order or dependencies differ from live traversal for {row.label}"
+      s!"Saved panel destinations or dependencies differ from live traversal for {row.label}"
+    if let some entry := index.primaryEntry? row then
+      let group := fun (g : PreviewManifest.GroupRelation) => (g.toGroupMetadata, saved g.entries)
+      let liveGroup := PreviewManifest.groupRelationForEntry? prepared.state entry
+      ensure (entry.parent == data.parent && panels.group?.map group == liveGroup.map group)
+        s!"Saved group differs from live traversal for {row.label}"
   return files
 
 /-- Keys of two JSON objects whose values differ. -/

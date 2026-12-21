@@ -2403,10 +2403,10 @@ private def SiteNode.row (state : TraverseState) (node : SiteNode) : NodeRow := 
     reference? := primary.bind fun (entry, _) =>
       let ref := RenderingResolution.referenceOfData state data
       if entry.title == ref.title && entry.href == ref.href then none
-      else if entry.title == ref.title then
-        match node.entries.find? (fun (resource, _) => resource.href == ref.href) with
-        | some (other, _) => some (.facet other.facet)
-        | none => some (.anchor ref.title ref.href)
+      -- A statement, including an external witness, is always primary when
+      -- present. Only the proof can supply a different facet's link.
+      else if entry.title == ref.title && node.proof?.any (fun (proof, _) => proof.href == ref.href) then
+        some (.facet .proof)
       else some (.anchor ref.title ref.href) }
 
 /-- Among available facets prefer prose, then code alone, then a source witness.
@@ -2430,7 +2430,8 @@ private def siteGroups (state : TraverseState) (nodes : Array SiteNode) :
   return groups
 
 /-- Only the traversal knows where an unpublished target belongs relative
-to the catalog. Missing labels have no occurrence to place. -/
+to the catalog. Without a rendered occurrence its ordinary reference is
+label-only. The canonical uses already select the visible graph axes. -/
 private def offsiteOrder (state : TraverseState) (nodes : Array SiteNode) (included : NameSet) :
     Array (Name × Nat) := Id.run do
   let mut outside : NameSet := {}

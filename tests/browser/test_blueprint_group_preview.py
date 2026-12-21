@@ -24,7 +24,7 @@ class TestBlueprintGroupPreview:
                 ).length,
                 groupLabel: group && group.label,
                 groupTitle: group && group.title,
-                hasEmbeddedMembers: Object.hasOwn(group, "entries")
+                hasEmbeddedMembers: group && Object.hasOwn(group, "entries")
               };
             }
             """
