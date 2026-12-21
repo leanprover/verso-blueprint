@@ -9,6 +9,7 @@ import Verso
 import VersoManual
 import SubVerso.Highlighting.Export
 import VersoBlueprintRuntime.DeclSnippet
+import VersoBlueprint.ChunkStore
 import VersoBlueprint.Docstring.Manual
 import VersoBlueprint.ExternalDeclRender
 import Vir.Package.JsonSafeWriter
@@ -289,13 +290,6 @@ run_elab do
   let chunk := Lean.mkConst ``VersoBlueprint.DeclSnippet.ManualDeclChunk
   Vir.Interface.JsonSafeWriter.generate `VersoBlueprint.DeclSnippet.encodeDeclChunk chunk
   Vir.Interface.JsonSafeReader.generate `VersoBlueprint.DeclSnippet.readDeclChunk chunk
-
-/-- Deterministic 64-bit FNV-1a hex content hash for revisioned chunk filenames and locators. -/
-def contentRevisionHex (payload : String) : String :=
-  let h : UInt64 := payload.toUTF8.foldl
-    (init := (14695981039346656037 : UInt64))
-    fun acc b => (acc ^^^ b.toUInt64) * (1099511628211 : UInt64)
-  String.ofList (Nat.toDigits 16 h.toNat)
 
 /-- A serialized, content-hashed declaration chunk ready to emit to `-verso-data/snippets/`. -/
 structure PackedDeclChunk where
@@ -824,7 +818,7 @@ def packDeclPayloads (payloads : Array (Name × ManualDeclPayload)) (maxDeclsPer
     let slice := deduped.extract start stop
     let chunk ← mergeDeclPayloads slice
     let json := encodeDeclChunk chunk
-    let revision := contentRevisionHex json
+    let revision := VersoBlueprint.contentRevisionHex json
     let chunkName := VersoBlueprint.declSnippetStore.chunkName chunkIdx revision
     chunks := chunks.push { chunkName, revision, json, chunk }
     for (decl, _) in slice do
@@ -870,7 +864,7 @@ def packDeclChunks (decls : Array (Name × ConstantInfo)) (maxDeclsPerChunk : Na
     | .error err => return .error err
     | .ok chunk =>
       let json := encodeDeclChunk chunk
-      let revision := contentRevisionHex json
+      let revision := VersoBlueprint.contentRevisionHex json
       let chunkName := VersoBlueprint.declSnippetStore.chunkName chunkIdx revision
       chunks := chunks.push { chunkName, revision, json, chunk }
       for (key, _) in chunk.records do

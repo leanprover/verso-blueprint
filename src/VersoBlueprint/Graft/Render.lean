@@ -88,12 +88,11 @@ private def loadTyped (manifest : File) (cache : HtmlCache.File)
 public def ofSite (dataDir : System.FilePath) (manifest : File) (cache : HtmlCache.File)
     (logError : String → IO Unit := fun _ => pure ()) : IO RenderContext :=
   loadTyped manifest cache
-    (fun name => IO.FS.readFile (dataDir / VersoBlueprint.previewBodyStore.directory / name))
+    (VersoBlueprint.previewBodyStore.readFile dataDir)
     (fun loc => do
-      let path := dataDir / VersoBlueprint.declSnippetStore.directory / loc.chunkName
-      let bytes ← IO.FS.readFile path
+      let bytes ← VersoBlueprint.declSnippetStore.readFile dataDir loc.chunkName
       let chunk ← IO.ofExcept <| (Lean.Json.parse bytes >>= VersoBlueprint.DeclSnippet.readDeclChunk).mapError
-        (s!"Blueprint declaration chunk {path}: " ++ ·)
+        (s!"Blueprint declaration chunk {loc.chunkName}: " ++ ·)
       IO.ofExcept <| VersoBlueprint.DeclSnippet.validateManualChunk chunk
       return { chunkName := loc.chunkName, revision := loc.revision, chunk }) logError
 

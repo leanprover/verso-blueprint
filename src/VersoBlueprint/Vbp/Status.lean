@@ -57,9 +57,11 @@ private def isProseToLeanCorrespondence (link : Link) : Bool :=
     (Informal.Translations.TranslationKind.ofWireName? link.kind).any
       (Informal.Translations.attestsCorrespondence · link.hasCorrespondenceContract)
 
-/-- Every relation is addressable independently of its display name and card. -/
+/-- Every relation is addressable independently of its display name and card: by
+its typed `key`, and by the `address` cards and requirement references use. -/
 def relationHeader (key : TranslationKey) (kind : String) (standing : Standing) : List (String × Json) :=
-  [("key", toJson key), ("kind", toJson kind), ("standing", toJson standing)]
+  [("key", toJson key), ("address", toJson (Informal.RealizationDisplay.linkAddress key)),
+    ("kind", toJson kind), ("standing", toJson standing)]
 
 /-- Status reports include explicit defaults. Compact frontier rows omit them. -/
 def linkSummaryFields (link : Link) (omitDefaults : Bool := false) : List (String × Json) :=

@@ -13,6 +13,8 @@ The generator writes private data under `-verso-data/`.
   block renderers.
 - `bodies/` holds typed prose and highlighted Lean in separate chunks.
   A prose entry uses `typedBody`. An inline code row carries its own locator.
+- `documents/` holds the text of selected realization documents, located by
+  the manifest's `realizationDocuments`.
 - `blueprint-html-cache.json` contains rendered body fragments keyed by
   preview keys for entries that have generated preview bodies and no typed
   body. Some semantic entries, such as source-backed external markup generated
@@ -462,7 +464,7 @@ When neither facet has a resource, `primaryKey` is null and `bodyless` supplies
 the occurrence metadata and canonical link. The node still participates in
 status, counts and the work queue.
 
-The internal manifest schema is version 43. Lean/VBP manifest readers check the
+The internal manifest schema is version 44. Lean/VBP manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 

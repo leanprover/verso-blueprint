@@ -404,7 +404,9 @@ private def savedFrontier (registry : Registry) (expanded : Policies.Expanded) :
     (check.prerequisites.isEmpty && check.blockedBy == canonical #[q, judgment] &&
       view == live && view.prerequisites.map (·.ref.key) == canonical #[q, judgment] &&
       view.prerequisites.all fun cause => cause.status == .unassessed &&
-        cause.ref.node == main.toString && cause.ref.subject == "formalization")
+        cause.ref.node == main.toString && cause.ref.link == "formalization" &&
+        -- A retired link keeps the address its typed key gives it.
+        cause.ref.subject == RealizationDisplay.linkAddress proof)
   expect "retired checks survive as causes without becoming live requirements again"
     (!saved.requirements.any (fun row => row.key == q || row.key == judgment) &&
       (saved.openRealizations?.getD #[]).any (fun row =>

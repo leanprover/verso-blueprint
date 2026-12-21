@@ -30,6 +30,7 @@ import VersoBlueprint.PreviewRender
 import VersoBlueprint.RenderModel
 import VersoBlueprint.RenderingResolution
 import VersoBlueprint.PreviewBody
+import VersoBlueprint.Informal.RealizationDocuments.Store
 import VersoBlueprint.GraphApi
 import VersoBlueprint.Commands.Graph
 import VersoBlueprint.Git
@@ -616,7 +617,7 @@ def manifestFilename : String := "blueprint-manifest.json"
 def htmlCacheFilename : String := "blueprint-html-cache.json"
 
 /-- Internal format marker for generated manifests. -/
-def manifestInternalSchemaVersion : Nat := 43
+def manifestInternalSchemaVersion : Nat := 44
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -933,8 +934,10 @@ structure File where
   /-- Referenced off-site labels in traversal order paired with the number
   of preceding site nodes. Unknown labels have no placement. -/
   offsiteOrder : Array (Name × Nat) := #[]
-  /-- Unique document bodies for selections on the included realization rows. -/
-  realizationDocuments : Array RealizationDocuments.Payload := #[]
+  /-- Where the text of each document the included realization rows select is stored:
+  one entry per digest (its `recordKey`) in `realizationDocumentStore`, in digest order,
+  with the text's size. -/
+  realizationDocuments : Array RealizationDocuments.DirectoryEntry := #[]
   /-- Original source documents referenced by source provenance entries. -/
   sourceDocuments : Array Informal.Source.Document := #[]
   /-- Project-wide TeX macro prelude shared by math formulas in this site. -/
@@ -1078,7 +1081,10 @@ structure Files where private mk ::
   -/
   declSnippetChunks : Array Informal.DeclSnippet.EmittedDeclChunk := #[]
   /-- Prose and inline code use separate chunks under `-verso-data/bodies/`. -/
-  bodyChunks : Array PreviewBody.PackedChunk := #[]
+  bodyChunks : Array VersoBlueprint.PackedChunk := #[]
+  /-- Realization document texts that `File.realizationDocuments` locates, written under
+  `-verso-data/documents/`. -/
+  documentChunks : Array VersoBlueprint.PackedChunk := #[]
 deriving Repr
 
 /--
@@ -1717,10 +1723,6 @@ private def checkManifestInternalSchema (json : Json) : Except String Unit := do
 /-- Build a reusable projection once when querying multiple nodes. -/
 def File.realizationIndex (file : File) : RealizationDisplay.Index :=
   RealizationDisplay.Index.ofRecords file.frontier.toRecords
-
-/-- Resolve selected bytes locally on a loaded site, including a relocated copy. -/
-def File.realizationDocumentIndex (file : File) : RealizationDocuments.Index :=
-  RealizationDocuments.index file.realizationDocuments
 
 /-- Check catalog identity, preview selection, native actions and completion counts. -/
 private def File.validateNodes (file : File) : Except String Unit := do
@@ -2576,7 +2578,7 @@ private def buildLeanCodeEntries
     (inputs : Array SiteInput)
     (hoverState : Verso.Code.Hover.State Output.Html)
     (verbose : Bool := false) :
-    IO (Array Entry × Array RenderedResource × Array PreviewBody.PackedChunk × Verso.Code.Hover.State Output.Html) := do
+    IO (Array Entry × Array RenderedResource × Array VersoBlueprint.PackedChunk × Verso.Code.Hover.State Output.Html) := do
   let mut inlineBodies := #[]
   let mut entries : Array Entry := #[]
   let mut htmlEntries : Array RenderedResource := #[]
@@ -2830,11 +2832,15 @@ def buildPreviewDataFiles
   let nodes := siteNodes.map (SiteNode.row state)
   let included := nodes.foldl (init := ({} : NameSet)) fun seen row => seen.insert row.label
   let frontier := (← overview `frontier (default : Frontier.Snapshot)).restrictDocuments included
+  IO.ofExcept <| (RealizationDisplay.checkLinkAddresses frontier.relations).mapError (s!"Blueprint manifest: {·}")
   let used := frontier.documentDigests
   let payloads : Array RealizationDocuments.Payload ← overview `realizationDocuments #[]
-  let realizationDocuments := payloads.filter (used.contains ·.digest)
-  unless realizationDocuments.size == used.size do
+  -- Only the documents the included rows select are published.
+  let payloads := payloads.filter (used.contains ·.digest)
+  unless payloads.size == used.size do
     throw (IO.userError "Blueprint render model is missing selected realization documents")
+  let (documentChunks, realizationDocuments) ← IO.ofExcept <|
+    (RealizationDocuments.pack payloads).mapError (s!"Blueprint manifest: {·}")
   let manifest : File := {
     completion := ← overview `completion none
     frontier
@@ -2901,7 +2907,7 @@ def buildPreviewDataFiles
   let declSnippetChunks := loadedChunks.filter fun c => referencedChunks.contains c.chunkName
   let manifest ← IO.ofExcept <| (manifest.finalizePreviewReferences index).mapError
     fun error => IO.userError s!"Blueprint manifest: {error}"
-  pure <| Files.mk manifest graphs htmlCache declSnippetChunks bodyChunks
+  pure { manifest, graphs, htmlCache, declSnippetChunks, bodyChunks, documentChunks }
 
 private def dumpPreviewDataJson
     (select : Files → Json)
@@ -2928,15 +2934,16 @@ private def dumpPreviewDataJson
   if (← errorCount.get) == 0 then pure 0 else pure 1
 
 /-- Write the preview data files into a fresh site data directory: the manifest, the HTML
-cache, and the declaration snippet and typed body chunks they refer to. -/
+cache, and the chunks of each store they refer to. -/
 def Files.writeTo (files : Files) (dataDir : System.FilePath) : IO Unit := do
   IO.FS.createDirAll dataDir
   IO.FS.writeFile (dataDir / manifestFilename) (toJson files.manifest).compress
   IO.FS.writeFile (dataDir / htmlCacheFilename) (toJson files.htmlCache).compress
   let snippets := files.declSnippetChunks.map fun chunk => (chunk.chunkName, chunk.json)
-  let bodies := files.bodyChunks.map fun chunk => (chunk.chunkName, chunk.json)
+  let packed (chunks : Array VersoBlueprint.PackedChunk) := chunks.map fun chunk => (chunk.chunkName, chunk.json)
   for (store, chunks) in [(VersoBlueprint.declSnippetStore, snippets),
-      (VersoBlueprint.previewBodyStore, bodies)] do
+      (VersoBlueprint.previewBodyStore, packed files.bodyChunks),
+      (VersoBlueprint.realizationDocumentStore, packed files.documentChunks)] do
     let directory := dataDir / store.directory
     unless chunks.isEmpty do
       IO.FS.createDirAll directory
@@ -2982,6 +2989,7 @@ def emitBlueprintPreviewData : BlueprintExtraStep := fun preparedState => do
     s!"{files.htmlCache.entries.size} HTML cache entries, " ++
     s!"{files.declSnippetChunks.size} declaration snippet chunks, " ++
     s!"{files.bodyChunks.size} typed body chunks, " ++
+    s!"{files.documentChunks.size} realization document chunks, " ++
     s!"{files.manifest.sourceDocuments.size} source documents, " ++
     s!"{files.graphs.size} graphs"
   logBuildProgress cfg.verbose s!"{modeDescription} preview data contains {countSummary}"
