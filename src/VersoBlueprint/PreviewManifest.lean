@@ -614,6 +614,8 @@ def manifestFilename : String := "blueprint-manifest.json"
 
 def htmlCacheFilename : String := "blueprint-html-cache.json"
 
+/-- Internal format marker for generated manifests. -/
+def manifestInternalSchemaVersion : Nat := 41
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -2984,7 +2986,11 @@ private def dumpPreviewDataJson
   let logError msg := do
     errorCount.modify (· + 1)
     IO.eprintln msg
-  let cfg ← ReaderT.run (parseRenderConfigOptions config options) extensionImpls
+  let cfg ← match parseRenderConfigOptions config options with
+    | .ok cfg => pure cfg
+    | .error err =>
+      IO.eprintln err
+      return 2
   let traverseCfg := { cfg with verbose := false }
   let some document ←
     ReaderT.run (HtmlDocument.traverse .multi traverseCfg text) extensionImpls
@@ -3156,24 +3162,13 @@ private def PreparedRendererState.emit (prepared : PreparedRendererState) : Emit
 private def emitBlueprintHtml
     (extraSteps : List BlueprintExtraStep)
     (previewConfig? : Option Informal.ExternalMarkupRender.Config)
-    (how : EmitHtml)
     (mode : Mode)
     (cfg : RenderConfig)
     (text : Part Manual) : EmitM Unit := do
-  if let .no := how then return
   let modeDescription := htmlModeDescription mode
-  let document? ← match how with
-    | .resumeFrom path =>
-      withTimedBuildProgress cfg.verbose s!"loading {modeDescription} traversal state from {path}" <|
-        HtmlDocument.load mode cfg path
-    | _ =>
-      withTimedBuildProgress cfg.verbose s!"{modeDescription} HTML traversal" <|
-        HtmlDocument.traverse mode cfg text
-  let some document := document? | return
-  if let .delay path := how then
-    withTimedBuildProgress cfg.verbose s!"saving {modeDescription} traversal state to {path}" <|
-      document.save path
-    return
+  let some document ← withTimedBuildProgress cfg.verbose s!"{modeDescription} HTML traversal" <|
+      HtmlDocument.traverse mode cfg text
+    | return
   let prepared := PreparedRendererState.prepare document
   let prepared ← match previewConfig? with
     | none => pure prepared
@@ -3210,39 +3205,41 @@ private def blueprintMainCore (text : Part Manual)
     (extraSteps : List BlueprintExtraStep := [])
     (pdfOptions : PdfOptions := {})
     (previewConfig? : Option Informal.ExternalMarkupRender.Config := none)
-    (projectPreludeChunks : Array String := #[]) : IO UInt32 :=
-  ReaderT.run go extensionImpls
-where
-  go : ReaderT ExtensionImpls IO UInt32 := do
-    let extensionImpls ← read
-    let cfg ← parseRenderConfigOptions (withBuildMetadataAssets config) options
-    let cfg := if pdfOptions.enabled then { cfg with emitTeX := true } else cfg
-    let buildMetadata ← readBuildMetadata
-    let extraSteps := emitBuildMetadata buildMetadata :: extraSteps
-    let canonicalDest ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath cfg.destination
-    let runEmission (destination publishTo : System.FilePath)
-        (workspaceRoot? : Option System.FilePath := none) : IO UInt32 := do
-      let cfg := { cfg with destination }
-      let action : ReaderT ExtensionImpls (BuildLogT IO) Unit := do
-        if cfg.emitTeX then
-          withTimedBuildProgress cfg.verbose "TeX emission" <| do
-            emitTeX cfg.toConfig text
-            Informal.TeX.Cleanup.patchFile cfg.toConfig projectPreludeChunks
+    (projectPreludeChunks : Array String := #[]) : IO UInt32 := do
+  let cfg ← match parseRenderConfigOptions (withBuildMetadataAssets config) options with
+    | .ok cfg => pure cfg
+    | .error err =>
+      IO.eprintln err
+      return 2
+  let cfg := if pdfOptions.enabled then { cfg with emitTeX := true } else cfg
+  let buildMetadata ← readBuildMetadata
+  let extraSteps := emitBuildMetadata buildMetadata :: extraSteps
+  let canonicalDest ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath cfg.destination
+  let runEmission (destination publishTo : System.FilePath)
+      (workspaceRoot? : Option System.FilePath := none) : IO UInt32 := do
+    let cfg := { cfg with destination }
+    let action : ReaderT ExtensionImpls (BuildLogT IO) Unit := do
+      if cfg.emitTeX then
+        withTimedBuildProgress cfg.verbose "TeX emission" <| do
+          emitTeX cfg.toConfig text
+          Informal.TeX.Cleanup.patchFile cfg.toConfig projectPreludeChunks
 
-        emitBlueprintHtml extraSteps previewConfig? cfg.emitHtmlSingle .single cfg text
-        emitBlueprintHtml extraSteps previewConfig? cfg.emitHtmlMulti .multi cfg text
+      if let .immediately := cfg.emitHtmlSingle then
+        emitBlueprintHtml extraSteps previewConfig? .single cfg text
+      if let .immediately := cfg.emitHtmlMulti then
+        emitBlueprintHtml extraSteps previewConfig? .multi cfg text
 
-        if let some wcFile := cfg.wordCount then
-          withTimedBuildProgress cfg.verbose s!"word count emission to {wcFile}" <|
-            wordCount wcFile cfg.toConfig text
-        if pdfOptions.enabled then
-          Informal.TeX.Pdf.compile pdfOptions cfg.toConfig publishTo workspaceRoot?
-      Verso.runWithLogger (action.run extensionImpls)
-    match ← VersoBlueprint.OutputTransaction.generatorHandoff? canonicalDest with
-    | some handoff =>
-        runEmission canonicalDest handoff.lockedDestination (some handoff.workspaceRoot)
-    | none =>
-        VersoBlueprint.OutputTransaction.run canonicalDest fun stage => pure (runEmission stage canonicalDest)
+      if let some wcFile := cfg.wordCount then
+        withTimedBuildProgress cfg.verbose s!"word count emission to {wcFile}" <|
+          wordCount wcFile cfg.toConfig text
+      if pdfOptions.enabled then
+        Informal.TeX.Pdf.compile pdfOptions cfg.toConfig publishTo workspaceRoot?
+    Verso.runWithLogger (action.run extensionImpls)
+  match ← VersoBlueprint.OutputTransaction.generatorHandoff? canonicalDest with
+  | some handoff =>
+      runEmission canonicalDest handoff.lockedDestination (some handoff.workspaceRoot)
+  | none =>
+      VersoBlueprint.OutputTransaction.run canonicalDest fun stage => pure (runEmission stage canonicalDest)
 
 /-- Generate a document using semantic data captured after all generator imports. -/
 def blueprintMain (text : Part Manual)
@@ -3280,14 +3277,6 @@ def blueprintMainWithPreviewData
   let (text, model) ← match rosettaOptions.bundle? with
     | none => pure (text, model)
     | some path => do
-      -- A resumed traversal already contains the document selected at save time.
-      let resumes : EmitHtml → Bool
-        | .resumeFrom _ => true
-        | _ => false
-      if resumes config.emitHtmlSingle || resumes config.emitHtmlMulti ||
-          options.contains "--resume-html-single" || options.contains "--resume-html-multi" then
-        IO.eprintln s!"{rosettaBundleFlag} requires a fresh HTML traversal"
-        return 2
       try
         let explicitDirs :=
           if !rosettaOptions.sourceDirs.isEmpty then rosettaOptions.sourceDirs else rosettaSourceDirs

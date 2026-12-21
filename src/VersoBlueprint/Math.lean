@@ -94,7 +94,7 @@ private def mathHtmlAssets (prelude : String) : HtmlAssets :=
 private def projectPreludeKey : Name := `Informal.Math.projectPrelude
 private def hasProjectPreludeKey : Name := `Informal.Math.hasProjectPrelude
 
-/-- Initialize the project's math assets and retain the ordered prelude in checkpoints. -/
+/-- Install the project's math assets and ordered prelude in the traversal state. -/
 def installProjectPrelude (state : TraverseState) (chunks : Array String) : TraverseState :=
   let prelude := Macros.joinChunks chunks
   let state := state.set projectPreludeKey chunks (by decide)

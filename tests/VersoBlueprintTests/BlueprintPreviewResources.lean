@@ -363,14 +363,15 @@ private def readFiles (root : System.FilePath) : IO EmittedFiles := do
           (← previewBodyHtml? files missingKey).isNone do
         throw <| IO.userError "Blank resource unexpectedly acquired a manifest or cache body"
       seen.set true
-    let generate := fun config => IO.FS.withIsolatedStreams <|
-      PreviewManifest.blueprintMainWithPreviewData text
-        ["--external-markup-render", "none"] impls (config := config)
-        (extraSteps := [step]) (model := model)
     renders.set 0
-    let (_, code) ← generate cfg
+    let (messages, code) ← IO.FS.withIsolatedStreams <|
+      PreviewManifest.blueprintMainWithPreviewData text
+        ["--external-markup-render", "none", "--verbose"] impls (config := cfg)
+        (extraSteps := [step]) (model := model)
     unless code == 0 && (← renders.get) == 2 && (← seen.get) do
-      throw <| IO.userError s!"Immediate {modeName}: code={code}, renders={← renders.get}"
+      throw <| IO.userError s!"{modeName}: code={code}, renders={← renders.get}: {messages}"
+    unless hasSubstr messages "Finalized and serialized" && !(hasSubstr messages "stringify") do
+      throw <| IO.userError "Verbose rendering did not report final serialization"
     let site := siteDirectory cfg.toConfig mode
     let files ← readFiles site
     let html ← readGraphHtml site mode
@@ -395,34 +396,6 @@ private def readFiles (root : System.FilePath) : IO EmittedFiles := do
     for hover in files.htmlCache.hoverDocs do
       unless (docs.getObjVal? (toString hover.id)).isOk do
         throw <| IO.userError "Page emission overwrote a resource hover entry"
-    let checkpoint := root / s!"{modeName}.json"
-    let delayed := { cfg with
-      destination := root / s!"{modeName}-delayed"
-      emitHtmlSingle := if isSingle then .delay checkpoint else .no
-      emitHtmlMulti := if !isSingle then .delay checkpoint else .no }
-    renders.set 0
-    seen.set false
-    let (_, code) ← generate delayed
-    unless code == 0 && (← renders.get) == 0 && !(← seen.get) &&
-        !(← delayed.destination.pathExists) do
-      throw <| IO.userError "Delayed generation prepared or emitted preview resources"
-    let resumed := { cfg with
-      verbose := true
-      destination := root / s!"{modeName}-resumed"
-      emitHtmlSingle := if isSingle then .resumeFrom checkpoint else .no
-      emitHtmlMulti := if !isSingle then .resumeFrom checkpoint else .no }
-    let (messages, code) ← generate resumed
-    unless code == 0 && (← renders.get) == 2 && (← seen.get) do
-      throw <| IO.userError s!"Resume: code={code}, renders={← renders.get}, seen={← seen.get}: {messages}"
-    unless hasSubstr messages "Finalized and serialized" &&
-        !(hasSubstr messages "stringify") do
-      throw <| IO.userError "Verbose rendering did not report final serialization"
-    let restored ← readFiles (siteDirectory resumed.toConfig mode)
-    let restoredHtml ← readGraphHtml (siteDirectory resumed.toConfig mode) mode
-    unless hasSubstr restoredHtml (toJson graph).compress &&
-        toJson files.manifest == toJson restored.manifest &&
-        toJson files.htmlCache == toJson restored.htmlCache do
-      throw <| IO.userError "Immediate and resumed preview resources differ"
     -- Plain generation keeps traversal candidates and does no resource rendering.
     renders.set 0
     let plain := { cfg with destination := root / s!"{modeName}-plain" }

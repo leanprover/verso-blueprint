@@ -2263,8 +2263,12 @@ working directory inside a replaced HTML directory may need restarting.
 
 Generators and post-render steps should write relative to the supplied output
 directory. Its absolute path is temporary. Use relative links in published files.
-Explicit checkpoint and word-count paths and other writes outside that directory
-are separate side effects.
+An explicit word-count path or another write outside that directory is a
+separate side effect.
+
+The generator renders each requested HTML layout in one invocation. To produce
+both layouts, pass `--with-html-single --with-html-multi` directly to the
+generator. To share a finished build, copy the complete site directory.
 
 For a direct generator invocation, the transaction ends when the Blueprint entry
 point returns. Put checks in its `extraSteps` or use `vbp build` to include later

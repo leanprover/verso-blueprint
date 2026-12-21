@@ -40,7 +40,7 @@ def initTraverseState (impls : Verso.Genre.Manual.ExtensionImpls)
 open Verso
 open Verso.Genre (Manual)
 
-/-- Install an extended ID set through Verso's traversal-state checkpoint codec. -/
+/-- Reserve IDs in memory through Verso's JSON codec until it exposes an ID setter. -/
 def withTraversalIds (state : Manual.TraverseState) (ids : Std.TreeSet Multi.InternalId) :
     Except String Manual.TraverseState :=
   if ids == state.ids then .ok state
