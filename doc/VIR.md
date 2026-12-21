@@ -81,8 +81,8 @@ browser; no widget, React or npm dependencies are involved.
 Blueprint derives the native `json-safe-v1` reader beside its writer from the
 same Lean type. Use `Informal.PreviewBody.readChunk` for prose and
 `VersoBlueprint.DeclSnippet.readDeclChunk` for declarations. Apply
-`validateManualChunk` before indexing declarations. The ordinary JSON instances
-used by checkpoints describe a different representation. Browser programs
+`validateManualChunk` before indexing declarations. The ordinary Lean JSON
+instances describe a different representation. Browser programs
 continue to decode the published chunks with `Js.FromJsonSafe`.
 
 ## Resource ownership

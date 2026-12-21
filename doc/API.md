@@ -85,9 +85,8 @@ def generateBlueprint (document : Informal.BlueprintDocument) (args : List Strin
 ```
 
 Direct Verso callers use `document.model.withExtensions impls` for traversal,
-then retain its returned state for HTML, TeX, preview generation, and saved-state
-workflows. `RenderModel.install`
-provides the equivalent operation for callers that own traversal initialization.
+then use the resulting state in memory for HTML, TeX or previews.
+Call `RenderModel.install` if you own traversal initialization.
 The model contains runtime data and does not require a Lean environment at render
 time. Missing node references produce a traversal diagnostic.
 
@@ -148,7 +147,7 @@ private, invocation-local collection. Block previews, markup fallback, code-sour
 attribution and source-reference validation reuse those inputs. Rejected facets
 are diagnosed once and remain distinguishable from absent facets; their invalid
 payloads are excluded from subsequent projections. The collection is discarded
-after export and does not change saved-state or manifest schemas. Verbose mode
+after export and leaves the manifest schema unchanged. Verbose mode
 instruments the same code-preview emission path and preserves output and errors.
 Whole-domain callers use `TraversalIndex.TraversalPreviews.entries`; the obsolete
 `PreviewSource.traversalStoredEntries` wrapper and `StoredTraversalEntry` are removed.
@@ -246,8 +245,8 @@ Pass the effective statement and proof references for one source to
 its facet records. Statement targets come first, followed by proof-only
 targets in their original order. A target mentioned on both facets occurs
 once and retains both records. Panels apply traversal order separately.
-Rebuild downstream Lean consumers and regenerate manifests, traversal checkpoints,
-and bundled runtime assets together.
+Rebuild downstream Lean consumers and regenerate manifests and bundled runtime
+assets together.
 Regenerate old artifacts after changes to the generated-data contract. The
 reader's stale-artifact diagnostic supplies the required rebuild guidance;
 clients must not depend on the value of the internal schema marker.
@@ -441,14 +440,26 @@ associations, citations, graph data, and external-markup witnesses in traversal
 state and traversal domains. `HtmlDocument.traverse` runs Manual traversal and
 checks that another pass changes neither the document nor its state. Logged
 errors prevent admission, including errors from a stable traversal. The captured
-graph and summary must be present and decodable. This adds one verification pass
-until Verso exposes convergence in its traversal result.
+graph, summary and frontier must be present and decodable. The frontier must
+pass `validateNativeActions`. Verification adds one traversal pass until
+Verso exposes convergence in its result.
 
-`PreparedRendererState.prepare` accepts that checked document, applies Blueprint
-HTML asset patches, and constructs the `PreparedPreviewState` relation indexes.
-It retains the checked text, configuration, and mode; `BlueprintExtraStep` now
-accepts only this prepared wrapper. Custom steps read `text`, `config`, `mode`,
-and `state` from it instead of receiving four independent arguments.
+Both Blueprint generators accept `.immediately` and `.no` for `emitHtmlSingle`
+and `emitHtmlMulti`. Direct generator flags override these defaults.
+`Informal.PreviewManifest.parseRenderConfigOptions` returns
+`Except String RenderConfig`. Both site generation and the preview data dumps
+reject invalid options with exit code 2 before reading a Rosetta bundle or
+emitting any format. `--help` and `--dump-schema` return immediately.
+Request both layouts with `--with-html-single --with-html-multi`. For a single
+page alone, use `--with-html-single --without-html-multi`.
+Each requested layout runs its own traversal in memory.
+Single-page traversal uses split depth zero. Multi-page traversal uses
+`htmlDepth`. TeX uses Verso's separate traversal and emission path (UPC-0002).
+
+`PreparedRendererState.prepare` accepts that checked document, identifies
+adjacent parts of the same block and constructs the `PreparedPreviewState`
+relation indexes. Each `BlueprintExtraStep` receives the resulting wrapper.
+Custom steps read `text`, `config`, `mode` and `state` from it.
 
 `blueprintMainWithPreviewData` also fills `previewFiles?` once before page
 emission. The standard graph HTML renderer consumes those finalized graphs;
@@ -489,30 +500,12 @@ about body presence. It recursively validates the selected path, not discarded
 alternatives. Both unresolved and resolved fragments have type `Html`; the
 production boundary and tests enforce finalization before serialization, rather
 than a distinct resolved-HTML type. Serialize only the successful result. These temporary nodes
-are implementation data and never belong in emitted HTML or saved state.
+are implementation data and never belong in emitted HTML or the site cache.
 
 Direct preview-data callers can still use `PreparedPreviewState.prepare` for
 synthetic or partial states: this narrower API only prepares relation indexes.
 
-Delayed HTML generation writes a versioned Blueprint checkpoint containing the
-unpatched document/state pair and serializable layout settings. It prepares no
-preview resources and emits no HTML or xrefs until resumed. Resume checks the layout and fixed point, reapplies
-renderer preparation, and writes xrefs into the selected output directory.
-The checkpoint's saved document and captured project model are authoritative;
-resume does not replace them with the current generator's document or model.
-Output destination, output scheduling, verbosity, and traversal limit may change.
-Other serializable settings must match, including draft selection, split depth,
-and assets. Asset bundles compare as sets, independent of JSON array order;
-ordered configuration fields such as extra head elements remain order-sensitive.
-Single-page output normalizes split depth to zero. Legacy Verso
-`SavedState` files must be regenerated; they lack the layout binding.
-
-These checks establish a fixed point under the current extension implementations,
-not correctness of arbitrary extension code or cryptographic checkpoint integrity.
-Function-valued hooks are supplied by the current generator, not serialized.
-TeX still uses Verso's separate traverse-and-emit function and does not yet cross
-this boundary; the upstream emitter seam is tracked in UPC-0002.
-`Informal.PreviewManifest.buildPreviewDataFiles` then assembles structured resource
+`Informal.PreviewManifest.buildPreviewDataFiles` assembles structured resource
 candidates and finalizes their nested views and manifest references against one
 resource index, producing the emission-ready semantic manifest/rendered-fragment-cache
 `Files` pair. This is the sole construction path for emission-ready resources.

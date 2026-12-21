@@ -614,6 +614,8 @@ def manifestFilename : String := "blueprint-manifest.json"
 
 def htmlCacheFilename : String := "blueprint-html-cache.json"
 
+/-- Internal format marker for generated manifests. -/
+def manifestInternalSchemaVersion : Nat := 42
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -1095,8 +1097,8 @@ deriving Repr
 /--
 Traversal state prepared for Blueprint HTML rendering and post-render steps.
 
-Renderer preparation installs the Blueprint HTML asset patches and crosses the
-preview-data preparation boundary exactly once. Post-render steps receive this
+Renderer preparation computes joins between adjacent block parts and builds
+the relation indexes once per layout. Post-render steps receive this
 type so they cannot assume that a raw traversal state was prepared elsewhere.
 Preview-enabled generation additionally retains the paired resources before page
 emission; plain generation leaves them absent.
@@ -2916,21 +2918,13 @@ def buildPreviewDataFiles
 private def dumpPreviewDataJson
     (select : Files → Json)
     (text : Part Manual)
-    (options : List String)
     (extensionImpls : ExtensionImpls)
-    (config : RenderConfig := {})
-    (externalMarkupConfig : Informal.ExternalMarkupRender.Config := {}) : IO UInt32 := do
-  let options ←
-    match parsePdfOptions options with
-    | .ok (_, options) => pure options
-    | .error err =>
-        IO.eprintln err
-        return 2
+    (cfg : RenderConfig)
+    (externalMarkupConfig : Informal.ExternalMarkupRender.Config) : IO UInt32 := do
   let errorCount : IO.Ref Nat ← IO.mkRef 0
   let logError msg := do
     errorCount.modify (· + 1)
     IO.eprintln msg
-  let cfg ← ReaderT.run (parseRenderConfigOptions config options) extensionImpls
   let traverseCfg := { cfg with verbose := false }
   let some document ←
     ReaderT.run (HtmlDocument.traverse .multi traverseCfg text) extensionImpls
@@ -2944,24 +2938,6 @@ private def dumpPreviewDataJson
     return 1
   IO.println <| jsonPretty <| select files
   if (← errorCount.get) == 0 then pure 0 else pure 1
-
-private def dumpManifest
-    (text : Part Manual)
-    (options : List String)
-    (extensionImpls : ExtensionImpls)
-    (config : RenderConfig := {})
-    (externalMarkupConfig : Informal.ExternalMarkupRender.Config := {}) : IO UInt32 :=
-  dumpPreviewDataJson (fun files => toJson files.manifest)
-    text options extensionImpls config externalMarkupConfig
-
-private def dumpHtmlCache
-    (text : Part Manual)
-    (options : List String)
-    (extensionImpls : ExtensionImpls)
-    (config : RenderConfig := {})
-    (externalMarkupConfig : Informal.ExternalMarkupRender.Config := {}) : IO UInt32 :=
-  dumpPreviewDataJson (fun files => toJson files.htmlCache)
-    text options extensionImpls config externalMarkupConfig
 
 /-- Write the preview data files into a fresh site data directory: the manifest, the HTML
 cache, and the declaration snippet and typed body chunks they refer to. -/
@@ -3003,14 +2979,12 @@ fragment rendering and must run after page emission for hover-table merging.
 The manifest contains semantic data keyed by `PreviewCache`, Lean preview key,
 or citation key. The rendered-fragment cache contains the corresponding opaque
 rendered fragments for browser hover previews and file-mode consumers such as
-slides. Emission also writes the generated ESM APIs under `-verso-data/`, merges
-hover payloads into the Verso docs side table, and reports non-fatal warnings
-when traversal-preview metadata was lost before export.
+slides. Emission also writes the generated ESM APIs under `-verso-data/`,
+merges hover payloads into the Verso docs side table and exports public xrefs.
 -/
 def emitBlueprintPreviewData : BlueprintExtraStep := fun preparedState => do
   let mode := preparedState.mode
   let cfg := preparedState.config.toConfig
-  let logger : Verso.Logger IO ← read
   let modeDescription := htmlModeDescription mode
   let state := preparedState.state
   let some files := preparedState.previewFiles?
@@ -3033,40 +3007,6 @@ def emitBlueprintPreviewData : BlueprintExtraStep := fun preparedState => do
     mergeHtmlCacheHoverDocsIntoVersoDocs (outDir / "-verso-docs.json") files.htmlCache
   withTimedBuildProgress cfg.verbose s!"writing {modeDescription} public xref" <|
     emitPublicXref outDir state
-
-def handleDumpSchemaFlag (args : List String) : IO (Option UInt32 × List String) := do
-  if args.contains dumpSchemaFlag then
-    IO.println schemaString
-    pure (some 0, stripFlag dumpSchemaFlag args)
-  else
-    pure (none, args)
-
-def handleCliFlags
-    (text : Part Manual)
-    (options : List String)
-    (extensionImpls : ExtensionImpls)
-    (config : RenderConfig := {})
-    (externalMarkupConfig : Informal.ExternalMarkupRender.Config := {}) :
-    IO (Option UInt32 × List String × Informal.ExternalMarkupRender.Config) := do
-  if options.contains helpFlag then
-    IO.println helpText
-    pure (some 0, stripFlag helpFlag options, externalMarkupConfig)
-  else if options.contains dumpSchemaFlag then
-    let (dumped?, options) ← handleDumpSchemaFlag options
-    pure (dumped?, options, externalMarkupConfig)
-  else
-    let (externalMarkupConfig, options) ←
-      parseExternalMarkupRenderOptionsIO externalMarkupConfig options
-    if options.contains dumpManifestFlag then
-      let options := stripFlag dumpManifestFlag options
-      let code ← dumpManifest text options extensionImpls config externalMarkupConfig
-      pure (some code, options, externalMarkupConfig)
-    else if options.contains dumpHtmlCacheFlag then
-      let options := stripFlag dumpHtmlCacheFlag options
-      let code ← dumpHtmlCache text options extensionImpls config externalMarkupConfig
-      pure (some code, options, externalMarkupConfig)
-    else
-      pure (none, options, externalMarkupConfig)
 
 /--
 Blueprint's own stylesheets, the ones marked by `Informal.Stylesheet.mark`, in a fixed
@@ -3102,24 +3042,13 @@ private def PreparedRendererState.emit (prepared : PreparedRendererState) : Emit
 private def emitBlueprintHtml
     (extraSteps : List BlueprintExtraStep)
     (previewConfig? : Option Informal.ExternalMarkupRender.Config)
-    (how : EmitHtml)
     (mode : Mode)
     (cfg : RenderConfig)
     (text : Part Manual) : EmitM Unit := do
-  if let .no := how then return
   let modeDescription := htmlModeDescription mode
-  let document? ← match how with
-    | .resumeFrom path =>
-      withTimedBuildProgress cfg.verbose s!"loading {modeDescription} traversal state from {path}" <|
-        HtmlDocument.load mode cfg path
-    | _ =>
-      withTimedBuildProgress cfg.verbose s!"{modeDescription} HTML traversal" <|
-        HtmlDocument.traverse mode cfg text
-  let some document := document? | return
-  if let .delay path := how then
-    withTimedBuildProgress cfg.verbose s!"saving {modeDescription} traversal state to {path}" <|
-      document.save path
-    return
+  let some document ← withTimedBuildProgress cfg.verbose s!"{modeDescription} HTML traversal" <|
+      HtmlDocument.traverse mode cfg text
+    | return
   let prepared := PreparedRendererState.prepare document
   let prepared ← match previewConfig? with
     | none => pure prepared
@@ -3150,45 +3079,48 @@ private def emitBlueprintHtml
     step prepared
 
 private def blueprintMainCore (text : Part Manual)
-    (extensionImpls : ExtensionImpls := by exact extension_impls%)
-    (options : List String)
-    (config : RenderConfig := {})
-    (extraSteps : List BlueprintExtraStep := [])
-    (pdfOptions : PdfOptions := {})
-    (previewConfig? : Option Informal.ExternalMarkupRender.Config := none)
-    (projectPreludeChunks : Array String := #[]) : IO UInt32 :=
-  ReaderT.run go extensionImpls
-where
-  go : ReaderT ExtensionImpls IO UInt32 := do
-    let extensionImpls ← read
-    let cfg ← parseRenderConfigOptions (withBuildMetadataAssets config) options
-    let cfg := if pdfOptions.enabled then { cfg with emitTeX := true } else cfg
-    let buildMetadata ← readBuildMetadata
-    let extraSteps := emitBuildMetadata buildMetadata :: extraSteps
-    let canonicalDest ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath cfg.destination
-    let runEmission (destination publishTo : System.FilePath)
-        (workspaceRoot? : Option System.FilePath := none) : IO UInt32 := do
-      let cfg := { cfg with destination }
-      let action : ReaderT ExtensionImpls (BuildLogT IO) Unit := do
-        if cfg.emitTeX then
-          withTimedBuildProgress cfg.verbose "TeX emission" <| do
-            emitTeX cfg.toConfig text
-            Informal.TeX.Cleanup.patchFile cfg.toConfig projectPreludeChunks
+    (extensionImpls : ExtensionImpls)
+    (cfg : RenderConfig)
+    (extraSteps : List BlueprintExtraStep)
+    (pdfOptions : PdfOptions)
+    (previewConfig? : Option Informal.ExternalMarkupRender.Config)
+    (projectPreludeChunks : Array String) : IO UInt32 := do
+  let cfg := if pdfOptions.enabled then { cfg with emitTeX := true } else cfg
+  let buildMetadata ← readBuildMetadata
+  let extraSteps := emitBuildMetadata buildMetadata :: extraSteps
+  let canonicalDest ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath cfg.destination
+  let runEmission (destination publishTo : System.FilePath)
+      (workspaceRoot? : Option System.FilePath := none) : IO UInt32 := do
+    let cfg := { cfg with destination }
+    let action : ReaderT ExtensionImpls (BuildLogT IO) Unit := do
+      if cfg.emitTeX then
+        withTimedBuildProgress cfg.verbose "TeX emission" <| do
+          emitTeX cfg.toConfig text
+          Informal.TeX.Cleanup.patchFile cfg.toConfig projectPreludeChunks
 
-        emitBlueprintHtml extraSteps previewConfig? cfg.emitHtmlSingle .single cfg text
-        emitBlueprintHtml extraSteps previewConfig? cfg.emitHtmlMulti .multi cfg text
+      if let .immediately := cfg.emitHtmlSingle then
+        emitBlueprintHtml extraSteps previewConfig? .single cfg text
+      if let .immediately := cfg.emitHtmlMulti then
+        emitBlueprintHtml extraSteps previewConfig? .multi cfg text
 
-        if let some wcFile := cfg.wordCount then
-          withTimedBuildProgress cfg.verbose s!"word count emission to {wcFile}" <|
-            wordCount wcFile cfg.toConfig text
-        if pdfOptions.enabled then
-          Informal.TeX.Pdf.compile pdfOptions cfg.toConfig publishTo workspaceRoot?
-      Verso.runWithLogger (action.run extensionImpls)
-    match ← VersoBlueprint.OutputTransaction.generatorHandoff? canonicalDest with
-    | some handoff =>
-        runEmission canonicalDest handoff.lockedDestination (some handoff.workspaceRoot)
-    | none =>
-        VersoBlueprint.OutputTransaction.run canonicalDest fun stage => pure (runEmission stage canonicalDest)
+      if let some wcFile := cfg.wordCount then
+        withTimedBuildProgress cfg.verbose s!"word count emission to {wcFile}" <|
+          wordCount wcFile cfg.toConfig text
+      if pdfOptions.enabled then
+        Informal.TeX.Pdf.compile pdfOptions cfg.toConfig publishTo workspaceRoot?
+    Verso.runWithLogger (action.run extensionImpls)
+  match ← VersoBlueprint.OutputTransaction.generatorHandoff? canonicalDest with
+  | some handoff =>
+      runEmission canonicalDest handoff.lockedDestination (some handoff.workspaceRoot)
+  | none =>
+      VersoBlueprint.OutputTransaction.run canonicalDest fun stage => pure (runEmission stage canonicalDest)
+
+private def runWithOptions (parsed : Except String α) (run : α → IO UInt32) : IO UInt32 := do
+  match parsed with
+  | .ok options => run options
+  | .error message =>
+    IO.eprintln message
+    return 2
 
 /-- Generate a document using semantic data captured after all generator imports. -/
 def blueprintMain (text : Part Manual)
@@ -3198,8 +3130,32 @@ def blueprintMain (text : Part Manual)
     (extraSteps : List BlueprintExtraStep := [])
     (pdfOptions : PdfOptions := {})
     (model : RenderModel := by exact blueprint_render_model%) : IO UInt32 :=
-  blueprintMainCore text (model.withExtensions extensionImpls) options config extraSteps pdfOptions
-    (projectPreludeChunks := model.projectTexPreludeChunks)
+  runWithOptions (parseRenderConfigOptions config options) fun cfg =>
+    blueprintMainCore text (model.withExtensions extensionImpls) (withBuildMetadataAssets cfg)
+      extraSteps pdfOptions none model.projectTexPreludeChunks
+
+private structure PreviewOptions where
+  config : RenderConfig
+  rosetta : RosettaReplayOptions
+  externalMarkup : Informal.ExternalMarkupRender.Config
+  pdf : PdfOptions
+  dump? : Option (Files → Json)
+
+/-- Resolve the entire requested output before reading a replay bundle. A dump
+selects one of the same two files prepared for a site. -/
+private def parsePreviewOptions (config : RenderConfig) (args : List String) :
+    Except String PreviewOptions := do
+  let (rosetta, args) ← parseRosettaReplayOptions args
+  let (externalMarkup, args) ← parseExternalMarkupRenderOptions {} args
+  let (dump?, args) : Option (Files → Json) × List String :=
+    if args.contains dumpManifestFlag then
+      (some (fun files => toJson files.manifest), args.filter (· != dumpManifestFlag))
+    else if args.contains dumpHtmlCacheFlag then
+      (some (fun files => toJson files.htmlCache), args.filter (· != dumpHtmlCacheFlag))
+    else (none, args)
+  let (pdf, args) ← parsePdfOptions args
+  let config ← parseRenderConfigOptions config args
+  return { config, rosetta, externalMarkup, pdf, dump? }
 
 def blueprintMainWithPreviewData
     (text : Part Manual)
@@ -3210,57 +3166,37 @@ def blueprintMainWithPreviewData
     (model : RenderModel := by exact blueprint_render_model%)
     (rosettaSourceDirs : Array System.FilePath := #[])
     (rosettaPackageSrcDirs : Array (String × System.FilePath) := #[]) : IO UInt32 := do
-  let config := withBlueprintAssets config
   if options.contains helpFlag then
     IO.println helpText
     return 0
   if options.contains dumpSchemaFlag then
-    let (dumped?, _) ← handleDumpSchemaFlag options
-    return dumped?.getD 0
-  let (rosettaOptions, options) ←
-    match parseRosettaReplayOptions options with
-    | .ok parsed => pure parsed
-    | .error err =>
-        IO.eprintln err
-        return 2
-  let (text, model) ← match rosettaOptions.bundle? with
-    | none => pure (text, model)
-    | some path => do
-      -- A resumed traversal already contains the document selected at save time.
-      let resumes : EmitHtml → Bool
-        | .resumeFrom _ => true
-        | _ => false
-      if resumes config.emitHtmlSingle || resumes config.emitHtmlMulti ||
-          options.contains "--resume-html-single" || options.contains "--resume-html-multi" then
-        IO.eprintln s!"{rosettaBundleFlag} requires a fresh HTML traversal"
-        return 2
-      try
-        let explicitDirs :=
-          if !rosettaOptions.sourceDirs.isEmpty then rosettaOptions.sourceDirs else rosettaSourceDirs
-        let hasCliPkgScope := !rosettaOptions.packageSrcDirs.isEmpty || !rosettaOptions.packageTargets.isEmpty
-        let packageSrcDirs :=
-          if hasCliPkgScope then rosettaOptions.packageSrcDirs else rosettaPackageSrcDirs
-        let packageTargets := rosettaOptions.packageTargets
-        let srcDirs ← Informal.RosettaReplay.defaultReplaySourceDirs explicitDirs
-        let bundle ← IO.ofExcept (← Informal.RosettaReplay.loadRosettaBundle path)
-        let resolveSource ← IO.ofExcept (← (Informal.RosettaReplay.resolveBlueprintModuleSources srcDirs text
-          (packageSrcDirs := packageSrcDirs) (packageTargets := packageTargets) (model? := some model)).run)
-        IO.ofExcept (Informal.RosettaReplay.enrichBlueprintWithRosetta resolveSource bundle text model)
-      catch error =>
-        IO.eprintln s!"Rosetta bundle {path}: {error}"
-        return 1
-  let extensionImpls := model.withExtensions extensionImpls
-  let (dumped?, options, externalMarkupConfig) ← handleCliFlags text options extensionImpls config
-  if let some code := dumped? then
-    return code
-  let (pdfOptions, options) ←
-    match parsePdfOptions options with
-    | .ok parsed => pure parsed
-    | .error err =>
-        IO.eprintln err
-        return 2
-  blueprintMainCore text (extensionImpls := extensionImpls) (options := options) (config := config)
-    (extraSteps := extraSteps) (pdfOptions := pdfOptions)
-    (previewConfig? := some externalMarkupConfig) (projectPreludeChunks := model.projectTexPreludeChunks)
+    IO.println schemaString
+    return 0
+  runWithOptions (parsePreviewOptions config options) fun parsed => do
+    let rosettaOptions := parsed.rosetta
+    let (text, model) ← match rosettaOptions.bundle? with
+      | none => pure (text, model)
+      | some path => do
+        try
+          let explicitDirs :=
+            if !rosettaOptions.sourceDirs.isEmpty then rosettaOptions.sourceDirs else rosettaSourceDirs
+          let hasCliPkgScope := !rosettaOptions.packageSrcDirs.isEmpty || !rosettaOptions.packageTargets.isEmpty
+          let packageSrcDirs :=
+            if hasCliPkgScope then rosettaOptions.packageSrcDirs else rosettaPackageSrcDirs
+          let packageTargets := rosettaOptions.packageTargets
+          let srcDirs ← Informal.RosettaReplay.defaultReplaySourceDirs explicitDirs
+          let bundle ← IO.ofExcept (← Informal.RosettaReplay.loadRosettaBundle path)
+          let resolveSource ← IO.ofExcept (← (Informal.RosettaReplay.resolveBlueprintModuleSources srcDirs text
+            (packageSrcDirs := packageSrcDirs) (packageTargets := packageTargets) (model? := some model)).run)
+          IO.ofExcept (Informal.RosettaReplay.enrichBlueprintWithRosetta resolveSource bundle text model)
+        catch error =>
+          IO.eprintln s!"Rosetta bundle {path}: {error}"
+          return 1
+    let extensionImpls := model.withExtensions extensionImpls
+    let cfg := withBlueprintAssets parsed.config
+    if let some select := parsed.dump? then
+      return ← dumpPreviewDataJson select text extensionImpls cfg parsed.externalMarkup
+    blueprintMainCore text extensionImpls cfg extraSteps parsed.pdf
+      (some parsed.externalMarkup) model.projectTexPreludeChunks
 
 end Informal.PreviewManifest

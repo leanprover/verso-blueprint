@@ -28,7 +28,7 @@ run_cmd liftTermElabM do
       throwError "The selected {role} document lost its completed body"
 
 -- Each chapter order must select the same bodies and facet provenance, including
--- across the traversal fixed point and a saved-state round trip.
+-- across the traversal fixed point and the state codec used to reserve IDs.
 #eval show IO Unit from do
   let part := facetBlueprint.text
   let chapters := part.subParts.extract 0 3
@@ -262,9 +262,7 @@ run_cmd liftTermElabM do
     unless (← errors.get).isEmpty do
       throw <| IO.userError s!"Partial chapter rendering errors: {← errors.get}"
 
--- Checkpoint the real mixed-facet document in each layout. The selected bodies,
--- provenance, external anchors, code panels and graph must survive restoration
--- without reinstalling the generator's project model.
+-- For each layout, export the body and provenance selected during traversal.
 #eval show IO Unit from do
   let cfg : Verso.Genre.Manual.RenderConfig := { features := {} }
   let impls := facetBlueprint.model.withExtensions extension_impls%
@@ -277,12 +275,13 @@ run_cmd liftTermElabM do
       | throw <| IO.userError s!"Mixed-facet traversal rejected: {← errors.get}"
     let files ← PreviewManifest.buildPreviewDataFiles impls (fun message => errors.modify (·.push message))
       (PreviewManifest.PreparedRendererState.prepare document).previewState
-    IO.FS.withTempFile fun _ path => do
-      document.save path
-      let some restored ← (HtmlDocument.load mode cfg path).run extension_impls% |>.run logger
-        | throw <| IO.userError s!"Mixed-facet checkpoint rejected: {← errors.get}"
-      let restoredFiles ← PreviewManifest.buildPreviewDataFiles impls (fun message => errors.modify (·.push message))
-        (PreviewManifest.PreparedRendererState.prepare restored).previewState
-      unless toJson files.manifest == toJson restoredFiles.manifest &&
-          toJson files.htmlCache == toJson restoredFiles.htmlCache && (← errors.get).isEmpty do
-        throw <| IO.userError "Mixed-facet checkpoint changed preview data or emitted errors"
+    for facet in [PreviewCache.Facet.statement, .proof] do
+      let key := PreviewCache.key `filled_facet facet
+      let some entry := files.manifest.findEntry? key
+        | throw <| IO.userError s!"Missing rendered facet {key}"
+      let some selected := TraversalIndex.TraversalPreviews.entry? document.state key
+        | throw <| IO.userError s!"Missing selected facet {key}"
+      unless entry.sourceLocation == selected.sourceLocation && (← previewBodyHtml? files key).isSome do
+        throw <| IO.userError s!"Rendered facet lost its provenance or body: {key}"
+    unless (← errors.get).isEmpty do
+      throw <| IO.userError s!"Mixed-facet rendering errors: {← errors.get}"
