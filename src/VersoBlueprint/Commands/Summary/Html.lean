@@ -16,6 +16,7 @@ import VersoBlueprint.Informal.MetadataView
 import VersoBlueprint.Lib.HoverRender
 import VersoBlueprint.Lib.PreviewResources
 import VersoBlueprint.Stylesheet
+import VersoBlueprint.TraversalIndex
 
 /-!
 HTML primitives, row builders, and asset wiring used by the Blueprint summary renderer.
@@ -37,15 +38,6 @@ def statusCountsText (counts : EntryStatusCounts) : String :=
   ]
 
 private def metadataPresentationOfPriorityItem (item : PriorityItem) : MetadataPresentation := {
-  ownerText := item.ownerDisplayName
-  effort := item.effort
-  priority := item.priority
-  prUrl := item.prUrl
-  issueUrl := item.issueUrl
-  tags := item.tags.toArray
-}
-
-private def metadataPresentationOfMetadataEntryItem (item : MetadataEntryItem) : MetadataPresentation := {
   ownerText := item.ownerDisplayName
   effort := item.effort
   priority := item.priority
@@ -531,20 +523,14 @@ private def summaryTagRollupRow (item : TagRollupItem) : Output.Html :=
     badges
     #[]
 
-private def SummaryHtmlContext.metadataEntryRow (ctx : SummaryHtmlContext) (item : MetadataEntryItem)
-    (bodyText : String) : Output.Html :=
+private def SummaryHtmlContext.metadataEntryRow (ctx : SummaryHtmlContext) (item : IndexItem)
+    (metadata : MetadataPresentation) : String → Output.Html :=
   let entryRef := ctx.entryRef item.label
-  let metadata := metadataPresentationOfMetadataEntryItem item
   let badges := summaryMetadataBadges metadata
-  let actionLinks := summaryMetadataActionLinks metadata
-  summaryItemShell entryRef (some (.text s!"({item.kind})"))
-    (summaryItemTextBody bodyText)
-    badges
-    #[ctx.associatedDecls item.label item.leanObjects, summaryActionLinksRow actionLinks]
-
-private def SummaryHtmlContext.metadataEntryRows (ctx : SummaryHtmlContext)
-    (items : List MetadataEntryItem) (bodyText : String) : Array Output.Html :=
-  items.toArray.map fun item => ctx.metadataEntryRow item bodyText
+  let links := #[ctx.associatedDecls item.label item.leanObjects,
+    summaryActionLinksRow (summaryMetadataActionLinks metadata)]
+  fun bodyText => summaryItemShell entryRef (some (.text s!"({item.kind})"))
+    (summaryItemTextBody bodyText) badges links
 
 private def SummaryHtmlContext.groupHealthRow (ctx : SummaryHtmlContext) (item : GroupHealthItem) :
     Output.Html :=
@@ -654,23 +640,30 @@ private def SummaryRows.withStructureRows
     proofDebtHotspotRows
   }
 
+/-- The two entry indexes partition the assessed nodes. The audit sections
+share label order but their membership overlaps. Resolve each label once
+against the captured traversal. -/
 private def SummaryRows.withMetadataRows
-    (rows : SummaryRows) (ctx : SummaryHtmlContext) (data : Summary) : SummaryRows :=
-  let ownerRollupRows := data.ownerRollups.toArray.map summaryOwnerRollupRow
-  let tagRollupRows := data.tagRollups.toArray.map summaryTagRollupRow
-  let linkedPrRows := ctx.metadataEntryRows data.linkedPrs "Entry already linked to a review PR."
-  let missingOwnerRows := ctx.metadataEntryRows data.missingOwners "Missing owner metadata."
-  let missingEffortRows := ctx.metadataEntryRows data.missingEffort "Missing effort metadata."
-  let untaggedRows := ctx.metadataEntryRows data.untaggedEntries "Missing tag metadata."
-  {
-    rows with
-    ownerRollupRows
-    tagRollupRows
-    linkedPrRows
-    missingOwnerRows
-    missingEffortRows
-    untaggedRows
-  }
+    (rows : SummaryRows) (ctx : SummaryHtmlContext) (data : Summary) : SummaryHtmlM SummaryRows := do
+  let state ← HtmlT.state
+  let mut rows := { rows with
+    ownerRollupRows := data.ownerRollups.toArray.map summaryOwnerRollupRow
+    tagRollupRows := data.tagRollups.toArray.map summaryTagRollupRow }
+  let items := data.definitionIndex.toArray ++ data.theoremLikeIndex.toArray
+  for item in sortIndexItemsByLabel items do
+    match TraversalIndex.Nodes.requiredMetadata state item.label with
+    | .error message => Verso.reportError message
+    | .ok node =>
+      let row := ctx.metadataEntryRow item node.metadataPresentation
+      if node.prUrl.isSome then
+        rows := { rows with linkedPrRows := rows.linkedPrRows.push (row "Entry already linked to a review PR.") }
+      if node.owner.isNone then
+        rows := { rows with missingOwnerRows := rows.missingOwnerRows.push (row "Missing owner metadata.") }
+      if node.effort.isNone then
+        rows := { rows with missingEffortRows := rows.missingEffortRows.push (row "Missing effort metadata.") }
+      if node.tags.isEmpty then
+        rows := { rows with untaggedRows := rows.untaggedRows.push (row "Missing tag metadata.") }
+  return rows
 
 private def SummaryRows.withIndexRows
     (rows : SummaryRows) (ctx : SummaryHtmlContext) (data : Summary) : SummaryRows :=
@@ -694,7 +687,7 @@ private def SummaryRows.withDiagnosticsRows
 def SummaryRows.render (ctx : SummaryHtmlContext) (data : Summary) : SummaryHtmlM SummaryRows := do
   let rows ← ({} : SummaryRows).withOverviewRows ctx data
   let rows := rows.withDependencyRows ctx data
-  let rows := rows.withMetadataRows ctx data
+  let rows ← rows.withMetadataRows ctx data
   let rows := rows.withDiagnosticsRows ctx data
   let rows := rows.withStructureRows ctx data
   let rows := rows.withIndexRows ctx data

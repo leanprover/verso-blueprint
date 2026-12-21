@@ -143,18 +143,6 @@ structure TagRollupItem where
   linkedPrs : Nat := 0
 deriving Inhabited, FromJson, ToJson
 
-structure MetadataEntryItem where
-  label : Name
-  kind : String
-  ownerDisplayName : Option String := none
-  effort : Option String := none
-  priority : Option String := none
-  prUrl : Option String := none
-  issueUrl : Option String := none
-  tags : List String := []
-  leanObjects : List Name := []
-deriving Inhabited, FromJson, ToJson
-
 structure Summary where
   completion : Option Realizations.Assessment.Completion.Progress := none
   showDebugDiagnostics : Bool := false
@@ -195,10 +183,6 @@ structure Summary where
   quickWins : List PriorityItem := []
   ownerRollups : List OwnerRollupItem := []
   tagRollups : List TagRollupItem := []
-  linkedPrs : List MetadataEntryItem := []
-  missingOwners : List MetadataEntryItem := []
-  missingEffort : List MetadataEntryItem := []
-  untaggedEntries : List MetadataEntryItem := []
 deriving Inhabited, FromJson, ToJson
 
 end Informal.Commands

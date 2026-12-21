@@ -185,6 +185,7 @@ reviews under `vbp-binding-sha256-v6`. Realization keys are 4-tuples
 | `Capture.Raw.ofState` with `optionPolicies` | `Capture.Raw.ofState` (resolved state only) + `Elaboration.evaluate facts policies` |
 | `Informal.Graph.capturedUses` + `mergeByLabel` | `snapshot.defaultGraphUses label axis` / `snapshot.defaultVisibleUses label` |
 | `GraphBlockData.graphModel` / `GraphNode` + `graphToDot` | `GraphBlockData.selection` (subset of project graph) / `GraphModel.toDotWith` |
+| `Commands.MetadataEntryItem` and the `Commands.Summary` lists `linkedPrs`, `missingOwners`, `missingEffort` and `untaggedEntries` | Put each selected label in `definitionIndex` or `theoremLikeIndex` as a `Commands.IndexItem`. The [summary renderer](reference/manifest-and-render.md#graph-and-summary-selection) reads metadata from the captured nodes. |
 | `Informal.Graph.GroupMetadata` | `Informal.Relation.GroupMetadata` |
 | `PreviewManifest.readFileWithoutGraphs` / `manifest.graphs` | `PreviewManifest.readFile` + `File.toGraphModel` (`Files.graphs` during generation) |
 | `Vbp.readManifestForQuery` | `Vbp.readManifestForSite` |

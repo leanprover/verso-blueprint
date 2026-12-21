@@ -151,7 +151,9 @@ Authored references use checked lookup in traversal and HTML/TeX rendering;
 only optional relation targets use `referenceOrLabel`. Live relation panels and manifest relations share the same queries. Human-facing fallback
 titles consistently use unquoted label text, including qualified names with punctuation.
 
-Summaries cover the captured project environment; graphs select nodes with
+### Graph and summary selection
+
+Summaries cover the captured project environment. Graphs select nodes with
 rendered targets or preview candidates. Preview titles use document numbers
 only for traversed nodes; source-only entries retain their labels.
 `Nodes.allEntries` includes every
@@ -179,13 +181,25 @@ selected label must be a node that the whole-project graph shows; an unknown
 label, or a captured node without a rendered occurrence, link or preview, is an
 error rather than a smaller graph. Selections do not change the manifest node and group catalogs or
 the project read by the editor widget.
-`SummaryBlockData` selects a project or supplied summary while keeping
-`showDebugDiagnostics` local to the summary occurrence.
-Both overview resolvers return `Except String`: a missing or malformed captured
-model is an error, including for an empty graph selection. An explicitly
-supplied empty summary remains valid.
+
+`SummaryBlockData` selects the project summary or a supplied `Commands.Summary`.
+`showDebugDiagnostics` applies only to that occurrence. For a supplied summary,
+put each selected label once in either `definitionIndex` or `theoremLikeIndex`.
+Leave both empty for a counts-only summary.
+
+The renderer visits the selected entries in label order. It reads metadata
+from the document's captured nodes, including nodes without a rendered
+occurrence. An unknown label causes a rendering error. **Linked PRs**,
+**Missing owner**, **Missing effort** and **Untagged** each count their own
+rows. A linked entry without an owner appears in both of the first two sections.
+
+Both overview resolvers return `Except String`. A missing or malformed captured
+model is an error, even for an empty graph selection. An explicitly supplied
+empty summary remains valid.
 
 Rebuild downstream Lean modules and generated output when adopting this API.
+
+### Preview sources and code panels
 
 Use `PreviewSource.traversalPreviewCandidateKey?` for references that allow
 statement, proof, or external-markup fallback. `traversalLookupKey?` selects only

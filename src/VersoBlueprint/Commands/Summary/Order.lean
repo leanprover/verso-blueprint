@@ -86,7 +86,7 @@ def sortTagRollupItems (items : Array TagRollupItem) : Array TagRollupItem :=
         byNatDesc a.totalEntries b.totalEntries <|
           byStringAsc a.tag b.tag
 
-def sortMetadataEntryItems (items : Array MetadataEntryItem) : Array MetadataEntryItem :=
+def sortIndexItemsByLabel (items : Array IndexItem) : Array IndexItem :=
   items.qsort fun a b =>
     byNameStringAsc a.label b.label
 

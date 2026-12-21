@@ -15,6 +15,14 @@ open Lean Elab Command Term
 
 run_cmd liftTermElabM do
   let model := summaryTriageDocBlueprint.model
+  let entries := model.summary.definitionIndex ++ model.summary.theoremLikeIndex
+  unless entries.length == model.nodes.size &&
+      model.nodes.all (fun node => entries.any (·.label == node.label)) do
+    throwError "The summary indexes must contain each captured label exactly once"
+  let savedSummary := Lean.toJson model.summary
+  for fieldName in #["linkedPrs", "missingOwners", "missingEffort", "untaggedEntries"] do
+    if (savedSummary.getObjVal? fieldName).isOk then
+      throwError "The summary serialized a derived metadata section {fieldName}"
   let node (label : Lean.Name) := model.graph.nodes.find? (·.label == label)
   let assessment (label : Lean.Name) := (model.nodes.find? (·.label == label)).bind (·.assessment)
   let some foundation := node (Lean.Name.mkSimple "def:triage.01") | throwError "Missing native foundation node"
@@ -121,5 +129,38 @@ run_cmd liftTermElabM do
       ("first triage definition", hasSubstr out "def:triage.01"),
       ("one downstream unlock", hasSubstr out "downstream unlocks: 1")]
     pure <| checks.filterMap fun (name, ok) => if ok then none else some name
+
+-- A custom selection spans both indexes. The four sections overlap but have
+-- distinct membership, even when no selected node has a page occurrence.
+/-- info: true -/
+#guard_msgs in
+#eval
+  show IO Bool from do
+    let summary : Informal.Commands.Summary := {
+      definitionIndex := [{ label := `zeta, kind := "Definition" }]
+      theoremLikeIndex := [{ label := `beta, kind := "Lemma" }, { label := `alpha, kind := "Lemma" }]
+    }
+    let model : Informal.RenderModel := { nodes := #[
+      { label := `zeta, kind := .definition, tags := #["review"], effort := some "small",
+        prUrl := some "https://example.com/pr/3" },
+      { label := `beta, owner := some `alice, tags := #["review"], prUrl := some "https://example.com/pr/2" },
+      { label := `alpha, prUrl := some "https://example.com/pr/1" },
+      { label := `unselected, prUrl := some "https://example.com/pr/4" }] }
+    let out ← renderManualDocHtmlString manualImpls (syntheticSummaryDoc summary) (model := model)
+    if hasSubstr out "unselected" then return false
+    for (heading, labels) in #[
+        ("Linked PRs", ["alpha", "beta", "zeta"]), ("Missing owner", ["alpha", "zeta"]),
+        ("Missing effort", ["alpha", "beta"]), ("Untagged", ["alpha"])] do
+      let [_, rest] := out.splitOn s!"{heading} ({labels.length})" | return false
+      let contents := (rest.splitOn "</details>").headD ""
+      let actual := (contents.splitOn "<code>").drop 1 |>.filterMap fun entry =>
+        let label := (entry.splitOn "</code>").headD ""
+        if ["alpha", "beta", "zeta"].contains label then some label else none
+      unless actual == labels do return false
+    try
+      let _ ← renderManualDocHtmlString manualImpls (syntheticSummaryDoc summary) (model := {})
+      return false
+    catch err =>
+      return hasSubstr err.toString "Unknown Blueprint label 'alpha'"
 
 end Verso.VersoBlueprintTests.BlueprintSummaryLinks.Triage

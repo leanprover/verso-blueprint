@@ -65,7 +65,7 @@ def MetadataPresentation.summaryActionLinks (metadata : MetadataPresentation) : 
     | none => #[]
   prLinks ++ issueLinks
 
-def BlockData.metadataPresentation (data : BlockData) : MetadataPresentation := {
+def BlockMetadata.metadataPresentation (data : BlockMetadata) : MetadataPresentation := {
   ownerText := data.ownerDisplayName <|> data.owner.map toString
   effort := data.effort
   priority := data.priority
