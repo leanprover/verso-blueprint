@@ -446,17 +446,19 @@ Verso exposes convergence in its result.
 Both Blueprint generators accept `.immediately` and `.no` for `emitHtmlSingle`
 and `emitHtmlMulti`. Direct generator flags override these defaults.
 `Informal.PreviewManifest.parseRenderConfigOptions` returns
-`Except String RenderConfig`. A configuration error exits the generator with
-code 2 before it emits any format. Request both layouts with
-`--with-html-single --with-html-multi`. Each runs its own traversal in memory.
+`Except String RenderConfig`. Both site generation and the preview data dumps
+reject invalid options with exit code 2 before reading a Rosetta bundle or
+emitting any format. `--help` and `--dump-schema` return immediately.
+Request both layouts with `--with-html-single --with-html-multi`. For a single
+page alone, use `--with-html-single --without-html-multi`.
+Each requested layout runs its own traversal in memory.
 Single-page traversal uses split depth zero. Multi-page traversal uses
 `htmlDepth`. TeX uses Verso's separate traversal and emission path (UPC-0002).
 
-`PreparedRendererState.prepare` accepts that checked document, applies Blueprint
-HTML asset patches, and constructs the `PreparedPreviewState` relation indexes.
-It retains the checked text, configuration, and mode; `BlueprintExtraStep` now
-accepts only this prepared wrapper. Custom steps read `text`, `config`, `mode`,
-and `state` from it instead of receiving four independent arguments.
+`PreparedRendererState.prepare` accepts that checked document, identifies
+adjacent parts of the same block and constructs the `PreparedPreviewState`
+relation indexes. Each `BlueprintExtraStep` receives the resulting wrapper.
+Custom steps read `text`, `config`, `mode` and `state` from it.
 
 `blueprintMainWithPreviewData` also fills `previewFiles?` once before page
 emission. The standard graph HTML renderer consumes those finalized graphs;

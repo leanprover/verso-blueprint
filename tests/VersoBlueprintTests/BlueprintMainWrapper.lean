@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprint.PreviewManifest
 import VersoBlueprintTests.Blueprint.Support
 import VersoBlueprintTests.BlueprintExternalDocstring.Owner
+import VersoBlueprintTests.FrontierFixture
 
 namespace Verso.VersoBlueprintTests.BlueprintMainWrapper
 
@@ -360,11 +361,13 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
   let called ← IO.mkRef false
   let step : PreviewManifest.BlueprintExtraStep := fun _ => called.set true
   for how in #[EmitHtml.delay file, .resumeFrom file] do
-    for config in #[{ cfg with emitHtmlSingle := how }, { cfg with emitHtmlMulti := how }] do
+    for (field, config) in #[("emitHtmlSingle", { cfg with emitHtmlSingle := how }),
+        ("emitHtmlMulti", { cfg with emitHtmlMulti := how })] do
       let (messages, code) ← IO.FS.withIsolatedStreams <|
         PreviewManifest.blueprintMain pdfSmokeDoc.toPart (options := [])
           (config := config) (extraSteps := [step])
-      unless code == 2 && hasSubstr messages ".immediately or .no" && !(← called.get) &&
+      unless code == 2 && hasSubstr messages field && hasSubstr messages ".immediately or .no" &&
+          !(← called.get) &&
           !(← file.pathExists) && !(← words.pathExists) && !(← cfg.destination.pathExists) do
         throw <| IO.userError s!"Unsupported HTML output reached generation: {messages}"
   for flag in ["--delay-html-single", "--resume-html-single", "--delay-html-multi", "--resume-html-multi"] do
@@ -375,6 +378,31 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
         !hasSubstr PreviewManifest.helpText flag && !(← cfg.destination.pathExists) &&
         !(← file.pathExists) && !(← words.pathExists) do
       throw <| IO.userError s!"Unexpected handling of {flag}: {messages}"
+
+-- Site generation and dumps must reject invalid requests before opening a bundle.
+#eval show IO Unit from IO.FS.withTempDir fun root => do
+  let file := root / "old.json"
+  let cfg : RenderConfig := { destination := root / "site" }
+  let replay := ["--rosetta-bundle", (root / "missing.bundle").toString]
+  let obsolete := { cfg with emitHtmlMulti := EmitHtml.resumeFrom file }
+  let run (config : RenderConfig) (args : List String) := IO.FS.withIsolatedStreams <|
+    PreviewManifest.blueprintMainWithPreviewData pdfSmokeDoc.toPart args extension_impls% (config := config)
+  for (config, args, diagnostic) in #[
+      (cfg, ["--depth", "abc"], "Expected a natural number"),
+      (cfg, ["--external-markup-render", "markdwon"], "Unknown value"),
+      (cfg, ["--external-markup-render"], "Missing value"),
+      (cfg, replay ++ ["--resume-html-multi", file.toString], "Unknown option"),
+      (obsolete, replay, "emitHtmlMulti"),
+      (obsolete, ["--dump-manifest"], "emitHtmlMulti"),
+      ({ cfg with emitHtmlSingle := .delay file }, ["--dump-html-cache"], "emitHtmlSingle")] do
+    let (messages, code) ← run config args
+    unless code == 2 && hasSubstr messages diagnostic && !(← cfg.destination.pathExists) &&
+        !(← file.pathExists) do
+      throw <| IO.userError s!"Expected a usage error for {args}, got {code}: {messages}"
+  -- A valid override reaches replay. The absent bundle is a build error.
+  let (messages, code) ← run obsolete (replay ++ ["--with-html-multi"])
+  unless code == 1 && hasSubstr messages "missing.bundle" && !(← cfg.destination.pathExists) do
+    throw <| IO.userError s!"Unexpected replay result after overriding the mode: {messages}"
 
 -- Errors after the renderer has written its output still abort the build.
 #eval show IO Unit from do
@@ -567,10 +595,20 @@ This statement has a pending native proof.
     | throw <| IO.userError "Could not traverse the pending native proof fixture"
   let frontier ← IO.ofExcept <|
     TraversalIndex.RenderOverviews.required (α := Frontier.Snapshot) document.state `frontier
-  unless errors.isEmpty && frontier.actions.any (fun row => match row.action with
-      | .finishNative key => key.subject.realization?.any (·.node == label)
-      | _ => false) do
+  let isPendingProof (row : Frontier.ActionRow) := match row.action with
+    | .finishNative key => key.subject.realization?.any (·.node == label)
+    | _ => false
+  unless errors.isEmpty && frontier.actions.any isPendingProof do
     throw <| IO.userError s!"Traversal lost the pending native action: {errors}"
+
+  -- A custom render model must pass native admission even before any site
+  -- manifest is assembled.
+  let actions := frontier.actions.filter fun row => !isPendingProof row
+  let invalid := { model with frontier := fixtureSnapshot { frontier.toWork with actions } frontier }
+  let (bad, diagnostics) ← runHtmlCheck (HtmlDocument.traverse .multi cfg text)
+    (invalid.withExtensions extension_impls%)
+  unless bad.isNone && diagnostics.any (hasSubstr · "missing finishNative action") do
+    throw <| IO.userError s!"Accepted a pending native proof without its action: {diagnostics}"
 
   -- The frontier alone is valid. The prepared catalog must reject the action
   -- once it sees the inconsistent node assessment, before either output path.

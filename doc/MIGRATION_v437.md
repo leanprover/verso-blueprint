@@ -16,7 +16,8 @@ program packs together. The new native readers use the existing chunk format.
 Blueprint generator directly, replace `--delay-html-single` and
 `--resume-html-single` with one `--with-html-single` invocation. Likewise,
 replace `--delay-html-multi` and `--resume-html-multi` with `--with-html-multi`.
-Both layouts can be requested together. Discard any saved traversal files.
+Multi-page output is enabled by default. For single-page output alone use
+`--with-html-single --without-html-multi`. Discard any saved traversal files.
 
 For Lean callers, set `emitHtmlSingle` and `emitHtmlMulti` to `.immediately`
 or `.no`. Blueprint rejects Verso's `.delay` and `.resumeFrom` modes.
@@ -28,6 +29,14 @@ unchanged by this removal.
 `Informal.PreviewManifest.parseRenderConfigOptions` now returns
 `Except String RenderConfig`. Handle `.error` directly instead of running
 the parser with extension implementations.
+
+The preview generator now validates rendering options before reading a
+Rosetta bundle. Unknown values of `--external-markup-render` used to disable
+external previews silently. Use `none` to request that explicitly. An unknown
+or missing value now exits with code 2 and leaves the published site intact.
+Lean callers using `parseExternalMarkupRenderOptionsIO` can instead match on
+the result of `parseExternalMarkupRenderOptions`. Pass flags to
+`blueprintMainWithPreviewData` directly. It owns help and dump dispatch.
 
 ## Generated output directories
 

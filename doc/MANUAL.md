@@ -1417,7 +1417,8 @@ Current behavior:
 - pass `--external-markup-render source` during manifest/cache generation to
   render the selected source as escaped source text, or
   `--external-markup-render none` to keep source-backed entries manifest-only with
-  no HTML cache body
+  no HTML cache body. An unknown or missing mode stops generation with exit
+  code 2 and preserves the previous output.
 - if the same label also has a rendered statement or proof, the external markup
   is attached to that block's manifest entry instead of creating a separate
   external-markup entry
@@ -2268,7 +2269,8 @@ separate side effect.
 
 The generator renders each requested HTML layout in one invocation. To produce
 both layouts, pass `--with-html-single --with-html-multi` directly to the
-generator. To share a finished build, copy the complete site directory.
+generator. For single-page output alone use `--with-html-single --without-html-multi`.
+To share a finished build, copy the complete site directory.
 
 For a direct generator invocation, the transaction ends when the Blueprint entry
 point returns. Put checks in its `extraSteps` or use `vbp build` to include later

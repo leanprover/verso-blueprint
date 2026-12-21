@@ -262,7 +262,7 @@ run_cmd liftTermElabM do
     unless (← errors.get).isEmpty do
       throw <| IO.userError s!"Partial chapter rendering errors: {← errors.get}"
 
--- Both HTML layouts must pick the same completed facets as the live preview.
+-- For each layout, export the body and provenance selected during traversal.
 #eval show IO Unit from do
   let cfg : Verso.Genre.Manual.RenderConfig := { features := {} }
   let impls := facetBlueprint.model.withExtensions extension_impls%

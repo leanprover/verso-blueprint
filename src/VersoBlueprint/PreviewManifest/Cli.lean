@@ -47,40 +47,32 @@ def parseRenderConfigOptions (config : RenderConfig := {}) :
     | .error e => throw e
   | (other :: _) => throw s!"Unknown option {other}"
   | [] => do
-    for how in [config.emitHtmlSingle, config.emitHtmlMulti] do
+    for (field, how) in [("emitHtmlSingle", config.emitHtmlSingle), ("emitHtmlMulti", config.emitHtmlMulti)] do
       match how with
       | .no | .immediately => pure ()
       | .delay _ | .resumeFrom _ =>
-        throw "Blueprint HTML output supports only .immediately or .no"
+        throw s!"Blueprint {field} supports only .immediately or .no"
     return config
 
 def externalMarkupRenderFlag : String := "--external-markup-render"
 
-private partial def parseExternalMarkupRenderOptions (config : Informal.ExternalMarkupRender.Config := {}) :
+def parseExternalMarkupRenderOptions (config : Informal.ExternalMarkupRender.Config := {}) :
     List String → Except String (Informal.ExternalMarkupRender.Config × List String)
   | [] => .ok (config, [])
-  | flag :: value :: more =>
+  | flag :: value :: more => do
       if flag == externalMarkupRenderFlag then
         match Informal.ExternalMarkupRender.Mode.parse? value with
         | some mode => parseExternalMarkupRenderOptions { config with mode } more
         | none =>
             .error s!"Unknown value for {externalMarkupRenderFlag}: {value}. Expected one of: {Informal.ExternalMarkupRender.Mode.cliValues}"
       else
-        match parseExternalMarkupRenderOptions config (value :: more) with
-        | .ok (config, options) => .ok (config, flag :: options)
-        | .error err => .error err
+        let (config, options) ← parseExternalMarkupRenderOptions config (value :: more)
+        return (config, flag :: options)
   | [flag] =>
       if flag == externalMarkupRenderFlag then
         .error s!"Missing value for {externalMarkupRenderFlag}. Expected one of: {Informal.ExternalMarkupRender.Mode.cliValues}"
       else
         .ok (config, [flag])
-
-def parseExternalMarkupRenderOptionsIO
-    (config : Informal.ExternalMarkupRender.Config) (options : List String) :
-    IO (Informal.ExternalMarkupRender.Config × List String) :=
-  match parseExternalMarkupRenderOptions config options with
-  | .ok parsed => pure parsed
-  | .error err => throw <| IO.userError err
 
 def pdfFlag : String := "--pdf"
 def pdfEngineFlag : String := "--pdf-engine"
@@ -248,8 +240,5 @@ def helpText : String := String.intercalate "\n" [
   "  --verbose                  Show phase timing and progress diagnostics.",
   "  --remote-config <file>"
 ]
-
-def stripFlag (flag : String) (args : List String) : List String :=
-  args.filter (· != flag)
 
 end Informal.PreviewManifest

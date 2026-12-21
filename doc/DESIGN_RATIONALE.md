@@ -889,8 +889,8 @@ Lean/Verso source modules
 Traversal domains are richer than rendered page HTML. They carry semantic
 payloads for the current generator process, including bodyless directives whose
 visible text comes from an external source. The standard renderer first checks a fixed point
-through `HtmlDocument`, then applies Blueprint's HTML asset patches and relation
-indexes through `PreparedRendererState`. HTML emission and post-render steps use
+through `HtmlDocument`, then computes block part joins and relation indexes
+through `PreparedRendererState`. HTML emission and post-render steps use
 the text, state, mode, and configuration retained in that wrapper. Preview-enabled
 generation also retains the finalized manifest/cache pair there, built once before
 pages. Embedded graph JSON reuses its graph objects, including resource availability,
@@ -1123,14 +1123,12 @@ silently using stale local preview HTML.
 
 ### Blueprint render entry point
 
-Blueprint generators call
-`Informal.PreviewManifest.blueprintMainWithPreviewData`, not Verso's
-`manualMain` directly. That wrapper is intentionally a thin orchestration
-layer:
+`Informal.PreviewManifest.blueprintMainWithPreviewData` resolves the requested
+site or dump before replaying Rosetta data. It shares render configuration
+parsing and site emission with `blueprintMain`.
 
-- Blueprint owns its extra CLI flags, Blueprint asset injection, post-traversal
-  asset normalization, preview-data emission, and public xref
-  filtering.
+- Blueprint owns its extra CLI flags, asset configuration, stylesheet order
+  during page emission, preview data and public xref filtering.
 - Verso owns document traversal, TeX emission, word counts, search generation,
   the page shell and the single-page and multi-page HTML emitters.
 
