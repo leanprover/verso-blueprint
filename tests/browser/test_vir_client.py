@@ -529,11 +529,23 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
     # PageUi, Cast declarations and typed prose, including floating token hovers,
     # keyboard dismissal, reference decoding, diagnostics and hydration. Mixed
     # groups share the existing body reader and Cast renderer for inline Lean.
-    assert info["memberCount"] <= 87, info
+    # CodeGroup adds the shared member selector. The ordering helper is inlined.
+    assert info["memberCount"] <= 88, info
     assert info["totalIrBytes"] <= 1_510_000, info
     assert info["totalGzipBytes"] <= 570_000, info
     assert info["packBytes"] <= 1_540_000, info
     assert info["packGzipBytes"] <= 540_000, info
+
+
+def summary_declaration_link(page, full_name):
+    trigger = page.locator(
+        f'.bp_inline_preview_ref[data-bp-preview-key="Informal.LeanCodePreview.{full_name}"]'
+    ).first
+    # Expanding the entire summary makes Firefox build large snapshots on every retry.
+    trigger.locator("xpath=ancestor::details").evaluate_all(
+        "panels => panels.forEach(panel => { panel.open = true; })"
+    )
+    return trigger
 
 
 def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page, external_markup_manifest):
@@ -550,21 +562,15 @@ def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page,
         assert not [u for u in requests if "blueprint-react-host.mjs" in u], requests
         assert not [u for u in requests if "/snippets/" in u], requests
 
-        # Open ancestor `<details>` panels so the summary declaration triggers are visible.
-        page.evaluate("() => document.querySelectorAll('details').forEach(d => { d.open = true; })")
-
         # Hover first external declaration -> lazy-loads VIR + React + 1 snippet chunk.
         first_decl = "PreviewRuntimeShowcase.CodePanelDecls.previewExternalTheorem"
-        first_trigger = page.locator(
-            f'.bp_inline_preview_ref[data-bp-preview-key="Informal.LeanCodePreview.{first_decl}"]'
-        ).first
-        first_trigger.scroll_into_view_if_needed()
-        first_trigger.hover()
+        summary_declaration_link(page, first_decl).hover()
 
         panel = page.locator("#bp-inline-preview-panel")
-        expect(panel).to_be_visible(timeout=15000)
+        # Avoid repeated snapshots of the expanded summary while Firefox loads the popup.
+        panel.wait_for(state="visible", timeout=15000)
         decl_root = panel.locator(f'.declaration.decl[data-decl="{first_decl}"]')
-        expect(decl_root).to_be_visible(timeout=15000)
+        decl_root.wait_for(state="visible", timeout=15000)
         expect(decl_root.locator('code.hl.lean .token[data-verso-token="true"]').first).to_be_visible()
         expect(decl_root.locator(".bp_external_decl_header_status")).to_have_count(1)
         expect(decl_root.locator(".bp_external_decl_header_status").first).to_have_attribute("title", re.compile(r"^complete: "))
@@ -625,11 +631,7 @@ def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page,
         # Hover second declaration in the same chunk (`PreviewStage`: inductive with constructors + Verso docstring)
         # -> 0 additional snippet fetches, renders `.bp_external_decl_section`, `.constructor`, and `.docs` via VersoCast.Manual.
         second_decl = "PreviewRuntimeShowcase.CodePanelDecls.PreviewStage"
-        second_trigger = page.locator(
-            f'.bp_inline_preview_ref[data-bp-preview-key="Informal.LeanCodePreview.{second_decl}"]'
-        ).first
-        second_trigger.scroll_into_view_if_needed()
-        second_trigger.hover()
+        summary_declaration_link(page, second_decl).hover()
         stage_root = panel.locator(f'.declaration.decl[data-decl="{second_decl}"]')
         expect(stage_root).to_be_visible(timeout=10000)
         expect(stage_root.locator(".bp_external_decl_header_status")).to_have_count(1)
@@ -723,10 +725,8 @@ def test_mixed_popup_uses_ordered_cast_rows(page, external_markup_manifest, fail
         assert not errors, errors
 
 
-@pytest.mark.parametrize("missing_second_record", [False, True])
-def test_code_only_preview_popup_keeps_the_whole_group(
-    page, external_markup_manifest, missing_second_record
-):
+@pytest.mark.parametrize("variant", ["original", "repeated", "missing_second_record"])
+def test_code_only_preview_popup_keeps_the_whole_group(page, external_markup_manifest, variant):
     """A code-only group with declaration rows renders from chunks without fetching the HTML cache;
     a missing record after a valid one fails the whole group cleanly with a diagnostic."""
     site_root = external_markup_manifest.parent.parent
@@ -743,17 +743,21 @@ def test_code_only_preview_popup_keeps_the_whole_group(
         assert not any("/vir/" in u or "/snippets/" in u or "blueprint-html-cache.json" in u for u in requests), requests
 
         page.route("**/blueprint-html-cache.json", lambda route: route.abort())
-        if missing_second_record:
-            def break_second_record(route):
+        if variant != "original":
+            def change_group(route):
                 manifest = route.fetch().json()
                 group = next(e for e in manifest["previews"] if e["key"] == "panel_docstring_target--statement")
-                key = group["leanCodePreviewKeys"][1]
-                panel = next(e for e in manifest["previews"] if e["key"] == key)
-                row = dict(group.get("panelOverrides", [])).get(key, panel["declPopupItems"][0])
-                row["fields"]["locator"]["recordKey"] = "MissingRecord"
+                keys = group["leanCodePreviewKeys"]
+                if variant == "repeated":
+                    keys.append(keys[0])
+                else:
+                    key = keys[1]
+                    panel = next(e for e in manifest["previews"] if e["key"] == key)
+                    row = dict(group.get("panelOverrides", [])).get(key, panel["declPopupItems"][0])
+                    row["fields"]["locator"]["recordKey"] = "MissingRecord"
                 route.fulfill(json=manifest)
 
-            page.route("**/blueprint-manifest.json", break_second_record)
+            page.route("**/blueprint-manifest.json", change_group)
 
         trigger = page.locator('.bp_inline_preview_ref[data-bp-preview-key="panel_docstring_target--statement"]').first
         trigger.scroll_into_view_if_needed()
@@ -761,7 +765,7 @@ def test_code_only_preview_popup_keeps_the_whole_group(
 
         panel = page.locator("#bp-inline-preview-panel")
         expect(panel).to_be_visible(timeout=15000)
-        if missing_second_record:
+        if variant == "missing_second_record":
             message = panel.locator('.bp_preview_message[data-bp-preview-message="error"]')
             expect(message).to_be_visible(timeout=15000)
             expect(message).to_contain_text("Preview unavailable")
@@ -889,13 +893,10 @@ def test_docstring_ref_inside_decl_popup_resolves_canonically_into_child_panel(
         page.route("**/blueprint-html-cache.json", lambda route: route.abort())
         page.goto(f"{base_url}/Blueprint-Summary/index.html", wait_until="networkidle")
         page.wait_for_selector("body[data-bp-inline-preview-bound='1']", timeout=10000)
-        page.evaluate("() => document.querySelectorAll('details').forEach(d => { d.open = true; })")
 
-        source_trigger = page.locator(
-            '.bp_inline_preview_ref[data-bp-preview-key="Informal.LeanCodePreview.PreviewRuntimeShowcase.CodePanelDecls.docstringReferenceSource"]'
-        ).first
-        source_trigger.scroll_into_view_if_needed()
-        source_trigger.hover()
+        summary_declaration_link(
+            page, "PreviewRuntimeShowcase.CodePanelDecls.docstringReferenceSource"
+        ).hover()
 
         main_panel = page.locator("#bp-inline-preview-panel")
         expect(main_panel).to_be_visible(timeout=15000)

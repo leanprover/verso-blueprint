@@ -569,6 +569,17 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
   let index := PreviewManifest.PreviewArtifactIndex.ofArtifacts manifest {}
   unless !index.resolves key do
     throw <| IO.userError "A code-only preview without members resolved"
+  let panel := { entry with
+    key := "panel", targetKind := .leanDecl, codeOnlyPreview := false
+    defaultPreview := false }
+  let prose := { panel with key := "prose", targetKind := .block }
+  let resolves (keys : Array String) : Bool :=
+    let group := { entry with leanCodePreviewKeys := keys }
+    let files : PreviewManifest.File := { previews := #[group, panel, prose] }
+    (PreviewManifest.PreviewArtifactIndex.ofKeys files #["panel", "prose"]).resolves key
+  unless resolves #["panel", "panel"] &&
+      #[key, "prose", "unknown", "  "].all (fun bad => !resolves #["panel", bad]) do
+    throw <| IO.userError "Availability must require a complete group of code panels"
   -- Generation selects default previews itself; one that does not resolve fails it.
   let some defaultKey := PreviewKey.ofString? key | throw <| IO.userError "Invalid preview key"
   let selected := PreviewManifest.PreviewArtifactIndex.ofKeys manifest #[]

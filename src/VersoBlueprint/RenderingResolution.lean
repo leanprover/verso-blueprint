@@ -8,6 +8,7 @@ import VersoBlueprint.Informal.Block.Store
 import VersoBlueprint.Informal.ExternalCode
 import VersoBlueprint.Informal.LeanCodePreview
 import VersoBlueprint.Lib.PreviewSource
+import VersoBlueprint.Util.Array
 
 namespace Informal.RenderingResolution
 
@@ -80,10 +81,7 @@ def codePreviewKeys (state : TraverseState) (resolved : Facet) : Array String :=
       match TraversalIndex.InlineCode.data? state blockId with
       | some block => if block.declarations.isEmpty then none else some key
       | none => some key
-  let mut keys := #[]
-  for key in resolved.preview.leanCodePreviewKeys ++ externalKeys ++ inlineKeys do
-    if !keys.contains key then keys := keys.push key
-  return keys
+  return uniqueInOrder (resolved.preview.leanCodePreviewKeys ++ externalKeys ++ inlineKeys)
 
 /-- One included code panel with its checked declaration facts. Like `Facet`, this
 is a transient view tied to the rendering state used to resolve it. -/

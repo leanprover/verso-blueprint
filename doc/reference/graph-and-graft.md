@@ -291,8 +291,16 @@ A declaration can have different statuses or source links in two blocks.
 Each occurrence carries a compact `DeclHeaderBadge` value. The shared Lean
 renderer derives its mark, classes and title from this value. Use
 `RenderContext.codeHtmlEntries` to render the selected facet with the
-appropriate badge, link and adopted docstring policy. The render pass owns
+appropriate badge, link and adopted docstring policy. It returns an
+`IO (Except String (Array (String × String)))`. A successful result pairs
+each panel key with its HTML in first-occurrence order. The render pass owns
 the hover table. Slides continues this table when rendering the deck.
+
+Generation, grafts and VIR share `PreviewManifest.collectCodePanels`. A full
+code-only group requires every member. A missing or unusable member returns
+an error identifying the problem, so a graft cannot silently display part of
+the group. Panels attached to prose are supplemental and may be omitted.
+Compact grafts skip panel collection entirely.
 For custom HTML output, use a fresh context per document. After rendering
 all its panels, read the state from `ctx.hovers?` and include
 `state.dedup.docJson` in the document's hover data.

@@ -37,7 +37,7 @@ In practice:
   with `{ ok, location, error }`, not an optional field
 - use `Graft.RenderContext.bodyHtml?` when you already know a preview entry and
   want its rendered statement or proof body, and `RenderContext.codeHtmlEntries`
-  for its ordered panels
+  for its [ordered panels](graph-and-graft.md) or an incomplete-group error
 - keep the manifest and cache from the same generated site; keys are shared,
   but the rendered HTML is not a portable semantic source
 
