@@ -172,6 +172,9 @@ private def foreignCodeImpl
         (.text raw sourceText) fenceRef
       let some _ ← Environment.contribute cfg.label { introduces := true, sources := #[source] }
         | ``(Block.concat #[])
+      if let some pending := rosetta? then
+        VersoRosetta.projectLivePendingRequest pending fenceRef (checkProfile? := some fun profile =>
+          Informal.ForeignCode.checkDeclaredLanguageMatchesProfile cfg.label language pending.context profile.languageId)
       ``(Block.other (Block.informalForeignCode $(quote data)) #[])
 
 @[code_block]

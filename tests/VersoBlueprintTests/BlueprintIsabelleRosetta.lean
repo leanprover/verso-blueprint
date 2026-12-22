@@ -718,4 +718,396 @@ private def runChecks : IO Unit := do
 
 #eval runChecks
 
+private partial def collectCustomHovers (infoState : Lean.Elab.InfoState) :
+    Lean.Elab.InfoTree → Array (Nat × String) → Array (Nat × String)
+  | .context _ t, acc => collectCustomHovers infoState t acc
+  | .node info children, acc =>
+    let acc := match info with
+      | .ofCustomInfo ⟨stx, data⟩ =>
+        match data.get? Verso.Hover.CustomHover with
+        | some h => acc.push ((stx.getPos?.map (·.byteIdx)).getD 0, h.markedString)
+        | none => acc
+      | _ => acc
+    children.foldl (init := acc) fun acc child => collectCustomHovers infoState child acc
+  | .hole id, acc =>
+    match infoState.assignment.find? id with
+    | some t => collectCustomHovers infoState t acc
+    | none =>
+      match infoState.lazyAssignment.find? id with
+      | some t => collectCustomHovers infoState t.get acc
+      | none => acc
+
+private def runLiveForeignCardChecks (baseEnv : Environment) : IO Unit := do
+  let elabOpts (opts : Options) (src : String) :
+      IO (List (MessageSeverity × Nat × String) × Array (Nat × String) × Environment) := do
+    let inputCtx := Lean.Parser.mkInputContext src "<live-foreign-card-unit>"
+    let cmdState := { Lean.Elab.Command.mkState baseEnv {} opts with infoState := { enabled := true } }
+    let finalState ← Lean.Elab.IO.processCommands inputCtx {} cmdState
+    let msgs ← finalState.commandState.messages.toList.mapM fun m =>
+      return (m.severity, m.pos.line, ← m.data.toString)
+    let infoState := finalState.commandState.infoState
+    let hovers := infoState.trees.foldl (init := #[]) fun acc t => collectCustomHovers infoState t acc
+    return (msgs, hovers, finalState.commandState.env)
+
+  let serverOpts := Lean.Elab.inServer.set {} true
+  let liveServerOpts := VersoRosetta.rosetta.live.set serverOpts true
+  let liveBatchOpts := VersoRosetta.rosetta.live.set {} true
+
+  let tmpDir : System.FilePath :=
+    s!"/tmp/vbp-live-foreign-card-unit-{← IO.Process.getPID}-{← IO.monoNanosNow}"
+  let stubExe := tmpDir / "stub-prover.sh"
+  let markerFile := tmpDir / "launched"
+  try
+    IO.FS.createDirAll tmpDir
+    let guardCmd : String :=
+      if System.Platform.isWindows then "/nonexistent/rosetta-should-not-launch"
+      else stubExe.toString
+    unless System.Platform.isWindows do
+      IO.FS.writeFile stubExe s!"#!/bin/sh\necho launched > \"{markerFile}\"\nexit 1\n"
+      IO.setAccessRights stubExe { user := { read := true, write := true, execution := true } }
+
+    -- 10a. Batch builds (`Elab.inServer = false`) and default `rosetta.live = false`
+    -- stay completely inert on Blueprint foreign code cards.
+    let inertSrc := String.intercalate "\n" [
+      "open Verso Verso.Doc Verso.Genre.Manual Informal VersoRosetta",
+      "set_option doc.verso true",
+      "set_option verso.blueprint.project \"LiveCardInert\"",
+      s!"run_cmd VersoRosetta.registerLiveProfile \"live-inert\" (Rosetta.ProverProfiles.leanProfile · \{ client := \{ command := \"{guardCmd}\", args := #[\"--server\"], root := \"{tmpDir}\" } })",
+      "#docs (Genre.Manual) liveInertDoc \"Live Inert\" :=",
+      ":::::::",
+      ":::definition \"unit.live.inert\"",
+      "Node.",
+      ":::",
+      "```foreign \"unit.live.inert\" (language := \"lean4\") (context := \"live-inert\")",
+      "def x : Nat := 1",
+      "```",
+      ":::::::",
+      ""
+    ]
+    for opts in #[serverOpts, liveBatchOpts] do
+      let (msgs, _, envAfter) ← elabOpts opts inertSrc
+      assertTrue s!"inert live mode emits no messages (got {repr msgs})" msgs.isEmpty
+      assertTrue "inert live mode records no semantic tokens"
+        (VersoRosetta.Internal.editorSemanticTokens envAfter).isEmpty
+    assertTrue "inert live mode never launched stub executable" (!(← markerFile.pathExists))
+
+    -- 10b. Mismatched declared language (`rust` card targeting a `lean4` profile)
+    -- is rejected by `checkProfile?` BEFORE launching any prover.
+    let mismatchSrc := String.intercalate "\n" [
+      "open Verso Verso.Doc Verso.Genre.Manual Informal VersoRosetta",
+      "set_option doc.verso true",
+      "set_option verso.blueprint.project \"LiveCardMismatch\"",
+      s!"run_cmd VersoRosetta.registerLiveProfile \"live-mismatch\" (Rosetta.ProverProfiles.leanProfile · \{ client := \{ command := \"{guardCmd}\", args := #[\"--server\"], root := \"{tmpDir}\" } })",
+      "#docs (Genre.Manual) liveMismatchDoc \"Live Mismatch\" :=",
+      ":::::::",
+      ":::definition \"unit.live.mismatch\"",
+      "Node.",
+      ":::",
+      "```rust \"unit.live.mismatch\" (context := \"live-mismatch\")",
+      "pub fn wrong(n: u64) -> u64 { n }",
+      "```",
+      ":::::::",
+      ""
+    ]
+    let (mismatchMsgs, _, mismatchEnv) ← elabOpts liveServerOpts mismatchSrc
+    assertTrue s!"mismatched live card logs language mismatch warning (got {repr mismatchMsgs})"
+      (mismatchMsgs.any fun (sev, _, t) =>
+        sev == .warning &&
+        t.contains "[rosetta:live-mismatch]" &&
+        t.contains "does not match Rosetta profile languageId 'lean4'")
+    assertTrue "mismatched live card never launched stub executable" (!(← markerFile.pathExists))
+    assertTrue "mismatched live card recorded no semantic tokens"
+      (VersoRosetta.Internal.editorSemanticTokens mismatchEnv).isEmpty
+
+    -- 10c. A duplicate foreign code card rejected by `Environment.contribute`
+    -- never triggers live projection or spawns a prover.
+    let dupSrc := String.intercalate "\n" [
+      "open Verso Verso.Doc Verso.Genre.Manual Informal VersoRosetta",
+      "set_option doc.verso true",
+      "set_option verso.blueprint.project \"LiveCardDup\"",
+      s!"run_cmd VersoRosetta.registerLiveProfile \"live-dup\" (Rosetta.ProverProfiles.leanProfile · \{ client := \{ command := \"{guardCmd}\", args := #[\"--server\"], root := \"{tmpDir}\" } })",
+      "#docs (Genre.Manual) liveDupDoc \"Live Dup\" :=",
+      ":::::::",
+      ":::definition \"unit.live.dup\"",
+      "Node.",
+      ":::",
+      "```foreign \"unit.live.dup\" (language := \"lean4\")",
+      "def first : Nat := 1",
+      "```",
+      "```foreign \"unit.live.dup\" (language := \"lean4\") (context := \"live-dup\")",
+      "def second : Nat := 2",
+      "```",
+      ":::::::",
+      ""
+    ]
+    let (dupMsgs, _, dupEnv) ← elabOpts liveServerOpts dupSrc
+    assertTrue s!"duplicate rejected card reports duplicate-source error (got {repr dupMsgs})"
+      (dupMsgs.any fun (sev, _, t) => sev == .error && t.contains "duplicate-source")
+    assertTrue s!"duplicate rejected card emits no Rosetta live warning (got {repr dupMsgs})"
+      (!dupMsgs.any fun (_, _, t) => t.contains "[rosetta:live-dup]")
+    assertTrue "duplicate rejected card never launched stub executable" (!(← markerFile.pathExists))
+    assertTrue "duplicate rejected card recorded no semantic tokens"
+      (VersoRosetta.Internal.editorSemanticTokens dupEnv).isEmpty
+
+    -- 10d. End-to-end live projection of diagnostics, hovers, and semantic tokens
+    -- onto Blueprint foreign code cards via `lean --server` (`languageId = "lean4"`).
+    let liveSrc := String.intercalate "\n" [
+      "open Verso Verso.Doc Verso.Genre.Manual Informal VersoRosetta",
+      "set_option doc.verso true",
+      "set_option verso.blueprint.project \"LiveCardE2E\"",
+      s!"run_cmd VersoRosetta.registerLiveProfile \"live-lean4-card\" (Rosetta.ProverProfiles.leanProfile · \{ client := \{ command := \"lean\", args := #[\"--server\"], root := \"{tmpDir}\", timeoutMs := 60000 }, document? := some \"_LiveForeignCard.lean\" })",
+      "#docs (Genre.Manual) liveE2EDoc \"Live Foreign Card E2E\" :=",
+      ":::::::",
+      ":::definition \"unit.live.step\"",
+      "Live Blueprint foreign card exercising diagnostics, hovers, and semantic tokens.",
+      ":::",
+      "```foreign \"unit.live.step\" (language := \"lean4\") (role := \"statement\") (context := \"live-lean4-card\") (key := \"card-def\")",
+      "def liveStep (n : Nat) : Nat := n + 1",
+      "```",
+      "Reference to {lspRef \"card-ref\" (context := \"live-lean4-card\")}[`liveStep`].",
+      "```foreign \"unit.live.step\" (language := \"lean4\") (role := \"proof\") (context := \"live-lean4-card\") (key := \"card-bad\")",
+      "def liveBroken : Nat := \"oops\"",
+      "```",
+      ":::::::",
+      ""
+    ]
+    try
+      let (liveMsgs, liveHovers, liveEnv) ← elabOpts liveServerOpts liveSrc
+      let fileMap := Lean.FileMap.ofString liveSrc
+      assertTrue s!"live foreign card projects exact-line type error diagnostic (got {repr liveMsgs})"
+        (liveMsgs.any fun (sev, line, t) =>
+          sev == .error && line == 15 &&
+          t.contains "[rosetta:live-lean4-card]" && t.contains "Type mismatch")
+      assertTrue s!"lspRef projects CustomHover (got {repr (liveHovers.map (·.2))})"
+        (liveHovers.any fun (_, md) => md.contains "liveStep (n : Nat) : Nat")
+      let semToks := VersoRosetta.Internal.editorSemanticTokens liveEnv
+      let cardLineToks := semToks.filter fun tok =>
+        (fileMap.toPosition tok.range.start).line == 11
+      assertTrue s!"foreign card itself projects semantic tokens on line 11 (got {cardLineToks.size} of {semToks.size})"
+        (!cardLineToks.isEmpty)
+      let merged := VersoRosetta.Internal.addRosettaSemanticTokens fileMap none liveEnv { data := #[] }
+      assertTrue s!"addRosettaSemanticTokens encodes live foreign card tokens (data size {merged.data.size})"
+        (merged.data.size ≥ 5)
+    finally
+      let closeRep? ← VersoRosetta.closeLiveSession "live-lean4-card"
+      assertTrue s!"live foreign card session closed cleanly (got {repr closeRep?})"
+        (closeRep?.any (·.complete))
+
+    -- 10e. A nested foreign card with a live type error inside `::::theorem`
+    -- must NOT roll back the enclosing theorem or card from Blueprint inventory,
+    -- while still projecting its live error diagnostic at the exact authored line.
+    let nestedErrSrc := String.intercalate "\n" [
+      "open Verso Verso.Doc Verso.Genre.Manual Informal VersoRosetta",
+      "set_option doc.verso true",
+      "set_option verso.blueprint.project \"LiveCardNestedErr\"",
+      s!"run_cmd VersoRosetta.registerLiveProfile \"live-nested-err\" (Rosetta.ProverProfiles.leanProfile · \{ client := \{ command := \"lean\", args := #[\"--server\"], root := \"{tmpDir}\", timeoutMs := 60000 }, document? := some \"_LiveNestedErr.lean\" })",
+      "#docs (Genre.Manual) liveNestedErrDoc \"Live Nested Error\" :=",
+      ":::::::",
+      "::::theorem \"unit.live.nested.err\"",
+      "Enclosing theorem whose nested foreign card has a live type error.",
+      "```foreign \"unit.live.nested.err\" (language := \"lean4\") (context := \"live-nested-err\") (key := \"nested-bad\")",
+      "def nestedBad : Nat := \"oops\"",
+      "```",
+      "::::",
+      ":::::::",
+      ""
+    ]
+    try
+      let (nestedMsgs, _, nestedEnv) ← elabOpts liveServerOpts nestedErrSrc
+      assertTrue s!"nested live error card projects exact-line diagnostic (got {repr nestedMsgs})"
+        (nestedMsgs.any fun (sev, line, t) =>
+          sev == .error && line == 10 &&
+          t.contains "[rosetta:live-nested-err]" && t.contains "Type mismatch")
+      let nestedLabel := Informal.LabelNameParsing.parse "unit.live.nested.err"
+      let nestedInv := Informal.Environment.informalExt.getState nestedEnv |>.inventory
+      let some nestedNode := nestedInv.get? nestedLabel
+        | throw <| IO.userError "enclosing theorem was rolled back by nested foreign card live error"
+      assertTrue "nested foreign card realization survived alongside enclosing theorem"
+        (nestedNode.sources.any (·.destination.realization.format == `lean4))
+    finally
+      let closeRep? ← VersoRosetta.closeLiveSession "live-nested-err"
+      assertTrue s!"nested live error session closed cleanly (got {repr closeRep?})"
+        (closeRep?.any (·.complete))
+
+    -- 10f. When an enclosing `::::theorem` rolls back (due to a subsequent
+    -- duplicate card), Rosetta must NOT retain the earlier nested card's key,
+    -- so a later valid card reusing that key with different text succeeds cleanly.
+    let rollbackReuseSrc := String.intercalate "\n" [
+      "open Verso Verso.Doc Verso.Genre.Manual Informal VersoRosetta",
+      "set_option doc.verso true",
+      "set_option verso.blueprint.project \"LiveCardRollbackReuse\"",
+      s!"run_cmd VersoRosetta.registerLiveProfile \"live-rollback\" (Rosetta.ProverProfiles.leanProfile · \{ client := \{ command := \"lean\", args := #[\"--server\"], root := \"{tmpDir}\", timeoutMs := 60000 }, document? := some \"_LiveRollback.lean\" })",
+      "#docs (Genre.Manual) liveRollbackDoc \"Live Rollback Reuse\" :=",
+      ":::::::",
+      "::::theorem \"unit.live.rollback\"",
+      "Enclosing theorem that rolls back due to duplicate foreign card.",
+      "```foreign \"unit.live.rollback\" (language := \"lean4\") (context := \"live-rollback\") (key := \"reusable-key\")",
+      "def rolledBackFirst : Nat := 1",
+      "```",
+      "```foreign \"unit.live.rollback\" (language := \"lean4\") (context := \"live-rollback\") (key := \"dup-key\")",
+      "def rolledBackDup : Nat := 2",
+      "```",
+      "::::",
+      ":::theorem \"unit.live.replacement\"",
+      "Valid replacement theorem reusing the rolled-back card's Rosetta key.",
+      ":::",
+      "```foreign \"unit.live.replacement\" (language := \"lean4\") (context := \"live-rollback\") (key := \"reusable-key\")",
+      "def replacementCard (k : Nat) : Nat := k + 1",
+      "```",
+      ":::::::",
+      ""
+    ]
+    try
+      let (rbMsgs, _, rbEnv) ← elabOpts liveServerOpts rollbackReuseSrc
+      assertTrue s!"rolled-back theorem reported duplicate-source error (got {repr rbMsgs})"
+        (rbMsgs.any fun (sev, _, t) => sev == .error && t.contains "duplicate-source")
+      assertTrue s!"reusing rolled-back key emitted no conflicting request identity warning (got {repr rbMsgs})"
+        (!rbMsgs.any fun (_, _, t) => t.contains "conflicting request identity")
+      let rbFileMap := Lean.FileMap.ofString rollbackReuseSrc
+      let replacementToks := (VersoRosetta.Internal.editorSemanticTokens rbEnv).filter fun tok =>
+        (rbFileMap.toPosition tok.range.start).line == 20
+      assertTrue s!"replacement card projected semantic tokens on line 20 after rollback (got {replacementToks.size})"
+        (!replacementToks.isEmpty)
+    finally
+      let closeRep? ← VersoRosetta.closeLiveSession "live-rollback"
+      assertTrue s!"rollback reuse session closed cleanly (got {repr closeRep?})"
+        (closeRep?.any (·.complete))
+
+    -- 10g. Re-registering a live context with a different language profile
+    -- isolates the accumulated prefix so earlier requests from the old language
+    -- never leak into the new language's session or validator.
+    let langSwitchSrc := String.intercalate "\n" [
+      "open Verso Verso.Doc Verso.Genre.Manual Informal VersoRosetta",
+      "set_option doc.verso true",
+      "set_option verso.blueprint.project \"LiveCardLangSwitch\"",
+      s!"run_cmd VersoRosetta.registerLiveProfile \"live-switch\" (fun key => pure \{ key, languageId := \"rust\", client := \{ command := \"{guardCmd}\", root := \"{tmpDir}\" }, overlay := Rosetta.AnalysisOverlay.static \"src/lib.rs\", collectDiagnostics := fun _ _ => pure \{ coverage := \"stub\", completion := .null, diagnostics := #[] } })",
+      "#docs (Genre.Manual) liveSwitchFirst \"First Profile\" :=",
+      ":::::::",
+      ":::definition \"unit.live.switch.rust\"",
+      "Rust card before profile re-registration (fails startup cleanly, records prefix if allowed).",
+      ":::",
+      "```rust \"unit.live.switch.rust\" (context := \"live-switch\") (key := \"switch-rust\")",
+      "pub fn rust_only(n: u64) -> u64 { n + 1 }",
+      "```",
+      ":::::::",
+      s!"run_cmd VersoRosetta.registerLiveProfile \"live-switch\" (Rosetta.ProverProfiles.leanProfile · \{ client := \{ command := \"lean\", args := #[\"--server\"], root := \"{tmpDir}\", timeoutMs := 60000 }, document? := some \"_LiveSwitch.lean\" })",
+      "#docs (Genre.Manual) liveSwitchSecond \"Second Profile\" :=",
+      ":::::::",
+      ":::definition \"unit.live.switch.lean\"",
+      "Lean card after switching context to lean4 must not receive the earlier Rust card.",
+      ":::",
+      "```foreign \"unit.live.switch.lean\" (language := \"lean4\") (context := \"live-switch\") (key := \"switch-lean\")",
+      "def switchedOk (n : Nat) : Nat := n + 1",
+      "```",
+      ":::::::",
+      ""
+    ]
+    try
+      let (swMsgs, _, swEnv) ← elabOpts liveServerOpts langSwitchSrc
+      assertTrue s!"switching profile to lean4 produced no Lean syntax errors from earlier Rust card (got {repr swMsgs})"
+        (!swMsgs.any fun (sev, _, _) => sev == .error)
+      let swFileMap := Lean.FileMap.ofString langSwitchSrc
+      let swToks := (VersoRosetta.Internal.editorSemanticTokens swEnv).filter fun tok =>
+        (swFileMap.toPosition tok.range.start).line == 21
+      assertTrue s!"switched lean4 card projected semantic tokens on line 21 (got {swToks.size})"
+        (!swToks.isEmpty)
+    finally
+      let closeRep? ← VersoRosetta.closeLiveSession "live-switch"
+      assertTrue s!"lang-switch session closed cleanly (got {repr closeRep?})"
+        (closeRep?.any (·.complete))
+
+    -- 10h. Mixed live requests inside one `::::theorem` (Blueprint foreign card
+    -- followed by `{lspRef}` and dependent `lspCode`) preserve exact authored
+    -- document order through `VersoRosetta.withDeferredLiveProjections`.
+    let mixedOrderSrc := String.intercalate "\n" [
+      "open Verso Verso.Doc Verso.Genre.Manual Informal VersoRosetta",
+      "set_option doc.verso true",
+      "set_option verso.blueprint.project \"LiveCardMixedOrder\"",
+      s!"run_cmd VersoRosetta.registerLiveProfile \"live-mixed\" (Rosetta.ProverProfiles.leanProfile · \{ client := \{ command := \"lean\", args := #[\"--server\"], root := \"{tmpDir}\", timeoutMs := 60000 }, document? := some \"_LiveMixed.lean\" })",
+      "#docs (Genre.Manual) liveMixedDoc \"Live Mixed Directive\" :=",
+      ":::::::",
+      "::::theorem \"unit.live.mixed.top\"",
+      "```foreign \"unit.live.mixed.inner\" (language := \"lean4\") (context := \"live-mixed\") (key := \"mixed-decl\")",
+      "def nestedLiveStep (n : Nat) : Nat := n + 1",
+      "```",
+      "Reference {lspRef \"mixed-ref\" (context := \"live-mixed\")}[`nestedLiveStep`].",
+      "```lspCode \"mixed-use\" (context := \"live-mixed\")",
+      "theorem nestedLiveUse : nestedLiveStep 2 = 3 := rfl",
+      "```",
+      "::::",
+      ":::::::",
+      ""
+    ]
+    try
+      let (mixMsgs, mixHovers, mixEnv) ← elabOpts liveServerOpts mixedOrderSrc
+      assertTrue s!"mixed directive produced no errors or warnings (got {repr mixMsgs})"
+        mixMsgs.isEmpty
+      let mixInv := Informal.Environment.informalExt.getState mixEnv |>.inventory
+      assertTrue "mixed directive preserved enclosing theorem in Blueprint inventory"
+        (mixInv.get? (Informal.LabelNameParsing.parse "unit.live.mixed.top") |>.isSome)
+      assertTrue "mixed directive preserved nested foreign card in Blueprint inventory"
+        (mixInv.get? (Informal.LabelNameParsing.parse "unit.live.mixed.inner") |>.isSome)
+      assertTrue s!"mixed directive projected lspRef hover for nestedLiveStep (got {repr (mixHovers.map (·.2))})"
+        (mixHovers.any fun (_, md) => md.contains "nestedLiveStep (n : Nat) : Nat")
+      let mixFileMap := Lean.FileMap.ofString mixedOrderSrc
+      let mixToks := VersoRosetta.Internal.editorSemanticTokens mixEnv
+      assertTrue "mixed directive projected semantic tokens on nested foreign card (line 9)"
+        (mixToks.any fun tok => (mixFileMap.toPosition tok.range.start).line == 9)
+      assertTrue "mixed directive projected semantic tokens on dependent lspCode (line 13)"
+        (mixToks.any fun tok => (mixFileMap.toPosition tok.range.start).line == 13)
+    finally
+      let closeRep? ← VersoRosetta.closeLiveSession "live-mixed"
+      assertTrue s!"mixed directive session closed cleanly (got {repr closeRep?})"
+        (closeRep?.any (·.complete))
+
+    -- 10i. Rolling back a mixed directive (foreign card + `{lspRef}` + duplicate
+    -- card) discards ALL queued live keys (`decl` and `ref`) so a later valid
+    -- replacement reusing both keys succeeds without conflicting request identity.
+    let mixedRollbackSrc := String.intercalate "\n" [
+      "open Verso Verso.Doc Verso.Genre.Manual Informal VersoRosetta",
+      "set_option doc.verso true",
+      "set_option verso.blueprint.project \"LiveCardMixedRollback\"",
+      s!"run_cmd VersoRosetta.registerLiveProfile \"live-mixed-rb\" (Rosetta.ProverProfiles.leanProfile · \{ client := \{ command := \"lean\", args := #[\"--server\"], root := \"{tmpDir}\", timeoutMs := 60000 }, document? := some \"_LiveMixedRb.lean\" })",
+      "#docs (Genre.Manual) liveMixedRollbackDoc \"Live Mixed Rollback\" :=",
+      ":::::::",
+      "::::theorem \"unit.live.mixed.rb\"",
+      "```foreign \"unit.live.mixed.rb\" (language := \"lean4\") (context := \"live-mixed-rb\") (key := \"mixed-rb-decl\")",
+      "def rolledBackMixed (n : Nat) : Nat := n + 1",
+      "```",
+      "Ref {lspRef \"mixed-rb-ref\" (context := \"live-mixed-rb\")}[`rolledBackMixed`].",
+      "```foreign \"unit.live.mixed.rb\" (language := \"lean4\") (context := \"live-mixed-rb\") (key := \"mixed-rb-dup\")",
+      "def rolledBackDup : Nat := 0",
+      "```",
+      "::::",
+      "::::theorem \"unit.live.mixed.replacement\"",
+      "```foreign \"unit.live.mixed.replacement\" (language := \"lean4\") (context := \"live-mixed-rb\") (key := \"mixed-rb-decl\")",
+      "def freshMixed (m : Nat) : Nat := m + 2",
+      "```",
+      "Ref {lspRef \"mixed-rb-ref\" (context := \"live-mixed-rb\")}[`freshMixed`].",
+      "::::",
+      ":::::::",
+      ""
+    ]
+    try
+      let (mrbMsgs, mrbHovers, mrbEnv) ← elabOpts liveServerOpts mixedRollbackSrc
+      assertTrue s!"mixed rollback reported duplicate-source error (got {repr mrbMsgs})"
+        (mrbMsgs.any fun (sev, _, t) => sev == .error && t.contains "duplicate-source")
+      assertTrue s!"mixed rollback emitted no conflicting request identity warning (got {repr mrbMsgs})"
+        (!mrbMsgs.any fun (_, _, t) => t.contains "conflicting request identity")
+      assertTrue s!"replacement lspRef projected hover for freshMixed (got {repr (mrbHovers.map (·.2))})"
+        (mrbHovers.any fun (_, md) => md.contains "freshMixed (m : Nat) : Nat")
+      let mrbFileMap := Lean.FileMap.ofString mixedRollbackSrc
+      assertTrue "replacement foreign card projected semantic tokens on line 18"
+        ((VersoRosetta.Internal.editorSemanticTokens mrbEnv).any fun tok =>
+          (mrbFileMap.toPosition tok.range.start).line == 18)
+    finally
+      let closeRep? ← VersoRosetta.closeLiveSession "live-mixed-rb"
+      assertTrue s!"mixed rollback session closed cleanly (got {repr closeRep?})"
+        (closeRep?.any (·.complete))
+  finally
+    try IO.FS.removeDirAll tmpDir catch _ => pure ()
+
+run_cmd do
+  runLiveForeignCardChecks (← getEnv)
+
 end VersoBlueprintTests.BlueprintIsabelleRosetta

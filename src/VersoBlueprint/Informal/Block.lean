@@ -12,6 +12,7 @@ Author: Emilio J. Gallego Arias, David Thrane Christiansen
 import Lean.Elab.InfoTree.Types
 
 import VersoManual
+import VersoRosetta
 
 import VersoBlueprint.Commands.Common
 import VersoBlueprint.Data
@@ -291,6 +292,7 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
     let label := cfg.label
     let hasAuthoredBody ← Source.Metadata.hasVisibleBlocks contents
     let some ((retainedContents, sourceRef), count, source) ←
+      VersoRosetta.withDeferredLiveProjections <|
       Environment.withDirective
         (cfg.resolveForDirective kind isProof hasAuthoredBody) blockRef do
         let parsedContents ← parseDirectiveSourceMetadata cfg contents
