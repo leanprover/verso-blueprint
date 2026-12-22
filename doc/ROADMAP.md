@@ -137,6 +137,11 @@ Update or remove each row when the second implementation disappears (see
 
 ### Build Reliability, Delivery, and CI
 
+- **Reclaim interrupted builds safely** ([#679](https://github.com/leanprover/verso-blueprint/pull/679)).
+  Test a retry after the output parent appears, leaving a hidden stage in a
+  higher directory. Cover interruption before the ownership marker is written
+  too. Reclaim only stages proven to belong to the locked destination and
+  preserve every `old/` recovery backup.
 - **Module-level Lake input dependencies (`UPC-0019`):** avoid invalidating the
   entire `VersoBlueprint` library when one embedded asset changes.
 - **Lake-native artifact cache management (`UPC-0020`, `UPC-0021`):** retire
