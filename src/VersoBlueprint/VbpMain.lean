@@ -4,11 +4,16 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.LakeWorkspace
-import VersoBlueprint.Vbp
-import VersoBlueprint.OutputTransaction
-import VersoBlueprint.OutputTransaction.Handoff
-import Lake.CLI.Actions
+module
+
+public import VersoBlueprint.LakeWorkspace
+public import VersoBlueprint.Vbp
+public import VersoBlueprint.OutputTransaction
+public import VersoBlueprint.OutputTransaction.Handoff
+public import Lake.CLI.Actions
+import Lake
+
+public section
 
 open Lean
 open System

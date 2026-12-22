@@ -4,11 +4,15 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.Data
-import VersoBlueprint.Lib.HtmlId
-import VersoBlueprint.Lib.PreviewKey
-import VersoBlueprint.Relation
-import VersoBlueprint.Realizations.Snapshot
+module
+
+public import VersoBlueprint.Data
+public import VersoBlueprint.Lib.HtmlId
+public import VersoBlueprint.Lib.PreviewKey
+public import VersoBlueprint.Relation
+public import VersoBlueprint.Realizations.Snapshot
+
+public section
 
 namespace Informal.Graph
 
@@ -1358,53 +1362,55 @@ private structure GraphDataJson where
 deriving FromJson
 
 /-- Decode only finalized graph records whose materialized projections agree. -/
+def GraphData.fromJsonValue? (json : Json) : Except String GraphData := do
+  if let .ok rawNodes := json.getObjValAs? (Array Json) "nodes" then
+    for rawNode in rawNodes do
+      if (rawNode.getObjVal? "assessment").isOk then
+        throw "finalized graph node must omit the retired assessment field"
+      unless (rawNode.getObjVal? "actionableStage").isOk do
+        throw "finalized graph node must explicitly include actionableStage"
+  let decoded ← fromJson? (α := GraphDataJson) json
+  if decoded.schemaVersion != graphDataSchemaVersion then
+    throw s!"unsupported graph schema version {decoded.schemaVersion}; expected {graphDataSchemaVersion}"
+  let metadata : Array Relation.GroupMetadata := decoded.groups.map fun group => {
+    label := group.label
+    title := group.title
+    declared := group.declared
+  }
+  let model : GraphModel := { nodes := decoded.nodes, groupMetadata := metadata }
+  let canonical := model.canonicalize
+  if canonical.nodes.size != decoded.nodes.size then
+    throw "finalized graph contains duplicate node labels"
+  let dependenciesAreCanonical := decoded.nodes.all fun node =>
+    let normalized := node.normalizeDependencies
+    node.statementUses == normalized.statementUses && node.proofUses == normalized.proofUses
+  if !dependenciesAreCanonical then
+    throw "finalized graph contains duplicate dependency refs"
+  for node in decoded.nodes do
+    if let some error := node.statusCoherenceError? then
+      throw s!"graph node {node.label}: {error}"
+  let some firstVariant := decoded.variants[0]?
+    | throw "finalized graph contains no render variants"
+  let expected := model.finish decoded.key firstVariant.options
+  if decoded.edges != expected.edges then
+    throw "finalized graph edges disagree with node dependencies"
+  if decoded.groups != expected.groups then
+    throw "finalized graph group children disagree with node parents"
+  if decoded.legends != expected.legends then
+    throw "finalized graph legends disagree with its nodes or variants"
+  if decoded.variants != expected.variants then
+    throw "finalized graph variants disagree with node topology or preview references"
+  pure {
+    schemaVersion := decoded.schemaVersion
+    key := decoded.key
+    nodes := decoded.nodes
+    edges := decoded.edges
+    groups := decoded.groups
+    legends := decoded.legends
+    variants := decoded.variants
+  }
+
 instance : FromJson GraphData where
-  fromJson? json := do
-    if let .ok rawNodes := json.getObjValAs? (Array Json) "nodes" then
-      for rawNode in rawNodes do
-        if (rawNode.getObjVal? "assessment").isOk then
-          throw "finalized graph node must omit the retired assessment field"
-        unless (rawNode.getObjVal? "actionableStage").isOk do
-          throw "finalized graph node must explicitly include actionableStage"
-    let decoded ← fromJson? (α := GraphDataJson) json
-    if decoded.schemaVersion != graphDataSchemaVersion then
-      throw s!"unsupported graph schema version {decoded.schemaVersion}; expected {graphDataSchemaVersion}"
-    let metadata : Array Relation.GroupMetadata := decoded.groups.map fun group => {
-      label := group.label
-      title := group.title
-      declared := group.declared
-    }
-    let model : GraphModel := { nodes := decoded.nodes, groupMetadata := metadata }
-    let canonical := model.canonicalize
-    if canonical.nodes.size != decoded.nodes.size then
-      throw "finalized graph contains duplicate node labels"
-    let dependenciesAreCanonical := decoded.nodes.all fun node =>
-      let normalized := node.normalizeDependencies
-      node.statementUses == normalized.statementUses && node.proofUses == normalized.proofUses
-    if !dependenciesAreCanonical then
-      throw "finalized graph contains duplicate dependency refs"
-    for node in decoded.nodes do
-      if let some error := node.statusCoherenceError? then
-        throw s!"graph node {node.label}: {error}"
-    let some firstVariant := decoded.variants[0]?
-      | throw "finalized graph contains no render variants"
-    let expected := model.finish decoded.key firstVariant.options
-    if decoded.edges != expected.edges then
-      throw "finalized graph edges disagree with node dependencies"
-    if decoded.groups != expected.groups then
-      throw "finalized graph group children disagree with node parents"
-    if decoded.legends != expected.legends then
-      throw "finalized graph legends disagree with its nodes or variants"
-    if decoded.variants != expected.variants then
-      throw "finalized graph variants disagree with node topology or preview references"
-    pure {
-      schemaVersion := decoded.schemaVersion
-      key := decoded.key
-      nodes := decoded.nodes
-      edges := decoded.edges
-      groups := decoded.groups
-      legends := decoded.legends
-      variants := decoded.variants
-    }
+  fromJson? := GraphData.fromJsonValue?
 
 end Informal.Graph

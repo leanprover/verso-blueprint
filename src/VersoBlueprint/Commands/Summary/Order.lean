@@ -4,9 +4,13 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean
-import VersoBlueprint.Commands.Summary.Data
-import VersoBlueprint.Realizations.Frontier
+module
+
+public import Lean
+public import VersoBlueprint.Commands.Summary.Data
+public import VersoBlueprint.Realizations.Frontier
+
+public section
 
 /-!
 Shared ordering helpers for Blueprint summary collection and rendering.

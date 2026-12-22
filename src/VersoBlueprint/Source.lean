@@ -4,12 +4,50 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoManual
-import VersoBlueprint.Lib.ExtensionDecode
-import VersoBlueprint.Profiling
-import VersoBlueprint.RuntimeCache
-import VersoBlueprint.Source.Metadata
-import VersoBlueprint.TraversalIndex
+module
+
+public import VersoManual
+public import VersoBlueprint.Lib.ExtensionDecode
+public import VersoBlueprint.Source.Metadata
+public import VersoBlueprint.TraversalIndex
+
+public meta import VersoManual
+public meta import VersoBlueprint.Profiling
+public meta import VersoBlueprint.RuntimeCache
+public meta import VersoBlueprint.Source.Metadata
+
+public section
+
+open Verso Doc Elab
+open Verso.Genre Manual
+open Verso.ArgParse
+open Lean Elab
+
+namespace Informal.Source
+
+block_extension Block.sourceDocument (document : Document) where
+  data := toJson document
+  traverse _id data _contents := do
+    let some document ← Informal.ExtensionDecode.decode? (α := Document) data
+        (fun err => s!"Malformed source document data ({err}): {data}")
+      | return none
+    match Informal.TraversalIndex.SourceDocuments.data? (← get) document.id with
+    | some existing =>
+        unless existing == document do
+          Verso.reportError s!"Source document '{document.id}' was declared more than once with conflicting metadata"
+    | none =>
+        modify fun st => Informal.TraversalIndex.SourceDocuments.saveData st document.id document
+    return none
+  toTeX := some <| fun _ _ _ _ _ => pure .empty
+  toHtml :=
+    open Verso.Doc.Html in
+    some <| fun _ _ _ _ _ => pure .empty
+
+end Informal.Source
+
+end
+
+public meta section
 
 open Verso Doc Elab
 open Verso.Genre Manual
@@ -37,24 +75,6 @@ instance : FromArgs DocumentConfig m where
   fromArgs := DocumentConfig.parse
 
 end
-
-block_extension Block.sourceDocument (document : Document) where
-  data := toJson document
-  traverse _id data _contents := do
-    let some document ← Informal.ExtensionDecode.decode? (α := Document) data
-        (fun err => s!"Malformed source document data ({err}): {data}")
-      | return none
-    match Informal.TraversalIndex.SourceDocuments.data? (← get) document.id with
-    | some existing =>
-        unless existing == document do
-          Verso.reportError s!"Source document '{document.id}' was declared more than once with conflicting metadata"
-    | none =>
-        modify fun st => Informal.TraversalIndex.SourceDocuments.saveData st document.id document
-    return none
-  toTeX := some <| fun _ _ _ _ _ => pure .empty
-  toHtml :=
-    open Verso.Doc.Html in
-    some <| fun _ _ _ _ _ => pure .empty
 
 private def reportUnexpectedSourceDocumentBlock
     (cfg : DocumentConfig) (block : Lean.Doc.VersoBlock) : DocElabM Unit := do
@@ -114,3 +134,5 @@ def source_document : DirectiveExpanderOf Source.DocumentConfig :=
   Source.sourceDocumentDirective
 
 end Informal
+
+end

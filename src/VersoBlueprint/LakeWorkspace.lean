@@ -4,9 +4,13 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lake.Load.Workspace
-import VersoBlueprint.Rosetta.PackageTarget
-import VersoBlueprint.LakeLayout
+module
+
+public import Lake.Load.Workspace
+public import VersoBlueprint.Rosetta.PackageTarget
+public import VersoBlueprint.LakeLayout
+
+public section
 
 namespace VersoBlueprint.LakeWorkspace
 

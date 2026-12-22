@@ -4,14 +4,18 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean
-import Lean.DocString.Extension
-import VersoManual
-import VersoBlueprint.DependencyAnalysis
-import VersoBlueprint.Docstring.References
-import VersoBlueprint.Environment
-import VersoBlueprint.ExternalRefSnapshot
-import VersoBlueprint.LabelNameParsing
+module
+
+public meta import Lean
+public meta import Lean.DocString.Extension
+public meta import VersoManual
+public meta import VersoBlueprint.DependencyAnalysis
+public meta import VersoBlueprint.Docstring.References
+public meta import VersoBlueprint.Environment
+public meta import VersoBlueprint.ExternalRefSnapshot
+public meta import VersoBlueprint.LabelNameParsing
+
+public section
 
 namespace Informal
 
@@ -25,6 +29,16 @@ syntax (name := blueprintDocstringAttrOption) "(" &"docstring" " := " ident ")" 
 syntax (name := blueprintUsesAttrOption) "(" &"uses" " := " blueprintDepList ")" : blueprintAttrOption
 syntax (name := blueprintProofUsesAttrOption) "(" &"proofUses" " := " blueprintDepList ")" : blueprintAttrOption
 syntax (name := blueprint) "blueprint" (ppSpace str)? (ppSpace blueprintAttrOption)* : attr
+
+end Informal
+
+end
+
+public meta section
+
+namespace Informal
+
+open Lean
 
 private inductive AutoDepTarget where
   | label (label : Data.Label)
@@ -206,7 +220,9 @@ private def resolveAttributeDeps (decl : Name) (base : Realizations.RealizationB
     else #[]
   return (staticUses, autoDeps)
 
-private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref : Syntax) : CoreM Unit := do
+private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref : Syntax) : CoreM Unit := withoutExporting do
+  -- Attributes inspect the completed local declaration, not the public axiom
+  -- view of a non-exposed definition/theorem. This does not expose its body.
   let decl := decl.eraseMacroScopes
   let label := cfg.label.eraseMacroScopes
   let env ← getEnv

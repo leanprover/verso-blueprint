@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 import shlex
 import shutil
@@ -18,9 +19,24 @@ from scripts.blueprint_harness_project_commands import rewrite_local_blueprint_d
 from scripts.blueprint_harness_utils import lean_low_priority_command
 
 
-def run(command: list[str], *, cwd: Path) -> None:
+def run(command: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
     print(f"[project-template-smoke] $ {shlex.join(command)}", flush=True)
-    subprocess.run(command, cwd=cwd, check=True)
+    result = subprocess.run(
+        command,
+        cwd=cwd,
+        check=False,
+        text=True,
+        capture_output=True,
+    )
+    if result.stdout:
+        print(result.stdout, end="", flush=True)
+    if result.stderr:
+        print(result.stderr, end="", file=sys.stderr, flush=True)
+    if result.returncode != 0:
+        raise SystemExit(
+            f"[project-template-smoke] command failed with exit code {result.returncode}: {shlex.join(command)}"
+        )
+    return result
 
 
 def resolve_output_path(path_text: str) -> Path:
@@ -28,6 +44,106 @@ def resolve_output_path(path_text: str) -> Path:
     if path.is_absolute():
         return path
     return (PACKAGE_ROOT / path).resolve()
+
+
+def verify_template_manifest(site_root: Path, combined_output: str) -> None:
+    if "designed for use with the module system; consider adding `module`" in combined_output:
+        raise SystemExit(
+            "[project-template-smoke] unexpected `requiresModuleSystem` warning during template build"
+        )
+
+    data_dir = site_root / "-verso-data"
+    manifest_path = data_dir / "blueprint-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    completion = manifest.get("completion", {})
+    blueprint_comp = completion.get("blueprint", {})
+    nodes_comp = completion.get("nodes", {})
+    if blueprint_comp != {"satisfied": 23, "total": 30} or nodes_comp != {"satisfied": 6, "total": 11}:
+        raise SystemExit(
+            f"[project-template-smoke] unexpected template completion: {completion!r}"
+        )
+    if completion.get("unassessedNodes") != 0:
+        raise SystemExit(
+            f"[project-template-smoke] expected 0 unassessed nodes, got {completion!r}"
+        )
+
+    nodes_by_label = {node["label"]: node for node in manifest.get("nodes", [])}
+    expected_complete = {
+        "addition_right_identity": {"satisfied": 4, "total": 4},
+        "addition_assoc": {"satisfied": 4, "total": 4},
+        "addition_zero_compiled": {"satisfied": 2, "total": 2},
+        "multiplication_one_right": {"satisfied": 4, "total": 4},
+        "multiplication_assoc": {"satisfied": 4, "total": 4},
+        "collatz_step": {"satisfied": 3, "total": 3},
+        "collatz_conjecture": {"satisfied": 2, "total": 4},
+    }
+    for label, expected in expected_complete.items():
+        actual = nodes_by_label.get(label, {}).get("completion")
+        if actual != expected:
+            raise SystemExit(
+                f"[project-template-smoke] node {label!r} completion mismatch: got {actual!r}, expected {expected!r}"
+            )
+
+    previews_by_key = {entry["key"]: entry for entry in manifest.get("previews", [])}
+
+    # Verify inline Lean code declarations inside `module` chapters carry
+    # capture-time `proved` status rather than exported-import unverified status.
+    for key, decl_kind, decl_name in (
+        ("addition_right_identity--statement", "definedTheorems", "nat_add_zero_right"),
+        ("multiplication_one_right--statement", "definedTheorems", "multiplication_one_right"),
+        ("collatz_step--statement", "definedDefs", "collatzStep"),
+    ):
+        decls = (
+            previews_by_key.get(key, {})
+            .get("codeData", {})
+            .get("literateDeclarations", {})
+            .get(decl_kind, [])
+        )
+        matched = [d for d in decls if d.get("name") == decl_name]
+        if not matched or matched[0].get("provedStatus") != "proved":
+            raise SystemExit(
+                f"[project-template-smoke] expected inline {decl_name!r} in {key!r} to be 'proved', got {matched!r}"
+            )
+
+    # Verify external declaration previews from `module` chapters retain source
+    # ranges and non-hidden declaration snippets after capture refresh.
+    snippet_chunks: dict[str, dict] = {}
+    snippets_dir = data_dir / "snippets"
+    if snippets_dir.is_dir():
+        for chunk_path in snippets_dir.glob("*.json"):
+            snippet_chunks[chunk_path.name] = json.loads(chunk_path.read_text(encoding="utf-8"))
+
+    for decl_name in ("Nat.add_assoc", "Nat.mul_assoc"):
+        preview_key = f"Informal.LeanCodePreview.{decl_name}"
+        preview = previews_by_key.get(preview_key)
+        if preview is None:
+            raise SystemExit(f"[project-template-smoke] missing preview {preview_key!r}")
+        src_loc = preview.get("sourceLocation", {})
+        if not src_loc.get("ok"):
+            raise SystemExit(
+                f"[project-template-smoke] expected resolved sourceLocation for {decl_name!r}, got {src_loc!r}"
+            )
+        popup_items = preview.get("declPopupItems", [])
+        if not popup_items:
+            raise SystemExit(f"[project-template-smoke] missing declPopupItems for {decl_name!r}")
+        locator = popup_items[0].get("fields", {}).get("locator", {})
+        chunk = snippet_chunks.get(locator.get("chunkName", ""), {})
+        decl_entry = None
+        for pair in chunk.get("records", []):
+            if isinstance(pair, dict) and pair.get("fst") == decl_name:
+                decl_entry = pair.get("snd")
+                break
+        if decl_entry is None:
+            raise SystemExit(
+                f"[project-template-smoke] missing snippet record for {decl_name!r} in {locator!r}"
+            )
+        decl_kind = decl_entry.get("declKind")
+        kind_name = decl_kind.get("kind") if isinstance(decl_kind, dict) else decl_kind
+        if decl_entry.get("bodyHidden") is not False or kind_name != "theorem":
+            raise SystemExit(
+                f"[project-template-smoke] expected non-hidden theorem snippet for {decl_name!r}, got {decl_entry!r}"
+            )
 
 
 def main() -> int:
@@ -46,11 +162,16 @@ def main() -> int:
         shutil.copytree(TEMPLATE_ROOT, fresh_root)
         rewrite_local_blueprint_dependency(fresh_root, PACKAGE_ROOT)
         run(lean_low_priority_command(PACKAGE_ROOT, "lake", "update", "VersoBlueprint"), cwd=fresh_root)
-        run(lean_low_priority_command(PACKAGE_ROOT, "bash", "./scripts/ci-pages.sh"), cwd=fresh_root)
+        build_res = run(
+            lean_low_priority_command(PACKAGE_ROOT, "bash", "./scripts/ci-pages.sh"),
+            cwd=fresh_root,
+        )
 
         site_root = fresh_root / "_out" / "site" / "html-multi"
         if not site_root.exists():
             raise SystemExit(f"[project-template-smoke] expected generated site at {site_root}")
+
+        verify_template_manifest(site_root, build_res.stdout + "\n" + build_res.stderr)
 
         if args.site_output is not None:
             destination = resolve_output_path(args.site_output)

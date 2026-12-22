@@ -4,9 +4,13 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean
-import VersoBlueprint.Vbp.Common
-import VersoBlueprint.Vbp.Frontier
+module
+
+public import Lean
+public import VersoBlueprint.Vbp.Common
+public import VersoBlueprint.Vbp.Frontier
+
+public section
 
 namespace VersoBlueprint.Vbp
 

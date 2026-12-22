@@ -3,7 +3,11 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Realizations.Records
+module
+
+public import VersoBlueprint.Realizations.Records
+
+public section
 
 /-!
 A node's realizations and the links between them, shaped for display: cards,
@@ -150,11 +154,13 @@ deriving Inhabited, Repr, BEq, ToJson, Quote
 private structure LinkJson extends Link
   deriving FromJson
 
+def Link.fromJsonValue? (json : Json) : Except String Link := do
+  discard <| json.getObjVal? "coverageResult"
+  discard <| json.getObjVal? "correspondenceResult"
+  return (← fromJson? (α := LinkJson) json).toLink
+
 instance : FromJson Link where
-  fromJson? json := do
-    discard <| json.getObjVal? "coverageResult"
-    discard <| json.getObjVal? "correspondenceResult"
-    return (← fromJson? (α := LinkJson) json).toLink
+  fromJson? := Link.fromJsonValue?
 
 /-- One way to read a node: its realizations in one language. A reader switches a
 card, or a whole page, between views; an agent asks for one by language. -/

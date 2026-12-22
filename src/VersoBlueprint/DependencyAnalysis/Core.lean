@@ -4,9 +4,13 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean
-import VersoBlueprint.SourceData
-import VersoBlueprint.Validation.Lean
+module
+
+public import Lean
+public import VersoBlueprint.SourceData
+public import VersoBlueprint.Validation.Lean
+
+public section
 
 /-!
 Core automatic dependency inference for Verso Blueprint.
@@ -124,6 +128,9 @@ private def frontierAttachments
 /-- Infer references using the complete association index supplied by the caller. -/
 def inferWith (env : Environment) (attachmentsFor : Name → Array RealizationBase)
     (expandHelpers : Bool) (decl : Name) (info : ConstantInfo) : CoreM DeclarationReferences := do
+  -- Inspect all bodies already available locally; do not depend on whether the
+  -- surrounding authoring command is public. This does not load private imports.
+  let env := env.setExporting false
   let walk := frontierAttachments env attachmentsFor decl
   let type ← walk info.type.getUsedConstants expandHelpers
   let body ← walk (rootBodyConstants env attachmentsFor info) expandHelpers
@@ -170,6 +177,8 @@ belongs to the site that declared it, even when another site uses the same label
 def resolveSpecs (env : Environment) (attachmentsFor : Name → Array RealizationBase)
     (specs : Array SourceData.AutoDepSpec) :
     CoreM (Array AuthoredUse × Array (RealizationKey × Context)) := do
+  -- Inspect local bodies even when called from a public `module` elaboration context.
+  let env := env.setExporting false
   let mut inferred := #[]
   let mut authored := #[]
   let mut planning := #[]

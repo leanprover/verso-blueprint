@@ -3,7 +3,11 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.ConceptMetadata
+module
+
+public import VersoBlueprint.ConceptMetadata
+
+public section
 
 /-! Pure identities and authored realization data. No environment extension,
 language-server transport, renderer, or completion checker is installed here. -/
@@ -236,20 +240,24 @@ private def readParts (j : Json) : Except String Name := do
   if Json.arr (parts n) != j then throw "noncanonical component"
   return n
 
+def toJsonValue : RequirementKey → Json
+  | .named subject name => Json.mkObj [("subject", toJson subject), ("name", toJson name)]
+  | .policyReview owner criterion reviewer => Json.mkObj [("policyReview", Json.mkObj
+      [("owner", toJson owner), ("criterion", .arr (parts criterion)), ("reviewer", .arr (parts reviewer))])]
+
+def fromJsonValue? (j : Json) : Except String RequirementKey := do
+  let obj ← j.getObj?
+  if let some review := obj.get? "policyReview" then
+    unless obj.size == 1 do throw "ambiguous policy review key"
+    return .policyReview (← review.getObjValAs? TranslationKey "owner")
+      (← readParts (← review.getObjVal? "criterion")) (← readParts (← review.getObjVal? "reviewer"))
+  return .named (← j.getObjValAs? Subject "subject") (← j.getObjValAs? Name "name")
+
 instance : ToJson RequirementKey where
-  toJson
-    | .named subject name => Json.mkObj [("subject", toJson subject), ("name", toJson name)]
-    | .policyReview owner criterion reviewer => Json.mkObj [("policyReview", Json.mkObj
-        [("owner", toJson owner), ("criterion", .arr (parts criterion)), ("reviewer", .arr (parts reviewer))])]
+  toJson := toJsonValue
 
 instance : FromJson RequirementKey where
-  fromJson? j := do
-    let obj ← j.getObj?
-    if let some review := obj.get? "policyReview" then
-      unless obj.size == 1 do throw "ambiguous policy review key"
-      return .policyReview (← review.getObjValAs? TranslationKey "owner")
-        (← readParts (← review.getObjVal? "criterion")) (← readParts (← review.getObjVal? "reviewer"))
-    return .named (← j.getObjValAs? Subject "subject") (← j.getObjValAs? Name "name")
+  fromJson? := fromJsonValue?
 
 end RequirementKey
 

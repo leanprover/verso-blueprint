@@ -4,9 +4,13 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean
-import VersoBlueprint.DependencyAnalysis.Core
-import VersoBlueprint.Environment
+module
+
+public import Lean
+public import VersoBlueprint.DependencyAnalysis.Core
+public import VersoBlueprint.Environment
+
+public section
 
 /-!
 Automatic dependency inference helpers bound to the active Blueprint
@@ -29,7 +33,8 @@ def infer (decl : Name) (info : ConstantInfo) : CoreM DeclarationReferences := d
 
 def inferDecl? (decl : Name) : CoreM DeclarationReferences := do
   let decl := decl.eraseMacroScopes
-  match (← getEnv).find? decl with
+  let env := (← getEnv).setExporting false
+  match env.find? decl with
   | some info => infer decl info
   | none => pure {}
 

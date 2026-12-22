@@ -132,7 +132,12 @@ file layout. The starter modules illustrate the core authoring patterns:
   `{blueprint_graph}`, and `{blueprint_summary}`.
 - [ProjectTemplateMain.lean](../project_template/ProjectTemplateMain.lean):
   minimal `main` entry point calling
-  `Informal.PreviewManifest.blueprintMainWithPreviewData`.
+  `Informal.PreviewManifest.blueprintMainWithPreviewData`. All library,
+  formalization, and chapter files under `ProjectTemplate/` use Lean's `module`
+  system, while `ProjectTemplateMain.lean` intentionally stays a non-module
+  entry point so whole-project Blueprint capture receives transitive
+  `.olean.private` and `.olean.server` artifacts (proof/definition bodies,
+  declaration source ranges, and compiled docstrings).
 
 For low-level debugging without `vbp`, you can invoke the generator directly
 via `lake lean ProjectTemplateMain.lean -- --run ProjectTemplateMain.lean --output _out/site`.

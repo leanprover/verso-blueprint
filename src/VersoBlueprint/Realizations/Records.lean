@@ -3,8 +3,12 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Realizations.Policy
-import VersoBlueprint.Informal.RealizationDocuments
+module
+
+public import VersoBlueprint.Realizations.Policy
+public import VersoBlueprint.Informal.RealizationDocuments
+
+public section
 
 /-! Project-wide records shared by live and saved-site readers. Identity,
 direct contract membership, prerequisites and current blockers are independent. -/

@@ -4,10 +4,14 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Verso.Doc.ArgParse
-import Verso.Doc.Elab
-import VersoBlueprint.LabelNameParsing
-import VersoBlueprint.PreviewCache
+module
+
+public import Verso.Doc.ArgParse
+public import Verso.Doc.Elab
+public import VersoBlueprint.LabelNameParsing
+public import VersoBlueprint.PreviewCache
+
+public section
 
 namespace Informal.Graft
 

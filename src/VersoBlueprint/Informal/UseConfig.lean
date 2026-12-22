@@ -4,9 +4,13 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.Data
-import VersoBlueprint.DirectiveArgParsing
-import VersoBlueprint.LabelNameParsing
+module
+
+public import VersoBlueprint.Data
+public import VersoBlueprint.DirectiveArgParsing
+public import VersoBlueprint.LabelNameParsing
+
+public section
 
 namespace Informal.UseConfig
 

@@ -4,15 +4,22 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Vir.Compiler.Interface.JsonSafeReader
-import VersoBlueprint.Cite
-import VersoBlueprint.DeclSnippet
-import VersoBlueprint.Informal.Reference
-import VersoBlueprint.Informal.Uses
-import VersoBlueprint.Math
-import VersoBlueprint.PreviewRender
-import VersoBlueprint.RenderingResolution
-import VersoBlueprintRuntime.PreviewBody
+module
+
+public import Vir.Compiler.Interface.JsonSafeReader
+public import VersoBlueprint.Cite.Data
+public import VersoBlueprint.DeclSnippet.Data
+public import VersoBlueprint.Informal.Reference
+public import VersoBlueprint.Informal.Uses
+public import VersoBlueprint.Math.Data
+public import VersoBlueprint.PreviewRender
+public import VersoBlueprint.RenderingResolution
+public import VersoBlueprintRuntime.PreviewBody
+meta import Vir.Compiler.Interface.JsonSafeWriter
+meta import Vir.Compiler.Interface.JsonSafeReader
+meta import VersoBlueprintRuntime.PreviewBody
+
+public section
 
 /-!
 # Typed preview bodies

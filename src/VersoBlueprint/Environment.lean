@@ -4,14 +4,18 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean.CoreM
-import Lean.EnvExtension
-import VersoManual
-import VersoBlueprint.Data
-import VersoBlueprint.DependencyAnalysis.Core
-import VersoBlueprint.NodeAssembly
-import VersoBlueprint.Realizations.Policy
-import VersoBlueprint.Validation.Lean
+module
+
+public import Lean.CoreM
+public import Lean.EnvExtension
+public import VersoManual
+public import VersoBlueprint.Data
+public import VersoBlueprint.DependencyAnalysis.Core
+public import VersoBlueprint.NodeAssembly
+public import VersoBlueprint.Realizations.Policy
+public import VersoBlueprint.Validation.Lean
+
+public section
 
 namespace Informal.Environment
 

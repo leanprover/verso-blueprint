@@ -4,11 +4,15 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.Informal.Block.Store
-import VersoBlueprint.Informal.ExternalCode
-import VersoBlueprint.Informal.LeanCodePreview
-import VersoBlueprint.Lib.PreviewSource
-import VersoBlueprint.Util.Array
+module
+
+public import VersoBlueprint.Informal.Block.Store
+public import VersoBlueprint.Informal.ExternalCode
+public import VersoBlueprint.Informal.LeanCodePreview
+public import VersoBlueprint.Lib.PreviewSource
+public import VersoBlueprint.Util.Array
+
+public section
 
 namespace Informal.RenderingResolution
 
@@ -107,6 +111,9 @@ def codePanel (state : TraverseState) (key : String) (preview : LeanCodePreview.
       let block ← TraversalIndex.InlineCode.required state preview.target
       unless block.label == label do
         throw s!"Mismatched Blueprint inline-code owner for '{key}'"
+      let block := match TraversalIndex.Nodes.node? state block.label with
+        | some node => block.withCapturedStatuses node.literateDeclarations
+        | none => block
       pure (BlockCodeData.ofInlineBlocks #[block])
   return { preview, facts }
 

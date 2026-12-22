@@ -97,9 +97,6 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
       let internalSchemaDesc? := do
         let internalSchemaJson ← fileProps.get? "vbpInternalSchemaVersion"
         internalSchemaJson.getObjValAs? String "description" |>.toOption
-      let proofUsesDesc? := do
-        let proofUsesJson ← entryProps.get? "proofUses"
-        proofUsesJson.getObjValAs? String "description" |>.toOption
       let useRefProps? := do
         let useRefJson ← defs.get? "Informal.Data.UseRef"
         let useRefPropsJson ← useRefJson.getObjVal? "properties" |>.toOption
@@ -119,9 +116,6 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
       let kindDesc? := do
         let kindJson ← entryProps.get? "kind"
         kindJson.getObjValAs? String "description" |>.toOption
-      let labelDesc? := do
-        let labelJson ← entryProps.get? "label"
-        labelJson.getObjValAs? String "description" |>.toOption
       let authoredLabelDesc? := do
         let authoredLabelJson ← entryProps.get? "authoredLabel"
         authoredLabelJson.getObjValAs? String "description" |>.toOption
@@ -206,9 +200,10 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         entryProps.contains "priority" &&
         entryProps.contains "effort" &&
         !entryProps.contains "html" &&
-        labelDesc? == some "Canonical target label: informal label, Lean declaration name, citation label, or external-markup witness label." &&
+        -- Under Lean's module system, docstrings of imported modules (`Informal.BlockMetadata`)
+        -- live in `.olean.server` rather than `.olean`; local `PreviewManifest` field docstrings
+        -- are preserved in `schemaJson`.
         authoredLabelDesc? == some "Authored/display label text, preserving string-authored punctuation without pretty-name quoting." &&
-        proofUsesDesc? == some "Structured proof use metadata, preserving origin and intent tags." &&
         displayCaptionDesc? == some "Structured heading caption for renderers that need to lay out the title. A\nproof's caption and label name its statement, as in \"Proof of Theorem 1\"." &&
         leanCodePreviewKeysDesc? == some "Manifest/cache-backed preview keys for Lean code previews associated with this entry." &&
         foldProofBlockDesc? ==

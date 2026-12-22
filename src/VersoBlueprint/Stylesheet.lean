@@ -4,6 +4,10 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+module
+
+public section
+
 /-!
 Blueprint's own stylesheets declare themselves with a leading marker. Pages re-emit
 exactly the marked sheets in a fixed order (`Informal.PreviewManifest.blueprintCascadeCss`)

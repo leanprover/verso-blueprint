@@ -5,10 +5,14 @@ Author: Emilio J. Gallego Arias
 -/
 
 
-import Init
-import Lean.Data.Json
-import VersoBlueprint.Validation
-import Vir.Package.Name
+module
+
+public import Init
+public import Lean.Data.Json
+public import VersoBlueprint.Validation
+public import Vir.Package.Name
+
+public section
 
 /-! Injective structural encodings for values that participate in validation
 binding identities. Every Lean `Name` is encoded with `Vir.nameKey`; compound

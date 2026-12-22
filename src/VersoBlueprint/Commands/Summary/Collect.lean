@@ -4,14 +4,18 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean
-import VersoBlueprint.Realizations.Completion
-import VersoBlueprint.Commands.Summary.Data
-import VersoBlueprint.Commands.Summary.Order
-import VersoBlueprint.Data
-import VersoBlueprint.Environment
-import VersoBlueprint.Graph
-import VersoBlueprint.Informal.Block.Common
+module
+
+public import Lean
+public import VersoBlueprint.Realizations.Completion
+public import VersoBlueprint.Commands.Summary.Data
+public import VersoBlueprint.Commands.Summary.Order
+public import VersoBlueprint.Data
+public import VersoBlueprint.Environment
+public import VersoBlueprint.Graph
+public import VersoBlueprint.Informal.Block.Common
+
+public section
 
 namespace Informal.Commands
 

@@ -4,7 +4,11 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.SorryAnalysis
+module
+
+public import VersoBlueprint.SorryAnalysis
+
+public section
 
 namespace Informal.Data
 
@@ -235,18 +239,15 @@ def ProvedStatus.withDirectRefCounts (status : ProvedStatus) (typeRefs proofRefs
         | .unknown => item }
   | other => other
 
-@[simp] theorem ProvedStatus.mergeConservative_proved_left (status : ProvedStatus) :
-    ProvedStatus.mergeConservative .proved status = status := by
-  cases status <;> rfl
-
-@[simp] theorem ProvedStatus.mergeConservative_proved_right (status : ProvedStatus) :
-    ProvedStatus.mergeConservative status .proved = status := by
-  cases status <;> rfl
-
 /-- Canonical status unions cannot turn a blocking observation into completion. -/
 theorem ProvedStatus.mergeConservative_isProved (a b : ProvedStatus) :
     (a.mergeConservative b).isProved = (a.isProved && b.isProved) := by
-  cases a <;> cases b <;> rfl
+  cases h : a.mergeConservative b with
+  | proved =>
+    have ⟨ha, hb⟩ := (ProvedStatus.mergeConservative_eq_proved_iff a b).mp h
+    subst ha; subst hb; rfl
+  | missing | axiomLike | incomplete _ =>
+    cases a <;> cases b <;> first | rfl | (simp at h)
 
 /-- Standalone production completion boundary: actual closed inspection, no
 conflicting observed hole, and no remaining axis coverage gaps. Session-scoped
@@ -269,8 +270,7 @@ theorem ProvedStatus.ofInspection_not_reachable (inspection : SorryInspection) (
     (h : (ofInspection inspection info).isProved = true) (root : Name)
     (hroot : root ∈ inspection.roots.toList) :
     ¬inspection.declarations.reachable root ``sorryAx :=
-  certifiedNoSorry_not_reachable inspection.roots inspection.declarations
-    (ofInspection_complete inspection info h) root hroot
+  inspection.isComplete_not_reachable (ofInspection_complete inspection info h) root hroot
 
 /-- Remove outer body binder types already observed in the declaration telescope. -/
 private def proofBody (type value : Expr) : Expr :=

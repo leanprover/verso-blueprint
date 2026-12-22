@@ -3,8 +3,15 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Data
-import VersoBlueprint.ExternalRef.Laws
+module
+
+public import VersoBlueprint.Data
+import all VersoBlueprint.Data
+import all VersoBlueprint.SourcePayload
+import all VersoBlueprint.Util.Array
+public import VersoBlueprint.ExternalRef.Laws
+
+public section
 
 /-! Exact declaration membership of the keyed node projection. -/
 

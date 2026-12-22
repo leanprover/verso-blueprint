@@ -1,0 +1,159 @@
+"""Enforce Lean module-system boundaries across all production `src/` modules."""
+
+from __future__ import annotations
+
+import re
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SRC_ROOT = REPO_ROOT / "src"
+LAKEFILE = REPO_ROOT / "lakefile.lean"
+
+# Lake 4.37.1 keeps `Lake.Load.Lean.Elab` helpers private; ReadConfig is a
+# standalone child-process reader that inspects an existing `lakefile.lean`.
+ALLOWED_EXTERNAL_IMPORT_ALL = {
+    "src/VersoBlueprint/LakeWorkspace/ReadConfig.lean": {"Lake.Load.Lean.Elab"},
+}
+
+IMPORT_ALL_RE = re.compile(
+    r"^\s*(?:public\s+|private\s+)?(?:meta\s+)?import\s+all\s+([A-Za-z0-9_.]+)",
+    re.MULTILINE,
+)
+
+ESCAPE_HATCH_PATTERNS = (
+    re.compile(r"\bset_option\s+experimental\.module\s+false\b"),
+    re.compile(r"^\s*public\s+(?:meta\s+)?import\s+all\b", re.MULTILINE),
+)
+
+
+def strip_leading_comments(text: str) -> str:
+    idx = 0
+    length = len(text)
+    while idx < length:
+        while idx < length and text[idx].isspace():
+            idx += 1
+        if text.startswith("--", idx):
+            nl = text.find("\n", idx)
+            idx = length if nl == -1 else nl + 1
+        elif text.startswith("/-", idx):
+            depth = 1
+            idx += 2
+            while idx < length and depth > 0:
+                if text.startswith("/-", idx):
+                    depth += 1
+                    idx += 2
+                elif text.startswith("-/", idx):
+                    depth -= 1
+                    idx += 2
+                else:
+                    idx += 1
+        else:
+            break
+    return text[idx:]
+
+
+class ModuleBoundaryTests(unittest.TestCase):
+    def test_all_src_lean_files_declare_module(self) -> None:
+        non_modules: list[str] = []
+        lean_files = sorted(SRC_ROOT.rglob("*.lean"))
+        self.assertGreater(len(lean_files), 0)
+        for path in lean_files:
+            rest = strip_leading_comments(path.read_text(encoding="utf-8"))
+            if not re.match(r"^module(?:\s|$)", rest):
+                non_modules.append(path.relative_to(REPO_ROOT).as_posix())
+        self.assertEqual(
+            non_modules,
+            [],
+            f"All production Lean files under src/ must declare `module`: {non_modules}",
+        )
+
+    def test_no_unexpected_import_all_in_src(self) -> None:
+        violations: list[str] = []
+        for path in sorted(SRC_ROOT.rglob("*.lean")):
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            targets = IMPORT_ALL_RE.findall(path.read_text(encoding="utf-8"))
+            if not targets:
+                continue
+            if path.name.endswith("Laws.lean"):
+                continue
+            allowed = ALLOWED_EXTERNAL_IMPORT_ALL.get(rel, set())
+            disallowed = [target for target in targets if target not in allowed]
+            if disallowed:
+                violations.append(f"{rel}: {disallowed}")
+        self.assertEqual(
+            violations,
+            [],
+            f"Non-law src/ modules must not use `import all`: {violations}",
+        )
+
+    def test_no_module_escape_hatches_in_src(self) -> None:
+        violations: list[str] = []
+        for path in sorted(SRC_ROOT.rglob("*.lean")):
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            text = path.read_text(encoding="utf-8")
+            for pattern in ESCAPE_HATCH_PATTERNS:
+                if pattern.search(text):
+                    violations.append(f"{rel}: matched {pattern.pattern!r}")
+        self.assertEqual(violations, [], f"Module escape hatches found: {violations}")
+
+    def test_lakefile_enables_module_system(self) -> None:
+        text = LAKEFILE.read_text(encoding="utf-8")
+        pkg_match = re.search(
+            r"package\s+VersoBlueprint\s+where\b(.*?)(?:\n\S|\Z)",
+            text,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(pkg_match, "Could not locate `package VersoBlueprint where`")
+        self.assertRegex(
+            pkg_match.group(1),
+            r"`experimental\.module,\s*true",
+            "`package VersoBlueprint` must enable `experimental.module`",
+        )
+        # Do not set `requiresModuleSystem := true` on `package VersoBlueprint`:
+        # Lake emits warnings on every non-module downstream file, including
+        # standalone `*Main.lean` Blueprint generators that require transitive
+        # `.olean.private`/`.olean.server` visibility for capture.
+        self.assertNotRegex(
+            pkg_match.group(1),
+            r"\brequiresModuleSystem\s*:=\s*true\b",
+            "`package VersoBlueprint` must not warn on non-module Blueprint generators",
+        )
+
+    def test_project_template_uses_module_system_for_library_and_non_module_generator(self) -> None:
+        template_root = REPO_ROOT / "project_template"
+        template_lakefile = (template_root / "lakefile.lean").read_text(encoding="utf-8")
+        self.assertRegex(
+            template_lakefile,
+            r"`experimental\.module,\s*true",
+            "`project_template/lakefile.lean` must enable `experimental.module`",
+        )
+        non_modules: list[str] = []
+        lib_files = [
+            path
+            for path in sorted(template_root.rglob("*.lean"))
+            if ".lake" not in path.parts and path.name not in ("lakefile.lean", "ProjectTemplateMain.lean")
+        ]
+        self.assertGreater(len(lib_files), 0)
+        for path in lib_files:
+            rest = strip_leading_comments(path.read_text(encoding="utf-8"))
+            if not re.match(r"^module(?:\s|$)", rest):
+                non_modules.append(path.relative_to(REPO_ROOT).as_posix())
+        self.assertEqual(
+            non_modules,
+            [],
+            f"All library/chapter Lean files under project_template/ must declare `module`: {non_modules}",
+        )
+        # The standalone generator entry point stays non-module so
+        # `blueprint_render_model%` sees transitive `.olean.private`/`.olean.server`.
+        main_rest = strip_leading_comments(
+            (template_root / "ProjectTemplateMain.lean").read_text(encoding="utf-8")
+        )
+        self.assertIsNone(
+            re.match(r"^module(?:\s|$)", main_rest),
+            "project_template/ProjectTemplateMain.lean must stay non-module for capture visibility",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -4,10 +4,14 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoManual
-import VersoBlueprint.OutputTransaction.Lock
-import VersoBlueprint.Rosetta.PackageTarget
-import VersoBlueprint.PreviewManifest.Cli
+module
+
+public import VersoManual
+public import VersoBlueprint.OutputTransaction.Lock
+public import VersoBlueprint.Rosetta.PackageTarget
+public import VersoBlueprint.PreviewManifest.Cli
+
+public section
 
 namespace Informal.TeX.Pdf
 

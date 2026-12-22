@@ -4,14 +4,18 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprintRuntime.BlockHeading
-import VersoBlueprint.Realizations.PreparedBlocks
-import Lean
-import VersoBlueprint.Data
-import VersoBlueprint.PreviewCache
-import VersoBlueprint.Source.Data
-import VersoBlueprint.Validation
-import VersoBlueprint.Realizations.Progress
+module
+
+public import VersoBlueprintRuntime.BlockHeading
+public import VersoBlueprint.Realizations.PreparedBlocks
+public import Lean
+public import VersoBlueprint.Data
+public import VersoBlueprint.PreviewCache
+public import VersoBlueprint.Source.Data
+public import VersoBlueprint.Validation
+public import VersoBlueprint.Realizations.Progress
+
+public section
 
 namespace Informal
 
@@ -150,6 +154,19 @@ deriving Repr, Inhabited, FromJson, ToJson, Quote
 
 def InlineCodeData.declarations (code : InlineCodeData) : Array CodeDeclData :=
   code.toLiterateDeclarations.declarations
+
+/-- Refresh inline declaration statuses from the node's captured `LiterateDeclarations`
+when available, so inline code blocks elaborated inside `module` chapters display
+capture-time proof statuses instead of exported-import unverified placeholders. -/
+def InlineCodeData.withCapturedStatuses (captured : LiterateDeclarations)
+    (code : InlineCodeData) : InlineCodeData :=
+  let refresh (pool : Array CodeDeclData) (decl : CodeDeclData) : CodeDeclData :=
+    match pool.find? (·.name == decl.name) with
+    | some found => { decl with provedStatus := found.provedStatus }
+    | none => decl
+  { code with
+    definedDefs := code.definedDefs.map (refresh captured.definedDefs)
+    definedTheorems := code.definedTheorems.map (refresh captured.definedTheorems) }
 
 /-- The distinct literate blocks associated with one informal label, in document order. -/
 abbrev InlineCodeBlocks := Array InlineCodeData
@@ -494,6 +511,31 @@ private def selectDefaultStatement (node : Data.NodeInventory)
     let key := (node.defaultCuratedSource? `statement).bind (docstringKey? verified)
     (key.map StatementBlocksRef.docstring).getD .none
 
+private def literateDeclarationsOf (node : Data.NodeInventory)
+    (nativeChecks : Option (Std.HashMap (Realizations.RealizationKey × Realizations.ObjectKey) Data.ProvedStatus)) :
+    LiterateDeclarations := Id.run do
+  let statusFor (source : SourceData.SourceSelection) (name : Name) (original : Data.ProvedStatus) :
+      Data.ProvedStatus :=
+    match nativeChecks with
+    | none => original
+    | some accepted =>
+      let object : Realizations.ObjectKey := ⟨source.context, name.eraseMacroScopes.toString⟩
+      match Validation.NativeLean.NativeRole.all.findSome? fun role =>
+          accepted.get? (source.destination.realization.keyFor role.toName, object) with
+      | some captured => captured.preserveDirectRefCounts original
+      | none => original
+  let mut definedDefs := #[]
+  let mut definedTheorems := #[]
+  for source in node.sources do
+    let .leanInline code := source.payload | continue
+    for decl in code.definedDefs do
+      let entry := CodeDeclData.ofLiterateDef decl
+      definedDefs := definedDefs.push { entry with provedStatus := statusFor source decl.name entry.provedStatus }
+    for decl in code.definedTheorems do
+      let entry := CodeDeclData.ofLiterateThm decl
+      definedTheorems := definedTheorems.push { entry with provedStatus := statusFor source decl.name entry.provedStatus }
+  return { definedDefs, definedTheorems }
+
 /-- Project a node using native statuses accepted by each association's realization. -/
 def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     (author : Option Data.AuthorInfo := none)
@@ -516,7 +558,7 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     proofExternalRefs := node.nativeRefsOn `proof
     statementExternalChecks := (nativeChecks.map (externalChecksOn node `statement)).getD #[]
     proofExternalChecks := (nativeChecks.map (externalChecksOn node `proof)).getD #[]
-    literateDeclarations := .ofCodes node.inlineCodes
+    literateDeclarations := literateDeclarationsOf node nativeChecks
     parent := node.parent
     statementUses := usesOn `statement
     proofUses := usesOn `proof

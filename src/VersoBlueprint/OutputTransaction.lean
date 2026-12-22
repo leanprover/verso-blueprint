@@ -4,8 +4,12 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.OutputTransaction.Handoff
-import Std.Data.HashSet
+module
+
+public import VersoBlueprint.OutputTransaction.Handoff
+public import Std.Data.HashSet
+
+public section
 
 namespace VersoBlueprint.OutputTransaction
 

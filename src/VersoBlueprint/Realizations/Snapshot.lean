@@ -3,8 +3,12 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Realizations.Capture
-import VersoBlueprint.Realizations.Frontier
+module
+
+public import VersoBlueprint.Realizations.Capture
+public import VersoBlueprint.Realizations.Frontier
+
+public section
 
 /-! Read-only projections of an admitted Blueprint assessment. -/
 
@@ -73,9 +77,24 @@ def Snapshot.policyFor? (snapshot : Snapshot) (key : TranslationKey) : Option Po
   let relation ← snapshot.registry.translation? key
   Policies.obligation? snapshot.policyOverrides relation.key
 
+/-- Build a minimal snapshot from an admitted registry and selected uses, keeping
+private lookup indexes consistent. -/
+def Snapshot.ofRegistry (registry : Registry) (uses : Array SelectedUse := #[]) : Snapshot :=
+  { registry, uses }
+
 /-- Index the exact edges for both node-local queries and batched projections. -/
 def Snapshot.withUses (snapshot : Snapshot) (uses : Array SelectedUse) : Snapshot :=
   { snapshot with uses, usesByNode := indexUses uses }
+
+/-- Replace verified own-docstring selections while keeping private snapshot indexes intact. -/
+def Snapshot.withDocstringBlocks (snapshot : Snapshot)
+    (docstringBlocks : Std.HashMap DocumentKey PreparedBlocks) : Snapshot :=
+  { snapshot with docstringBlocks }
+
+/-- Replace source/provider diagnostics while keeping private snapshot indexes intact. -/
+def Snapshot.withSourceDiagnostics (snapshot : Snapshot)
+    (sourceDiagnostics : SourceDiagnostics) : Snapshot :=
+  { snapshot with sourceDiagnostics }
 
 /-- Display requires verification of this exact selection in the current capture. -/
 def Snapshot.verifiedDocstringBlocks? (snapshot : Snapshot) (key : DocumentKey) : Option PreparedBlocks :=

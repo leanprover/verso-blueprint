@@ -4,20 +4,24 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean
-import VersoManual
-import VersoBlueprint.Informal.Block.Model
-import VersoBlueprint.Math
-import VersoBlueprint.Realizations.Snapshot
-import VersoBlueprint.Informal.GroupData
-import VersoBlueprint.Informal.LeanCodePreviewKey
-import VersoBlueprint.Graph
-import VersoBlueprint.PreviewCache
-import VersoBlueprint.Relation
-import VersoBlueprint.Resolve
-import VersoBlueprint.ForeignCode
-import VersoBlueprint.DeclSnippet
-import VersoBlueprint.Source.Data
+module
+
+public import Lean
+public import VersoManual
+public import VersoBlueprint.Informal.Block.Model
+public import VersoBlueprint.Math
+public import VersoBlueprint.Realizations.Snapshot
+public import VersoBlueprint.Informal.GroupData
+public import VersoBlueprint.Informal.LeanCodePreviewKey
+public import VersoBlueprint.Graph
+public import VersoBlueprint.PreviewCache
+public import VersoBlueprint.Relation
+public import VersoBlueprint.Resolve
+public import VersoBlueprint.ForeignCode
+public import VersoBlueprint.DeclSnippet
+public import VersoBlueprint.Source.Data
+
+public section
 
 /-!
 Typed accessors for Blueprint's traversal-time stores.
@@ -426,9 +430,9 @@ def install (state : TraverseState) (store : Informal.DeclSnippet.RenderExternal
   let chunkObj := store.chunks.foldl (init := Lean.Json.mkObj []) fun acc emitted =>
     acc.setObjVal! emitted.chunkName (toJson emitted)
   let order := toJson (store.chunks.map (·.chunkName))
-  let state := state.set locatorsStateKey locObj (by decide)
-  let state := state.set chunksStateKey chunkObj (by decide)
-  state.set chunkOrderStateKey order (by decide)
+  let state := state.set locatorsStateKey locObj (by unfold locatorsStateKey; grind)
+  let state := state.set chunksStateKey chunkObj (by unfold chunksStateKey; grind)
+  state.set chunkOrderStateKey order (by unfold chunkOrderStateKey; grind)
 
 def lookupLocator? (state : TraverseState) (decl : Name) :
     Option VersoBlueprint.ChunkLocator := do

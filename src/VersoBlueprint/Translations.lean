@@ -3,11 +3,15 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Validation
-import VersoBlueprint.Util.SHA256
-import VersoBlueprint.Validation.BindingEncoding
-import Lean.Util.SCC
-import Std.Data.TreeSet.Basic
+module
+
+public import VersoBlueprint.Validation
+public import VersoBlueprint.Util.SHA256
+public import VersoBlueprint.Validation.BindingEncoding
+public import Lean.Util.SCC
+public import Std.Data.TreeSet.Basic
+
+public section
 
 /-! Pure admission and validation for canonical Blueprint capture. Admission
 checks supplied observations; it does not authenticate their providers. Production

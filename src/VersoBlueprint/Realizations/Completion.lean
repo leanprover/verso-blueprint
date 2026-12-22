@@ -3,8 +3,12 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Realizations.Snapshot
-import VersoBlueprint.Realizations.Progress
+module
+
+public import VersoBlueprint.Realizations.Snapshot
+public import VersoBlueprint.Realizations.Progress
+
+public section
 
 /-! Completion is a read-only projection of an admitted assessment. Each
 request selects an existing result. Counting never adds a validation

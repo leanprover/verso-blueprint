@@ -3,11 +3,15 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import Lean.Elab.DocString.Builtin
-import Lean.Elab.DocString.Builtin.Keywords
-import VersoBlueprint.Docstring.Compiled
-import VersoBlueprint.Realizations
-import Vir.Package.Name
+module
+
+public import Lean.Elab.DocString.Builtin
+public import Lean.Elab.DocString.Builtin.Keywords
+public import VersoBlueprint.Docstring.Compiled
+public import VersoBlueprint.Realizations
+public import Vir.Package.Name
+
+public section
 
 namespace Informal.Docstring
 

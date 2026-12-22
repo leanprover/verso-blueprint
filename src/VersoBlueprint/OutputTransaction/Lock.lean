@@ -4,9 +4,13 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean
-import Std.Sync.Mutex
-import VersoBlueprint.Util.SHA256
+module
+
+public import Lean
+public import Std.Sync.Mutex
+public import VersoBlueprint.Util.SHA256
+
+public section
 
 namespace VersoBlueprint.OutputTransaction
 

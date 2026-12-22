@@ -128,7 +128,7 @@ run_cmd liftTermElabM do
       provenance := { site with id := `mockSelection }
       value := { requirement := review, judgment := some site.id } }] }
   let .ok current := admit approved | throwError "Could not admit the mock approval"
-  let approvedProgress := ({ registry := current, uses := #[] } : Assessment.Snapshot).completionIndex.progress
+  let approvedProgress := (Assessment.Snapshot.ofRegistry current).completionIndex.progress
   ensure (approvedProgress.blueprint == ⟨3, 3⟩ && approvedProgress.nodes == ⟨2, 2⟩ &&
       approvedProgress.unassessedNodes == 1 && current.bindingFor review == some binding)
     "One approval should discharge the shared review and leave the context unassessed"
@@ -138,7 +138,7 @@ run_cmd liftTermElabM do
       translations := input.translations.map fun c => { c with value.required := #[] }
       requirements := input.requirements.filter (·.value.key != review) }
     | throwError "Could not admit the optional relation"
-  let navigation : Assessment.Snapshot := { registry := optional, uses := #[] }
+  let navigation : Assessment.Snapshot := Assessment.Snapshot.ofRegistry optional
   let navigationProgress := navigation.completionIndex.progress
   ensure (navigationProgress.blueprint == ⟨2, 2⟩ && navigationProgress.blueprint.complete &&
       navigationProgress.nodes.complete && navigationProgress.unassessedNodes == 1)
@@ -150,12 +150,12 @@ run_cmd liftTermElabM do
       translations := optional.contributions.translations
       retiredBlockers := #[⟨.requirement review, retired, DiagnosticCode.retiredObligation⟩] }
     | throwError "Could not admit the detached review"
-  let detached : Assessment.Snapshot := { registry := unused, uses := #[] }
+  let detached : Assessment.Snapshot := Assessment.Snapshot.ofRegistry unused
   ensure (detached.completionItems == navigation.completionItems)
     "Retiring a prerequisite of an unused check must not add work"
 
   let .ok empty := admit { nodes := input.nodes } | throwError "Could not admit bare nodes"
-  let unassessed := ({ registry := empty, uses := #[] } : Assessment.Snapshot).completionIndex.progress
+  let unassessed := (Assessment.Snapshot.ofRegistry empty).completionIndex.progress
   ensure (!unassessed.blueprint.assessed && !unassessed.blueprint.complete &&
       unassessed.nodes.total == 0 && unassessed.unassessedNodes == 3)
     "An empty selection must stay unassessed"

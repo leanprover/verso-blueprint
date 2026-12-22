@@ -3,7 +3,11 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Translations
+module
+
+public import VersoBlueprint.Translations
+
+public section
 
 namespace Informal.Realizations
 open Lean Data Translations Validation
@@ -24,23 +28,25 @@ structure TranslationPolicy where
 private def optionalField [FromJson α] (j : Json) (field : String) (fallback : α) : Except String α :=
   if (j.getObjVal? field).isOk then j.getObjValAs? α field else pure fallback
 
+def TranslationPolicy.fromJsonValue? (j : Json) : Except String TranslationPolicy := do
+  let fields ← j.getObj?
+  let allowed := #["kind", "sourceOrigin", "sourceFormat", "targetOrigin", "targetFormat",
+    "nodeKinds", "includeProof", "requireReview"]
+  for (field, _) in fields.toArray do
+    unless allowed.contains field do throw s!"Unknown translation policy field '{field}'"
+  let policy : TranslationPolicy := {
+    kind := ← j.getObjValAs? PolicyKind "kind"
+    sourceOrigin := ← j.getObjValAs? Name "sourceOrigin"
+    sourceFormat := ← j.getObjValAs? Name "sourceFormat"
+    targetOrigin := ← j.getObjValAs? Name "targetOrigin"
+    targetFormat := ← j.getObjValAs? Name "targetFormat" }
+  return { policy with
+    nodeKinds := ← optionalField j "nodeKinds" policy.nodeKinds
+    includeProof := ← optionalField j "includeProof" policy.includeProof
+    requireReview := ← optionalField j "requireReview" policy.requireReview }
+
 instance : FromJson TranslationPolicy where
-  fromJson? j := do
-    let fields ← j.getObj?
-    let allowed := #["kind", "sourceOrigin", "sourceFormat", "targetOrigin", "targetFormat",
-      "nodeKinds", "includeProof", "requireReview"]
-    for (field, _) in fields.toArray do
-      unless allowed.contains field do throw s!"Unknown translation policy field '{field}'"
-    let policy : TranslationPolicy := {
-      kind := ← j.getObjValAs? PolicyKind "kind"
-      sourceOrigin := ← j.getObjValAs? Name "sourceOrigin"
-      sourceFormat := ← j.getObjValAs? Name "sourceFormat"
-      targetOrigin := ← j.getObjValAs? Name "targetOrigin"
-      targetFormat := ← j.getObjValAs? Name "targetFormat" }
-    return { policy with
-      nodeKinds := ← optionalField j "nodeKinds" policy.nodeKinds
-      includeProof := ← optionalField j "includeProof" policy.includeProof
-      requireReview := ← optionalField j "requireReview" policy.requireReview }
+  fromJson? := TranslationPolicy.fromJsonValue?
 
 namespace Policies
 
@@ -122,6 +128,8 @@ structure DestinationRoles where
   private byBase : Std.HashMap RealizationBase DestinationRoleFlags := {}
   private predictedByNode : Std.HashMap Name DestinationRoleFlags := {}
   deriving Inhabited
+
+instance : EmptyCollection DestinationRoles := ⟨default⟩
 
 def DestinationRoles.get (index : DestinationRoles) (base : RealizationBase) : DestinationRoleFlags :=
   index.byBase[base]?.getD (index.predictedByNode[base.node]?.getD {})
@@ -210,7 +218,7 @@ structure Expanded where
   diagnostics : Array Diagnostic
   /-- Only authored overrides need an association. Generated keys name their obligation. -/
   policyOverrides : Std.HashMap TranslationKey Obligation := {}
-  destinationRoles : DestinationRoles := {}
+  destinationRoles : DestinationRoles := default
 
 def obligation? (overrides : Std.HashMap TranslationKey Obligation) (key : TranslationKey) :
     Option Obligation :=

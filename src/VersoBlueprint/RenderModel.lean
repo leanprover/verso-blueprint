@@ -4,41 +4,25 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.Commands.Graph
-import VersoBlueprint.Commands.Summary
-import VersoBlueprint.ExternalRefSnapshot
-import VersoBlueprint.Math
-import VersoBlueprint.Realizations.Assessment
-import VersoBlueprint.TraversalIndex
+module
+
+public import VersoBlueprint.RenderModel.Data
+public meta import VersoBlueprint.RenderModel.Data
+public meta import VersoBlueprint.Commands.Graph.Data
+public meta import VersoBlueprint.Commands.Summary.Collect
+public meta import VersoBlueprint.ExternalRefSnapshot
+public meta import VersoBlueprint.ExternalRefSnapshot.Data
+public meta import VersoBlueprint.Macros.Data
+public meta import VersoBlueprint.Realizations.Assessment
+public meta import VersoBlueprint.TraversalIndex
+
+public meta section
 
 open Lean Verso Doc
 open Verso.Genre (Manual)
 open Verso.Genre.Manual
 
 namespace Informal
-
-/--
-Runtime rendering data captured after project imports. Its nodes become the traversal's
-canonical registry; blocks contain references and presentation settings only.
--/
-structure RenderModel where
-  nodes : Array RenderNode := #[]
-  graph : Graph.GraphModel := {}
-  summary : Commands.Summary := {}
-  frontier : Frontier.Snapshot := default
-  realizationDocuments : Array RealizationDocuments.Payload := #[]
-  docstringBlocks : Realizations.Capture.RenderDocstrings := {}
-  externalDeclSnippets : Informal.DeclSnippet.RenderExternalDeclSnippets := {}
-  projectTexPreludeChunks : Array String := #[]
-deriving Inhabited, FromJson, ToJson
-
-def RenderModel.projectTexPrelude (model : RenderModel) : String :=
-  Macros.joinChunks model.projectTexPreludeChunks
-
-def RenderModel.fromJsonString! (serialized : String) : RenderModel :=
-  match Json.parse serialized >>= fromJson? with
-  | .error error => panic! s!"Invalid Blueprint render model: {error}"
-  | .ok model => model
 
 private def elabRenderModel (externalDeclSnippets : DeclSnippet.RenderExternalDeclSnippets)
     (snapshot : Realizations.Assessment.Snapshot) : Lean.Elab.Term.TermElabM Expr := do
@@ -59,19 +43,29 @@ private def elabRenderModel (externalDeclSnippets : DeclSnippet.RenderExternalDe
       let proofExternalRefs ← liftM <| node.proofExternalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
       let literateDeclarations ← match state.inventory.get? node.label with
         | some inv =>
+          let capturedDefs := node.literateDeclarations.definedDefs
+          let capturedThms := node.literateDeclarations.definedTheorems
           let definedDefs ← inv.inlineCodes.foldlM (init := #[]) fun acc code => do
             let mod? := if code.moduleName.isAnonymous then none else some code.moduleName
             let mut acc := acc
             for decl in code.definedDefs do
               let loc ← liftM <| Data.SourceLocationResult.reconcileForModule root mod? decl.sourceLocation
-              acc := acc.push (CodeDeclData.ofLiterateDef decl loc)
+              let entry := CodeDeclData.ofLiterateDef decl loc
+              let provedStatus := match capturedDefs[acc.size]? with
+                | some found => if found.name == entry.name then found.provedStatus else entry.provedStatus
+                | none => entry.provedStatus
+              acc := acc.push { entry with provedStatus }
             pure acc
           let definedTheorems ← inv.inlineCodes.foldlM (init := #[]) fun acc code => do
             let mod? := if code.moduleName.isAnonymous then none else some code.moduleName
             let mut acc := acc
             for decl in code.definedTheorems do
               let loc ← liftM <| Data.SourceLocationResult.reconcileForModule root mod? decl.sourceLocation
-              acc := acc.push (CodeDeclData.ofLiterateThm decl loc)
+              let entry := CodeDeclData.ofLiterateThm decl loc
+              let provedStatus := match capturedThms[acc.size]? with
+                | some found => if found.name == entry.name then found.provedStatus else entry.provedStatus
+                | none => entry.provedStatus
+              acc := acc.push { entry with provedStatus }
             pure acc
           pure { definedDefs, definedTheorems }
         | none => pure node.literateDeclarations
@@ -95,31 +89,19 @@ private def elabRenderModel (externalDeclSnippets : DeclSnippet.RenderExternalDe
 /-- Capture runtime data without carrying a Lean environment into the generator. -/
 elab "blueprint_render_model%" : term => do
   Environment.reportImportedConflicts
-  let externalDeclSnippets ← checkedExternalDeclSnippetStore
+  let externalDeclSnippets ← refreshCheckedExternalDeclSnippetStore
   Realizations.Assessment.elabRender (elabRenderModel externalDeclSnippets)
 
-def RenderModel.resolveStatementBlocks? (model : RenderModel) (ref : StatementBlocksRef) :
-    Option Realizations.Capture.PreparedBlocks :=
-  ref.resolve? model.docstringBlocks.lookup?
+end Informal
 
-/-- Initialize the same node registry later completed by document traversal. -/
-def RenderModel.install (model : RenderModel) (state : TraverseState) : TraverseState :=
-  let state := TraversalIndex.installRenderSources state model.nodes model.docstringBlocks
-    model.projectTexPreludeChunks model.externalDeclSnippets
-  let state := TraversalIndex.RenderOverviews.saveData state `graph model.graph
-  let state := TraversalIndex.RenderOverviews.saveData state `summary model.summary
-  let state := TraversalIndex.RenderOverviews.saveData state `completion model.summary.completion
-  let state := TraversalIndex.RenderOverviews.saveData state `frontier model.frontier
-  TraversalIndex.RenderOverviews.saveData state `realizationDocuments model.realizationDocuments
+end
 
-/-- Use Verso's initialization boundary for HTML, TeX and previews. -/
-def RenderModel.withExtensions (model : RenderModel) (impls : ExtensionImpls) : ExtensionImpls :=
-  TraversalIndex.withInitializer impls model.install
+public section
 
-/-- A document paired with its complete project rendering context. -/
-structure BlueprintDocument where
-  text : Part Manual
-  model : RenderModel
+open Verso Doc
+open Verso.Genre (Manual)
+
+namespace Informal
 
 /-- Capture once at the project boundary; wrappers pass the selected model explicitly. -/
 def BlueprintDocument.capture (text : Part Manual)
@@ -127,3 +109,5 @@ def BlueprintDocument.capture (text : Part Manual)
   { text, model }
 
 end Informal
+
+end
