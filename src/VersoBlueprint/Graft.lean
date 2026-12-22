@@ -199,16 +199,31 @@ block_extension Block.blueprintGraftNode (placement : Informal.Graft.Placement) 
         (α := Informal.Graft.Placement) data
         (fun err => s!"Malformed Blueprint placement ({err}): {data}")
       | pure none
-    if let some occurrence := placement.statement then
-      if occurrence.role == .defaultPlacement then
-        if let some renderNode := Informal.TraversalIndex.Nodes.node? (← get) occurrence.label then
-          let selected := Informal.TraversalIndex.DocstringBlocks.resolve? (← get) renderNode.defaultStatement
-          let ancestors := placement.expandingAncestors.push (occurrence.label, placement.config.toNode.facet)
-          if let some updated ← Informal.splicePreparedBlocksIfChanged id
-              (Informal.Graft.Block.blueprintGraftNode placement) contents selected ancestors then
-            return some updated
-      Informal.registerTraversedBlock id occurrence contents
-        (showsCode := placement.showsCode)
+    if let some occurrence := placement.occurrence then
+      let mut shouldRegister := true
+      if occurrence.role == .defaultPlacement || occurrence.role == .proof then
+        let state ← get
+        match Informal.TraversalIndex.Nodes.node? state occurrence.label with
+        | some renderNode =>
+          -- A statement may render its attached declaration without prose.
+          -- A proof requires an authored informal body; dependency-only proof
+          -- metadata and compiled Lean proofs never substitute for prose.
+          let selected :=
+            if occurrence.isProof then renderNode.defaultProof
+            else Informal.TraversalIndex.DocstringBlocks.resolve? state renderNode.defaultStatement
+          if occurrence.isProof && selected.isNone then
+            shouldRegister := false
+          else
+            let ancestors := placement.expandingAncestors.push (occurrence.label, placement.config.toNode.facet)
+            if let some updated ← Informal.splicePreparedBlocksIfChanged id
+                (Informal.Graft.Block.blueprintGraftNode placement) contents selected ancestors then
+              return some updated
+        | Option.none =>
+          if occurrence.isProof then
+            shouldRegister := false
+      if shouldRegister then
+        Informal.registerTraversedBlock id occurrence contents
+          (showsCode := placement.showsCode)
     if placement.showsCode then
       -- Forward placements can precede the selected facet during traversal.
       -- Required content is checked by the renderer after traversal completes.

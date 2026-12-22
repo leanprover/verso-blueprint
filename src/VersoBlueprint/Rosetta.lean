@@ -88,22 +88,24 @@ private def lookupDocstringBlocks (model : Informal.RenderModel) (docKey : Strin
     Informal.Realizations.Capture.PreparedBlocks.blocks).getD #[]
 
 /-- Decode a `Block.other` node that traversal splices from `RenderModel`
-(`Block.blueprintGraftNode` with `.defaultPlacement`, or `Block.informal` with
-`.adoptedStatement`). Returns `none` for ordinary containers; returns
-`some (nextAncestors, target?, selectedBlocks)` for spliced containers, where
-`target?` identifies the `RenderModel` slot (`Sum.inl label` for an authored
-`defaultStatement`, `Sum.inr docKey` for a `docstringBlocks` entry, or `none`
-when cyclic or cleared). -/
+(`Block.blueprintGraftNode` with `.defaultPlacement` or `.proof`, or
+`Block.informal` with `.adoptedStatement`). Returns `none` for ordinary
+containers; returns `some (nextAncestors, target?, selectedBlocks)` for spliced
+containers, where `target?` identifies the `RenderModel` slot
+(`Sum.inl (label, isProof)` for an authored `defaultStatement`/`defaultProof`,
+`Sum.inr docKey` for a `docstringBlocks` entry, or `none` when cyclic or
+cleared). -/
 private def resolveModelPlacement? (model : Informal.RenderModel)
     (ancestors : Array (Informal.Data.Label × String)) (container : Verso.Genre.Manual.Block) :
-    Option (Array (Informal.Data.Label × String) × Option (Sum Informal.Data.Label String) ×
+    Option (Array (Informal.Data.Label × String) × Option (Sum (Informal.Data.Label × Bool) String) ×
       Array (Verso.Doc.Block Manual)) :=
   if container.name == `Informal.Graft.Block.blueprintGraftNode then
     match fromJson? (α := Informal.Graft.Placement) container.data with
     | .ok placement =>
-      match placement.statement with
+      match placement.occurrence with
       | some occurrence =>
-        if occurrence.role == Informal.OccurrenceRole.defaultPlacement then
+        if occurrence.role == Informal.OccurrenceRole.defaultPlacement ||
+            occurrence.role == Informal.OccurrenceRole.proof then
           let activeAncestors := ancestors ++ placement.expandingAncestors
           let key := (Informal.LabelNameParsing.parse placement.config.label, placement.config.toNode.facet)
           if activeAncestors.contains key then
@@ -113,10 +115,15 @@ private def resolveModelPlacement? (model : Informal.RenderModel)
             let (target?, blocks) :=
               match model.nodes.find? (·.label == occurrence.label) with
               | some renderNode =>
-                match renderNode.defaultStatement with
-                | .authored prepared => (some (.inl renderNode.label), prepared.blocks)
-                | .docstring docKey => (some (.inr docKey), lookupDocstringBlocks model docKey)
-                | .none => (none, #[])
+                if occurrence.isProof then
+                  match renderNode.defaultProof with
+                  | some prepared => (some (.inl (renderNode.label, true)), prepared.blocks)
+                  | none => (none, #[])
+                else
+                  match renderNode.defaultStatement with
+                  | .authored prepared => (some (.inl (renderNode.label, false)), prepared.blocks)
+                  | .docstring docKey => (some (.inr docKey), lookupDocstringBlocks model docKey)
+                  | .none => (none, #[])
               | none => (none, #[])
             some (nextAncestors, target?, blocks)
         else none
@@ -156,26 +163,32 @@ private def partWithModelStatements (part : Part Manual) (model? : Option Inform
 
 private def collectEnrichedModelUpdatesPart (model : Informal.RenderModel) (part : Part Manual) :
     NameMap Informal.Realizations.Capture.PreparedBlocks ×
+      NameMap Informal.Realizations.Capture.PreparedBlocks ×
       Std.HashMap String Informal.Realizations.Capture.PreparedBlocks :=
   (mapPartBlocksM (m := StateM (NameMap Informal.Realizations.Capture.PreparedBlocks ×
+      NameMap Informal.Realizations.Capture.PreparedBlocks ×
       Std.HashMap String Informal.Realizations.Capture.PreparedBlocks))
     (fun ancestors container children recurse => do
       match resolveModelPlacement? model ancestors container with
       | some (nextAncestors, target?, _) =>
         match target? with
-        | some (.inl label) =>
-          modify fun (authored, docs) =>
-            if authored.contains label then (authored, docs)
-            else (authored.insert label (Informal.Realizations.Capture.PreparedBlocks.ofBlocks children), docs)
+        | some (.inl (label, false)) =>
+          modify fun (authored, proofs, docs) =>
+            if authored.contains label then (authored, proofs, docs)
+            else (authored.insert label (Informal.Realizations.Capture.PreparedBlocks.ofBlocks children), proofs, docs)
+        | some (.inl (label, true)) =>
+          modify fun (authored, proofs, docs) =>
+            if proofs.contains label then (authored, proofs, docs)
+            else (authored, proofs.insert label (Informal.Realizations.Capture.PreparedBlocks.ofBlocks children), docs)
         | some (.inr docKey) =>
-          modify fun (authored, docs) =>
-            if docs.contains docKey then (authored, docs)
-            else (authored, docs.insert docKey (Informal.Realizations.Capture.PreparedBlocks.ofBlocks children))
+          modify fun (authored, proofs, docs) =>
+            if docs.contains docKey then (authored, proofs, docs)
+            else (authored, proofs, docs.insert docKey (Informal.Realizations.Capture.PreparedBlocks.ofBlocks children))
         | none => pure ()
         discard <| recurse nextAncestors children
       | none =>
         discard <| recurse ancestors children
-      return .other container children) part |>.run ({}, {})).2
+      return .other container children) part |>.run ({}, {}, {})).2
 
 /-- Validate every Rosetta-tagged Blueprint foreign code block in `part` (and in
 any reachable spliced statements from `model?`) using `check`. -/
@@ -370,12 +383,15 @@ def enrichBlueprintWithRosetta (resolveSource : VersoRosetta.SourceResolver)
     Except String (Part Manual × Informal.RenderModel) := do
   let expanded := expandModelStatementsPart model part
   let enrichedPart ← enrichWithRosetta resolveSource bundle expanded
-  let (authoredUpdates, docstringUpdates) :=
+  let (authoredUpdates, proofUpdates, docstringUpdates) :=
     collectEnrichedModelUpdatesPart model enrichedPart
-  let nodes := if authoredUpdates.isEmpty then model.nodes else
+  let nodes := if authoredUpdates.isEmpty && proofUpdates.isEmpty then model.nodes else
     model.nodes.map fun node =>
-      match authoredUpdates.get? node.label with
-      | some prepared => { node with defaultStatement := .authored prepared }
+      let node := match authoredUpdates.get? node.label with
+        | some prepared => { node with defaultStatement := .authored prepared }
+        | none => node
+      match proofUpdates.get? node.label with
+      | some prepared => { node with defaultProof := some prepared }
       | none => node
   let docstringBlocks := if docstringUpdates.isEmpty then model.docstringBlocks else
     let entries := model.docstringBlocks.selections.filterMap fun (key, bodyIdx) =>

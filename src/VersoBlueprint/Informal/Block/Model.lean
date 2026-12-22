@@ -377,6 +377,7 @@ structure RenderNode extends BlockMetadata where
   kind : Data.NodeKind := .lemma
   hasAuthoredStatement : Bool := false
   defaultStatement : StatementBlocksRef := .none
+  defaultProof : Option Realizations.Capture.PreparedBlocks := none
   /-- The verified adopted statement, if any. -/
   adoptedStatement : Option AdoptedStatement := none
   externalRefs : Array Data.ExternalRef := #[]
@@ -492,6 +493,12 @@ private def selectDefaultStatement (node : Data.NodeInventory)
     let key := (node.defaultCuratedSource? `statement).bind (docstringKey? verified)
     (key.map StatementBlocksRef.docstring).getD .none
 
+private def selectDefaultProof (node : Data.NodeInventory) :
+    Option Realizations.Capture.PreparedBlocks :=
+  if !node.hasAttributeAssociations then none
+  else
+    (node.authoredProseView `proof).map fun body => .ofBlocks body.blocks
+
 /-- Project a node using native statuses accepted by each association's realization. -/
 def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     (author : Option Data.AuthorInfo := none)
@@ -506,6 +513,7 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     kind := node.kind
     hasAuthoredStatement := node.hasAuthoredStatementBody
     defaultStatement := selectDefaultStatement node verifiedDocstring
+    defaultProof := selectDefaultProof node
     adoptedStatement := adoption.bind fun source => do
       let adopted ← source.adoption
       return { key := ← docstringKey? verifiedDocstring source, decl := adopted.canonical }

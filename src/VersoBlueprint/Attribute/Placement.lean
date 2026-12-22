@@ -12,7 +12,7 @@ namespace Informal.Graft
 open Lean Verso Doc Elab
 
 /--
-One visible placement. An optional statement occurrence materializes attribute
+One visible placement. An optional facet occurrence materializes attribute
 contributions lazily during traversal; it is not a second, invisible source
 block. The placement's id owns any emitted code destinations. Explicit folding
 options override the selected facet's defaults, without changing that facet or
@@ -20,8 +20,8 @@ the node's number.
 -/
 structure Placement where
   config : BlueprintNodeConfig
-  statement : Option BlockOccurrence := none
-  /-- Active expansion path, set only on grafts within spliced statement blocks. -/
+  occurrence : Option BlockOccurrence := none
+  /-- Active expansion path, set only on grafts within spliced blocks. -/
   expandingAncestors : Array (Data.Label × String) := #[]
   foldProofBlock : Option Bool := none
   foldCodeBlock : Option Bool := none
@@ -36,7 +36,8 @@ def nodeHasBlueprintAttributeAttachments (node : Data.NodeInventory) : Bool :=
 
 private meta def attributeNodeOccurrence? (cfg : BlueprintNodeConfig) :
     DocElabM (Option BlockOccurrence) := do
-  if cfg.toNode.facet != "statement" then return none
+  let facet := cfg.toNode.facet
+  if facet != "statement" && facet != "proof" then return none
   let label := LabelNameParsing.parse cfg.label
   -- Placement only needs the authored attachment, even in a partially elaborated document.
   let state := Informal.Environment.informalExt.getState (← getEnv)
@@ -51,7 +52,7 @@ private meta def attributeNodeOccurrence? (cfg : BlueprintNodeConfig) :
   let sourceModule? := if mainMod.isAnonymous then none else some mainMod
   return some {
     label, sourceLocation, sourceModule?
-    role := .defaultPlacement
+    role := if facet == "proof" then .proof else .defaultPlacement
     foldProofBlock := verso.blueprint.foldProofBlocks.get opts
     foldCodeBlock := verso.blueprint.foldCodeBlocks.get opts
     relationPanelsOpenOnHover := verso.blueprint.relationPanels.openOnHover.get opts
@@ -63,11 +64,11 @@ private meta def attributeNodeOccurrence? (cfg : BlueprintNodeConfig) :
 
 public meta def elaboratePlacement (config : BlueprintNodeConfig) :
     DocElabM Placement := do
-  let statement ← attributeNodeOccurrence? config
+  let occurrence ← attributeNodeOccurrence? config
   let opts ← getOptions
   return {
     config
-    statement
+    occurrence
     foldProofBlock := if opts.contains `verso.blueprint.foldProofBlocks then
       some (verso.blueprint.foldProofBlocks.get opts) else none
     foldCodeBlock := if opts.contains `verso.blueprint.foldCodeBlocks then

@@ -220,6 +220,7 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.BlueprintAttribute.OrderRoundtrip,
     `VersoBlueprintTests.BlueprintAttributeRendering,
     `VersoBlueprintTests.BlueprintPlacementContracts,
+    `VersoBlueprintTests.BlueprintImportedProofGrafts,
     `VersoBlueprintTests.BlueprintAttributeLateRendering,
     `VersoBlueprintTests.BlueprintBlockFolding,
     `VersoBlueprintTests.BlueprintCodeRenderMatrix,
