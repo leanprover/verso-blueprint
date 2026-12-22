@@ -291,9 +291,9 @@
     },
     {
       "id": "padded-preview-key",
-      "manifest": { "previews": [{ "key": " a--statement ", "targetKind": "block", "label": "a", "facet": "statement", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [{ "label": "a" }] },
-      "requests": [{ "id": "label", "kind": "label", "value": "a" }, { "id": "preview", "kind": "preview", "value": "a--statement" }, { "id": "source", "kind": "sourceMetadata", "value": "a--statement" }],
-      "expected": [{ "ok": true, "key": " a--statement " }, { "ok": true, "key": "a--statement" }, { "ok": false, "key": "a--statement", "reason": "source-missing" }]
+      "manifest": { "previews": [{ "key": " a--statement ", "targetKind": "block", "label": "a", "authoredLabel": "Ch:a", "href": "#a", "facet": "statement", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [{ "label": "a" }] },
+      "requests": [{ "id": "label", "kind": "label", "value": "a" }, { "id": "alias", "kind": "label", "value": "Ch:a" }, { "id": "preview", "kind": "preview", "value": "a--statement" }, { "id": "source", "kind": "sourceMetadata", "value": "a--statement" }],
+      "expected": [{ "ok": true, "key": " a--statement " }, { "ok": true, "key": " a--statement ", "href": "#a" }, { "ok": true, "key": "a--statement" }, { "ok": false, "key": "a--statement", "reason": "source-missing" }]
     },
     {
       "id": "empty-declaration-label",

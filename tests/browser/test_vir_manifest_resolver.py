@@ -156,6 +156,46 @@ def test_distinct_sites_share_runtime_startup_without_sharing_manifests(page, vi
     assert len(wasm_requests) == 1
 
 
+def test_manifest_fetch_failure_uses_lean_misses_and_retries(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
+        const shared = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
+        let attempts = 0;
+        const proof = {key: 'a--proof', targetKind: 'block', label: 'a', facet: 'proof',
+            defaultPreview: true, href: '#proof', sourceLocation: {ok: false}};
+        const api = createBlueprintDataApi({fetchJson: async () => {
+            if (++attempts === 1) throw Error('temporary outage');
+            return {previews: [proof]};
+        }});
+        try {
+            const empty = await api.resolveLabel(' ', 'proof');
+            const blank = await api.resolveDeclaration('');
+            const noFetch = attempts === 0;
+            const [label, decl, canonical] = await Promise.all([
+                api.resolveLabel(' a ', {facet: ' proof '}),
+                api.resolveDeclaration(' Foo '),
+                api.resolveDeclaration('Informal.LeanCodePreview.Foo')
+            ]);
+            const failed = attempts === 1 && api.readManifestStatus().state === 'error';
+            const retried = await api.resolveLabel('a');
+            return {
+                noFetch: noFetch && empty.reason === 'missing-label' && empty.facet === 'proof' &&
+                    blank.reason === 'missing-declaration',
+                failed,
+                label: !label.ok && label.key === 'a--proof' && label.reason === 'label-entry-missing',
+                declaration: !decl.ok && decl.reason === 'declaration-entry-missing' &&
+                    decl.key === 'Informal.LeanCodePreview.Foo' && canonical.key === decl.key,
+                retried: retried.manifestEntry === proof && retried.facet === 'proof' &&
+                    attempts === 2 && api.readManifestStatus().state === 'ready'
+            };
+        } finally {
+            shared.disposeBlueprintProgram();
+        }
+    }""")
+    assert all(result.values()), result
+
+
 def test_data_api_retries_lookup_errors(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async () => {

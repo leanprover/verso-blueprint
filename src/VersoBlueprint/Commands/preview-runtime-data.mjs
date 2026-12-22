@@ -1,4 +1,4 @@
-import { dataUrl as coreDataUrl, htmlCacheUrl as coreHtmlCacheUrl, manifestUrl as coreManifestUrl, previewKey } from "../blueprint-preview-core.mjs";
+import { dataUrl as coreDataUrl, htmlCacheUrl as coreHtmlCacheUrl, manifestUrl as coreManifestUrl } from "../blueprint-preview-core.mjs";
 import { escapeHtml, previewDebug } from "./preview-runtime-base.mjs";
 import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
 import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
@@ -13,36 +13,6 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     }, fields || {});
   }
 
-  function declarationPreviewKey(declName) {
-    const trimmedDecl = typeof declName === "string" ? declName.trim() : "";
-    if (!trimmedDecl) return "";
-    if (trimmedDecl.startsWith("Informal.LeanCodePreview.")) return trimmedDecl;
-    return "Informal.LeanCodePreview." + trimmedDecl;
-  }
-
-  const previewLookupReasons = Object.freeze({
-    missingLabel: "missing-label",
-    labelEntryMissing: "label-entry-missing",
-    missingDeclaration: "missing-declaration",
-    declarationEntryMissing: "declaration-entry-missing"
-  });
-
-  const sourceLocationMessages = Object.freeze({
-    unavailable: "source location unavailable",
-    labelMissing: "label missing",
-    labelEntryMissing: "label entry missing",
-    declarationMissing: "declaration missing",
-    declarationEntryMissing: "declaration entry missing"
-  });
-
-  function sourceLocationUnavailable(message) {
-    return {
-      ok: false,
-      location: null,
-      error: typeof message === "string" && message ? message : sourceLocationMessages.unavailable
-    };
-  }
-
   function validateManifestEntrySourceLocation(entry, index) {
     const sourceLocation = entry.sourceLocation;
     if (!sourceLocation || typeof sourceLocation !== "object" || Array.isArray(sourceLocation)) {
@@ -53,13 +23,12 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     }
   }
 
-  function missingPreviewLookupResult(fields, message) {
-    return Object.assign({
-      ok: false,
-      manifestEntry: null,
-      href: "",
-      sourceLocation: sourceLocationUnavailable(message)
-    }, fields || {});
+  // Invalid input needs neither a manifest fetch nor a VIR program.
+  function missingInput(fields, error) {
+    return {
+      ...fields, ok: false, key: "", manifestEntry: null, href: "",
+      sourceLocation: { ok: false, location: null, error }
+    };
   }
 
   function labelLookupOptions(options) {
@@ -183,11 +152,11 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     }
 
     async function withManifestIndex(invoke) {
-      await loadStore(manifestStore);
-      const file = manifestStore.decodedFile;
-      if (!file) return null;
-      const ready = await getBlueprintProgram();
-      return invoke(ready, file);
+      const previews = await loadStore(manifestStore);
+      // On failure, resolve against this attempt's empty map. Never publish it
+      // into the store, so the next request retries the fetch.
+      const file = manifestStore.decodedFile ?? { previews, candidates: () => undefined };
+      return invoke(await getBlueprintProgram(), file);
     }
 
     async function loadSourceDocument(id) {
@@ -205,56 +174,20 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     async function resolveLabel(label, options) {
       const normalizedLabel = typeof label === "string" ? label.trim() : "";
       const lookup = labelLookupOptions(options);
-      const key = previewKey(normalizedLabel, lookup.facet);
       if (!normalizedLabel) {
-        return missingPreviewLookupResult({
-          label: "",
-          facet: lookup.facet,
-          key: "",
-          reason: previewLookupReasons.missingLabel
-        }, sourceLocationMessages.labelMissing);
+        return missingInput({ label: "", facet: lookup.facet, reason: "missing-label" }, "label missing");
       }
-      const resolved = await withManifestIndex(
-        (ready, file) => resolveLabelWithVir(
-          ready,
-          file,
-          normalizedLabel,
-          lookup.explicitFacet ? lookup.facet : "",
-          lookup.explicitFacet
-        )
-      );
-      if (!resolved) {
-        return missingPreviewLookupResult({
-          label: normalizedLabel,
-          facet: lookup.facet,
-          key: key,
-          reason: previewLookupReasons.labelEntryMissing
-        }, sourceLocationMessages.labelEntryMissing);
-      }
-      return resolved;
+      return withManifestIndex((ready, file) => resolveLabelWithVir(
+        ready, file, normalizedLabel, lookup.facet, lookup.explicitFacet
+      ));
     }
 
     async function resolveDeclaration(declName) {
       const normalizedDecl = typeof declName === "string" ? declName.trim() : "";
-      const key = declarationPreviewKey(normalizedDecl);
       if (!normalizedDecl) {
-        return missingPreviewLookupResult({
-          declaration: "",
-          key: "",
-          reason: previewLookupReasons.missingDeclaration
-        }, sourceLocationMessages.declarationMissing);
+        return missingInput({ declaration: "", reason: "missing-declaration" }, "declaration missing");
       }
-      const resolved = await withManifestIndex(
-        (ready, file) => resolveDeclarationWithVir(ready, file, normalizedDecl)
-      );
-      if (!resolved) {
-        return missingPreviewLookupResult({
-          declaration: normalizedDecl,
-          key: key,
-          reason: previewLookupReasons.declarationEntryMissing
-        }, sourceLocationMessages.declarationEntryMissing);
-      }
-      return resolved;
+      return withManifestIndex((ready, file) => resolveDeclarationWithVir(ready, file, normalizedDecl));
     }
 
     const dataApi = Object.freeze({

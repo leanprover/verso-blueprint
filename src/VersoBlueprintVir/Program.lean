@@ -33,17 +33,8 @@ public def VersoBlueprint.HtmlId.encode (key : String) : String :=
 private def readEntryMeta? (obj : Lean.Vir.Js.Any) :
     Lean.Vir.RuntimeM (Option EntryMeta) := do
   if !(← VersoBlueprint.Vir.PageUi.jsIsPresent obj) then return none
-  let key ← VersoBlueprint.Vir.PageUi.jsStringField obj "key"
-  if (trim key).isEmpty then return none
-  return some {
-    key
-    targetKind := ← VersoBlueprint.Vir.PageUi.jsStringField obj "targetKind"
-    label := ← VersoBlueprint.Vir.PageUi.jsStringField? obj "label"
-    authoredLabel := ← VersoBlueprint.Vir.PageUi.jsStringField obj "authoredLabel"
-    facet := ← VersoBlueprint.Vir.PageUi.jsStringField? obj "facet"
-    defaultPreview := ← VersoBlueprint.Vir.PageUi.jsBoolField obj "defaultPreview"
-    href := ← VersoBlueprint.Vir.PageUi.jsStringField obj "href"
-  }
+  EntryMeta.read? (VersoBlueprint.Vir.PageUi.jsStringField? obj)
+    (VersoBlueprint.Vir.PageUi.jsBoolField obj)
 
 open Lean.Vir
 open VersoBlueprint.Vir.PageUi
