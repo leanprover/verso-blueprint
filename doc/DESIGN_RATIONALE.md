@@ -302,9 +302,9 @@ The same flow can be read as four contracts:
    The model initializes Verso's traversal state through a standard extension
    initializer, before visiting any chapter, title, or nested block.
 
-   Compiled chapters contain labels and `BlockOccurrence` presentation data.
-   Their bodies, source locations, folding, and numbering policies remain local
-   to each occurrence. Node semantics are resolved from the initialized registry,
+   Compiled chapters contain labels and `BlockOccurrence` records. Bodies,
+   authored source references, source locations, folding and numbering policies
+   remain local to each occurrence. Node semantics come from the initialized registry,
    so later proof or attribute contributions require no AST rewriting and cannot
    leave stale semantic copies inside an earlier chapter or inline reference.
 
@@ -363,10 +363,16 @@ The same flow can be read as four contracts:
 
    Each selected statement/proof occurrence owns its body, target, Lean source
    location and original-source provenance in `TraversalPreviews`. A nonempty
-   body replaces a placeholder as the selected occurrence; later traversal
-   passes refresh only that selected writer. Source references are not collapsed
-   into a separate label-only map. Node links and public cross-references follow
-   the selected body target while numbering remains stable.
+   body replaces a placeholder. Later passes refresh only the selected writer.
+   Node links and public cross-references follow the selected body target
+   while numbering remains stable.
+
+   For authored Verso prose, the directive carries its registered realization
+   key and document selection into traversal. The selected preview keeps this
+   pair in `bodySource`. Two selections may share text, and one node may have
+   several statements or proofs. Neither the digest nor the label identifies
+   the source of a particular preview. This internal association alone cannot
+   establish which bodies were published on a page.
 
    Preview bodies, inline code panels, citations, and runtime assets retain their
    dedicated traversal stores. Together with the node registry, these form the
@@ -482,7 +488,7 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Inline Lean and foreign attachments | Elaboration plus traversal | semantic code refs in environment; render-time code-panel indexes in `TraversalIndex.InlineCode` and `TraversalIndex.ForeignInlineCode` | block renderers, code panels, manifest entries |
 | External Lean declaration snapshots | Elaboration / declaration snapshot registration | `ExternalRef` records on semantic nodes, enriched with presence/status/source/render data | block renderers, code-summary badges, summary, graph, manifest |
 | Numbering, hrefs, anchors, preview keys, and placement folding policy | Traversal for each HTML layout | In-memory `TraverseState` and `TraversalIndex` domains in the checked `HtmlDocument`. Emission projects the fields needed by site readers into the manifest and pages. | page rendering, preview manifest, browser triggers |
-| Statement/proof preview source blocks | Traversal | `TraversalIndex.TraversalPreviews` | manifest/cache emission, same-document manual grafts |
+| Statement/proof preview source blocks | Directive registration identifies authored prose. Traversal selects the occurrence. | `TraversalIndex.TraversalPreviews` stores the selected `PreviewCache.Entry` with its optional `bodySource` from `BlockOccurrence`. | manifest/cache emission, same-document manual grafts |
 | Public graph data | Elaboration plus completed traversal | shared captured `Informal.Graph.GraphModel` plus occurrence label selection/options in `TraversalIndex.Graphs`, then finalized once through `Informal.GraphApi.finishData` into private-constructor `GraphData`, after the artifact index has resolved each node's default preview | graph command rendering, browser runtime, custom graph consumers |
 | Lean code preview fragments | Traversal | `TraversalIndex.LeanCodePreviews` | Lean links, manifest/cache emission |
 | Project TeX macros | `RenderModel.projectTexPrelude` | `PreviewManifest.File.texPrelude` for detached consumers. Static pages and Slides inline the prelude so math renders without a manifest fetch. | KaTeX in pages, previews and Slides |

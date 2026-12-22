@@ -198,6 +198,17 @@ reviews under `vbp-binding-sha256-v6`. Realization keys are 4-tuples
 See [API.md](API.md#reference-guide-map) for current signatures and detailed
 reference guides.
 
+### Custom preview extensions
+
+Rebuild compiled chapters to populate `BlockOccurrence.bodySource`. Lean callers
+of `Informal.Environment.withDirective` now receive the optional authored prose
+selection as the third component of a successful result. When registering
+previews directly, pass the occurrence's `bodySource` as the final argument to
+`Informal.registerBlockPreviewData`. Use `none` for synthetic placements.
+Read `PreviewCache.Entry.isAuthoredStatement` as before and remove assignments
+to it. The predicate now follows the occurrence role and the presence of blocks.
+The generated site format is unchanged.
+
 ### Browser Runtime, Ranges, and Custom Stylesheets
 
 - **Removed standalone JS modules:** `-verso-data/api/data.mjs` and

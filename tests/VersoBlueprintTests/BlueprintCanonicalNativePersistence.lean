@@ -99,7 +99,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
   -- directive exception. This covers the raw/native/local-export fields too.
   let before := Environment.informalExt.getState (← getEnv)
   let failed ← try
-    let _ : Option (Unit × Nat) ← Environment.withDirective
+    let _ : Option (Unit × Nat × Option SourceData.SourceSelection) ← Environment.withDirective
       (pure { label }) .missing do
         let some _ ← Environment.contributeRecord { fresh with nativeAssociations := #[{
           association with realization := ⟨label, `inner, `lean⟩ }] } { tags := #["inner"] }

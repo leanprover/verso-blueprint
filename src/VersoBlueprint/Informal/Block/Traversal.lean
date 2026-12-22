@@ -44,7 +44,8 @@ def registerBlockPreviewData
     [MonadLiftT IO m]
     (id : Verso.Multi.InternalId)
     (blockData : BlockData)
-    (contents : Array (Verso.Doc.Block Verso.Genre.Manual)) :
+    (contents : Array (Verso.Doc.Block Verso.Genre.Manual))
+    (bodySource : Option PreviewCache.BodySource) :
     m Unit := do
   let previewFacet := if blockData.isProof then PreviewCache.Facet.proof else .statement
   let previewKey := PreviewCache.key blockData.label previewFacet
@@ -57,10 +58,10 @@ def registerBlockPreviewData
       (leanCodePreviewKeys := leanCodePreviewKeys)
       (sourceRef := blockData.sourceRef) with
     sourceModule? := blockData.sourceModule?
+    bodySource := if contents.isEmpty then none else bodySource
     occurrenceRole := some blockData.role
     foldProofBlock := blockData.foldProofBlock
     foldCodeBlock := blockData.foldCodeBlock
-    isAuthoredStatement := blockData.role == .authoredStatement && !contents.isEmpty
     relationPanelsOpenOnHover := blockData.relationPanelsOpenOnHover
   }
   let existingPreview? := Informal.TraversalIndex.TraversalPreviews.entry? (← get) previewKey
@@ -150,30 +151,6 @@ def registerExternalDeclAnchors
     registerExternalDeclAnchor occurrence label decl
 
 /--
-Register all traversal-time preview and anchor data owned by an informal block.
-
-This keeps the block extension focused on orchestration while the traversal
-store owns hover-preview payloads, external Lean previews, and rendered
-declaration anchors.
--/
-private def registerTraversedBlockAssets
-    {m}
-    [Monad m]
-    [MonadReaderOf TraverseContext m]
-    [MonadStateOf TraverseState m]
-    [MonadLiftT IO m]
-    (id : Verso.Multi.InternalId)
-    (blockData : BlockData)
-    (contents : Array (Verso.Doc.Block Verso.Genre.Manual))
-    (showsCode : Bool) :
-    m Unit := do
-  let externalDecls := externalDeclsOfBlock blockData
-  registerBlockPreviewData id blockData contents
-  registerExternalCodePreviews id (blockData.codeData.map (·.displayExternalDecls) |>.getD #[])
-  if showsCode then
-    registerExternalDeclAnchors id blockData.label externalDecls
-
-/--
 Resolve and register one decoded informal occurrence through the shared traversal path.
 
 This applies the current numbering context, stores preview and declaration
@@ -194,7 +171,10 @@ def registerTraversedBlock
   let some blockData ← ExtensionDecode.report? (TraversalIndex.Nodes.resolve (← get) occurrence)
     | return
   let blockData := blockData.withTraversalNumberingContext (← read)
-  registerTraversedBlockAssets id blockData contents showsCode
+  registerBlockPreviewData id blockData contents occurrence.bodySource
+  registerExternalCodePreviews id (blockData.codeData.map (·.displayExternalDecls) |>.getD #[])
+  if showsCode then
+    registerExternalDeclAnchors id blockData.label (externalDeclsOfBlock blockData)
   saveTraversedBlockData id blockData
 
 end Informal

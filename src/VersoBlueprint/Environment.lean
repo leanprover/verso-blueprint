@@ -769,11 +769,13 @@ Elaborate and register one directive as a scoped Blueprint-state transaction.
 Body registrations are visible during elaboration, but rejection, logged errors,
 or exceptions restore all Blueprint stores. Other Lean environment changes and
 messages are retained. Every exit restores the enclosing directive scope.
+On success return the body result, node count and this directive's own prose
+selection, if any. An adopted docstring can coexist with that selection.
 -/
 def withDirective [MonadExceptOf Exception m] [MonadLiftT CoreM m]
     (prepare : m DirectiveDraft) (ref : Syntax)
     (body : m (DirectiveBodyOutput α)) :
-    m (Option (α × Nat)) := do
+    m (Option (α × Nat × Option SourceData.SourceSelection)) := do
   reportImportedConflicts
   withRegistrationTransaction do
     let messageCount := (← liftM Core.getMessageLog).reportedPlusUnreported.size
@@ -792,7 +794,9 @@ def withDirective [MonadExceptOf Exception m] [MonadLiftT CoreM m]
     let fact? ← liftM <| current.selectedFact? ref
     let some node ← commitContribution frame.label contribution fact?.toList | return none
     modify fun state => { state with activeDirective := none }
-    return some (output.value, node.count)
+    -- Only the prose registered by this occurrence can own its authored blocks.
+    let source := contribution.sources.find? fun source => source.payload matches .prose _
+    return some (output.value, node.count, source)
 
 def addUse (stx : Syntax) (useRef : UseRef) : m Unit := do
   match (informalExt.getState (← getEnv)).activeDirective with

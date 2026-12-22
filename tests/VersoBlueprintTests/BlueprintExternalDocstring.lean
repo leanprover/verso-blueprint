@@ -743,9 +743,9 @@ run_cmd liftTermElabM do
       | throw <| IO.userError "Missing the adopted preview after its placeholder"
     unless (TraversalIndex.Nodes.occurrence? state label).any (·.role == .authoredStatement) &&
         resolved.preview.hasRenderedBody && !resolved.preview.isAuthoredStatement &&
-        resolved.preview.occurrenceRole == some .adoptedStatement &&
+        resolved.preview.occurrenceRole == some .adoptedStatement && resolved.preview.bodySource.isNone &&
         resolved.data.role == .adoptedStatement && !(RenderNode.ofBlockData resolved.data).hasAuthoredStatement do
-      throw <| IO.userError "Adopted preview inherited the empty statement’s authored role"
+      throw <| IO.userError "Adopted preview incorrectly claimed authored prose"
 
     let render (blocks : Array (Verso.Doc.Block Manual)) (state : Manual.TraverseState) := do
       let html ← renderManualBlocksHtmlWithState blocks impls state (logError := fail)

@@ -44,9 +44,10 @@ In practice:
 Generator-side data flow is capture, traversal, then rendering and private site data.
 `blueprintMain` and `blueprintMainWithPreviewData` automatically capture an
 `Informal.RenderModel` after the generator's imports. Compiled chapter blocks
-contain `BlockOccurrence` values: a label, statement/proof facet, source location,
-and presentation settings. Inline references contain only their label. They do
-not embed semantic node metadata or need a later document-rewriting pass.
+contain `BlockOccurrence` values with a label, statement/proof facet, source location,
+presentation settings and an optional reference to the directive's authored prose.
+Inline references contain only their label. The generator resolves node metadata
+without rewriting the document.
 
 The model initializes `TraversalIndex.Nodes` with `RenderNode` records before
 Verso traversal starts. Traversal completes those same records with canonical
@@ -196,6 +197,13 @@ nonempty body over a placeholder. Its entry owns the body, canonical target,
 Lean source location and original-source reference. Node links and public
 cross-references use the selected body target; document numbering remains stable
 across repeated occurrences. Manifest `sources` come from each selected facet.
+
+For a directive's own Verso prose, `PreviewCache.Entry.bodySource` links the
+selected body to its realization key (`holder`) and document selection ID
+(`selection`) in the same build. The pair stays internal to traversal. A
+placement or adopted docstring can have a visible body with no such reference.
+Check `hasRenderedBody` for blocks and the emitted manifest for a typed body.
+
 External declaration rows are keyed by `(statement occurrence, canonical declaration)`;
 canonical declaration links resolve through the selected statement's row. Repeated
 statements therefore have distinct DOM IDs even on the same page.

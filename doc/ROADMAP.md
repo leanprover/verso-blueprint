@@ -73,6 +73,10 @@ Open work:
   Manual extensions (`tech`, remote refs, project blocks, citations, external
   markup) typed lowerings/renderers, then remove the HTML store, fetches, deck
   copies, and insertion paths together.
+- [ ] **Authored preview sources.** Selected directive previews identify their
+  authored sources. Check which selections the site renders and which readers
+  need original text before sharing payloads. Preserve alternative and omitted
+  facets of included nodes, including selections that share the same text.
 - [ ] **Lighter preview delivery:** lazily deliver Lean `codeData` so pages do
   not fetch and decode the full manifest for a few previews.
 - [ ] **Measure typed popups and repeated group rows** ([#652](https://github.com/leanprover/verso-blueprint/pull/652)):

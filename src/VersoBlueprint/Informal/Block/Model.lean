@@ -334,6 +334,8 @@ deriving FromJson, ToJson, Quote
 /-- A compiled document occurrence: identity and presentation, without copied node semantics. -/
 structure BlockOccurrence extends BlockPresentation where
   label : Data.Label
+  /-- Exact registration that supplied this directive's own prose, if any. -/
+  bodySource : Option PreviewCache.BodySource := none
   role : OccurrenceRole := .authoredStatement
 deriving FromJson, ToJson, Quote
 
