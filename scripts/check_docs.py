@@ -36,7 +36,7 @@ HTML_ANCHOR_RE = re.compile(
     re.IGNORECASE,
 )
 INLINE_LINK_RE = re.compile(
-    r"""!?\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\((?:<([^>\n]+)>|([^)\s]+))(?:\s+"[^"]*")?\)"""
+    r"""!?\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\((?:<([^>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))(?:\s+"[^"]*")?\)"""
 )
 REF_DEF_RE = re.compile(r"""^\s*\[([^\]]+)\]:\s*<?([^\s>]+)>?""")
 LINE_RANGE_RE = re.compile(r"^L\d+(?:-L\d+)?$")
@@ -174,20 +174,62 @@ def load_package_scripts(repo_root: Path) -> set[str] | None:
     return set(scripts.keys())
 
 
+def strip_prose_html_comments(lines: Iterable[str]) -> list[str]:
+    """Strip HTML comments outside fenced code blocks, preserving line count."""
+    out: list[str] = []
+    prose_buf: list[str] = []
+    fence_char: str | None = None
+    fence_len = 0
+
+    def flush_prose() -> None:
+        if prose_buf:
+            out.extend(strip_html_comments("\n".join(prose_buf)).split("\n"))
+            prose_buf.clear()
+
+    for line in lines:
+        m = FENCE_RE.match(line)
+        if m:
+            token = m.group(1)
+            ch = token[0]
+            length = len(token)
+            if fence_char is None:
+                if not (ch == "`" and "`" in line[m.end() :]):
+                    flush_prose()
+                    fence_char = ch
+                    fence_len = length
+                    out.append(line)
+                    continue
+            elif ch == fence_char and length >= fence_len and line.strip() == token:
+                fence_char = None
+                fence_len = 0
+                out.append(line)
+                continue
+        if fence_char is not None:
+            out.append(line)
+        else:
+            prose_buf.append(line)
+    flush_prose()
+    return out
+
+
 def parse_markdown_doc(repo_root: Path, rel: str) -> MarkdownDoc:
     raw_lines = (repo_root / rel).read_text(encoding="utf-8").splitlines()
     fenced_stripped = strip_fenced_code(raw_lines)
     prose_lines = strip_html_comments("\n".join(fenced_stripped)).split("\n")
     anchors: set[str] = set()
-    slug_counts: dict[str, int] = {}
+    heading_anchors: set[str] = set()
 
     for line in prose_lines:
         m = HEADING_RE.match(line)
         if m:
             base = slugify_heading(m.group(2))
-            count = slug_counts.get(base, 0)
-            slug_counts[base] = count + 1
-            anchors.add(base if count == 0 else f"{base}-{count}")
+            candidate = base
+            suffix = 1
+            while candidate in heading_anchors:
+                candidate = f"{base}-{suffix}"
+                suffix += 1
+            heading_anchors.add(candidate)
+            anchors.add(candidate)
         for am in HTML_ANCHOR_RE.finditer(line):
             anchors.add(am.group(1))
 
@@ -263,7 +305,8 @@ def check_repo(repo_root: Path) -> tuple[list[str], int]:
             if rm:
                 _check_link_target(repo_root, doc, idx, rm.group(2), file_index, errors)
 
-        for line_no, raw_line in enumerate(doc.raw_lines, start=1):
+        command_lines = strip_prose_html_comments(doc.raw_lines)
+        for line_no, raw_line in enumerate(command_lines, start=1):
             if npm_scripts is not None:
                 for sm in NPM_RUN_RE.finditer(raw_line):
                     script = sm.group(1)
