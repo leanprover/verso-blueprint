@@ -537,6 +537,17 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
     assert info["packGzipBytes"] <= 540_000, info
 
 
+def summary_declaration_link(page, full_name):
+    trigger = page.locator(
+        f'.bp_inline_preview_ref[data-bp-preview-key="Informal.LeanCodePreview.{full_name}"]'
+    ).first
+    # Expanding the entire summary makes Firefox build large snapshots on every retry.
+    trigger.locator("xpath=ancestor::details").evaluate_all(
+        "panels => panels.forEach(panel => { panel.open = true; })"
+    )
+    return trigger
+
+
 def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page, external_markup_manifest):
     site_root = external_markup_manifest.parent.parent
     requests = []
@@ -551,16 +562,9 @@ def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page,
         assert not [u for u in requests if "blueprint-react-host.mjs" in u], requests
         assert not [u for u in requests if "/snippets/" in u], requests
 
-        # Open ancestor `<details>` panels so the summary declaration triggers are visible.
-        page.evaluate("() => document.querySelectorAll('details').forEach(d => { d.open = true; })")
-
         # Hover first external declaration -> lazy-loads VIR + React + 1 snippet chunk.
         first_decl = "PreviewRuntimeShowcase.CodePanelDecls.previewExternalTheorem"
-        first_trigger = page.locator(
-            f'.bp_inline_preview_ref[data-bp-preview-key="Informal.LeanCodePreview.{first_decl}"]'
-        ).first
-        first_trigger.scroll_into_view_if_needed()
-        first_trigger.hover()
+        summary_declaration_link(page, first_decl).hover()
 
         panel = page.locator("#bp-inline-preview-panel")
         # Avoid repeated snapshots of the expanded summary while Firefox loads the popup.
@@ -627,11 +631,7 @@ def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page,
         # Hover second declaration in the same chunk (`PreviewStage`: inductive with constructors + Verso docstring)
         # -> 0 additional snippet fetches, renders `.bp_external_decl_section`, `.constructor`, and `.docs` via VersoCast.Manual.
         second_decl = "PreviewRuntimeShowcase.CodePanelDecls.PreviewStage"
-        second_trigger = page.locator(
-            f'.bp_inline_preview_ref[data-bp-preview-key="Informal.LeanCodePreview.{second_decl}"]'
-        ).first
-        second_trigger.scroll_into_view_if_needed()
-        second_trigger.hover()
+        summary_declaration_link(page, second_decl).hover()
         stage_root = panel.locator(f'.declaration.decl[data-decl="{second_decl}"]')
         expect(stage_root).to_be_visible(timeout=10000)
         expect(stage_root.locator(".bp_external_decl_header_status")).to_have_count(1)
@@ -893,13 +893,10 @@ def test_docstring_ref_inside_decl_popup_resolves_canonically_into_child_panel(
         page.route("**/blueprint-html-cache.json", lambda route: route.abort())
         page.goto(f"{base_url}/Blueprint-Summary/index.html", wait_until="networkidle")
         page.wait_for_selector("body[data-bp-inline-preview-bound='1']", timeout=10000)
-        page.evaluate("() => document.querySelectorAll('details').forEach(d => { d.open = true; })")
 
-        source_trigger = page.locator(
-            '.bp_inline_preview_ref[data-bp-preview-key="Informal.LeanCodePreview.PreviewRuntimeShowcase.CodePanelDecls.docstringReferenceSource"]'
-        ).first
-        source_trigger.scroll_into_view_if_needed()
-        source_trigger.hover()
+        summary_declaration_link(
+            page, "PreviewRuntimeShowcase.CodePanelDecls.docstringReferenceSource"
+        ).hover()
 
         main_panel = page.locator("#bp-inline-preview-panel")
         expect(main_panel).to_be_visible(timeout=15000)
