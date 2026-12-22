@@ -1,10 +1,10 @@
 # UPC-0009 Highlighted Hover Robustness
 
-Status: done
+Status: resolved
 Kind: bug
 Priority: medium
 Origin: upstream-verso
-Last reviewed: 2026-11-30
+Last reviewed: 2026-12-22
 Owner: none
 Issue: none linked
 PR: none linked
@@ -30,9 +30,8 @@ performance fix.
 
 ## Reproduction Status
 
-The local patch guards two missing `.tactic-state` lookups, but no standalone
-fixture currently demonstrates the unpatched failure. Isolate that case before
-promoting this card to `open`.
+Resolved upstream in Verso `v4.37.0-rc1`; the local `.tactic-state` guards in
+`patchHighlightedStartupJs` were removed on `v4.37.0-rc1`.
 
 ## Preliminary Analysis
 

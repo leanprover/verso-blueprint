@@ -8,7 +8,7 @@ Run `lake exe vbp --help` for complete local CLI usage, or `lake exe vbp <subcom
 
 ```bash
 lake exe vbp discover
-lake exe vbp build [--output <dir>] [--pdf] [--verbose] [--serve] [--port <n>]
+lake exe vbp build [--output <dir>] [--pdf] [--verbose] [--serve] [--port <n>] [--rosetta-bundle <file>]
 lake exe vbp serve [--site <dir>] [--port <n>]
 lake exe vbp query [--site <dir>] <selector>
 ```
@@ -79,8 +79,9 @@ these directories.
 
 Pass `--pdf` to build `_out/site/pdf/main.pdf` from the generated TeX output.
 `--pdf-engine <cmd>` and `--pdf-runs <n>` are forwarded to the generator when
-the local project's `vbp` binary supports them; run `lake exe vbp --help` for the
-exact local flag surface.
+the local project's `vbp` binary supports them; run `lake exe vbp build --help`
+for the exact local flag surface. Pass `--rosetta-bundle <file>` to replay a
+saved Rosetta foreign-code analysis bundle into the built site.
 
 `build --serve` builds once, then serves `<output>/html-multi` with a local static server and keeps running. Without `--port`, it tries port `8000` and falls back to an available port. With `--serve --port <n>`, it fails if the requested port is unavailable. `--port` is accepted only with `--serve` on `build`. The command prints the actual preview URL.
 
@@ -170,9 +171,11 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
   punctuated labels) and citation counts (`pendingCount`, `unassessedCount`, and
   optional `outstanding` tuples; pass `--full` for full node summary fields,
   typed `RealizationKey` targets, and full `citations` arrays), and
-  `readyForFormalization` indicates that a creation action is available. The
+  `readyForFormalization` indicates that a creation action is available (and
+  `inCycle` marks entries blocked by a dependency cycle). The
   `readyCount` agrees with `stats.readyProseCount`, `totalCount` counts all
-  formalization backlog entries, and `readyOnly` indicates whether filtering
+  formalization backlog entries, `cyclicCount` counts entries blocked in a
+  cycle, and `readyOnly` indicates whether filtering
   was requested. Pass `--ready-only` to return only entries with
   `readyForFormalization: true` and an empty `unresolvedReferences` array while
   keeping `totalCount`, `readyCount`, and `unresolvedReferenceCount` accurate
