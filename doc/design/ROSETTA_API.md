@@ -44,7 +44,7 @@ filesystem paths from rendered diagnostics and external definition locations, an
 enriches the document before traversal. Use a fresh traversal when supplying a
 bundle.
 
-See the [manual guide](../MANUAL.md#attached-foreign-code-and-rosetta-analysis),
+See the [manual guide](../guides/lean-integration.md#attached-foreign-code-and-rosetta-analysis),
 the [Rust/Rocq analysis fixture](../../tests/RosettaDocsMain.lean), the
 [Isabelle Blueprint fixture](../../tests/IsabelleBlueprintMain.lean), and
 [reproducible acceptance commands](../../tests/lsp/README.md).

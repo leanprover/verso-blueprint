@@ -134,7 +134,7 @@ unverified dependencies, and missing assessments block completion. Inspect
 declaration-level status with `lake exe vbp query status <label>` or
 `why-not-complete <label>`. See
 [Realizations and translations](doc/design/REALIZATIONS_AND_TRANSLATIONS.md)
-and [Lean completeness evidence](doc/API.md#lean-completeness-evidence).
+and [Lean completeness evidence](doc/reference/completeness-and-realizations.md#lean-completeness-evidence).
 
 ### Interactive HTML, grafts, Slides, and Infoview
 
@@ -149,7 +149,7 @@ and [Lean completeness evidence](doc/API.md#lean-completeness-evidence).
   `lake exe vbp build`.
 - **Editor Infoview:** importing `VersoBlueprint` registers the
   `BlueprintGraph`, statement preview, and document preview panels in the Lean
-  Infoview (see [Editor Infoview Graph](doc/MANUAL.md#editor-infoview-graph)).
+  Infoview (see [Editor Infoview Graph](doc/guides/editor-infoview.md#editor-infoview-graph)).
 
 ## Reference Blueprints
 

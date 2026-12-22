@@ -953,7 +953,7 @@ graph nodes, graph variants, and Lean-code associations may start from
 traversal-time preview candidates. Generation resolves each one against the
 written manifest and rendered-fragment cache and fails on a reference that
 should resolve and does not; the three targets without a preview by design are
-listed under [Generated Data Files](API.md#generated-data-files). Semantic
+listed under [Generated Data Files](reference/manifest-and-render.md#generated-data-files). Semantic
 manifest entries without cache bodies remain queryable without advertising a
 missing rendered preview.
 
@@ -1253,7 +1253,7 @@ For reference presentation, `RenderingResolution.reference` combines the title,
 target, and preview candidate. Live panels and generation share that choice.
 The saved-site reader joins the occurrence with the selected popup in
 `Index.panels`. Resource finalization checks the default once per node.
-See [Reading dependencies and groups](API.md#reading-dependencies-and-groups). Explicit facet requests use the query's
+See [Reading dependencies and groups](reference/manifest-and-render.md#reading-dependencies-and-groups). Explicit facet requests use the query's
 facet argument; fixed `PreviewCache.statementKey` and `PreviewCache.proofKey` values
 identify a facet without establishing its presence or artifact availability.
 

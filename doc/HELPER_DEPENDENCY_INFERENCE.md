@@ -92,4 +92,4 @@ and manifest projections for default, disabled, and explicitly enabled expansion
 across the three authoring setups.
 
 The end-user contract and migration guidance live in the
-[Manual](MANUAL.md#automatic-dependency-inference).
+[Manual](guides/lean-integration.md#automatic-dependency-inference).

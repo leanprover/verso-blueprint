@@ -107,7 +107,7 @@ metadata exports. Pick stable labels early.
 
 See the [Blueprint Manual](MANUAL.md) for edge intents (`intent`/`uses_intent`),
 origins (`origin`/`uses_origin`), and
-[automatic dependency inference](MANUAL.md#automatic-dependency-inference).
+[automatic dependency inference](guides/lean-integration.md#automatic-dependency-inference).
 
 ## 5. Walk through the starter files
 
@@ -154,5 +154,5 @@ via `lake lean ProjectTemplateMain.lean -- --run ProjectTemplateMain.lean --outp
 - [Blueprint Manual](MANUAL.md): complete authoring, rendering, option, and
   Infoview reference
 - [Choosing an API](API.md#choosing-an-api) and
-  [Graph Data APIs](API.md#graph-data-apis): Lean integration and query
+  [Graph Data APIs](reference/graph-and-graft.md#graph-data-apis): Lean integration and query
   contracts
