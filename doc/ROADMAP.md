@@ -92,6 +92,26 @@ Open work:
   PDF/text excerpt and crop-overlay viewers while keeping source selection in
   Lean.
 
+#### Performance work after the rendering architecture stabilizes
+
+Record costs during migration. Defer tuning preview delivery, indexing,
+React startup and chunk retention until the shared rendering and data paths
+are stable. Keep a single Lean implementation of each selection rule.
+
+- [ ] **Revisit the first label fallback.** With VIR running and the manifest
+  loaded, the first lookup that needs candidates builds a per-file index.
+  Local Chromium medians for this lookup were 10.5 ms on Sphere Packing
+  (458 entries), 19 ms on Con Leche (1,008 entries) and 105 ms on a synthetic
+  4,580-entry manifest. The previous JavaScript index took 0.2, 0.4 and
+  1.5 ms respectively on the same inputs. These measurements vary with host
+  load. Direct hits skip indexing and later fallbacks reuse the index.
+  To remeasure, set `VBP_RESOLVER_BENCH_INPUT` to a generated manifest path
+  and run [the full-manifest benchmark](../tests/browser/test_vir_manifest_resolver.py)
+  (`test_data_api_full_manifest_costs`) in Chromium. Compare `firstFallbackMs`
+  separately from startup and warm lookups. If indexing still dominates,
+  evaluate batching host operations while preserving entry identity, alias
+  order and lazy lookup.
+
 #### Preview Duplication Inventory
 
 Update or remove each row when the second implementation disappears (see
