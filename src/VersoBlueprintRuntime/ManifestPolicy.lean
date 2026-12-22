@@ -92,7 +92,8 @@ order. The caller owns the storage and need only project the two labels. -/
   for entry in entries do
     let (label, alias) ← labels entry
     unless ← equal label empty do index ← add index label entry
-    unless (← equal alias label) || (← equal alias empty) do index ← add index alias entry
+    unless ← equal alias label do
+      unless ← equal alias empty do index ← add index alias entry
   return index
 
 def entryMatchesLabel (entry : EntryMeta) (label : String) : Bool :=

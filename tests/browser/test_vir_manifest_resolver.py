@@ -142,22 +142,27 @@ def test_label_index_is_lazy_shared_and_preserves_host_identity(page, vir_client
             key: 'first--statement', label: 'first', authoredLabel: '__proto__',
             targetKind: 'block', facet: 'statement', defaultPreview: true, sourceLocation: {ok: false},
         };
+        const proof = {
+            key: 'second--proof', label: 'second', authoredLabel: '__proto__',
+            targetKind: 'block', facet: 'proof', defaultPreview: true, sourceLocation: {ok: false},
+        };
         const decl = {
             key: 'alias', targetKind: 'leanDecl', label: 'constructor', sourceLocation: {ok: false},
         };
         const probe = {
             key: 'other', get label() { reads++; return 'other'; }, sourceLocation: {ok: false},
         };
-        const data = createBlueprintDataApi({fetchJson: () => ({previews: [node, decl, probe]})});
+        const data = createBlueprintDataApi({fetchJson: () => ({previews: [node, proof, decl, probe]})});
         const direct = await data.resolveLabel('first');
         const before = reads;
         const alias = await data.resolveLabel('__proto__');
         const built = reads;
+        const explicit = await data.resolveLabel('__proto__', {facet: 'proof'});
         const declaration = await data.resolveDeclaration('constructor');
         const missing = await data.resolveLabel('toString');
         return {
             direct: direct.manifestEntry === node, alias: alias.manifestEntry === node,
-            declaration: declaration.manifestEntry === decl, missing: !missing.ok,
+            explicit: explicit.manifestEntry === proof, declaration: declaration.manifestEntry === decl, missing: !missing.ok,
             lazy: before === 0, once: built === 1 && reads === built,
         };
     }""")

@@ -8,7 +8,7 @@ module
 meta import Vir.Attributes
 public import VersoBlueprintVir.ExternalMarkup
 import VersoBlueprint.Lib.HtmlId
-public import VersoBlueprintRuntime.ManifestPolicy
+public import VersoBlueprintVir.Manifest
 meta import VersoBlueprintRuntime.Chunk
 public import VersoBlueprintVir.DeclSnippet
 public import VersoBlueprintVir.PageUi
@@ -30,57 +30,9 @@ public def VersoBlueprint.ExternalMarkup.selectMarkup
 public def VersoBlueprint.HtmlId.encode (key : String) : String :=
   Informal.HtmlId.key key
 
-private def readEntryMeta? (obj : Lean.Vir.Js.Any) :
-    Lean.Vir.RuntimeM (Option EntryMeta) := do
-  if !(← VersoBlueprint.Vir.PageUi.jsIsPresent obj) then return none
-  EntryMeta.read? (VersoBlueprint.Vir.PageUi.jsStringField? obj)
-    (VersoBlueprint.Vir.PageUi.jsBoolField obj) (VersoBlueprint.Vir.PageUi.readEntryKind? obj)
-
 open Lean.Vir
 open VersoBlueprint.Vir.PageUi
-
-/-- Look directly into the host's keyed store. The host retains the complete
-entry, including source documents and rendered bodies. -/
-private def readByKey? (get : Js.Function1 Js.String Js.Any) (key : String) : RuntimeM (Option EntryMeta) := do
-  readEntryMeta? (← get.call (← jsStr key))
-
-/-- Own properties only. Even `__proto__` and `constructor` are valid labels. -/
-private def bucket? (index : Js.Any) (key : Js.String) :
-    RuntimeM (Option (Js.Array Js.Any)) := do
-  unless ← Js.Object.hasOwn index key do return none
-  jsAsArray? (← Js.Object.get index key)
-
-private def addCandidate (index : Js.Object) (key : Js.String) (entry : Js.Any) :
-    RuntimeM Js.Object := do
-  let bucket ← match ← bucket? (toAny index) key with
-    | some bucket => pure bucket
-    | none => do
-      let bucket ← Js.Array.empty (α := Js.Any)
-      (Js.Object.Key.ofJs key).set index bucket
-      pure bucket
-  let _ ← bucket.push entry
-  return index
-
-/-- Replace the original array with the completed index on first fallback.
-Each file retains its own native references, with no program-bound handles. -/
-private def readCandidates (file : Js.Object) (label : String) :
-    RuntimeM (Array EntryMeta) := do
-  let raw ← jsField file "labelIndex"
-  let index ← match ← jsAsArray? raw with
-    | none => pure raw
-    | some entries => do
-      -- Keep label strings in the host, including the field names used on each row.
-      let empty ← jsStr ""
-      let labelKey ← jsStr "label"
-      let aliasKey ← jsStr "authoredLabel"
-      let read (entry : Js.Any) (key : Js.String) : RuntimeM Js.String := do
-        return (← Js.cast? (target := Js.String) (← Js.Object.get entry key)).getD empty
-      let index ← indexLabelsM (← entries.toLeanArray) (← Js.Object.empty) empty Js.String.equal
-        (fun e => do return (← read e labelKey, ← read e aliasKey)) addCandidate
-      jsSet file "labelIndex" index
-      pure (toAny index)
-  let some bucket ← bucket? index (← jsStr label) | return #[]
-  (← bucket.toLeanArray).filterMapM readEntryMeta?
+open VersoBlueprint.Vir.Manifest
 
 @[vir_export]
 public def VersoBlueprint.Manifest.resolveLabel

@@ -7,7 +7,6 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
   function createBlueprintStore(fields) {
     return Object.assign({
       status: null,
-      map: null,
       decodedFile: null,
       promise: null
     }, fields || {});
@@ -60,8 +59,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
 
     const manifestStore = createBlueprintStore({
       url: coreManifestUrl(dataBaseUrl),
-      decode: decodeBlueprintManifest,
-      decodeFile: decodeBlueprintManifestFile,
+      decode: decodeBlueprintManifestFile,
       debugLabel: "manifest.loadFailed",
       consoleLabel: "Blueprint manifest",
       unavailableTitle: "Preview manifest unavailable.",
@@ -72,7 +70,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
 
     const htmlStore = createBlueprintStore({
       url: coreHtmlCacheUrl(dataBaseUrl),
-      decode: decodeBlueprintHtmlCache,
+      decode: data => ({previews: decodeBlueprintHtmlCache(data)}),
       debugLabel: "htmlCache.loadFailed",
       consoleLabel: "Blueprint HTML cache",
       unavailableTitle: "Preview HTML cache unavailable.",
@@ -130,15 +128,14 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     // Share an in-flight request. Publish only a fully decoded file and
     // allow the next caller to retry a failed fetch or decode.
     function loadStore(store) {
-      if (store.map) return Promise.resolve(store.map);
+      if (store.decodedFile) return Promise.resolve(store.decodedFile.previews);
       if (store.promise) return store.promise;
       const {url} = store;
       const attempts = readStatus(store).attempts + 1;
       store.status = {state: "loading", attempts, url, lastError: "", entryCount: 0};
       store.promise = fetchData(url).then(data => {
-        const map = store.decode(data);
-        store.decodedFile = store.decodeFile?.(data, map);
-        store.map = map;
+        store.decodedFile = store.decode(data);
+        const map = store.decodedFile.previews;
         store.status = {state: "ready", attempts, url, lastError: "", entryCount: map.size};
         return map;
       }).catch(error => {
@@ -191,7 +188,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     }
 
     const dataApi = Object.freeze({
-      manifestEntry: key => manifestStore.map?.get(key),
+      manifestEntry: key => manifestStore.decodedFile?.previews.get(key),
       dataUrl,
       fetchJson: fetchData,
       readManifestStatus: () => ({ ...readStatus(manifestStore) }),
@@ -210,7 +207,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     return dataApi;
   }
 
-  export function decodeBlueprintKeyedEntries(data, spec) {
+  function decodeBlueprintKeyedEntries(data, spec) {
     if (!data || typeof data !== "object" || Array.isArray(data)) {
       throw new Error(spec.objectMessage);
     }
@@ -235,21 +232,10 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       }
       map.set(key, entry);
     });
-    return map;
+    return {map, entries};
   }
 
-  export function decodeBlueprintManifest(data) {
-    return decodeBlueprintKeyedEntries(data, {
-      arrayField: "previews",
-      objectMessage: "Blueprint manifest must be an object with a previews array",
-      missingArrayMessage: "Blueprint manifest is missing previews array",
-      entryName: "Blueprint manifest entry",
-      duplicateMessage: "Blueprint manifest contains duplicate key ",
-      validateEntry: validateManifestEntrySourceLocation
-    });
-  }
-
-  export function decodeBlueprintSourceDocuments(data) {
+  function decodeBlueprintSourceDocuments(data) {
     if (!data || typeof data !== "object" || Array.isArray(data)) {
       throw new Error("Blueprint manifest must be an object with a sourceDocuments array");
     }
@@ -280,17 +266,25 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     };
   }
 
-  export function decodeBlueprintManifestFile(data, previews) {
-    const previewMap = previews instanceof Map ? previews : decodeBlueprintManifest(data);
+  export function decodeBlueprintManifestFile(data) {
+    const {map: previews, entries} = decodeBlueprintKeyedEntries(data, {
+      arrayField: "previews",
+      objectMessage: "Blueprint manifest must be an object with a previews array",
+      missingArrayMessage: "Blueprint manifest is missing previews array",
+      entryName: "Blueprint manifest entry",
+      duplicateMessage: "Blueprint manifest contains duplicate key ",
+      validateEntry: validateManifestEntrySourceLocation
+    });
     const sourceData = decodeBlueprintSourceDocuments(data);
     return {
-      previews: previewMap,
-      // VIR builds this file's label index only if a direct lookup misses.
-      labelIndex: data.previews,
+      previews,
+      // VIR replaces the ordered rows with completed buckets the first time
+      // a key alone cannot decide a lookup (including a non-default hit).
+      labelIndex: entries,
       sourceDocuments: sourceData.sourceDocuments,
       sourceDocumentsById: sourceData.sourceDocumentsById,
       texPrelude:
-        data && typeof data === "object" && typeof data.texPrelude === "string"
+        typeof data.texPrelude === "string"
           ? data.texPrelude
           : ""
     };
@@ -309,7 +303,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
           throw new Error(owner + " has empty html");
         }
       }
-    });
+    }).map;
   }
 
   export function missingPreviewKeyDiagnosticHtml() {
