@@ -133,6 +133,37 @@ def test_data_api_uses_shared_lean_lookups_and_original_objects(page, vir_client
         assert result[field]
 
 
+def test_label_index_is_lazy_shared_and_preserves_host_identity(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
+        let reads = 0;
+        const node = {
+            key: 'first--statement', label: 'first', authoredLabel: '__proto__',
+            targetKind: 'block', facet: 'statement', defaultPreview: true, sourceLocation: {ok: false},
+        };
+        const decl = {
+            key: 'alias', targetKind: 'leanDecl', label: 'constructor', sourceLocation: {ok: false},
+        };
+        const probe = {
+            key: 'other', get label() { reads++; return 'other'; }, sourceLocation: {ok: false},
+        };
+        const data = createBlueprintDataApi({fetchJson: () => ({previews: [node, decl, probe]})});
+        const direct = await data.resolveLabel('first');
+        const before = reads;
+        const alias = await data.resolveLabel('__proto__');
+        const built = reads;
+        const declaration = await data.resolveDeclaration('constructor');
+        const missing = await data.resolveLabel('toString');
+        return {
+            direct: direct.manifestEntry === node, alias: alias.manifestEntry === node,
+            declaration: declaration.manifestEntry === decl, missing: !missing.ok,
+            lazy: before === 0, once: built === 1 && reads === built,
+        };
+    }""")
+    assert all(result.values()), result
+
+
 def test_distinct_sites_share_runtime_startup_without_sharing_manifests(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     wasm_requests = []
@@ -851,10 +882,18 @@ def test_data_api_full_manifest_costs(page, browser, vir_client_site, vir_client
         const first = await data.resolveLabel(requests[0].value);
         const prepareAndFirstLookupMs = performance.now() - firstStart;
         check([first, await data.resolveLabel(requests[1].value)]);
+        // A present label may itself require fallback. Use a fresh file and a
+        // known miss to isolate the first index build with VIR already running.
+        const cold = createBlueprintDataApi({fetchJson: async () => manifest});
+        await cold.loadManifest();
+        const fallbackStart = performance.now();
+        const miss = await cold.resolveLabel(requests[1].value);
+        const firstFallbackMs = performance.now() - fallbackStart;
+        check([first, miss]);
         const pair = async () => Promise.all(requests.map(request => data.resolveLabel(request.value)));
         for (let i = 0; i < 3; i++) check(await pair());
         window.resolverMeasurement = {pair, check};
-        return {hostValidationMs, runtimeOpenMs, prepareAndFirstLookupMs,
+        return {hostValidationMs, runtimeOpenMs, prepareAndFirstLookupMs, firstFallbackMs,
             entries: manifest.previews.length, programEntries: ready.entries};
     }""", {"manifest": manifest, "requests": requests, "expected": expected})
     runs = []

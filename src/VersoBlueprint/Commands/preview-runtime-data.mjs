@@ -155,7 +155,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       const previews = await loadStore(manifestStore);
       // On failure, resolve against this attempt's empty map. Never publish it
       // into the store, so the next request retries the fetch.
-      const file = manifestStore.decodedFile ?? { previews, candidates: () => undefined };
+      const file = manifestStore.decodedFile ?? { previews, labelIndex: [] };
       return invoke(await getBlueprintProgram(), file);
     }
 
@@ -283,29 +283,10 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
   export function decodeBlueprintManifestFile(data, previews) {
     const previewMap = previews instanceof Map ? previews : decodeBlueprintManifest(data);
     const sourceData = decodeBlueprintSourceDocuments(data);
-    // Direct key and source lookups never need a secondary index. Keep raw
-    // entries in manifest order and let Lean select the kind and default.
-    let byLabel;
-    function candidates(label) {
-      if (!byLabel) {
-        const buckets = new Map();
-        function add(name, entry) {
-          if (!name) return;
-          const bucket = buckets.get(name);
-          if (bucket) bucket.push(entry);
-          else buckets.set(name, [entry]);
-        }
-        for (const entry of previewMap.values()) {
-          add(entry.label, entry);
-          if (entry.authoredLabel !== entry.label) add(entry.authoredLabel, entry);
-        }
-        byLabel = buckets;
-      }
-      return byLabel.get(label);
-    }
     return {
       previews: previewMap,
-      candidates,
+      // VIR builds this file's label index only if a direct lookup misses.
+      labelIndex: data.previews,
       sourceDocuments: sourceData.sourceDocuments,
       sourceDocumentsById: sourceData.sourceDocumentsById,
       texPrelude:

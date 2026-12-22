@@ -44,22 +44,54 @@ entry, including source documents and rendered bodies. -/
 private def readByKey? (get : Js.Function1 Js.String Js.Any) (key : String) : RuntimeM (Option EntryMeta) := do
   readEntryMeta? (← get.call (← jsStr key))
 
-/-- Read just the host bucket requested by the shared selection policy. -/
-private def readCandidates (get : Js.Function1 Js.String Js.Any) (label : String) :
+/-- Own properties only. Even `__proto__` and `constructor` are valid labels. -/
+private def bucket? (index : Js.Any) (key : Js.String) :
+    RuntimeM (Option (Js.Array Js.Any)) := do
+  unless ← Js.Object.hasOwn index key do return none
+  jsAsArray? (← Js.Object.get index key)
+
+private def addCandidate (index : Js.Object) (key : Js.String) (entry : Js.Any) :
+    RuntimeM Js.Object := do
+  let bucket ← match ← bucket? (toAny index) key with
+    | some bucket => pure bucket
+    | none => do
+      let bucket ← Js.Array.empty (α := Js.Any)
+      (Js.Object.Key.ofJs key).set index bucket
+      pure bucket
+  let _ ← bucket.push entry
+  return index
+
+/-- Replace the original array with the completed index on first fallback.
+Each file retains its own native references, with no program-bound handles. -/
+private def readCandidates (file : Js.Object) (label : String) :
     RuntimeM (Array EntryMeta) := do
-  let some arr ← jsAsArray? (← get.call (← jsStr label)) | return #[]
-  (← arr.toLeanArray).filterMapM readEntryMeta?
+  let raw ← jsField file "labelIndex"
+  let index ← match ← jsAsArray? raw with
+    | none => pure raw
+    | some entries => do
+      -- Keep label strings in the host, including the field names used on each row.
+      let empty ← jsStr ""
+      let labelKey ← jsStr "label"
+      let aliasKey ← jsStr "authoredLabel"
+      let read (entry : Js.Any) (key : Js.String) : RuntimeM Js.String := do
+        return (← Js.cast? (target := Js.String) (← Js.Object.get entry key)).getD empty
+      let index ← indexLabelsM (← entries.toLeanArray) (← Js.Object.empty) empty Js.String.equal
+        (fun e => do return (← read e labelKey, ← read e aliasKey)) addCandidate
+      jsSet file "labelIndex" index
+      pure (toAny index)
+  let some bucket ← bucket? index (← jsStr label) | return #[]
+  (← bucket.toLeanArray).filterMapM readEntryMeta?
 
 @[vir_export]
 public def VersoBlueprint.Manifest.resolveLabel
-    (entry candidates : Js.Function1 Js.String Js.Any)
+    (entry : Js.Function1 Js.String Js.Any) (file : Js.Object)
     (rawLabel rawFacet : String) (explicitFacet : Bool) : RuntimeM LookupResult :=
-  resolveLabelM (readByKey? entry) (readCandidates candidates) rawLabel rawFacet explicitFacet
+  resolveLabelM (readByKey? entry) (readCandidates file) rawLabel rawFacet explicitFacet
 
 @[vir_export]
 public def VersoBlueprint.Manifest.resolveDeclaration
-    (entry candidates : Js.Function1 Js.String Js.Any) (rawDecl : String) : RuntimeM LookupResult :=
-  resolveDeclarationM (readByKey? entry) (readCandidates candidates) rawDecl
+    (entry : Js.Function1 Js.String Js.Any) (file : Js.Object) (rawDecl : String) : RuntimeM LookupResult :=
+  resolveDeclarationM (readByKey? entry) (readCandidates file) rawDecl
 
 /-- Source selection/reference policy via typed VIR call (zero JSON). -/
 @[vir_export]

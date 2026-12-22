@@ -81,6 +81,20 @@ structure LookupResult where
   sourceLocationError : String
 deriving Inhabited, BEq
 
+/-- Visit each canonical label and distinct alias once per entry in manifest
+order. The caller owns the storage and need only project the two labels. -/
+@[inline] def indexLabelsM {m : Type → Type} [Monad m] {α σ β : Type}
+    (entries : Array α) (initial : σ)
+    (empty : β) (equal : β → β → m Bool)
+    (labels : α → m (β × β))
+    (add : σ → β → α → m σ) : m σ := do
+  let mut index := initial
+  for entry in entries do
+    let (label, alias) ← labels entry
+    unless ← equal label empty do index ← add index label entry
+    unless (← equal alias label) || (← equal alias empty) do index ← add index alias entry
+  return index
+
 def entryMatchesLabel (entry : EntryMeta) (label : String) : Bool :=
   entry.label == some label || entry.authoredLabel == label
 
