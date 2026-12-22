@@ -25,6 +25,7 @@ fi
 ./scripts/run-lean-tests.sh
 
 python3 -m unittest discover -s tests/harness -p 'test_*.py'
+python3 scripts/check_docs.py
 
 ./scripts/generate-reference-blueprints.sh
 ./scripts/validate-test-blueprints.sh "$@"

@@ -1,0 +1,610 @@
+# Generated Data Files, Manifest, and Rendering API
+
+Back to [Lean APIs and Runtime Internals](../API.md) · [Documentation Index](../README.md).
+
+## Generated Data Files
+
+The generator writes private data under `-verso-data/`.
+
+- `blueprint-manifest.json` contains semantic entries keyed by preview key,
+  generated-page hrefs, labels, dependency data, Lean-code
+  associations, a shared group catalog, ownership, tags, priority, effort,
+  status metadata, display metadata, and the folding policy needed by reusable
+  block renderers.
+- `bodies/` holds typed prose and highlighted Lean in separate chunks.
+  A prose entry uses `typedBody`. An inline code row carries its own locator.
+- `blueprint-html-cache.json` contains rendered body fragments keyed by
+  preview keys for entries that have generated preview bodies and no typed
+  body. Some semantic entries, such as source-backed external markup generated
+  with `--external-markup-render none`, intentionally have no cache fragment.
+  The cache is presentation data; do not parse it to rediscover graph topology,
+  labels, statuses, or dependency relationships.
+
+The cache also carries the Verso hover payloads referenced by those
+rendered fragments; generated Blueprint pages merge them into
+`-verso-docs.json`, and Slides preloads them when rendering a deck.
+
+Internal schema markers help the Lean readers reject stale files. Regenerate
+a mismatched site instead of adapting its files in place.
+
+In practice:
+
+- use the manifest when you need to count nodes, inspect statuses, follow
+  dependencies, or build a graph view
+- use `entry.href` to jump to a generated Blueprint occurrence, and read
+  `entry.sourceLocation` when a client needs the source file/range that
+  produced the manifest entry; source location is an explicit result object
+  with `{ ok, location, error }`, not an optional field
+- use `Graft.RenderContext.bodyHtml?` when you already know a preview entry and
+  want its rendered statement or proof body, and `RenderContext.codeHtmlEntries`
+  for its ordered panels
+- keep the manifest and cache from the same generated site; keys are shared,
+  but the rendered HTML is not a portable semantic source
+
+Generator-side data flow is capture, traversal, then rendering and private site data.
+`blueprintMain` and `blueprintMainWithPreviewData` automatically capture an
+`Informal.RenderModel` after the generator's imports. Compiled chapter blocks
+contain `BlockOccurrence` values: a label, statement/proof facet, source location,
+and presentation settings. Inline references contain only their label. They do
+not embed semantic node metadata or need a later document-rewriting pass.
+
+The model initializes `TraversalIndex.Nodes` with `RenderNode` records before
+Verso traversal starts. Traversal completes those same records with canonical
+occurrences and anchors. Page rendering and manifest construction resolve their
+metadata from this registry. `BlockData` is a temporary resolved view, not a
+second serialized node store. `BlockMetadata` supplies the common fields used by
+both rendering nodes and manifest entries, including ownership and PR links.
+
+For wrappers and collections, capture once after all project imports and pass the
+document together with its rendering context:
+
+```lean
+def projectDocument : Informal.BlueprintDocument :=
+  .capture (%doc Project.Blueprint)
+
+def generateBlueprint (document : Informal.BlueprintDocument) (args : List String)
+    (impls : Verso.Genre.Manual.ExtensionImpls) : IO UInt32 :=
+  Informal.PreviewManifest.blueprintMainWithPreviewData document.text args impls
+    (model := document.model)
+```
+
+Direct Verso callers use `document.model.withExtensions impls` for traversal,
+then use the resulting state in memory for HTML, TeX or previews.
+Call `RenderModel.install` if you own traversal initialization.
+The model contains runtime data and does not require a Lean environment at render
+time. Missing node references produce a traversal diagnostic.
+
+Rendering consumers can use `Informal.RenderingResolution` over that completed state.
+The unchecked `Nodes.resolve?` API has been removed; use `Nodes.resolve` for raw
+occurrence resolution or `RenderingResolution.occurrence` for resolved numbering.
+
+The shared queries are:
+
+| Query | Result |
+| --- | --- |
+| `occurrence state requested context?` | Checked `BlockData` for this placement, preserving its source and folding while resolving shared document numbering. HTML callers can supply their traversal context; TeX uses stored numbering. |
+| `canonical state label` | Checked `BlockData` with canonical source provenance; missing models, unknown labels, and corrupt records return distinct errors. |
+| `reference state label facet?` | Checked title, href, and preview candidate; known unrendered nodes retain label text. Missing or malformed nodes return errors. An explicit facet selects only its own title, target, and preview. |
+| `referenceOfData state data facet?` | The same reference policy using semantic metadata from either `occurrence` or `canonical` in this state, without decoding it again. Stored node presentation supplies reference numbering and the ordinary-reference facet. |
+| `referenceOrLabel state label` | Best-effort presentation for optional relation targets, with a label-only fallback. Do not use this to validate authored references. |
+| `facetByKey? state key` | `Except String (Option Facet)`: an absent facet is `none`; malformed content, mismatched key identity, or missing node semantics is an error. |
+| `facet state key preview` | Resolve an already decoded entry into a `Facet`, checking its identity and node semantics without decoding its body again. |
+| `codePreviewKeys state resolved` | Included code-panel keys, preserving the selected entry's keys first. Omitted inline panels stay unavailable. |
+| `codePanelByKey state key` | Required code-preview content and declaration facts, with distinct missing, malformed, and identity-mismatch diagnostics. |
+| `codePanel state key preview` | Check an already decoded code preview and resolve its required panel facts without decoding its body again. |
+
+`referenceOfData` accepts either occurrence-resolved or canonical data from the
+same rendering state. The supplied record's `isProof`, numbering, source, and
+folding settings do not affect reference presentation. Thus a proof occurrence
+can supply metadata for an ordinary reference to the canonical statement; pass
+`some .proof` explicitly to request the proof reference.
+
+`Facet` is a transient pair of the complete selected `PreviewCache.Entry` and
+its resolved `BlockData`. Render selected content from `preview`, including its
+source, target, and folding defaults; `data` supplies node semantics and numbering.
+`Facet` and `CodePanel` are ordinary transient records, not certificates of a
+validated document. Their matching rendering state remains a caller obligation.
+Keep each view paired with the state that produced it. Placement folding
+overrides and declaration-row DOM IDs remain local to each visible graft.
+
+Live grafts and manifest construction use the same facet query and code-panel
+queries. `PreviewManifest.blockEntryOfFacet` adapts a resolved view to the shared
+manifest-backed HTML shell without another semantic lookup or a JSON round trip.
+The old `findTraversalBlockEntry?`, `blockEntryOfTraversalPreview`, and optional
+`PreviewSource.traversalEntryByKey?` / `traversalFacetEntry?` wrappers are removed.
+Use `facetByKey?` for stored entries, or `facet` with the actual storage key for
+already decoded entries, then `blockEntryOfFacet` when a manifest shell is needed.
+The separate `codePreview` / `codeFacts` queries and `leanCodePreviewData` are
+replaced by `codePanelByKey` / `codePanel`: content and facts are resolved together.
+Inline panels require metadata with the matching source block identity and owner;
+external panels require agreement between the declaration, target, and storage key.
+Required invalid facets report errors and are omitted from exported preview data;
+a failed lookup cannot silently produce default node metadata.
+
+Code-panel keys form an ordered unique union, including keys already present in
+the selected facet. Live and manifest-backed grafts render each key once. Distinct
+panels retain their own facts even when they produce identical HTML; an empty
+rendered body contributes neither visible content nor panel-local facts.
+
+Each `buildPreviewDataFiles` call decodes and resolves stored facets once into a
+private, invocation-local collection. Block previews, markup fallback, code-source
+attribution and source-reference validation reuse those inputs. Rejected facets
+are diagnosed once and remain distinguishable from absent facets; their invalid
+payloads are excluded from subsequent projections. The collection is discarded
+after export and leaves the manifest schema unchanged. Verbose mode
+instruments the same code-preview emission path and preserves output and errors.
+Whole-domain callers use `TraversalIndex.TraversalPreviews.entries`; the obsolete
+`PreviewSource.traversalStoredEntries` wrapper and `StoredTraversalEntry` are removed.
+
+These queries do not select a new preview body or prove artifact availability.
+Keep a selected `PreviewCache.Entry` intact when rendering its body and sources.
+An ordinary node reference follows the canonical target and preview. An explicit
+statement or proof request never borrows another facet's target or preview:
+a placeholder with neither prose nor code can have a link without a preview, and
+an absent facet has neither. Included code can supply a preview without inventing
+a prose body.
+External markup can supply a statement preview, but never a proof preview.
+Authored references use checked lookup in traversal and HTML/TeX rendering;
+only optional relation targets use `referenceOrLabel`. Live relation panels and manifest relations share the same queries. Human-facing fallback
+titles consistently use unquoted label text, including qualified names with punctuation.
+
+Summaries cover the captured project environment; graphs select nodes with
+rendered targets or preview candidates. Preview titles use document numbers
+only for traversed nodes; source-only entries retain their labels.
+`Nodes.allEntries` includes every
+captured node, while `Nodes.entries` includes only traversed occurrences for
+numbering and relation indexes. A multi-project generator captures each project
+in its own module and collects the resulting `BlueprintDocument` values.
+`Nodes.capturedData?` resolves captured metadata even without an occurrence;
+`Nodes.renderedData?` requires a traversed occurrence and target. `Nodes.display?`
+and `BlockData.display` produce a transient `NodeDisplay` with an optional document
+number. Use its `title`/`proofTitle` for text and its `number?` for structured
+headings; captured elaboration counts are not display numbers. `BlockData.kind`
+is always the mathematical `NodeKind`, while `isProof` records the occurrence
+facet. Citation summaries likewise keep a label and facet and resolve their
+kind and numbering through the registry.
+Synthetic renderers explicitly construct a model with a `nodes` array, using
+`RenderNode.ofBlockData` when convenient; an empty model no longer means “trust metadata embedded in the
+chapter.” Every fixture in the repository catalog passes its selected model.
+
+Every graph block shows the one captured project graph. `GraphBlockData.selection`
+chooses which project nodes an occurrence shows: `none` shows the whole project,
+`some labels` shows the subgraph induced on `labels` (`GraphModel.induce`), and
+`some #[]` shows an empty graph. A block chooses nodes and rendering options;
+it cannot introduce nodes, change dependencies or contribute assessments. Every
+selected label must be a node that the whole-project graph shows; an unknown
+label, or a captured node without a rendered occurrence, link or preview, is an
+error rather than a smaller graph. Selections do not change the manifest node and group catalogs or
+the project read by the editor widget.
+`SummaryBlockData` selects a project or supplied summary while keeping
+`showDebugDiagnostics` local to the summary occurrence.
+Both overview resolvers return `Except String`: a missing or malformed captured
+model is an error, including for an empty graph selection. An explicitly
+supplied empty summary remains valid.
+
+Rebuild downstream Lean modules and generated output when adopting this API.
+
+Use `PreviewSource.traversalPreviewCandidateKey?` for references that allow
+statement, proof, or external-markup fallback. `traversalLookupKey?` selects only
+statement/proof bodies without decoding their document blocks; `traversalEntry?`
+returns that selected entry when its content is needed. Read `PreviewCache.Entry.blocks`
+directly. Metadata-only consumers can still decode `Metadata` or `Occurrence`
+without loading the body.
+
+`TraversalPreviews` selects one occurrence per `(label, facet)`, preferring a
+nonempty body over a placeholder. Its entry owns the body, canonical target,
+Lean source location and original-source reference. Node links and public
+cross-references use the selected body target; document numbering remains stable
+across repeated occurrences. Manifest `sources` come from each selected facet.
+External declaration rows are keyed by `(statement occurrence, canonical declaration)`;
+canonical declaration links resolve through the selected statement's row. Repeated
+statements therefore have distinct DOM IDs even on the same page.
+
+Literate code is represented by `InlineCodeBlocks`, an ordered collection of
+`InlineCodeData` records. Each record has its own `blockId`, derived from the source
+module and byte position. `TraversalIndex.InlineCode.blocks` selects all blocks for
+a label; `forDecl?` finds the block owning a declaration. These are document-local
+panels. `BlockCodeData` holds project facts in `literateDeclarations` and
+`externalDecls`; `RenderNode` captures both, independently of which chapters are
+included. `LiterateDeclarations` shares the declaration record used by inline
+panels, without carrying a block identity or folding options. Code-summary
+renderers receive traversed `inlineBlocks` separately for preview lookup keys.
+`leanCodePreviewKeys` lists available code previews only, shared by both facets.
+Each code-preview entry supplies its own declaration facts in `codeData`.
+Manifest-backed composite renderers pair the included `RenderedContent.codeBodies`
+with their `codeData`, so panel status follows the included bodies while heading
+status follows the project entry.
+Treat these keys as opaque; regenerate artifacts after changing source locations.
+Relation entries now carry `dependencies`, an array of records binding `facet`,
+`origin`, and `intent` together, instead of a separate `axes` array. Facet-specific
+views filter these records before deriving badge codes; statement metadata cannot
+leak into a proof panel. Graph-edge `axes` are unchanged. `PanelEntry` uses the same
+records and derives `badgeCodes`; relation-header helpers now return pure HTML.
+The shared `HeaderExtras.forFacet isProof uses statementExtras` policy selects
+before building: the statement-only builder is lazy and never runs for proofs.
+Attach source/custom extras to its result explicitly. Live and manifest-backed
+shells retain empty dependency chips and the missing Lean association signal.
+Pass the effective statement and proof references for one source to
+`Informal.Relation.byTarget`. The result pairs each referenced label with
+its facet records. Statement targets come first, followed by proof-only
+targets in their original order. A target mentioned on both facets occurs
+once and retains both records. Panels apply traversal order separately.
+Rebuild downstream Lean consumers and regenerate manifests and bundled runtime
+assets together.
+Regenerate old artifacts after changes to the generated-data contract. The
+reader's stale-artifact diagnostic supplies the required rebuild guidance;
+clients must not depend on the value of the internal schema marker.
+
+## Traversal, Prepared Renderers, and Preview Publication
+
+external non-Lean files. Reviews over migrated selections may need to be
+recaptured and reassessed.
+
+During Manual traversal, Blueprint records preview identities, rendered bodies, Lean-code
+associations, citations, graph data, and external-markup witnesses in traversal
+state and traversal domains. `HtmlDocument.traverse` runs Manual traversal and
+checks that another pass changes neither the document nor its state. Logged
+errors prevent admission, including errors from a stable traversal. The captured
+graph, summary and frontier must be present and decodable. The frontier must
+pass `validateNativeActions`. Verification adds one traversal pass until
+Verso exposes convergence in its result.
+
+Both Blueprint generators accept `.immediately` and `.no` for `emitHtmlSingle`
+and `emitHtmlMulti`. Direct generator flags override these defaults.
+`Informal.PreviewManifest.parseRenderConfigOptions` returns
+`Except String RenderConfig`. Both site generation and the preview data dumps
+reject invalid options with exit code 2 before reading a Rosetta bundle or
+emitting any format. `--help` and `--dump-schema` return immediately.
+Request both layouts with `--with-html-single --with-html-multi`. For a single
+page alone, use `--with-html-single --without-html-multi`.
+Each requested layout runs its own traversal in memory.
+Single-page traversal uses split depth zero. Multi-page traversal uses
+`htmlDepth`. TeX uses Verso's separate traversal and emission path (UPC-0002).
+
+`PreparedRendererState.prepare` accepts that checked document, identifies
+adjacent parts of the same block and constructs the `PreparedPreviewState`
+relation indexes. Each `BlueprintExtraStep` receives the resulting wrapper.
+Custom steps read `text`, `config`, `mode` and `state` from it.
+
+`blueprintMainWithPreviewData` also fills `previewFiles?` once before page
+emission. The standard graph HTML renderer consumes those finalized graphs;
+post-render export writes the same manifest/cache pair and merges hover docs only
+after Verso has written the page hover table. `emitBlueprintPreviewData` consumes
+this prepared result and no longer accepts extension implementations or markup
+configuration. Use `blueprintMainWithPreviewData` to request preparation, rather
+than adding the exporter to plain `blueprintMain`'s extra steps. Plain generation
+leaves `previewFiles?` absent and performs no preview resource rendering.
+
+`Files.withPageExtensions` binds the standard graph, informal-block, and Blueprint
+reference HTML implementations to the prepared output. Graphs reuse their finalized
+objects; relation panels and inline references share one `PreviewArtifactIndex`.
+Only preview keys are filtered: titles, links, relation rows, and badges retain
+their semantic meaning. A single relation without a preview opens a normal relation
+panel instead of creating an inline hover trigger without a lookup key.
+
+Traversal, TeX, and other extension hooks are preserved. Custom replacements for
+these standard HTML implementations need to integrate resource selection explicitly.
+The lower-level adapters are `Commands.withPreparedGraphs`,
+`Block.withPreviewAvailability`, and `Inline.withPreviewAvailability`.
+
+Cached preview bodies use the same reference and relation presentation policy.
+`Block.withPreviewRendering` and `Inline.withPreviewRendering` accept a
+`PreviewResources.Render` hook: page adapters render immediately, while resource
+construction retains pure presentation decisions until availability is known.
+Semantic lookup and document-body rendering happen before that hook. Structured
+HTML and its hover payloads are finalized before cache serialization, without
+rendering bodies again or parsing opaque HTML. External raw HTML remains opaque;
+custom renderers must use the hook to participate in resource selection.
+`PreviewResources.Render` is a pure keyed choice with two lazy HTML branches.
+`immediate` constructs the selected branch; `deferred` retains both branches in a
+self-contained intermediate HTML node. Fragments can be composed independently:
+there is no mutable session, indexed side table, or retained rendering closure.
+Keep them structured until `PreviewResources.finish available`, which returns
+`Except String Html` and diagnoses malformed choices or branches that disagree
+about body presence. It recursively validates the selected path, not discarded
+alternatives. Both unresolved and resolved fragments have type `Html`; the
+production boundary and tests enforce finalization before serialization, rather
+than a distinct resolved-HTML type. Serialize only the successful result. These temporary nodes
+are implementation data and never belong in emitted HTML or the site cache.
+
+Direct preview-data callers can still use `PreparedPreviewState.prepare` for
+synthetic or partial states: this narrower API only prepares relation indexes.
+
+`Informal.PreviewManifest.buildPreviewDataFiles` assembles structured resource
+candidates and finalizes their nested views and manifest references against one
+resource index, producing the emission-ready semantic manifest/rendered-fragment-cache
+`Files` pair. This is the sole construction path for emission-ready resources.
+A preview key resolves (`PreviewArtifactIndex.resolves`) when it has a manifest
+entry and a body: an HTML fragment, typed prose, a canonical code row or, for a code-only
+preview, every one of its Lean code panels.
+`File.finalizePreviewReferences` first requires every node's default preview
+to resolve, then resolves every relation, group entry and Lean code key against
+that index. A reference opens its target's default preview when the target has
+one. Otherwise, three targets have no preview by design: a label
+outside the site, a node recorded without a body (`NodeRow.bodyless`), and a
+node whose primary entry is semantic-only external markup (generated with
+`--external-markup-render none`). Any other unresolved reference, or a Lean
+code key that names something other than a Lean code preview, is an error that
+names both ends. `buildPreviewDataFiles` additionally reports a facet's
+required Lean code panel that has no stored preview (invalid panels are
+reported when they are built, and blank ones have no entry by design), and
+fails when a declaration popup names a snippet chunk record that was not
+produced.
+The final type has a private constructor, so unresolved candidates cannot enter
+the normal emission path. The runtime loads these files without repeating traversal.
+
+Written files are trusted: there is no separate audit of persisted output, and
+editing or mixing generated files by hand is unsupported. Rebuild instead.
+Preview keys are unique within each file; matching keys across the two files
+are expected. A cache key with an empty or whitespace-only body is unavailable.
+Blank detection agrees with the browser's `String.trim()` contract, including
+Unicode whitespace. Typed prose, typed panels and code-only groups have no
+cache record.
+
+Source-provenance data also lives in the manifest. Declared source documents
+are exported as `sourceDocuments`. Each manifest entry carries a `sources` array
+of zero or more refs pointing back to those documents.
+
+The following excerpt omits unrelated manifest-entry fields but includes every
+field of the source-provenance objects. Optional values are emitted as `null`
+when absent, rather than omitted:
+
+```json
+{
+  "sourceDocuments": [
+    {
+      "id": "paper",
+      "title": "Representation Theory",
+      "kind": "pdf",
+      "pdf": "source/paper.pdf",
+      "pageRoot": "source/pages",
+      "imageRoot": "source/pages/images",
+      "textRoot": "source/pages",
+      "textUrl": null
+    }
+  ],
+  "previews": [
+    {
+      "sources": [
+        {
+          "document": "paper",
+          "spans": [
+            {
+              "page": "12",
+              "anchor": "lem:representation",
+              "citation": "Lemma 4.2",
+              "text": {
+                "path": "page-12.md",
+                "startLine": 41,
+                "endLine": 45,
+                "startCharacter": null,
+                "endCharacter": null
+              },
+              "pdf": {
+                "path": "source/pages/page-12.pdf",
+                "image": "source/pages/images/page-12.png",
+                "box": {
+                  "scale": 2,
+                  "pageWidth": 1600,
+                  "pageHeight": 2200,
+                  "xMin": 120,
+                  "yMin": 240,
+                  "xMax": 980,
+                  "yMax": 520
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+Clients should read `entry.sources`; the manifest does not emit a singular
+`entry.source` field. Most block and external-markup entries have at most one
+source ref, while Lean-code preview entries can aggregate refs from multiple
+sourced Blueprint nodes that share the same rendered Lean preview.
+
+The preview store validates the requested node's assessment and realization
+display on demand. A malformed unrelated node leaves other previews usable.
+The source panel joins each selected facet's source references with the
+declared documents. This lookup fetches no PDF, image or text assets.
+
+Here `ok: true` means the entry has provenance, not that an original excerpt is
+available. A source may have `document: null` when its document id cannot be
+joined, and an anchor-only span may have no displayable location. Clients should
+preserve the citation and anchor in those cases and distinguish metadata-only,
+unresolved-document, and unavailable-asset states in their own source UI. Do not
+substitute informal Markdown/TeX and present it as the original source.
+
+Source anchors are scoped by document id; use `(documentId, anchor)` for
+source-native identity within a site, never the human-readable citation. Neither
+an anchor nor a printed page label implies a physical PDF destination.
+
+When a sourced Blueprint node has associated Lean code previews, the
+corresponding `leanDecl` or `inlineLeanCode` manifest entries also expose every
+owning ref in `sources`. This union means **sources of linked Blueprint nodes**,
+not that the Lean declaration was authored in every cited document. Authoring
+currently accepts one document ref per statement/proof occurrence; the plural
+export is not general multi-document authoring for a single facet. External
+declaration previews are keyed by canonical Lean declaration; inline-code
+previews are keyed by the source code-block identity, so all declarations from
+one inline block share one rendered preview
+entry. Declaration-specific inline identity is the source code-block identity plus
+the declaration's position in the owning block entry's ordered inline code
+metadata (`definedDefs` followed by `definedTheorems`). This lets audit clients
+follow the source-document, Blueprint-node, and Lean-code chain without
+scraping rendered HTML.
+
+Lean-side clients that need common manifest queries should use the helper
+methods on `Informal.PreviewManifest.File` (`nodeEntries`,
+`findQueryableEntriesByLabel`, `findPrimaryQueryableEntry?`,
+`blockStatementEntries`, `findBlockEntriesByLabel`, `findPrimaryBlockEntry?`,
+`sourceDocument?`, `entriesWithSource`, `entriesForSourceDocument`) and on
+`Informal.PreviewManifest.Index` (`file.index.ownerValues`,
+`file.index.tagValues`) rather than reimplementing filters.
+The manifest stores one `nodes` row per included Blueprint label. Its `assessment`
+carries native validation. The separate `completion` field counts
+[requested work](cli-query.md#completion-in-generated-sites). The generator sets
+`primaryKey` to the statement resource when available, otherwise to the proof.
+This key selects metadata. A code-only statement can supply the title and
+source location while the proof supplies the default hover preview.
+Readers follow the stored key and check that the resource belongs to the label.
+When neither facet has a resource, `primaryKey` is null and `bodyless` supplies
+the occurrence metadata and canonical link. The node still participates in
+status, counts and the work queue.
+
+The internal manifest schema is version 43. Lean/VBP manifest readers check the
+`vbpInternalSchemaVersion` marker. Rebuild generated sites with
+`lake exe vbp build` when migrating across versions.
+
+A canonical Lean panel owns its `declPopupItems` row. Groups carry an empty
+array and select panels in `leanCodePreviewKeys` order. The optional
+`panelOverrides` array pairs a key with a different row for this occurrence.
+Diagnostic rows keep their place in the list.
+A block with prose still opens its prose without fetching linked code.
+
+| `BlueprintDeclPopupItem.kind` | Payload |
+| --- | --- |
+| `snippet` | `fields.locator` identifies the chunk and record. `fields.badge` and `fields.origin` describe this occurrence. |
+| `inlineCode` | `value` locates the inline Lean blocks in the body store. |
+| `missing` | `value` is the written name that could not be resolved. |
+| `renderError` | `fields.written`, `fields.message` and optional `fields.sourceHref` describe the failure. |
+
+The row format follows VIR `json-safe-v1`. Every optional field is present
+as `{kind: "none"}` or `{kind: "some", value: ...}`. The origin link uses
+the literal key `href?`. Only snippet and inline code rows require chunks.
+Use `codeData` for the underlying declaration facts, including declarations
+whose preview failed. A row describes one occurrence, so two rows can
+share a locator and display different badges.
+
+Every preview entry has `typedBody`: a locator into `-verso-data/bodies/`, or
+null. It is set when the entry's prose renders faithfully in the browser. The
+record holds that prose as Manual blocks in VIR `json-safe-v1`. Authored
+references are `Informal.Inline.resolvedReference` extensions, whose data
+carries the label, the link and the preview trigger attributes of the native
+HTML. Citations and resolved Verso section references are ordinary links. Prose
+with any other extension has no typed body and keeps its rendered fragment.
+
+Inline popups, child popups, relation panels, template previews and callers
+of `surface.showPreview({previewKey, ...})` share one selection rule. They use
+ordered code rows first, then typed prose, then rendered fragments. If a
+selected row or typed body fails to load, the surface shows a diagnostic.
+A graph node without an available preview opens nothing.
+
+A code-only block has no body of its own. Its preview comes from its ordered
+Lean panels. A rich inline extension outside the Cast subset retains a
+rendered fragment for that panel alone.
+
+Grafts and Slides read the same body and snippet stores as Cast.
+Use `ofDataDirectory` for a written site
+or `ofFiles` for data generated in the same process. Generated data is
+private to one VBP version. Readers trust it and do not repair it.
+
+The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
+`manifest.frontier.actionableStageMap` projects ready native declaration checks by
+label. The work queue joins that map to included nodes and picks one stage per
+label in the order `statement`, `implementation`, `proof`. A graph-free chapter
+has the same work queue as one that
+displays those nodes in a graph. Additional markup previews do not increase
+node counts. Use the queryable helpers for the
+same node selection as `lake exe vbp query`; use the block-only helpers when a
+consumer explicitly needs rendered block entries and should exclude
+source-backed bodyless external-markup nodes. Entry- and node-level helpers
+`Entry.hasSourceDocument`, `Index.nodeMatchesText`, and
+`Entry.matchesCode` provide
+the same source filtering and search predicates used by the `lake exe vbp query`
+interface.
+
+The manifest’s `frontier` contains exact-key `uses`, the direct requirement
+graph (`key`, `prerequisites`, `status`, and `ordinaryNative`), relation records
+and typed `actions` with exact anchors. Each relation owns its independent
+
+## Rendering source-backed previews
+
+Generator-side Lean callers can configure source-backed external-markup cache
+fragments with `Informal.ExternalMarkupRender.Config`. The
+default mode, `.markdown`, renders selected Markdown slots through MD4Lean with
+raw HTML disabled and falls back to escaped source if MD4Lean cannot render the
+fragment; TeX falls back to escaped source. `.source` always emits escaped
+source; `.none` keeps
+external-markup entries semantic-only with no generated HTML-cache fragment.
+A relation to such a node has no preview key unless the node has another
+facet that resolves, such as a proof.
+Every other relation, graph and Lean code preview reference must resolve, or
+generation fails, as described under "Keyed source and realization data".
+Plain/direct renderers without prepared resource data may still start from
+traversal preview candidates; browser
+preview APIs report semantic-only missing bodies as
+`semantic-preview-body-missing` rather than as stale cache data.
+Set `showSourceNotice := false` when an embedding context should omit the
+visible source-backed notice from generated fragments.
+
+## Manifest Label Fields
+
+Manifest entries serialize several label-like fields with distinct roles:
+
+- `key` is the canonical lookup/cache identifier for a manifest entry. It may
+  contain a target-family prefix such as `externalMarkup:` and should not be
+  treated as display text.
+- `targetKind` says how to interpret the key namespace: `block`, `leanDecl`,
+  `inlineLeanCode`, `citation`, or `externalMarkup`.
+- `label` is the canonical target label used for semantic identity.
+- `authoredLabel` is the authored/display string form. UI and review clients
+  should prefer it when presenting or round-tripping labels that contain
+  punctuation.
+
+## Reading dependencies and groups
+
+In Lean, keep one `PreviewManifest.File.index` for repeated lookups. Pass the
+node's structural label to `Index.panels`. This example reads both directions
+and the group for a `row` in `file.nodes`.
+
+```lean
+let index := file.index
+let panels := index.panels row.label
+let statement := panels.usesForFacet .statement
+let dependents := panels.usedBy
+let group := panels.group?
+let peers := panels.siblings? row.label
+```
+
+`uses` groups the visible dependencies by target in traversal order. The
+statement and proof facets keep their own origins and intents. `usedBy`
+lists the referring site nodes in site order. An absent target still has
+a forward reference. `file.offsiteOrder` places captured off-site targets
+among the site nodes by recording how many site nodes precede each one.
+Unknown labels sort last. Use `file.findNodeRow?` to distinguish a missing
+site node from one with empty panels.
+
+An ordinary click uses the primary occurrence's title and link, or the
+bodyless occurrence when there is no resource. A row's optional `reference`
+selects a different facet or a separate anchor, for example when the
+statement is blank and the proof has a preview. A popup independently
+uses the resource marked `defaultPreview`. The CLI returns `previewKey: null`
+when there is no popup.
+
+`file.groups` holds a label, a title and a `declared` flag per group.
+The primary occurrence's `parent` (or the bodyless occurrence's `parent`)
+selects the group. `Index.findGroup?` and `panels.group?` include the current
+member, as a group popup does. `panels.siblings?` and `vbp query group`
+exclude that member. A group can be undeclared and still have members.
+Entries and bodyless rows do not store the group title. `Index.parentTitle?`
+reads it from `file.groups` without building the panels, and `vbp query`
+reports it as `parentTitle`.
+
+A manifest entry's `leanCodePreviewKeys` come from the same resolver that
+traversal uses to record a node's Lean code, including a bodyless directive's
+`(lean := ...)` declarations. A key is left out only when its panel is not
+stored: an invalid or missing panel fails generation, and only an inline code
+panel can be dropped as blank, since a declaration panel always renders a row.
+
+Three common workflows consume that same model:
+
+1. A Manual page can graft a node from the same document while traversal state
+   is still available.
+2. A Slides deck or generated audit page can graft nodes from a manifest/cache
+   pair emitted by a Blueprint site.
+3. The page runtime resolves previews through its private stores and VIR.

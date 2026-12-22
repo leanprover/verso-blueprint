@@ -1,132 +1,92 @@
 # Verso Blueprint
 
-Verso Blueprint is a Lean package for writing Blueprint documents in
+Verso Blueprint is a Lean package for writing mathematical Blueprints in
 [Verso](https://github.com/leanprover/verso).
 
 A Blueprint project combines:
 
-- informal mathematical exposition
-- links to local Lean code or existing Lean declarations
-- optional attached Rust code blocks on labeled nodes for mixed-language notes
-- optional external TeX or Markdown markup attachments on labeled nodes to help
-  port existing documents
-- automatic tracking of formalization progress by analyzing the associated Lean
-  code and declarations, including incomplete declarations such as `sorry`
-- rendered overview pages such as dependency graphs and progress summaries
-- HTML output with previews, navigation, and exported metadata
+- informal mathematical exposition written in Verso Manual chapters
+- links to inline Lean code, compiled `@[blueprint]` declarations, or existing
+  Lean declarations
+- optional foreign code blocks (Rust, Rocq, C, Isabelle, or custom languages)
+  with optional offline Rosetta analysis replay
+- optional external TeX or Markdown markup attachments and original-source
+  provenance metadata for porting papers
+- automatic progress tracking from Lean declaration status, including `sorry`
+  and unverified dependencies
+- interactive HTML dependency graphs, progress summaries, bibliographies,
+  graftable node previews, Slides support, and optional PDF output
 
 ## Start Here
 
-### Start a project
+New to Verso Blueprint? Follow this order:
 
-If you want to start a Blueprint project today, start here:
+1. [project_template/README.md](./project_template/README.md): copyable starter
+   project and file layout
+2. [doc/GETTING_STARTED.md](./doc/GETTING_STARTED.md): first-site walkthrough
+3. [doc/README.md](./doc/README.md): full audience-tiered documentation index
+4. [doc/MANUAL.md](./doc/MANUAL.md): authoring, rendering, options, and editor
+   reference
+5. [doc/MIGRATION_v437.md](./doc/MIGRATION_v437.md): upgrading an existing
+   project from `v4.36` to `v4.37`
+6. [doc/API.md](./doc/API.md): Lean integration APIs and site data contracts
 
-1. [project_template/README.md](./project_template/README.md)
-2. [doc/GETTING_STARTED.md](./doc/GETTING_STARTED.md)
-3. [doc/MANUAL.md](./doc/MANUAL.md)
-4. [doc/MIGRATION_v437.md](./doc/MIGRATION_v437.md) if you are upgrading an
-   existing Blueprint project from `v4.36` to `v4.37`
-5. [doc/API.md](./doc/API.md) for Lean integration and the private site format
+### Quick start from the template
 
-To copy the starter and build its rendered output before renaming the package
-and modules:
+To create a standalone Blueprint outside this repository, copy
+`project_template/`, refresh its Lake manifest (the checked-in manifest uses a
+local path pin for in-repo CI), and build with `vbp`:
 
 ```bash
-cp -R project_template my-blueprint
+cp -R /path/to/verso-blueprint/project_template my-blueprint
 cd my-blueprint
+lake update
 lake exe vbp build
 ```
 
-This uses the checked-in Lake manifest and writes the HTML site under
-`_out/site/html-multi/`. To preview the site locally, run
-`lake exe vbp build --serve`. After that, follow the template README to rename
-`ProjectTemplate` to your project name and replace the starter chapters.
+To try the template directly inside a checkout of this repository without
+touching its manifest, run `lake exe vbp build` inside `project_template/`.
 
-After building, query the generated planning data through `vbp` rather than
-reading generated JSON files directly:
+`lake exe vbp build` writes the HTML site to `_out/site/html-multi/`. Pass
+`--serve` to preview locally, or `--pdf` to also emit TeX and compile
+`_out/site/pdf/main.pdf` via a local `lualatex`-compatible engine (no Python
+helpers or system Graphviz installation are required).
+
+After building, inspect planning and status data through `vbp`:
 
 ```bash
 lake exe vbp query work-queue
+lake exe vbp query stats
 lake exe vbp query metadata
 ```
 
-### See real examples
-
-For larger Blueprints in use, see [Reference Blueprints](#reference-blueprints).
-
 ## Current Project Shape
 
-Today a Blueprint project usually owns three things:
+Today a Blueprint project owns three parts:
 
-- chapter modules containing the mathematical content
-- a Blueprint top-level file that assembles chapters and rendered overview pages
-- a generator entry point that resolves forward references, computes metadata,
-  and writes the generated output under `_out/`
+- **chapter modules** containing the mathematical exposition and Blueprint
+  directives
+- a **Blueprint top-level file** that includes chapters, projected
+  `@[blueprint]` modules, and overview pages (`{blueprint_graph}`,
+  `{blueprint_summary}`)
+- a **generator entry point** that resolves forward references, computes
+  metadata, and writes `_out/` when invoked by `lake exe vbp build`
 
-Every module that registers Blueprint sources needs a stable logical project
-name. Add `set_option verso.blueprint.project "MyProject"` after importing
-Blueprint. To share the setting across producing modules, put
-`weak.verso.blueprint.project` in the package's `leanOptions`. Use the same
-canonical Lean name throughout the project. See the
-[source project configuration](doc/MANUAL.md#compiled-code-tagged-with-blueprint).
+Set your package's logical project name and formalization policy once in
+`lakefile.lean`'s `leanOptions` (`weak.verso.blueprint.project` and
+`weak.verso.blueprint.policies`), as shown in
+[project_template/lakefile.lean](./project_template/lakefile.lean). See
+[Getting Started](doc/GETTING_STARTED.md) for the full walkthrough.
 
-`verso-blueprint` provides the Blueprint directives, rendering commands, preview
-runtime, and support library code. The starter layout in
-[project_template/](./project_template/) shows the recommended shape.
-For the broader rendered artifact index, including published reference
-blueprints and local test fixtures, see the
-[published rendered artifact index](https://leanprover.github.io/verso-blueprint/).
+## Core Capabilities at a Glance
 
-By default, `lake exe vbp build` writes the HTML site under
-`_out/site/html-multi/`. Passing `--pdf` also emits TeX and runs `lualatex` to
-write `_out/site/pdf/main.pdf`; use `--pdf-engine <cmd>` for another
-lualatex-compatible command.
+### Directives, labels, and dependencies
 
-## Nodes and realizations
-
-A Blueprint node names one mathematical concept. It can have several named
-realizations: for example, its original Verso statement, a Rocq development,
-and a Lean formalization. Each realization keeps its own sources and language
-context and one role, such as statement or proof; a translation is an explicit
-relationship between realizations.
-
-Source provenance, such as a paper citation or source span, remains distinct
-from a realization. Rendered HTML and code previews are views, not additional
-realizations. The current automatic checker validates Lean declarations. Other
-languages can be represented as source or correspondence inputs, but Blueprint
-does not yet claim to check their proofs or infer that they correspond to Lean.
-
-Validation results also answer different questions. A Lean theorem can have a
-complete native proof while its relationship to prose is unassessed or an
-explicit prerequisite is unfinished. Blueprint reports only requirements that
-were authored or selected; prose proofreading is optional unless a project
-adds an assessment requirement. See the
-[realization model](doc/design/REALIZATIONS_AND_TRANSLATIONS.md) and
-[manual](doc/MANUAL.md) for the current authoring and query behavior.
-
-## Core Features
-
-### Labeled nodes and rich directives
-
-Every Blueprint node is identified by a label such as `addition_spec` or
-`addition_right_identity`. Those labels drive cross-references, graph nodes,
-summary entries, code associations, external-markup associations, and metadata
-export.
-
-When roles such as `{uses "foo"}[]` or citations have an empty payload,
-Blueprint can automatically render text such as `Theorem N`.
-Metadata-only dependencies can be written on a block with
-`(uses := "foo, bar")`; inline and metadata-only uses can also carry intent tags
-such as `"regular"`, `"technical"`, or `"auxiliary"`, plus an origin of
-`"manual"` or `"automatic"`. Statement and proof directives render separate
-`uses` chips, so proof-only prerequisites can stay attached to the proof header
-without being folded into the statement chip.
-
-Typical directives look like:
-
-- `:::definition "addition_spec" (lean := "Nat.add, Nat.succ")`
-- `:::theorem "addition_right_identity" (owner := "jason") (priority := "high")`
-- `:::proof "addition_right_identity"`
+Every Blueprint node has an author-chosen label driving cross-references, graph
+nodes, summaries, code attachments, and metadata export. Use `{uses "label"}[]`
+for mathematical dependencies and `{bpref "label"}[]` for prose links without
+graph edges. Statement and proof directives track their dependencies
+separately.
 
 ````md
 :::definition "addition_spec" (lean := "Nat.add, Nat.succ")
@@ -134,8 +94,7 @@ We write $`a + b` for the result of adding $`b` to $`a`.
 :::
 
 :::theorem "addition_right_identity" (owner := "jason") (priority := "high")
-For every natural number $`n`, adding zero on the right leaves it unchanged:
-$`n + 0 = n`.
+For every natural number $`n`, $`n + 0 = n` (see {uses "addition_spec"}[]).
 :::
 
 ```lean "addition_right_identity"
@@ -144,359 +103,111 @@ theorem nat_add_zero_right (n : Nat) : n + 0 = n := by
 ```
 ````
 
-### Connecting to Lean
+### Connecting to Lean and foreign languages
 
-Blueprint supports three main ways to connect informal nodes to Lean:
+- **Inline Lean:** attach a labeled ```` ```lean "label" ```` code block.
+- **Attribute-first (`@[blueprint]`):** tag compiled Lean declarations with
+  `@[blueprint]` or `@[blueprint "label"]`, project a whole module with
+  `{includeBlueprintModule 0 MyProject.Formalization.Addition}`, or place a
+  single node with `{blueprint_node "label"}`. Enable `(autoDeps := true)` or
+  `set_option verso.blueprint.autoDeps true` to infer dependencies through
+  unassociated helpers.
+- **Existing declarations:** link compiled declarations with
+  `(lean := "Nat.add_assoc, Nat.add_comm")`.
+- **Foreign code & Rosetta:** attach labeled `rust`, `rocq`, `c`, `isabelle`,
+  or `foreign` blocks. Standalone blocks use built-in highlighting; passing
+  `--rosetta-bundle <file>` replays offline semantic highlighting, hovers,
+  local links, and diagnostics (see
+  [Rosetta API](doc/design/ROSETTA_API.md)).
 
-- inline code with a labeled Lean code block
-- compiled code tagged with `@[blueprint]` or
-  `@[blueprint "addition_right_identity"]`
-- existing declarations referenced with `(lean := "Nat.add_assoc")`
+### Nodes, realizations, and completeness
 
-```lean
-@[blueprint "addition_right_identity"]
-theorem nat_add_zero_right (n : Nat) : n + 0 = n := by
-  simp
-```
+A Blueprint node names one mathematical concept and can carry multiple named
+realizations (for example, a Verso statement, a Rocq source, and a Lean
+formalization) with explicit translation and review relationships. Original
+source provenance (`:::source_document` + span metadata) and porting-aid raw
+markup (`tex`/`md` blocks) remain distinct from realizations and from rendered
+views.
 
-The string selects a short, explicit Blueprint label. Omitting it uses the
-declaration's qualified Lean name, so `@[blueprint] theorem
-MyProject.nat_add_zero_right ...` is referenced as
-`"MyProject.nat_add_zero_right"`. Attribute options remain available in the
-bare form, for example `@[blueprint (uses := ["addition_spec"])]`.
+Automatic proof verification currently validates Lean declarations: `sorry`,
+unverified dependencies, and missing assessments block completion. Inspect
+declaration-level status with `lake exe vbp query status <label>` or
+`why-not-complete <label>`. See
+[Realizations and translations](doc/design/REALIZATIONS_AND_TRANSLATIONS.md)
+and [Lean completeness evidence](doc/reference/completeness-and-realizations.md#lean-completeness-evidence).
 
-After importing a Lean module containing tagged declarations, include one node
-per distinct directly owned label as a source-ordered Manual part with:
+### Interactive HTML, grafts, Slides, and Infoview
 
-```lean
-{includeBlueprintModule 0 MyProject.Formalization.Addition (title := "Compiled Addition Results")}
-```
-
-The `import MyProject.Formalization.Addition` statement still belongs in the
-Lean file header. When only one declaration should appear at a particular
-location in an existing Manual chapter, place that node with:
-
-```lean
-{blueprint_node "addition_right_identity"}
-```
-
-The declaration docstring supplies the informal statement when present; without
-one, Blueprint still renders a code-only node in either workflow. With
-`set_option doc.verso true`, docstrings can use `{uses "label"}[]` to declare
-statement dependencies and `{bpref "label"}[]` for links without edges. Put
-proof dependencies on the attribute's `proofUses` option. Standard `doc.verso`
-structure, including math, is preserved in both
-the statement and the attached “Lean code for…” declaration panel. For the
-precise dependency, prose, proof, metadata, and source-rendering boundaries, see
-the Manual's
-[“Attribute-first use-case matrix”](doc/MANUAL.md#attribute-first-use-case-matrix)
-section.
-
-Add `(autoDeps := true)` when a tagged declaration, labeled inline Lean block,
-or `(lean := "...")` statement should infer statement/proof dependency edges to
-Lean declarations that are already associated with Blueprint labels.
-Inference follows unassociated helpers by default;
-`set_option verso.blueprint.autoDeps.expandUntagged false` limits it to direct references.
-You can also set
-`set_option verso.blueprint.autoDeps true` for a file
-or section, with local `(autoDeps := false)` available as an override. Inferred
-edges are recorded with origin `"automatic"`; explicit `uses` and `proofUses`
-entries remain manual unless written through the usual Blueprint dependency
-syntax. Manual `{uses ...}` links remain available for prose-first Blueprint
-nodes. Inference stops at each associated declaration; it does not flatten the
-Blueprint graph by continuing through that declaration's own dependencies.
-An empty inferred dependency list does not establish mathematical independence.
-See [automatic dependency inference](doc/MANUAL.md#automatic-dependency-inference)
-for the exact contract, registration timing, and a worked helper example.
-
-```md
-:::theorem "addition_assoc" (lean := "Nat.add_assoc, Nat.add_comm")
-This informal node is linked to existing compiled Lean declarations.
-:::
-```
-
-### Attached Rust code
-
-Blueprint also supports labeled inline Rust code blocks:
-
-````md
-:::definition "ffi_helper"
-Helper routine mirrored in Rust.
-:::
-
-```rust "ffi_helper"
-pub fn ffi_helper(x: i32) -> i32 {
-    x + 1
-}
-```
-````
-
-Current behavior:
-
-- the Rust block attaches to the Blueprint node with the same label
-- the rendered page shows an associated Rust code panel
-- rendering uses a small built-in syntax highlighter
-- Rust blocks do not currently affect Blueprint progress/status semantics
-- Rust diagnostics and external Rust references are not part of the current surface
-
-### Math, TeX, and external markup
-
-Blueprint supports inline math such as ``$`n + 0 = n` `` and display math such as
-``$$`\sum_{i=0}^{n} i = \frac{n(n+1)}{2}` ``. It also supports TeX preludes via
-`tex_prelude` and best-effort KaTeX linting during elaboration. KaTeX is the
-renderer used by the generated HTML.
-
-Blueprint nodes can also carry raw external markup through labeled `tex` and
-`md` code blocks. These blocks are Level 2 informal representations in the
-model above, not original-source provenance by themselves:
-
-````md
-:::theorem "addition_right_identity"
-For every natural number $`n`, $`n + 0 = n`.
-:::
-
-```tex "addition_right_identity"
-\begin{theorem}\label{thm:addition-right-identity}
-For every natural number $n$, adding zero on the right leaves it unchanged.
-\end{theorem}
-```
-
-```md "addition_right_identity" (slot := proof)
-This was imported from a Markdown proof sketch.
-```
-````
-
-Labeled standalone `tex` and `md` blocks are exported as semantic
-external-markup catalog entries. Generated preview data also includes a
-rendered fragment backed by that external markup for markup-only entries:
-Markdown is rendered by MD4Lean with raw HTML disabled and falls back to escaped
-source if MD4Lean cannot render it, while TeX is shown as escaped source.
-Pass `--external-markup-render source` to force escaped source text, or
-`--external-markup-render none` to keep manifest-only entries without generated
-HTML cache fragments. When the same label also has a rendered Blueprint
-statement or proof, the raw markup is attached to that block's manifest entry
-instead. Bodyless Blueprint directives that carry `(lean := ...)` still
-contribute their Lean preview keys and code data to the exported manifest entry;
-the generator warns if that metadata is ever dropped during manifest export.
-
-These `ExternalMarkup` attachments are primarily a porting aid for existing TeX
-or Markdown documents. They are stored on the labeled node, exported in the
-Blueprint manifest, and are not rendered at the code-block location in the
-output site by default. Use `slot` names such as `statement` and `proof` when
-one Blueprint node corresponds to multiple informal markup witnesses.
-
-Blueprint can separately record Level 1 original-source provenance for audit
-tools. Declare a source document with `:::source_document` and attach node-local
-source spans in a leading Verso metadata block:
-
-````md
-:::source_document "paper"
-%%%
-title := "Representation Theory"
-kind := .pdf
-pdf := "source/paper.pdf"
-%%%
-:::
-
-:::lemma_ "addition_right_identity"
-%%%
-source := {
-  document := "paper"
-  spans := #[
-    {
-      page := "12"
-      anchor := "lem:addition-right-identity"
-      citation := "Lemma 2.1(1)"
-      pdf := some { path := "source/pages/page-12.pdf" }
-    }
-  ]
-}
-%%%
-
-For every natural number $`n`, $`n + 0 = n`.
-:::
-````
-
-Current behavior: source provenance is exported in the Blueprint manifest as
-`sourceDocuments` and per-entry `sources`. A sourced node shows a compact chip;
-when an entry has exactly one source ref and that ref has one unique citation,
-the chip says, for example, `source: Lemma 2.1(1)` rather than presenting the
-citation as Blueprint's own generated number. Entries with multiple source refs
-retain the `sources N` summary so that the chip does not hide aggregated
-provenance.
-Generated pages join source references with the declared documents. Use
-`lake exe vbp query node <label>` to inspect the recorded evidence.
-
-### Rendering to HTML
-
-Blueprint can render:
-
-- chapter pages
-- a dependency graph with `blueprint_graph`
-- an overview and progress summary page with `blueprint_summary`
-- a bibliography page with `blueprint_bibliography`
-- math-enabled previews and cross-links
-- associated Rust code panels for labeled inline Rust blocks
-
-The graph page is interactive rather than static: it can expose a view switcher
-for grouped graphs, a legend popover, a `Graph options` control for direction
-and component-packing switches, and graph-node previews that can be configured
-as pinned or hover panels with docked or anchored placement.
-
-Progress is computed automatically from the status of the associated Lean code
-and declarations, so the HTML summary and graph views stay aligned with the
-formal side. In particular, incomplete Lean declarations such as `sorry`
-contribute automatically to the reported progress state. Hidden or missing
-verification information also blocks completion. For declaration-level truth,
-rebuild current sources and use `lake exe vbp query status <label>`; the response
-separates known holes from unverified coverage and includes both facets. See
-[the completeness semantics](doc/API.md#lean-completeness-evidence).
-
-### Metadata export
-
-For common label, dependency, planning, and metadata queries, use
-`lake exe vbp query`. Lower-level tools can also dump the complete semantic
-manifest, its schema, and the rendered-fragment cache
-(`blueprint-html-cache.json`) used by preview consumers. The cache includes the
-hover payloads needed by cached Lean fragments. These are command-line flags
-passed to the generator entry point, such as
-`--dump-manifest`, `--dump-html-cache`, and `--dump-schema`. See
-[doc/API.md](./doc/API.md) for the current generated-data contract.
-
-### Browser runtime
-
-Pages and slides ship with a private runtime. Lean code running through VIR
-handles preview selection and interactions. The files under `-verso-data/`
-belong to the generator and its matching runtime. Rebuild them together with
-`lake exe vbp build`, which fails instead of writing inconsistent data. Use
-`lake exe vbp query` to inspect a site.
-
-For development, run `npm ci`, `npm run typecheck`, `npm run check:react-host`
-and `npm run check:widget-host` to check the browser modules and host bundles.
-
-### Editor Infoview Graph Widget
-
-Importing `VersoBlueprint` registers the `BlueprintGraph` ProofWidgets panel in
-the Lean Infoview. Moving the cursor into an informal Blueprint directive or a
-`@[blueprint]`-marked declaration centers the graph on that node, and clicking a
-node with a known source location reveals it in the editor. See
-[`doc/MANUAL.md#editor-infoview-graph`](./doc/MANUAL.md#editor-infoview-graph)
-for details.
+- **Interactive site:** chapter pages, interactive `{blueprint_graph}` (view
+  switcher, legend, layout/packing controls, pinned or hover previews),
+  `{blueprint_summary}`, and `{blueprint_bibliography}`.
+- **Reuse & Slides:** graft nodes or facets anywhere with `{blueprint_node}`
+  and build side-by-side Verso Slides decks.
+- **Private VIR runtime:** pages and Slides ship with a matching private
+  browser runtime powered by Lean code running through VIR (see
+  [doc/VIR.md](./doc/VIR.md)). Rebuild site artifacts together with
+  `lake exe vbp build`.
+- **Editor Infoview:** importing `VersoBlueprint` registers the
+  `BlueprintGraph`, statement preview, and document preview panels in the Lean
+  Infoview (see [Editor Infoview Graph](doc/guides/editor-infoview.md#editor-infoview-graph)).
 
 ## Reference Blueprints
 
-Reference blueprints are known Blueprint projects that this repository builds
-and publishes as release validation examples. They are useful for checking that
-the renderer still works on real projects and for inspecting representative
-generated output; they are not the starter template contract for new projects.
+Reference blueprints are external projects built and validated as release
+examples (configured in `branch-policy.json` and `tests/harness/projects.json`).
+They demonstrate real-world output; use `project_template/` rather than a
+reference blueprint when starting a new project.
 
-`branch-policy.json` and `tests/harness/projects.json` configure reference
-validation and central publication for each Lean release line. Maintainers can
-inspect the current checkout's selected projects with
-`python3 -m scripts.blueprint_reference_harness projects`.
-
-Development takes place on `v4.37.0`. The reference catalog validates Sphere
-Packing on that line with Lean `v4.37.0-rc1` and FLT on the `v4.35.0`
-maintenance line with Lean `v4.35.0-rc3`. Each upstream project determines its
-exact toolchain and dependency pins. The in-repo starter template is a CI
-fixture validated on all maintained lines.
+Development takes place on `v4.37.0` (Lean `v4.37.1`). The reference catalog
+validates Sphere Packing on `v4.37.0` with Lean `v4.37.0-rc2` and FLT on the
+`v4.35.0` maintenance line with Lean `v4.35.0-rc3`. Each upstream project owns
+its exact toolchain and pins; `project_template/` is validated as a CI fixture
+on all maintained lines.
 
 - [`ejgallego/verso-flt`](https://github.com/ejgallego/verso-flt),
   [rendered site for v4.35.0](https://leanprover.github.io/verso-blueprint/reference-blueprints/v4.35.0/verso-flt/)
 - [`ejgallego/verso-sphere-packing`](https://github.com/ejgallego/verso-sphere-packing),
   [rendered site for v4.37.0](https://ejgallego.github.io/verso-sphere-packing/)
 
-## Rendered Test Blueprints
+See the [published rendered artifact index](https://leanprover.github.io/verso-blueprint/)
+and deployed test-fixture sites:
+[categorized test blueprint index](https://leanprover.github.io/verso-blueprint/test-blueprints/),
+[preview runtime showcase](https://leanprover.github.io/verso-blueprint/test-blueprints/preview_runtime_showcase/html-multi/),
+and [visual inspection](https://leanprover.github.io/verso-blueprint/test-blueprints/visual_inspection/html-multi/).
 
-The deployed test-fixture sites live under the GitHub Pages `test-blueprints`
-tree:
+## Documentation Map
 
-- [categorized test blueprint index](https://leanprover.github.io/verso-blueprint/test-blueprints/)
-- [preview runtime showcase](https://leanprover.github.io/verso-blueprint/test-blueprints/preview_runtime_showcase/html-multi/)
-- [visual inspection](https://leanprover.github.io/verso-blueprint/test-blueprints/visual_inspection/html-multi/)
+Browse the full [Documentation Index](doc/README.md), or jump directly:
 
-The distinction is:
-
-- the categorized test blueprint index is the directory page for all local
-  HTML-producing test fixtures
-- `preview_runtime_showcase` and `visual_inspection` are standalone rendered
-  sites listed in that directory
-
-Most entries in the test blueprint index are curated doc-backed fixtures. The
-standalone sites are different: each is a small Blueprint package. The showcase
-serves the browser/runtime regression path and exercises richer cross-page
-behavior in one place. The visual inspection site is for reviewing rendered
-pages: each chapter lists what to check, and its dependency graph has the size
-of a real project.
-
-## Documentation
-
-### User Documentation
-
-Read these in order:
-
-1. [project_template/README.md](./project_template/README.md): copyable starter
-   project and file layout
-2. [doc/GETTING_STARTED.md](./doc/GETTING_STARTED.md): first Blueprint walkthrough
-3. [doc/MANUAL.md](./doc/MANUAL.md): authoring and rendering reference
-4. [doc/API.md](./doc/API.md) for [Lean integration](./doc/API.md#choosing-an-api)
-
-### Developer Documentation
-
-6. [doc/CONTRIBUTING.md](./doc/CONTRIBUTING.md): contribution conventions for
-   this repository
-7. [doc/MAINTAINER_GUIDE.md](./doc/MAINTAINER_GUIDE.md): repository-local
-   generation, validation, CI publication, and worktree workflow
-8. [scripts/README.md](./scripts/README.md): lightweight guide to the
-   repository scripts and harness entry points
-9. [doc/DESIGN_RATIONALE.md](./doc/DESIGN_RATIONALE.md): architecture and design
-   boundaries
-10. [doc/ROADMAP.md](./doc/ROADMAP.md): active cleanup and follow-up work
-11. [doc/roadmap/README.md](./doc/roadmap/README.md): scoped maintainer planning
-   cards, upstream follow-up index, and card template
-12. [doc/VIR.md](./doc/VIR.md): VIR resource API, generated-site selection,
-    manifest resolver, and external-markup selection example
+- **Users:** [project_template/README.md](./project_template/README.md),
+  [doc/GETTING_STARTED.md](./doc/GETTING_STARTED.md),
+  [doc/MANUAL.md](./doc/MANUAL.md),
+  [doc/MIGRATION_v437.md](./doc/MIGRATION_v437.md),
+  [doc/API.md](./doc/API.md#choosing-an-api)
+- **Contributors & Maintainers:**
+  [doc/CONTRIBUTING.md](./doc/CONTRIBUTING.md),
+  [doc/MAINTAINER_GUIDE.md](./doc/MAINTAINER_GUIDE.md),
+  [scripts/README.md](./scripts/README.md),
+  [doc/DESIGN_RATIONALE.md](./doc/DESIGN_RATIONALE.md),
+  [doc/VIR.md](./doc/VIR.md),
+  [doc/ROADMAP.md](./doc/ROADMAP.md),
+  [doc/roadmap/README.md](./doc/roadmap/README.md)
 
 ### Agent Helper Skill
 
 The repository includes an agent-facing skill under
-[`skills/verso-blueprint/`](./skills/verso-blueprint/) for Codex/Claude-style
-local coding agents. The skill teaches agents to use `lake exe vbp ...` for
-project discovery, build/serve previews, generated-data queries, and
-post-edit checks.
+[`skills/verso-blueprint/`](./skills/verso-blueprint/) for local coding agents.
 
 `lake exe vbp build` is the normal Blueprint generation interface for projects.
 It discovers the project generator and asks Lake to build its imports and run
 it. Treat `vbp` query JSON as an unstable agent interface, not a public
 compatibility contract and not part of the documented integration API.
 
-### Maintainer CLI Split
-
-The repository now uses two small maintainer CLIs instead of one large mixed
-surface:
-
-- `python3 -m scripts.blueprint_harness`
-  Worktree creation, root release-branch checks, landing, and local coordination
-- `python3 -m scripts.blueprint_reference_harness`
-  Reference-project generation, validation, cache sync, editable reference
-  checkouts, and prune operations
-
-The shell wrappers under [`scripts/`](./scripts/) still front the common
-reference-generation and validation flows.
-
 ## Acknowledgements
 
-Verso Blueprint builds on:
-
-- [Verso](https://github.com/leanprover/verso), the document system used to
-  write and render Blueprint documents
-- [Lean 4](https://lean-lang.org/), the language and tooling used to elaborate
-  the document and connect it to formal code
-
-Verso Blueprint has been directly inspired by previous blueprint projects:
+Verso Blueprint builds on [Verso](https://github.com/leanprover/verso) and
+[Lean 4](https://lean-lang.org/), and draws direct inspiration from:
 
 - [Patrick Massot's Lean blueprints](https://github.com/PatrickMassot/leanblueprint)
 - [LeanArchitect](https://github.com/hanwenzhu/LeanArchitect)
-- Side to side blueprints by Eric Vergo
-
-We are very grateful to the authors of these projects for their hard work and contributions to the Lean community.
+- Side-to-side blueprints by Eric Vergo

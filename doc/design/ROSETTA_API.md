@@ -44,7 +44,7 @@ filesystem paths from rendered diagnostics and external definition locations, an
 enriches the document before traversal. Use a fresh traversal when supplying a
 bundle.
 
-See the [manual guide](../MANUAL.md#attached-foreign-code-and-rosetta-analysis),
+See the [manual guide](../guides/lean-integration.md#attached-foreign-code-and-rosetta-analysis),
 the [Rust/Rocq analysis fixture](../../tests/RosettaDocsMain.lean), the
 [Isabelle Blueprint fixture](../../tests/IsabelleBlueprintMain.lean), and
 [reproducible acceptance commands](../../tests/lsp/README.md).
@@ -94,8 +94,9 @@ feature-failure messages.
 
 ## Repository boundary and validation
 
-VBP pins both Git packages to one URL/revision definition in `lakefile.lean`,
-selecting `subDir = "verso"` for the bridge. The explicit core Git dependency
+VBP pins both Git packages (`rosetta` and `«verso-rosetta»`) to the same
+repository URL and revision in `lakefile.lean`, selecting `/ "verso"` for the
+bridge. The explicit core Git dependency
 avoids inherited workspace-relative lockfile paths when VBP is itself a path
 dependency. Update both packages together and regenerate saved analysis after a
 schema or request-identity change.
