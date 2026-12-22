@@ -30,6 +30,15 @@ namespace Informal
 def Block.informalForeignCode (data : Informal.ForeignCode.InlineCodeData) : Manual.Block where
   data := toJson data
 
+-- Internal wrapper holding an analyzed `VersoRosetta.Block.lspSource` excerpt
+-- inside `Block.informalForeignSource` so offline replay remains idempotent
+-- without disturbing authored body notes.
+def Block.informalForeignSourceExcerpt : Manual.Block where
+  data := .null
+
+def Block.informalForeignSource (data : Informal.ForeignCode.ExternalSourceData) : Manual.Block where
+  data := toJson data
+
 end Informal
 
 end
@@ -53,6 +62,15 @@ structure ForeignCodeConfig where
 structure GenericForeignCodeConfig extends ForeignCodeConfig where
   language : String
   display : Option String := none
+
+structure ForeignSourceConfig extends GenericForeignCodeConfig where
+  definition : Option String := none
+  extraLines : Option Nat := none
+  symbol : Option String := none
+  container : Option String := none
+  file : Option String := none
+  startLine : Option Nat := none
+  endLine : Option Nat := none
 
 section
 variable [Monad m] [MonadInfoTree m] [MonadResolveName m] [MonadLiftT CoreM m] [MonadEnv m]
@@ -81,14 +99,68 @@ def GenericForeignCodeConfig.parse : ArgParse m GenericForeignCodeConfig :=
 
 instance : FromArgs GenericForeignCodeConfig m where
   fromArgs := GenericForeignCodeConfig.parse
+
+def ForeignSourceConfig.parse : ArgParse m ForeignSourceConfig :=
+  (fun toGenericForeignCodeConfig definition extraLines symbol container file startLine endLine =>
+    { toGenericForeignCodeConfig, definition, extraLines, symbol, container, file, startLine, endLine }) <$>
+    GenericForeignCodeConfig.parse
+      <*> .named' `definition true
+      <*> .named' `extraLines true
+      <*> .named' `symbol true
+      <*> .named' `container true
+      <*> .named' `file true
+      <*> .named' `startLine true
+      <*> .named' `endLine true
+
+instance : FromArgs ForeignSourceConfig m where
+  fromArgs := ForeignSourceConfig.parse
 end
 
-private def parseNonEmptyName (field raw : String) : DocElabM Name := do
+private def parseNonEmptyName (kindDesc field raw : String) : DocElabM Name := do
   let trimmed := raw.trimAscii.toString
   if trimmed.isEmpty then
-    throwError "Foreign code block '{field}' must be non-empty"
+    throwError "{kindDesc} '{field}' must be non-empty"
   let parsed := trimmed.toName
   return if parsed.isAnonymous then LabelNameParsing.parse trimmed else parsed
+
+private def parseRosettaContextAndKey (kindDesc : String) (cfg : ForeignCodeConfig)
+    (defaultKey : String) : DocElabM (Option (String × String)) := do
+  match cfg.context, cfg.key with
+  | none, some _ =>
+      throwError "{kindDesc} '(key := ...)' requires '(context := ...)'"
+  | none, none => pure none
+  | some rawCtx, key? =>
+      let ctx := rawCtx.trimAscii.toString
+      if ctx.isEmpty then
+        throwError "{kindDesc} '(context := ...)' must be non-empty"
+      let key := match key? with
+        | some rawKey => rawKey.trimAscii.toString
+        | none => defaultKey
+      if key.isEmpty then
+        throwError "{kindDesc} '(key := ...)' must be non-empty"
+      return some (ctx, key)
+
+private def resolveGenericLanguage (kindDesc language : String) (display? : Option String) :
+    DocElabM (Name × String) := do
+  let langName ← parseNonEmptyName kindDesc "language" language
+  if SourceData.isReservedForeignFormat langName then
+    throwError "{kindDesc} language '{langName}' is reserved"
+  let display := match display? with
+    | some d =>
+        let trimmed := d.trimAscii.toString
+        if trimmed.isEmpty then Informal.ForeignCode.defaultDisplayLanguage language else trimmed
+    | none => Informal.ForeignCode.defaultDisplayLanguage language
+  return (langName, display)
+
+private def resolveRoleAndOrigin (kindDesc : String) (cfg : ForeignCodeConfig)
+    (defaultRole : Name) : DocElabM (Name × Name) := do
+  let role ← match cfg.role with
+    | some raw => parseNonEmptyName kindDesc "role" raw
+    | none => pure defaultRole
+  let origin ← match cfg.origin with
+    | some raw => parseNonEmptyName kindDesc "origin" raw
+    | none => liftM <| Environment.sourceProject
+  return (role, origin)
 
 private def foreignCodeImpl
     (language : Name) (displayLanguage : String)
@@ -96,27 +168,12 @@ private def foreignCodeImpl
     CodeBlockExpanderOf ForeignCodeConfig
   | cfg, contents =>
     Profile.withDocElab "code_block" profileTag do
-      let role ← match cfg.role with
-        | some raw => parseNonEmptyName "role" raw
-        | none => pure `implementation
-      let origin ← match cfg.origin with
-        | some raw => parseNonEmptyName "origin" raw
-        | none => liftM <| Environment.sourceProject
-      let rosetta? ← match cfg.context, cfg.key with
-        | none, some _ =>
-            throwError "Foreign code block '(key := ...)' requires '(context := ...)'"
-        | none, none => pure none
-        | some rawCtx, key? =>
-            let ctx := rawCtx.trimAscii.toString
-            if ctx.isEmpty then
-              throwError "Foreign code block '(context := ...)' must be non-empty"
-            let key := match key? with
-              | some rawKey => rawKey.trimAscii.toString
-              | none => Informal.ForeignCode.indexKey cfg.label origin language role
-            if key.isEmpty then
-              throwError "Foreign code block '(key := ...)' must be non-empty"
-            let pending ← VersoRosetta.pendingCodeRequest { key? := some key, context := ctx } contents
-            pure (some pending)
+      let (role, origin) ← resolveRoleAndOrigin "Foreign code block" cfg `implementation
+      let defaultKey := Informal.ForeignCode.indexKey cfg.label origin language role
+      let rosetta? ← match ← parseRosettaContextAndKey "Foreign code block" cfg defaultKey with
+        | none => pure none
+        | some (ctx, key) =>
+            some <$> VersoRosetta.pendingCodeRequest { key? := some key, context := ctx } contents
       let raw := contents.getVersoCodeBlock
       let data : Informal.ForeignCode.InlineCodeData := {
         label := cfg.label
@@ -154,15 +211,78 @@ def isabelle : CodeBlockExpanderOf ForeignCodeConfig := foreignCodeImpl `isabell
 @[code_block]
 def foreign : CodeBlockExpanderOf GenericForeignCodeConfig
   | cfg, contents => do
-    let langName ← parseNonEmptyName "language" cfg.language
-    if SourceData.isReservedForeignFormat langName then
-      throwError "Foreign code block language '{langName}' is reserved"
-    let display := match cfg.display with
-      | some d =>
-          let trimmed := d.trimAscii.toString
-          if trimmed.isEmpty then Informal.ForeignCode.defaultDisplayLanguage cfg.language else trimmed
-      | none => Informal.ForeignCode.defaultDisplayLanguage cfg.language
+    let (langName, display) ← resolveGenericLanguage "Foreign code block" cfg.language cfg.display
     foreignCodeImpl langName display s!"foreign:{langName}" cfg.toForeignCodeConfig contents
+
+private def resolveForeignSourceTarget (cfg : ForeignSourceConfig) : DocElabM Rosetta.SourceTarget := do
+  let count :=
+    (if cfg.definition.isSome then 1 else 0) +
+    (if cfg.symbol.isSome then 1 else 0) +
+    (if cfg.file.isSome then 1 else 0)
+  if count == 0 then
+    throwError "Foreign source directive requires one of '(definition := ...)', '(symbol := ...)', or '(file := ...)'"
+  if count > 1 then
+    throwError "Foreign source directive accepts only one of '(definition := ...)', '(symbol := ...)', or '(file := ...)'"
+  if cfg.extraLines.isSome && cfg.definition.isNone then
+    throwError "Foreign source directive '(extraLines := ...)' requires '(definition := ...)'"
+  if cfg.container.isSome && cfg.symbol.isNone then
+    throwError "Foreign source directive '(container := ...)' requires '(symbol := ...)'"
+  if (cfg.startLine.isSome || cfg.endLine.isSome) && cfg.file.isNone then
+    throwError "Foreign source directive '(startLine := ...)' and '(endLine := ...)' require '(file := ...)'"
+  let target ← match cfg.definition, cfg.symbol, cfg.file with
+    | some ref, none, none =>
+        pure <| Rosetta.SourceTarget.definition ref.trimAscii.toString (cfg.extraLines.getD 0)
+    | none, some name, none =>
+        let container? := cfg.container.map (·.trimAscii.toString)
+        pure <| Rosetta.SourceTarget.symbol name.trimAscii.toString container?
+    | none, none, some path =>
+        match cfg.startLine, cfg.endLine with
+        | none, none =>
+            pure <| Rosetta.SourceTarget.file path.trimAscii.toString none
+        | none, some _ =>
+            throwError "Foreign source directive '(endLine := ...)' requires '(startLine := ...)'"
+        | some startLine, endLine? =>
+            pure <| Rosetta.SourceTarget.fileLines path.trimAscii.toString startLine (endLine?.getD startLine)
+    | _, _, _ =>
+        throwError "Foreign source directive requires exactly one target selector"
+  if let .error err := target.validate then
+    throwError err
+  return target
+
+@[directive]
+def foreign_source : DirectiveExpanderOf ForeignSourceConfig
+  | cfg, blocks => do
+    let (langName, display) ← resolveGenericLanguage "Foreign source directive" cfg.language cfg.display
+    Profile.withDocElab "directive" s!"foreign_source:{langName}" do
+      let target ← resolveForeignSourceTarget cfg
+      let (role, origin) ← resolveRoleAndOrigin "Foreign source directive" cfg.toForeignCodeConfig `statement
+      let defaultKey := Informal.ForeignCode.indexKey cfg.label origin langName role
+      let rosetta? ← match ← parseRosettaContextAndKey "Foreign source directive" cfg.toForeignCodeConfig defaultKey with
+        | none => pure none
+        | some (ctx, key) => do
+            let ex ← VersoRosetta.pendingSourceExcerpt ctx target (some key)
+            pure <| some { context := ex.context, key := ex.key }
+      let data : Informal.ForeignCode.ExternalSourceData := {
+        label := cfg.label
+        origin
+        language := langName
+        displayLanguage := display
+        role
+        foldCodeBlock := verso.blueprint.foldCodeBlocks.get (← getOptions)
+        target
+        rosetta?
+      }
+      let declRef ← getRef
+      let source ← liftM <| Environment.sourceAt cfg.label origin (some role) (some langName) langName
+        (.externalReference data.selectorLocation) declRef
+      let some bodyBlocks ←
+        VersoRosetta.withDeferredLiveProjections <|
+        Environment.withCodeRegistration (blocks.mapM elabBlock) fun bodyBlocks => do
+          let some _ ← Environment.contribute cfg.label { introduces := true, sources := #[source] }
+            | return none
+          return some bodyBlocks
+        | return ← ``(Block.concat #[])
+      ``(Block.other (Block.informalForeignSource $(quote data)) #[$bodyBlocks,*])
 
 end Informal
 

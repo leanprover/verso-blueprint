@@ -238,4 +238,250 @@ def badLean : Nat := 0
     Informal.ForeignCode.defaultDisplayLanguage "thy" == "Isabelle" &&
     Informal.ForeignCode.defaultDisplayLanguage " python " == "python"
 
+#docs (Genre.Manual) foreignSourceDoc "Foreign Source Directives" :=
+:::::::
+:::definition "foreign_source_demo"
+Blueprint node linked to external foreign declarations across Isabelle, Rust, and Rocq.
+:::
+
+:::foreign_source "foreign_source_demo" (language := "isabelle") (origin := "isabelle2025_2") (definition := "HOL.if_True") (extraLines := 1)
+External Isabelle/HOL theorem excerpted from `HOL.thy`.
+:::
+
+:::foreign_source "foreign_source_demo" (language := "rust") (origin := "crate_v2") (role := "implementation") (symbol := "step") (container := "arith")
+:::
+
+:::foreign_source "foreign_source_demo" (language := "rocq") (origin := "rocq_ref") (role := "proof") (file := "theories/Arith.v") (startLine := 10) (endLine := 18)
+Proof slice in the companion Rocq library.
+:::
+:::::::
+
+/-- info: true -/
+#guard_msgs in
+#eval withCapturedModel fun model => do
+  let out ← renderManualDocHtmlString manualImpls foreignSourceDoc (model := model)
+  pure <|
+    hasSubstr out ">Isabelle<span class=\"bp_code_for\"> code for Definition" &&
+    hasSubstr out ">Rust<span class=\"bp_code_for\"> code for Definition" &&
+    hasSubstr out ">Rocq<span class=\"bp_code_for\"> code for Definition" &&
+    hasSubstr out "data-bp-owner=\"foreign_source_demo\"" &&
+    hasSubstr out "bp_foreign_source_fallback" &&
+    hasSubstr out "bp_foreign_source_body" &&
+    hasSubstr out "HOL.if_True" &&
+    hasSubstr out "arith.step" &&
+    hasSubstr out "theories/Arith.v:10-18" &&
+    hasSubstr out "External Isabelle/HOL theorem excerpted" &&
+    hasSubstr out "Proof slice in the companion Rocq library."
+
+run_cmd do
+  let .ok snapshot ← Lean.Elab.Command.liftTermElabM Informal.Realizations.Assessment.run
+    | throwError "Failed to capture foreign_source realizations"
+  let captured := snapshot.registry.realizations.filter (·.key.node == `foreign_source_demo)
+  let tuples := captured.map fun r => (r.key.origin, r.key.format, r.key.role)
+  for expected in #[
+      (`isabelle2025_2, `isabelle, `statement),
+      (`crate_v2, `rust, `implementation),
+      (`rocq_ref, `rocq, `proof)] do
+    unless tuples.contains expected do
+      throwError s!"Missing captured foreign_source realization {expected}; got {tuples}"
+
+-- Verify that `:::foreign_source` stores its selector as the document location
+-- rather than realization text: captured documents have empty text (`""`),
+-- emit `source-selection-unavailable`, keep review requirements blocked with
+-- `content-unavailable`, and give distinct `DocumentKey` locations for distinct
+-- selectors, `extraLines`, and Rosetta contexts while staying deterministic.
+run_cmd do
+  let baseEnv ← Lean.getEnv
+  let captureLocation (args : String) : Lean.Elab.Command.CommandElabM String := do
+    let src := String.intercalate "\n" [
+      "open Verso Verso.Genre.Manual Informal",
+      "set_option doc.verso true",
+      "#docs (Genre.Manual) doc \"Selector Location Control\" :=",
+      ":::::::",
+      ":::theorem \"foreign_source_binding\"",
+      "Same realization key control.",
+      ":::",
+      s!":::foreign_source \"foreign_source_binding\" (language := \"isabelle\") (origin := \"same_origin\") {args}",
+      ":::",
+      ":::::::",
+      ""
+    ]
+    let opts ← Lean.getOptions
+    let inputCtx := Lean.Parser.mkInputContext src "<foreign-source-location-control>"
+    let cmdState := Lean.Elab.Command.mkState baseEnv {} opts
+    let finalState ← Lean.Elab.IO.processCommands inputCtx {} cmdState
+    if finalState.commandState.messages.hasErrors then
+      let msgs ← finalState.commandState.messages.toList.mapM (·.data.toString)
+      throwError s!"Unexpected elaboration errors for '{args}': {msgs}"
+    let coreCtx : Lean.Core.Context := {
+      fileName := "<foreign-source-location-control>"
+      fileMap := inputCtx.fileMap
+      options := opts
+    }
+    let coreState : Lean.Core.State := { env := finalState.commandState.env }
+    let ((res, _), _) ← (Informal.Realizations.Assessment.run.run {}).run'.toIO coreCtx coreState
+    let snapshot ← match res with
+      | .ok s => pure s
+      | .error errs => throwError s!"Failed to capture foreign_source_binding snapshot for '{args}': {repr errs}"
+    let rKey : Informal.Realizations.RealizationKey := ⟨`foreign_source_binding, `same_origin, `isabelle, `statement⟩
+    let req : Informal.Validation.Requirement := {
+      key := .named (.realization rKey) `review
+      expected := .review `correspondence `human
+    }
+    let contrib {α : Type} (tag : String) (idx : Nat) (v : α) : Informal.Realizations.Contribution α :=
+      { value := v, provenance := { id := Lean.Name.num (Lean.Name.mkSimple s!"test.fsBinding.{tag}") idx, moduleName := `BlueprintRustCode } }
+    let bindingNodes := snapshot.registry.nodes.filter (·.label == `foreign_source_binding)
+    let bindingReals := snapshot.registry.realizations.filter (·.key == rKey)
+    let docKeys := bindingReals.flatMap (·.documents)
+    let bindingDocs := snapshot.registry.documents.filter (fun d => docKeys.contains d.key)
+    let #[doc] := bindingDocs
+      | throwError s!"Expected one document for '{args}', got {bindingDocs.size}"
+    unless doc.text.isEmpty do
+      throwError s!"Expected uncaptured foreign_source text to be empty for '{args}', got {repr doc.text}"
+    let nodeIssues := snapshot.sourceDiagnostics.nodes.filterMap fun (lbl, d) =>
+      if lbl == `foreign_source_binding then some d else none
+    unless nodeIssues.any (fun d => d.code == "source-selection-unavailable") do
+      throwError s!"Expected source-selection-unavailable diagnostic for '{args}', got {repr nodeIssues}"
+    let input : Informal.Translations.Input := {
+      nodes := bindingNodes.mapIdx (contrib "node")
+      documents := bindingDocs.mapIdx (contrib "doc")
+      realizations := bindingReals.mapIdx (contrib "real")
+      requirements := #[contrib "req" 0 req]
+      vocab := snapshot.registry.vocab
+    }
+    let registry ← match Informal.Translations.admit input with
+      | .ok r => pure r
+      | .error errs => throwError s!"Failed to admit foreign_source_binding review requirement for '{args}': {repr errs}"
+    let issues := (registry.requirementAvailabilityFor req.key).getD #[]
+    unless issues.any (fun d => d.code == Informal.Realizations.DiagnosticCode.contentUnavailable) do
+      throwError s!"Expected review requirement on uncaptured foreign_source '{args}' to stay blocked with content-unavailable, got {repr issues}"
+    return doc.key.path
+
+  let variants := #[
+    "(context := \"facts\") (definition := \"HOL.if_True\") (extraLines := 1)",
+    "(context := \"facts\") (symbol := \"if_True\") (container := \"HOL\")",
+    "(context := \"facts\") (definition := \"HOL.if_True\") (extraLines := 7)",
+    "(context := \"other\") (definition := \"HOL.if_True\") (extraLines := 1)",
+    "(definition := \"HOL.if_True\") (extraLines := 1)"
+  ]
+  let mut locations : Array String := #[]
+  for args in variants do
+    let loc ← captureLocation args
+    if locations.contains loc then
+      throwError s!"Distinct foreign_source selector '{args}' collided on document location {loc}: {locations}"
+    locations := locations.push loc
+  let repeatFirst ← captureLocation variants[0]!
+  unless repeatFirst == locations[0]! do
+    throwError s!"Identical foreign_source selector produced non-deterministic location: {repeatFirst} vs {locations[0]!}"
+
+/--
+error: Foreign source directive requires one of '(definition := ...)', '(symbol := ...)', or '(file := ...)'
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignSourceMissingTargetRejected "Missing Target Rejected" :=
+:::::::
+:::foreign_source "foreign_source_demo" (language := "isabelle")
+:::
+:::::::
+
+/--
+error: Foreign source directive accepts only one of '(definition := ...)', '(symbol := ...)', or '(file := ...)'
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignSourceMultipleTargetsRejected "Multiple Targets Rejected" :=
+:::::::
+:::foreign_source "foreign_source_demo" (language := "isabelle") (definition := "HOL.if_True") (symbol := "if_True")
+:::
+:::::::
+
+/--
+error: Foreign source directive '(extraLines := ...)' requires '(definition := ...)'
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignSourceExtraLinesRejected "ExtraLines Without Definition Rejected" :=
+:::::::
+:::foreign_source "foreign_source_demo" (language := "rust") (symbol := "step") (extraLines := 2)
+:::
+:::::::
+
+/--
+error: Foreign source directive '(container := ...)' requires '(symbol := ...)'
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignSourceContainerRejected "Container Without Symbol Rejected" :=
+:::::::
+:::foreign_source "foreign_source_demo" (language := "isabelle") (definition := "HOL.if_True") (container := "HOL")
+:::
+:::::::
+
+/--
+error: Foreign source directive '(startLine := ...)' and '(endLine := ...)' require '(file := ...)'
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignSourceStartLineWithoutFileRejected "StartLine Without File Rejected" :=
+:::::::
+:::foreign_source "foreign_source_demo" (language := "rust") (symbol := "step") (startLine := 1)
+:::
+:::::::
+
+/--
+error: Foreign source directive '(endLine := ...)' requires '(startLine := ...)'
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignSourceEndLineWithoutStartRejected "EndLine Without StartLine Rejected" :=
+:::::::
+:::foreign_source "foreign_source_demo" (language := "rust") (file := "src/lib.rs") (endLine := 5)
+:::
+:::::::
+
+/--
+error: source excerpt startLine must be >= 1 (1-based)
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignSourceZeroStartLineRejected "Zero StartLine Rejected" :=
+:::::::
+:::foreign_source "foreign_source_demo" (language := "rust") (file := "src/lib.rs") (startLine := 0)
+:::
+:::::::
+
+/--
+error: source excerpt line range is reversed: 10..5
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignSourceReversedLinesRejected "Reversed Lines Rejected" :=
+:::::::
+:::foreign_source "foreign_source_demo" (language := "rust") (file := "src/lib.rs") (startLine := 10) (endLine := 5)
+:::
+:::::::
+
+/--
+error: source excerpt path must be workspace-relative: "/etc/passwd"
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignSourceAbsFileRejected "Absolute File Rejected" :=
+:::::::
+:::foreign_source "foreign_source_demo" (language := "rust") (file := "/etc/passwd")
+:::
+:::::::
+
+/--
+error: Foreign source directive language 'lean' is reserved
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignSourceReservedLeanRejected "Reserved Lean Rejected" :=
+:::::::
+:::foreign_source "foreign_source_demo" (language := "lean") (definition := "Nat.add_comm")
+:::
+:::::::
+
+/--
+error: Foreign source directive '(key := ...)' requires '(context := ...)'
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignSourceKeyWithoutContextRejected "Key Without Context Rejected" :=
+:::::::
+:::foreign_source "foreign_source_demo" (language := "isabelle") (definition := "HOL.if_True") (key := "orphan")
+:::
+:::::::
+
 end Verso.VersoBlueprintTests.BlueprintRustCode

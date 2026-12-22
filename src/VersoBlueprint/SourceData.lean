@@ -67,6 +67,8 @@ inductive ProviderPayload where
   | text (raw : String) (sourceText : Option String := none)
   /-- Raw markup and its authored external location. -/
   | markup (value : Data.ExternalMarkup) (sourceText : Option String := none)
+  /-- External foreign source selector whose excerpt text is not captured at elaboration. -/
+  | externalReference (selector : String)
   deriving Repr, Inhabited
 
 structure SourceSelection where
@@ -155,6 +157,9 @@ def SourceSelection.selectedText (source : SourceSelection) : Except Diagnostic 
   | .leanInline _ => .error {
       code := "source-selection-unavailable", subject := source.destination.address
       message := "Inline Lean content is a compiled declaration" }
+  | .externalReference selector => .error {
+      code := "source-selection-unavailable", subject := source.destination.address
+      message := s!"External source '{selector}' text was not captured during elaboration" }
 
 def SourceSelection.selectedDocumentKey (source : SourceSelection) : DocumentKey := Id.run do
   if let some selection := source.adoption then
@@ -163,9 +168,10 @@ def SourceSelection.selectedDocumentKey (source : SourceSelection) : DocumentKey
       (toJson (Vir.nameKey selection.consumerModule, Vir.nameKey source.destination.realization.node,
         Vir.nameKey source.destination.realization.origin, Vir.nameKey source.format, Vir.nameKey (source.destination.role.getD .anonymous),
         selection.package, Vir.nameKey selection.moduleName, Vir.nameKey selection.canonical)).compress }
-  let identity := match source.ownDocstring with
-    | some owner => toJson ("own-docstring", Vir.nameKey owner.moduleName, Vir.nameKey owner.canonical)
-    | none => .str ((source.selectedText.map SHA256.text).toOption.getD "unavailable")
+  let identity := match source.ownDocstring, source.payload with
+    | some owner, _ => toJson ("own-docstring", Vir.nameKey owner.moduleName, Vir.nameKey owner.canonical)
+    | none, .externalReference selector => toJson ("external-reference", selector)
+    | none, _ => .str ((source.selectedText.map SHA256.text).toOption.getD "unavailable")
   if source.payload matches .leanInline _ then return source.document
   return { source.document with path := source.document.path ++ "#selection:" ++ (toJson (
     Vir.nameKey source.destination.realization.node,
@@ -391,6 +397,9 @@ def SourceSelection.rawIssues (source : SourceSelection) (node : Name) : Array D
     if source.context.system.isSome || source.format != Name.mkSimple value.language.key then
       issues := issues.push (issue "source-payload-context" subject "Markup language must agree with its source context")
   | .text .. => pure ()
+  | .externalReference selector =>
+    if blank selector then
+      issues := issues.push (issue "invalid-source-location" subject "External source selector must be non-empty")
   if let some owner := source.ownDocstring then
     unless source.destination.role == some `statement && hasDocstringOwner owner.moduleName owner.canonical do
       issues := issues.push (issue "invalid-own-docstring" subject

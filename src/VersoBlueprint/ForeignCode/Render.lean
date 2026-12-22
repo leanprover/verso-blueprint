@@ -33,6 +33,11 @@ def css : String :=
   margin: 0;
   background: var(--bp-color-surface-muted);
 }
+
+.bp_foreign_source_body {
+  padding: 0.5rem 0.8rem 0.65rem;
+  border-top: 1px solid var(--bp-color-border, #e5e7eb);
+}
 "##
 
 /-- Fallback syntax presentation when no Rosetta analysis bundle is replayed. -/
@@ -43,5 +48,12 @@ def renderFallbackHtml (data : InlineCodeData) : Verso.Output.Html :=
     Lean.Html.element "pre"
       #[("class", s!"bp_external_decl_stmt hl {data.language} block bp_foreign_code")]
       (Lean.Html.element "code" #[] (Lean.Html.text data.raw))
+
+/-- Fallback presentation for an external foreign source directive when no
+Rosetta analysis bundle is replayed. -/
+def renderExternalSourceFallbackHtml (data : ExternalSourceData) : Verso.Output.Html :=
+  Lean.Html.element "pre"
+    #[("class", s!"bp_external_decl_stmt hl {data.language} block bp_foreign_code bp_foreign_source_fallback")]
+    (Lean.Html.element "code" #[] (Lean.Html.text data.targetSummary))
 
 end Informal.ForeignCode

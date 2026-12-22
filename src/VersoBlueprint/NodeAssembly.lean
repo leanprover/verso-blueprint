@@ -39,7 +39,7 @@ private def inferredNodeKind (external : Array ExternalRef) (literate : Array Co
 
 private def occupiesProseOrText : SourceData.ProviderPayload → Bool
   | .prose body => body.hasBody
-  | .ownDocstring _ | .attachedDocstring _ | .namedDocstring _ | .text .. => true
+  | .ownDocstring _ | .attachedDocstring _ | .namedDocstring _ | .text .. | .externalReference _ => true
   | _ => false
 
 /-- Check intent conflicts on authored selectors. Assessment also checks

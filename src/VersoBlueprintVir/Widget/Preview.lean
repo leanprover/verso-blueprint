@@ -200,13 +200,16 @@ private def documentRenderers (base : VersoCast.Renderer.Renderers Verso.Genre.M
     if ext.name == `Informal.Block.informalCode then
       let props ← attrs "blueprint-code" plain
       return some (← jsx%{<div @props={props}>{Js.Array.ofArray (← children.render ())}</div>})
-    if ext.name == `Informal.Block.informalForeignCode || ext.name == `Informal.Block.externalMarkup then
+    if ext.name == `Informal.Block.informalForeignCode ||
+        ext.name == `Informal.Block.informalForeignSource ||
+        ext.name == `Informal.Block.externalMarkup then
       let field := if ext.name == `Informal.Block.externalMarkup then "title" else "displayLanguage"
       let title := (ext.data.getObjValAs? String field).toOption.getD "Source"
       let raw := (ext.data.getObjValAs? String "raw").toOption.getD ""
       let props ← attrs "blueprint-source" plain
+      let body ← children.render ()
       return some (← jsx%{<details @props={props}><summary>{ProofWidgets.Html.text title}</summary>
-        <pre><code>{ProofWidgets.Html.text raw}</code></pre></details>})
+        <pre><code>{ProofWidgets.Html.text raw}</code></pre>{Js.Array.ofArray body}</details>})
     if let some note := placeholder? ext.name then
       let props ← attrs "blueprint-note" plain
       return some (← jsx%{<div @props={props}><span className="vbp-note">{ProofWidgets.Html.text note}</span></div>})
