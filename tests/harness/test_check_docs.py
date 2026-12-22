@@ -151,6 +151,28 @@ class CheckDocsTests(unittest.TestCase):
             self.assertEqual(len(errors), 1, errors)
             self.assertIn("[broken-link] doc/GUIDE.md:5 -> DOES_NOT_EXIST.md", errors[0])
 
+    def test_balanced_parens_html_comment_commands_and_slug_collisions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _minimal_repo(root)
+            _write(root, "doc/Topic_(old).md", "# Old Topic\n")
+            _write(
+                root,
+                "doc/README.md",
+                "# Docs\n\n- [Guide](GUIDE.md)\n- [Old](Topic_(old).md)\n",
+            )
+            _write(
+                root,
+                "doc/GUIDE.md",
+                "# Guide\n\n"
+                "## A\n\n## A\n\n## A-1\n\n"
+                "See [old](Topic_(old).md), [h1](#a), [h2](#a-1), [h3](#a-1-1).\n"
+                "<!-- npm run obsolete and ./scripts/obsolete.sh -->\n\n"
+                "```bash\nnpm run typecheck\n```\n",
+            )
+            errors, _ = check_docs.check_repo(root)
+            self.assertEqual(errors, [])
+
 
 if __name__ == "__main__":
     unittest.main()
