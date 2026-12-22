@@ -6,7 +6,7 @@ Author: Emilio J. Gallego Arias
 
 module
 
-public import VersoBlueprint.Lib.BrowserString
+public import VersoBlueprintRuntime.CodeGroup
 
 public section
 
@@ -20,6 +20,8 @@ Intentionally has zero `Lean.Json` or `Std.HashMap` dependencies so the browser
 -/
 
 namespace VersoBlueprint.Runtime.ManifestPolicy
+
+open Informal.PreviewManifest (EntryKind)
 
 def trim (value : String) : String :=
   Informal.BrowserString.trim value
@@ -41,7 +43,7 @@ def declarationPreviewKey (declaration : String) : String :=
 
 structure EntryMeta where
   key : String
-  targetKind : String
+  targetKind : Option EntryKind
   label : Option String
   authoredLabel : String
   facet : Option String
@@ -53,13 +55,14 @@ deriving Inhabited, BEq
 selected object in place, without copying a manifest or parsing JSON. Keep
 absent labels and facets distinct from explicitly supplied empty strings. -/
 def EntryMeta.read? {m : Type → Type} [Monad m]
-    (string? : String → m (Option String)) (boolean : String → m Bool) :
+    (string? : String → m (Option String)) (boolean : String → m Bool)
+    (kind? : m (Option EntryKind)) :
     m (Option EntryMeta) := do
   let some key ← string? "key" | return none
   if (trim key).isEmpty then return none
   return some {
     key
-    targetKind := (← string? "targetKind").getD ""
+    targetKind := ← kind?
     label := ← string? "label"
     authoredLabel := (← string? "authoredLabel").getD ""
     facet := ← string? "facet"
@@ -82,10 +85,10 @@ def entryMatchesLabel (entry : EntryMeta) (label : String) : Bool :=
   entry.label == some label || entry.authoredLabel == label
 
 def isBlockEntryForLabel (entry : EntryMeta) (label : String) : Bool :=
-  entryMatchesLabel entry label && entry.targetKind == "block"
+  entryMatchesLabel entry label && entry.targetKind == some .block
 
 def isExternalMarkupEntryForLabel (entry : EntryMeta) (label : String) : Bool :=
-  entryMatchesLabel entry label && entry.targetKind == "externalMarkup" && entry.facet == some "statement"
+  entryMatchesLabel entry label && entry.targetKind == some .externalMarkup && entry.facet == some "statement"
 
 /-- Canonical defaults take precedence over authored aliases, regardless of
 manifest order. Among aliases the first default wins. -/
@@ -94,7 +97,7 @@ private def defaultForLabel? (candidates : Array EntryMeta) (label : String) :
   let mut alias? := none
   for entry in candidates do
     unless entry.defaultPreview &&
-        (entry.targetKind == "block" || entry.targetKind == "externalMarkup") do continue
+        entry.targetKind.any (·.isBlueprintNodeTarget) do continue
     if entry.label == some label then return some entry
     if entry.authoredLabel == label && alias?.isNone then alias? := some entry
   return alias?
@@ -169,11 +172,11 @@ private def selectDeclarationM {m : Type → Type} [Monad m]
     (getCandidates : String → m (Array EntryMeta))
     (declaration key : String) : m (Option EntryMeta) := do
   if let some entry ← getByKey key then
-    if entry.targetKind == "leanDecl" then
+    if entry.targetKind == some .leanDecl then
       return some entry
   let candidates ← getCandidates declaration
   return candidates.find? fun entry =>
-    entry.targetKind == "leanDecl" && (entry.label == some declaration || entry.key == key)
+    entry.targetKind == some .leanDecl && (entry.label == some declaration || entry.key == key)
 
 /--
 Single-source declaration resolution parameterized over an O(1) key probe and

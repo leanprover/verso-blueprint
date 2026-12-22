@@ -138,6 +138,10 @@ for (const testCase of fixture.invalidCases) {
   nativeCases.push(testCase);
 }
 
+// Canonical defaults are checked on native production and reads. Direct
+// browser loads of private generated data do not scan semantic fields.
+nativeCases.push(...fixture.invalidDefaults);
+
 for (const testCase of fixture.parityCases) {
   if (testCase.errorIncludes) {
     assert.throws(() => decodeBlueprintManifestFile(testCase.manifest),

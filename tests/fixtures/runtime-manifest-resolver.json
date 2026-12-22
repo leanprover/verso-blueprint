@@ -201,6 +201,22 @@
         ]
       },
       "errorIncludes": "duplicate source document paper"
+    }
+  ],
+  "invalidDefaults": [
+    {
+      "id": "declaration-as-default",
+      "manifest": {"previews": [
+        { "key": "dec", "label": "dec", "targetKind": "leanDecl", "defaultPreview": true, "sourceLocation": { "ok": false } }
+      ]},
+      "errorIncludes": "default preview must identify a node"
+    },
+    {
+      "id": "empty-default-label",
+      "manifest": {"previews": [
+        { "key": "empty", "label": "", "targetKind": "block", "defaultPreview": true, "sourceLocation": { "ok": false } }
+      ]},
+      "errorIncludes": "default preview must identify a node"
     },
     {
       "id": "duplicate-default-preview",
@@ -230,6 +246,18 @@
     }
   ],
   "parityCases": [
+    {
+      "id": "unknown-or-absent-kind-is-not-a-node",
+      "manifest": {"previews": [
+        { "key": "other--statement", "label": "other", "targetKind": "unknown", "sourceLocation": { "ok": false } },
+        { "key": "absent--statement", "label": "absent", "sourceLocation": { "ok": false } }
+      ]},
+      "requests": [
+        { "id": "unknown", "kind": "label", "value": "other" },
+        { "id": "omitted", "kind": "label", "value": "absent" }
+      ],
+      "expected": [{ "ok": false }, { "ok": false }]
+    },
     {
       "id": "duplicate-key-before-duplicate-default",
       "manifest": {

@@ -9,7 +9,7 @@ import VersoBlueprint.Informal.RealizationDisplay
 import Vir.Compiler.Interface.Classify.Core
 import VersoBlueprintVir.ExternalMarkup
 import VersoBlueprint.Lib.HtmlId
-import VersoBlueprintRuntime.CodeGroup
+import VersoBlueprintRuntime.ManifestDefaults
 import VersoBlueprintVir.Resources
 import Lean.Elab.Command
 import Std.Data.HashMap
@@ -739,8 +739,6 @@ public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit :=
       ("manifestResolveDeclaration", toJson "VersoBlueprint.Manifest.resolveDeclaration"),
       ("manifestInspectSource", toJson "VersoBlueprint.Manifest.inspectSource")])]
   writeDataFile dataDir "Commands/blueprint-vir.mjs" ("export default " ++ config.compress ++ ";\n")
-
-deriving instance ToJson, FromJson for EntryKind
 
 /--
 Stable human-facing string form for Blueprint labels.
@@ -1569,7 +1567,7 @@ def Entry.isBlock (entry : Entry) : Bool :=
 
 /-- Whether this manifest entry represents an informal Blueprint node target. -/
 def Entry.isBlueprintNodeTarget (entry : Entry) : Bool :=
-  entry.isBlock || entry.isExternalMarkup
+  entry.targetKind.isBlueprintNodeTarget
 
 /-- Whether this manifest entry represents the statement facet. -/
 def Entry.isStatement (entry : Entry) : Bool :=
@@ -1735,7 +1733,10 @@ private def File.validateNodes (file : File) : Except String Unit := do
     throw "missing or duplicate Blueprint node rows"
   -- SiteNode.row chooses the primary resource. Check the persisted links in
   -- both directions without ranking the available facets again.
+  let mut defaults := {}
   for entry in file.previews do
+    if entry.defaultPreview then
+      defaults ← recordDefault defaults entry.label.toString (some entry.targetKind)
     if entry.isBlueprintNodeTarget && !((index.nodesByLabel.get? entry.label).any (·.primaryKey.isSome)) then
       throw s!"missing primary resource for Blueprint node {entry.label}"
   let unfinished ← Realizations.Assessment.Completion.validateOutstanding file.frontier file.completion
