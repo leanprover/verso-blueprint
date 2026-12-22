@@ -43,7 +43,7 @@ inductive Request where
   | requirement (key : RequirementKey)
   | coverage (key : TranslationKey)
   | correspondence (key : TranslationKey)
-  deriving Ord, BEq, Hashable, Repr, Inhabited
+  deriving Ord, BEq, Hashable, Repr, Inhabited, ToJson, FromJson
 
 @[inline] private def Request.destination? (request : Request) (delivery : Option Name) :
     Option Name :=
@@ -81,7 +81,23 @@ def Outstanding.delivery? (item : Outstanding) : Option Frontier.Delivery :=
 def Outstanding.node? (item : Outstanding) : Option Name :=
   item.request.destination? (item.delivery?.map (·.target.node))
 
-/-- Read the sparse projection saved with the manifest, for CLI queries. -/
+/-- The nodes an unfinished request concerns, each once: its realization's node, or the
+nodes at the semantic ends of its relation and the node its policy delivers to. Wider
+than `node?`, which is only where the request counts. Contextual endpoints supply
+content to a review without being its subject. -/
+def Outstanding.concerns (item : Outstanding) : Array Name :=
+  let subject := match item.request with
+    | .subject subject => subject
+    | .requirement key => key.subject
+    | .coverage key | .correspondence key => .translation key
+  let ends := match subject.realization?, item.relation?, subject.translation? with
+    | some key, _, _ => #[key.node]
+    | none, some row, _ => (Frontier.semanticKeys (row.source ++ row.target)).map (·.node)
+    | none, none, some (.policy obligation) => #[obligation.source.node, obligation.target.node]
+    | none, none, _ => #[]
+  canonical (ends ++ item.node?.toArray)
+
+/-- Read the sparse projection saved with the manifest, for CLI queries and cards. -/
 @[inline] def foldOutstandingM [Monad m] (frontier : Frontier.Snapshot) (init : α)
     (visit : α → Outstanding → m α) : m α := do
   let mut acc := init
@@ -99,6 +115,19 @@ def Outstanding.node? (item : Outstanding) : Option Name :=
     if let some result := detail.correspondence? then
       acc ← visit acc { request := .correspondence row.key, result, relation? := some row }
   return acc
+
+/-- The unfinished requests each node's card lists. A request that concerns two nodes is
+on both, and still counts once. What the heading mark says never removes one. -/
+def outstandingByNode (frontier : Frontier.Snapshot) : Std.HashMap Name (Array Outstanding) :=
+  foldOutstandingM (m := Id) frontier {} fun byNode item =>
+    pure <| item.concerns.foldl (init := byNode) fun byNode label =>
+      byNode.alter label fun found => some ((found.getD #[]).push item)
+
+/-- The unfinished requests on no card, given which nodes have one. Together with the
+cards' lists they are exactly the requests of `foldOutstandingM`. -/
+def outstandingWithoutCard (frontier : Frontier.Snapshot) (hasCard : Name → Bool) : Array Outstanding :=
+  foldOutstandingM (m := Id) frontier #[] fun rest item =>
+    pure <| if item.concerns.any hasCard then rest else rest.push item
 
 /-- Reconcile the sparse export with the totals a reader uses for pagination.
 Count all requests, including those without a page or a node. Only the producer

@@ -347,6 +347,26 @@ Lean callers can build `Frontier.Records` for display or use `snapshot.frontier`
 `Completion.foldOutstandingM`. Check `file.completion` for capture before
 interpreting an empty result.
 
+`Outstanding.concerns` gives the nodes that a request is about: the node of its
+realization, or the semantic ends of its relation and the node that its policy
+delivers to. `Completion.outstandingByNode` groups requests this way for the
+cards, and `Completion.outstandingWithoutCard` returns the rest. A request can
+concern two nodes, or a node other than the one in `node`, which only says
+where it counts. `why-not-complete` still selects by `node`.
+
+`RealizationDisplay.Index.openItems` words the requests of one list for readers
+and adds the project or address to titles that would otherwise be the same.
+When an attached declaration has another type than the expected proposition, its
+`Reason` has the requested proposition in `expected` and the declared type in
+`actual`. Neither says that anything was proved. The check records them in its
+explanation as JSON, with `verdict` set to `wrong-proposition`. Both are empty
+if they cannot be printed differently.
+
+Reasons quote only what a checker reported about the current content. The text of
+a review stays on its evidence, in `note`, and is never read as a result.
+A dependency that could not be selected is recorded with its label in `node`,
+which a `Reason` carries too. Use it instead of parsing an address.
+
 On generation and load, the site checks that each outstanding request is
 unique and unfinished. Satisfied plus outstanding must equal the total for
 the blueprint and each published node with counts. The number of distinct
@@ -463,8 +483,8 @@ from a single query response. Each requirement carries its `ref` (the node, subj
 and name to look it up by; a link's subject is its stable `address`, the first 12
 hex digits of the SHA-256 of its typed key, unique within the site, with its display
 name in `link`), its `status` with prerequisites and `localStatus` on
-its own evidence, `reviewOutOfDate` for a stale selected review, its `reasons`
-with stable diagnostic codes, the `waitsOn` references it is blocked by,
+its own evidence, `reviewOutOfDate` for a stale selected review, its `reasons`,
+the `waitsOn` references it is blocked by,
 `inCycle`, and its `evidence`: what was recorded for
 it, each with its `kind` (`check`, `proof` or `review`), `outcome`, and whether it
 is `current` for the requirement's content and contract, with the registry's
@@ -472,6 +492,11 @@ is `current` for the requirement's content and contract, with the registry's
 reviewer's `note`, and marks the `selected` one; a native check or proof lists the
 `assumptions` (axioms) the checked declaration relies on, as Lean reports them,
 without judging them.
+
+Each reason has a stable diagnostic `code` and a `message`. `node` names the node
+it concerns when that is another one, such as a dependency without Lean code. For
+a declaration of the wrong type, `expected` is the requested proposition and
+`actual` the declared type. These three fields are otherwise empty.
 
 `lake exe vbp query realizations <label> [--full]` returns the node's
 realizations, links, checks and explanations. The default omits document
@@ -491,8 +516,10 @@ and satisfied work. Read `validation.completionState` before interpreting the se
 facet-level `explanations` list. An optional prose facet can report `no-requirements` even when
 the node has met all requested obligations.
 
-Pages and the CLI both compute the facet list with
-`Informal.RealizationDisplay.Node.explanations` on the derived view. Each explanation has the subject (`kind`, `subject`), its
+The CLI computes the facet list with
+`Informal.RealizationDisplay.Node.explanations` on the derived view. A card
+lists requests instead (`Index.openItems`), so the two lists differ, but both
+take their reasons from the same records. Each explanation has the subject (`kind`, `subject`), its
 `standing`, its own `reasons`, the requirements still open in
 `blocking`, and in `causes` the requirements where the chains of what they wait
 on end: requirements whose own evidence fails or that sit in a cycle, possibly

@@ -408,7 +408,7 @@ run_cmd liftTermElabM do
       `RealizationAdapterFixture.identityInvolutive, `RealizationAdapterFixture.conditionalInvolutive] do
     let result ← obtain (← NativeLean.check `adapterFixture (witness name) expected)
     ensure (result.observation.outcome == .failed && result.observation.actualType.isNone &&
-      result.observation.explanation.startsWith "wrong-proposition:")
+      result.observation.explanation.contains "wrong-proposition")
       "True, a different package and a conditional proof cannot satisfy unconditional involution"
   -- Neither alternative is an incomplete theorem. They are complete proofs of
   -- their own full propositions and still cannot establish the selected claim.
@@ -460,8 +460,10 @@ run_cmd liftTermElabM do
   let wrong ← `(term| False)
   let wrongChecked ← obtain (← NativeLean.check `adapterFixture documented.declaration wrong)
   ensure (wrongChecked.observation.outcome == .failed &&
-    wrongChecked.observation.explanation.startsWith "wrong-proposition:")
-    "Wrong expected proposition must fail for its actual checked type"
+    Json.parse wrongChecked.observation.explanation matches .ok (.obj _) &&
+    ((Json.parse wrongChecked.observation.explanation).bind (·.getObjValAs? String "expected")).toOption == some "False" &&
+    ((Json.parse wrongChecked.observation.explanation).bind (·.getObjValAs? String "actual")).toOption.any (·.contains "="))
+    "Wrong expected proposition must fail for its actual checked type and keep both propositions"
   let _ ← obtain (← RealizationAdapterFixture.prepareOwnDocstring
     `adapterFixture `RealizationAdapterFixture.reflexivity)
   let after ← Informal.Environment.getNodeInventory? label

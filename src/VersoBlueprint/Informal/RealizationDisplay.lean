@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Realizations.Records
+import VersoBlueprint.Realizations.Completion
 
 /-!
 A node's realizations and the links between them, shaped for display: cards,
@@ -55,6 +55,10 @@ structure Reason where
   /-- The node a reason concerns, when it is another than the requirement's own,
   such as a dependency without Lean code. -/
   node : String := ""
+  /-- For a declaration of the wrong type, the requested proposition and the declared
+  type. Neither says that anything was proved. -/
+  expected : String := ""
+  actual : String := ""
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
 abbrev Evidence := Frontier.EvidenceRow
@@ -393,24 +397,26 @@ private def Index.ref (index : Index) (key : Realizations.RequirementKey) : Requ
     { key, node, kind := "claim", subject := linkAddress claim.translation, link := display,
       claim := name claim.name, name := title }
 
-/-- The registry's prefix for evidence that does not discharge its requirement. -/
-private def undischargedPrefix : String := "Evidence does not discharge requirement. "
-
 /-- A Lean check's verdict, as its `ProvedStatus.reportJson` explanation gives it,
 in a sentence. -/
 private def verdictSentence? (report : Json) : Option String := do
   let verdict ← (report.getObjValAs? String "verdict").toOption
   let sorries := (report.getObjValAs? (Array Json) "knownSorry").toOption.getD #[]
   let field (entry : Json) (name : String) := (entry.getObjValAs? String name).toOption.getD ""
-  let places := sorries.map fun entry =>
-    let place := match field entry "location" with
-      | "statement" => "its statement"
-      | "proof" => "its proof"
-      | _ => "an unknown place"
-    if field entry "origin" == "dependency" then s!"{place}, through a dependency" else place
+  let place (entry : Json) := match field entry "location" with
+    | "statement" => "its statement"
+    | "proof" => if (report.getObjValAs? Bool "definition").toOption == some true then "its body" else "its proof"
+    | _ => "an unknown place"
+  let places (entries : Array Json) := " and ".intercalate (entries.map place).toList.eraseDups
+  let sentence (found : List String) := s!"Lean found sorry {", and ".intercalate found}."
   match verdict with
   | "incomplete" =>
-    some s!"Lean found sorry in {" and ".intercalate places.toList.eraseDups}."
+    let found := [("direct", "in "), ("dependency", "through a dependency in ")].filterMap fun (origin, how) =>
+      let entries := sorries.filter (field · "origin" == origin)
+      if entries.isEmpty then none else some (how ++ places entries)
+    -- A `sorry` of unknown origin need not be another one than those found.
+    some <| sentence <| if !found.isEmpty then found else
+      [s!"in {if sorries.isEmpty then "an unknown place" else places sorries}, directly or through a dependency"]
   | "unverified" => some "Lean could not verify all of it."
   | "missing" => some "The declaration is missing."
   | "axiom-like" => some "It is axiom-like: it has no body to check."
@@ -421,6 +427,7 @@ reviewer's note, stays on the evidence (`Evidence.note`). -/
 private def unsuitableSentence (code : String) : String :=
   if code == Realizations.DiagnosticCode.staleContent then
     "The selected review was recorded for other content."
+  else if code == Realizations.DiagnosticCode.reviewNotAccepted then "The selected review did not accept it."
   else if code == Realizations.DiagnosticCode.checkNotPassed then "The check did not pass."
   else "Its evidence does not meet it."
 
@@ -429,22 +436,33 @@ dependency selection the dependencies it could not select, as a JSON array of
 diagnostics, and Lean checks their verdict, as a JSON object. Until observations
 carry structured details, read them back here.
 
+Only a checker's report is parsed (`checkerReport?`), and each form only under the code
+that its checker's result has.
+
 Temporary: delete this parsing when checkers record structured details
 (Wave 1 A.1, after N1c PR 2), and build the reasons from that data. -/
 private def diagnosticReasons (d : Frontier.Issue) : Array Reason := Id.run do
   let plain := #[{ code := d.code, message := d.message : Reason }]
-  unless d.message.startsWith undischargedPrefix do return plain
+  unless d.message.startsWith Validation.undischargedMessage do return plain
   let unsuitable := #[{ code := d.code, message := unsuitableSentence d.code : Reason }]
-  let .ok detail := Json.parse (d.message.drop undischargedPrefix.length).toString | return unsuitable
+  let some report := Validation.checkerReport? d.code d.message | return unsuitable
+  let .ok detail := Json.parse report | return unsuitable
   match detail with
   | .arr items =>
+    unless d.code == Realizations.DiagnosticCode.validationUnavailable do return unsuitable
     let nested := items.filterMap fun item => do
       let code ← (item.getObjValAs? String "code").toOption
       let message ← (item.getObjValAs? String "message").toOption
-      let node := (item.getObjValAs? String "subject").toOption.getD ""
+      let node := (item.getObjValAs? Name "node").toOption.map (·.toString (escape := false)) |>.getD ""
       return { code, message, node : Reason }
-    return if nested.isEmpty then plain else nested
-  | report => return match verdictSentence? report with
+    return if nested.isEmpty then unsuitable else nested
+  | report =>
+    let field (name : String) := (report.getObjValAs? String name).toOption.getD ""
+    if field "verdict" == "wrong-proposition" then
+      unless d.code == Realizations.DiagnosticCode.wrongProof do return unsuitable
+      return #[{ code := d.code, message := "The attached declaration has a different type."
+                 expected := field "expected", actual := field "actual" }]
+    return match verdictSentence? report with
     | some message => #[{ code := d.code, message }]
     | none => unsuitable
 
@@ -633,5 +651,163 @@ def Node.explanations (node : Node) : Array Explanation :=
     node.proofTargets.filterMap fun request => do
       let .realization key := request.ref.key.subject | none
       explanation node "proof-target" key.address .missing #[] #[request.toRequirement]
+
+/-! ## Open work
+
+The rows a card lists for the unfinished requests that concern its node. Completion
+owns which requests are open and which nodes they concern (`outstandingByNode`). This
+only puts each one into words, from the same records as the explanations above.
+-/
+
+open Realizations.Assessment.Completion in
+/-- One unfinished request, in readers' terms. -/
+structure OpenItem where
+  /-- The request itself, for joins with completion and the command line. -/
+  request : Request
+  title : String
+  /-- The nodes it concerns, for lists that do not belong to one. -/
+  nodes : Array String := #[]
+  status : Validation.Status
+  reasons : Array Reason := #[]
+  /-- The other nodes where what it waits on is unfinished. -/
+  waitsOn : Array String := #[]
+deriving Inhabited, Repr, BEq, ToJson, FromJson
+
+/-- The nodes as a list names them. Different nodes can read the same. -/
+def OpenItem.nodeCaption (item : OpenItem) : String := ", ".intercalate item.nodes.toList
+
+/-- What a relation asks for: a policy's kind and the facet it wants, such as
+"Formalization (Lean proof)", or an authored link's kind, name and ends. The ends of a
+link within one node, whose card shows the node already, are languages. -/
+private def relationTitle (row : Frontier.RelationIncidence) : String :=
+  let text (n : Name) := n.toString (escape := false)
+  let kind := row.kind.wireName.capitalize
+  match row.key with
+  | .policy obligation =>
+    let facet := if obligation.slot == .statement then "statement" else "proof"
+    s!"{kind} ({(text obligation.target.format).capitalize} {facet})"
+  | .authored _ name =>
+    let ends (endpoints : Array Translations.Endpoint) (label : Realizations.RealizationKey → String) :=
+      ", ".intercalate ((Frontier.semanticKeys endpoints).map label).toList.eraseDups
+    let node := text ∘ Realizations.RealizationKey.node
+    let nodes := (Frontier.semanticKeys (row.source ++ row.target)).map node |>.toList.eraseDups
+    match nodes with
+    | [node] =>
+      -- A link named after its node says nothing more. Any other name stays whole.
+      let name := if text name == node then "" else text name
+      let language (key : Realizations.RealizationKey) := (text key.format).capitalize
+      s!"{if name.isEmpty then kind else s!"{kind} {name}"} ({ends row.source language} → {ends row.target language})"
+    | _ => s!"{kind} {text name}: {ends row.source node} → {ends row.target node}"
+
+private def requirementTitle (requirement : Requirement) : String :=
+  match requirement.kind with
+  | "review" => s!"Review of {requirement.criterion} by {requirement.reviewer}"
+  | "proof" | "proves" => "Requested proof"
+  | _ => s!"Check {requirement.name}"
+
+/-- Split reasons into what to say about the subject, each once, and the nodes it waits
+on. Codes that only follow from another reason, such as the registry's umbrella codes,
+stand in when nothing more precise is known. `validation-unavailable` is one of them
+unless a checker reported what it could not verify. -/
+private def readerReasons (reasons : Array Reason) (waits : Array String) :
+    Array Reason × Array String := Id.run do
+  let umbrella := #[Realizations.DiagnosticCode.objectUnavailable,
+    Realizations.DiagnosticCode.unfinishedPrerequisite, Realizations.DiagnosticCode.validationUnavailable,
+    Realizations.DiagnosticCode.semanticContextUnavailable]
+  let mut kept := #[]
+  let mut waitsOn := waits
+  for reason in reasons do
+    let reported := reason.code == Realizations.DiagnosticCode.validationUnavailable &&
+      reason.message != unsuitableSentence reason.code
+    if umbrella.contains reason.code && !reported then continue
+    let missing := reason.code == Realizations.DiagnosticCode.missingRealization
+    unless reason.node.isEmpty do
+      unless waitsOn.contains reason.node do waitsOn := waitsOn.push reason.node
+      if missing then continue
+    let reason := if missing then { reason with message := "Not written yet." }
+      else if reason.code == Realizations.DiagnosticCode.missingDeclaration then
+        { reason with message := "Its declaration was not found." }
+      else if reason.code == Realizations.DiagnosticCode.noCurrentReview then
+        { reason with message := "It has no current approval." }
+      else reason
+    unless kept.any ({ · with code := reason.code } == reason) do kept := kept.push reason
+  if kept.isEmpty && waitsOn.isEmpty then
+    let precise := reasons.filter (·.code != Realizations.DiagnosticCode.unfinishedPrerequisite)
+    return ((if precise.isEmpty then reasons else precise).toList.eraseDups.toArray, #[])
+  return (kept, waitsOn)
+
+/-- Describe one unfinished request: its subject's own reasons, then those where the
+chains of its open requirements end. An end on another node is what it waits on. -/
+def Index.openItem (index : Index) (item : Realizations.Assessment.Completion.Outstanding) : OpenItem :=
+  let here := item.concerns.map (·.toString (escape := false))
+  let make (title : String) (own : Array Reason) (required : Array Requirement) : OpenItem :=
+    let unfinished := blocking (required ++ item.result.blockedBy.map index.requirement)
+    let known := index.prerequisites (unfinished.map (·.ref.key))
+    let ends := unfinished.filter endsChain ++ causes known unfinished
+    let waits := ends.foldl (init := #[]) fun out requirement =>
+      let node := requirement.ref.node
+      if node.isEmpty || here.contains node || out.contains node then out else out.push node
+    let local_ := ends.filter fun requirement => !waits.contains requirement.ref.node
+    let (reasons, waitsOn) := readerReasons (own ++ local_.flatMap (·.reasons)) waits
+    let reasons := if reasons.isEmpty && waitsOn.isEmpty then
+      (Realizations.canonical item.result.codes).map fun code => { code, message := code } else reasons
+    { request := item.request, title, nodes := here, status := item.result.status, reasons, waitsOn }
+  let relation (key : Realizations.TranslationKey) (judgment : String) (required : Bool) : OpenItem :=
+    match item.relation? <|> index.relations[key]? with
+    | none => make judgment #[] #[]
+    | some row =>
+      let own := reasons (row.issues.filter fun issue => item.result.codes.contains issue.code)
+      let keys := if required then row.required ++ row.claims.flatMap (·.required) else #[]
+      -- A relation can have two open judgments, so name the second one.
+      let both := row.coverageResult.any (·.openReasons?.isSome) && row.correspondenceResult.any (·.openReasons?.isSome)
+      let title := relationTitle row
+      make (if both then s!"{title}, {judgment}" else title) own (keys.map index.requirement)
+  match item.request with
+  | .subject (.realization key) =>
+    match index.models[key]? with
+    | none => make key.address #[] #[]
+    | some row =>
+      let realization := index.realization row
+      make s!"{realization.language.capitalize} {realization.role}" realization.reasons realization.requirements
+  | .subject (.declaration key object) => make s!"{key.address}: {object.native}" #[] #[]
+  | .requirement key =>
+    let requirement := index.requirement key
+    make (requirementTitle requirement) #[] #[requirement]
+  | .subject (.translation key) => relation key "proof" true
+  | .subject (.claim key) => relation key.translation "claim" true
+  | .coverage key => relation key "coverage" false
+  | .correspondence key => relation key "correspondence" true
+
+open Realizations.Assessment.Completion in
+/-- What tells apart two requests that would read the same: the project, and a stable
+address of the subject. -/
+private def Index.identity (index : Index) (request : Request) : String × String :=
+  let subject := match request with
+    | .subject subject => subject
+    | .requirement key => key.subject
+    | .coverage key | .correspondence key => .translation key
+  let (project, address) := match subject.translation?, subject.realization? with
+    | some key, _ => (key.project, linkAddress key)
+    | none, some key => (key.origin, key.address)
+    | none, none => (.anonymous, "")
+  (project.toString (escape := false), match request with
+    | .requirement key => s!"{(index.ref key).name}, {address}"
+    | _ => address)
+
+open Realizations.Assessment.Completion in
+/-- Describe the requests of one list. Titles leave out the project and the address, which
+rarely matter, so requests that would read the same add the first that tells them apart.
+Their nodes do so only in a list that names them (`named`), unlike a card's. -/
+def Index.openItems (index : Index) (items : Array Outstanding) (named : Bool := false) : Array OpenItem :=
+  let shown (row : OpenItem) := (if named then row.nodeCaption else "", row.title)
+  let rows := items.map index.openItem
+  let groups := rows.foldl (init := ({} : Std.HashMap (String × String) (Array (String × String)))) fun groups row =>
+    groups.alter (shown row) fun found => some ((found.getD #[]).push (index.identity row.request))
+  rows.map fun row =>
+    let alike := groups.getD (shown row) #[]
+    if alike.size < 2 then row else
+      let (project, address) := index.identity row.request
+      let byProject := (alike.map (·.1)).toList.eraseDups.length == alike.size
+      { row with title := s!"{row.title} [{if byProject then project else address}]" }
 
 end Informal.RealizationDisplay

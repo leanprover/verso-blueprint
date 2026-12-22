@@ -1,6 +1,7 @@
 import Verso
 import VersoManual
 import VersoBlueprint
+import VersoBlueprint.Realizations.Authoring
 
 open Verso.Genre
 open Verso.Genre.Manual
@@ -121,3 +122,26 @@ Only the proof names the Lean declaration.
 Condition: the named Lean declaration does not exist. Generation warns about
 this block.
 :::
+
+:::theorem "status_proof_attachment_sorry" (parent := "status_group")
+Condition: only the proof names a Lean declaration, and that declaration uses
+`sorry`.
+:::
+
+:::proof "status_proof_attachment_sorry" (lean := "statusSorry")
+The heading and the card's open work both report it.
+:::
+
+:::theorem "status_wrong_expectation" (parent := "status_group") (lean := "statusFullyClosed")
+Condition: the Lean proof is complete, but the project asked for a proof of
+another proposition. The card shows both.
+:::
+
+```internal
+def statusRequested : Prop := statusBase = 2
+
+run_cmd Lean.Elab.Command.liftCoreM do
+  Informal.Realizations.Authoring.configureProject `VisualInspection
+  let node := Lean.Name.mkSimple "status_wrong_expectation"
+  Informal.Realizations.Authoring.expectNative `statusRequestedProof node ``statusRequested
+```

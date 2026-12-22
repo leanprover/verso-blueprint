@@ -8,6 +8,7 @@ import Verso.Output.Html
 import VersoBlueprint.Informal.Block.RelatedPanel
 import VersoBlueprint.Informal.Block.Render
 import VersoBlueprint.Informal.CodeSummary
+import VersoBlueprint.Informal.OpenWork
 import VersoBlueprint.PreviewManifest
 import VersoBlueprint.PreviewManifest.RelatedPanel
 
@@ -82,6 +83,8 @@ structure RenderedContent where
   codeBodies : Array Html := #[]
   /-- Facts about the included code bodies; heading facts come from the project entry. -/
   codeData : Informal.BlockCodeData := {}
+  /-- The card's open work. Slides leave it empty: a slide shows the mark only. -/
+  openWork : Informal.OpenWork.CardList := {}
 
 private def renderRelatedPanel
     (cfg : RelationPanelsConfig)
@@ -119,10 +122,10 @@ private def renderUsesExtra (cfg : RelationPanelsConfig) (entry : Entry) (panels
     (Informal.RelatedPanel.usesPanelConfigForBlock entry.blockData)
     (entryOwner entry) (panels.usesForFacet entry.facet) entry Name.anonymous statusOf
 
-private def renderCodeExtra (entry : Entry) (blockData : Informal.BlockData) :
-    Informal.HeaderExtra :=
+private def renderCodeExtra (entry : Entry) (blockData : Informal.BlockData)
+    (openWork : Informal.OpenWork.CardList) : Informal.HeaderExtra :=
   let parts := Informal.CodeSummary.renderParts
-    blockData { source := entry.codeData } (fun _ => none)
+    blockData { source := entry.codeData } (fun _ => none) openWork.link?
   Informal.HeaderExtra.code parts.codeEntry
 
 private def renderUsedByExtra (cfg : RelationPanelsConfig) (entry : Entry) (panels : Panels)
@@ -136,11 +139,12 @@ private def renderHeaderExtras
     (entry : Entry)
     (blockData : Informal.BlockData)
     (panels : Panels)
-    (statusOf : Informal.RelatedPanel.StatusLookup) :
+    (statusOf : Informal.RelatedPanel.StatusLookup)
+    (openWork : Informal.OpenWork.CardList) :
     Informal.HeaderExtras :=
   Informal.HeaderExtras.forFacet blockData.isProof (renderUsesExtra cfg entry panels statusOf) fun _ => {
     group? := renderGroupExtra? cfg entry panels.group? statusOf
-    code? := some (renderCodeExtra entry blockData)
+    code? := some (renderCodeExtra entry blockData openWork)
     usedBy? := some (renderUsedByExtra cfg entry panels statusOf)
     markup? := Informal.renderExternalMarkupHeaderExtra? entry.externalMarkup
   }
@@ -211,11 +215,11 @@ def renderWithRenderedContent
       context := Informal.InformalBlockRenderContext.forBlock blockData heading
         (proofOf? := some heading.title)
         (titleRowAttrs? := cfg.titleRowAttrs? entry)
-        (headerExtras := renderHeaderExtras cfg.relationPanels entry blockData panels statusOf)
+        (headerExtras := renderHeaderExtras cfg.relationPanels entry blockData panels statusOf content.openWork)
         (sourceRefs := entry.sources)
         (sourceDocuments := cfg.sourceDocuments)
         (folded := blockData.foldInformalShell)
-      content := #[content.body]
+      content := #[content.body, content.openWork.render]
       companionPanels := #[codePanel]
       wrapperClass? := some cfg.wrapperClass
       showHeader := opts.showHeader

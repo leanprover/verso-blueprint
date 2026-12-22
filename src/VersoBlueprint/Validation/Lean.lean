@@ -96,7 +96,11 @@ private def bodyDisposition (status : Data.ProvedStatus) : Outcome × Coverage :
 private def CheckedDeclaration.observation (checked : CheckedDeclaration) (validator : Name)
     (proposition : Bool) (disposition : Option (Outcome × Coverage)) : CheckObservation :=
   let (outcome, coverage, explanation) := match disposition with
-    | some (outcome, coverage) => (outcome, coverage, checked.status.reportJson.compress)
+    | some (outcome, coverage) =>
+      -- A reader calls the body of a theorem its proof, and needs to know which this is.
+      let report := checked.status.reportJson.setObjVal! "definition"
+        (toJson (checked.kind == some .definition))
+      (outcome, coverage, report.compress)
     | none =>
       let reason := if checked.status.isMissing then s!"{DiagnosticCode.missingDeclaration}: no current checked declaration"
         else "unknown-declaration-kind: original declaration kind unavailable"
@@ -239,6 +243,20 @@ private def withGoal (subject : ObjectKey) (expected : TermElabM Expr)
   finally
     saved.restore (restoreInfo := true)
 
+/-- The requested and the declared type, for readers: printed so that they differ, also
+when only an implicit argument does. Empty when no printing shows the difference. This
+never decides whether the types agree. -/
+private def renderMismatch (expected actual : Expr) : MetaM (String × String) := do
+  let print (expected actual : Expr) : MetaM (String × String) :=
+    return ((← ppExpr expected).pretty, (← ppExpr actual).pretty)
+  try
+    let (left, right) ← addPPExplicitToExposeDiff expected actual
+    let short ← print left right
+    if short.1 != short.2 then return short
+    let full ← withOptions (·.setBool `pp.all true) <| print expected actual
+    return if full.1 != full.2 then full else ("", "")
+  catch _ => return ("", "")
+
 private def checkExpected (project : Name) (witness : ObjectKey) (expected : TermElabM Expr)
     (documents : Array DocumentKey) (semantics : SemanticContext)
     (session : Option Data.SorryInspectionSession) : TermElabM (Except Diagnostic Checked) := do
@@ -259,9 +277,12 @@ private def checkExpected (project : Name) (witness : ObjectKey) (expected : Ter
     Meta.check constant
     let actualType ← inferType constant
     unless ← isDefEq actualType proposition do
+      -- The two propositions are for readers. The goal's fingerprint stays the identity.
+      let (expected, actual) ← renderMismatch proposition actualType
+      let explanation := Json.mkObj [("verdict", "wrong-proposition"),
+        ("expected", expected), ("actual", actual)]
       return .ok { goal, semanticContext := context, semanticDiagnostics, observation := {
-        witness, outcome := .failed
-        explanation := "wrong-proposition: checked witness type is not definitionally equal to expectation" } }
+        witness, outcome := .failed, explanation := explanation.compress } }
     let constant ← instantiateMVars constant
     if constant.hasLevelMVar then
       return .error <| issue "open-witness" witness "Witness universe instantiation remains unresolved"

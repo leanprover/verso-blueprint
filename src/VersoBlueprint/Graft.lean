@@ -136,6 +136,7 @@ private def renderManualGraftNode
     Doc.Html.HtmlT Verso.Genre.Manual m Html := do
   let node := placement.config.toNode
   let state ← Doc.Html.HtmlT.state
+  let path := (← Doc.Html.HtmlT.context).path
   match RenderingResolution.facetByKey? state node.key with
   | .error error =>
       Verso.reportError error
@@ -176,6 +177,7 @@ private def renderManualGraftNode
           body
           codeBodies
           codeData := withFacetExternalChecks codeData resolved.data.codeData
+          openWork := .of state path id preview.label preview.facet
         }
         pure <| Informal.Graft.renderNodeWithContent
           { manualManifestRenderConfig id with

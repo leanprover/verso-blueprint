@@ -232,10 +232,9 @@ private def jsTemplate : String := r##"(function () {
       const target = ev.target;
       if (!(target instanceof Element)) return;
       const a = target.closest("a[href]");
-      if (!a) return;
-      const url = new URL(a.getAttribute("href"), window.location.href);
-      if (url.pathname !== window.location.pathname || !url.hash) return;
-      if (decodeURIComponent(url.hash) !== window.location.hash) return;
+      // Following a link to the address already shown fires no `hashchange`. `href` is
+      // resolved against the page's `<base>`, unlike the attribute.
+      if (!a || a.href !== window.location.href) return;
       setTimeout(revealDeclFromHash, 0);
     });
   }

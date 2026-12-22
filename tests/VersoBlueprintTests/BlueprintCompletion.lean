@@ -31,6 +31,8 @@ The ported proposition.
 :::definition "C"
 A note about equality.
 :::
+
+{blueprint_summary}
 :::::::
 
 open Informal.Realizations Informal.Translations Informal.Validation
@@ -80,6 +82,20 @@ private def openRequests (snapshot : Assessment.Snapshot) :
   let sort (pairs : Array (Request × Option Name)) := pairs.qsort fun a b => compare a.1 b.1 == .lt
   return (sort items, sort rows)
 
+/-- The cards' lists, by request, and what no card lists. Neither depends on a mark:
+together they are every unfinished request, each counted once. -/
+private def ensureReconciled (frontier : Frontier.Snapshot) (hasCard : Name → Bool) : TermElabM Unit := do
+  let set (items : Array Outstanding) : Std.HashSet Request := .ofArray (items.map (·.request))
+  let all := outstanding frontier
+  let cards := (outstandingByNode frontier).toArray.filter (hasCard ·.1)
+  for (label, items) in cards do
+    ensure ((set items).size == items.size) s!"The card of {label} lists a request twice"
+  let listed := set (cards.flatMap (·.2))
+  let rest := set (outstandingWithoutCard frontier hasCard)
+  ensure (listed.all (!rest.contains ·) && listed.size + rest.size == all.size &&
+      all.all fun item => listed.contains item.request || rest.contains item.request)
+    "The cards and the remainder must be exactly the unfinished requests"
+
 -- One pending review, two checked statements and one contextual endpoint.
 run_cmd liftTermElabM do
   let .ok snapshot ← Assessment.run | throwError "Could not assess the port"
@@ -96,6 +112,31 @@ run_cmd liftTermElabM do
       row.request == request && row.node?.isNone && row.result.status == .pending &&
       row.result.codes.contains "no-current-review"))
     "A relation destination must not claim a project-wide review in the site projection"
+  let cards := outstandingByNode frontier
+  let on (label : Name) := (cards.getD label #[]).map (·.request)
+  ensure (on `A == #[request] && on `B == #[request] && on `C == #[])
+    "The review concerns the nodes at both semantic ends, and not the contextual one"
+  ensure ((outstandingWithoutCard frontier (· == `A)).isEmpty &&
+      (outstandingWithoutCard frontier (· == `C)).map (·.request) == #[request])
+    "A request stays on the remainder only while none of its nodes has a card"
+  for hasCard in #[fun _ => true, fun _ => false, (· == `A), (· == `C)] do
+    ensureReconciled frontier hasCard
+  -- A link between two nodes names them. A link within a node names its languages, and
+  -- its own name, unless that is just the node's label.
+  let #[open_] := outstanding frontier | throwError "Expected one outstanding review"
+  let some row := open_.relation? | throwError "Expected the review's relation"
+  let .authored project _ kind source _ delivery := row.spec | throwError "Expected the authored port"
+  let display := RealizationDisplay.Index.ofRecords frontier.toRecords
+  let shown (name : Name) (target : RealizationKey) := display.openItem { open_ with
+    relation? := some { row with spec := .authored project name kind source #[⟨target, .semantic⟩] delivery } }
+  let rocq := { stmt `A with format := `rocq }
+  ensure ((shown `port (stmt `B)).title == "Correspondence port: A → B" &&
+      (shown `port rocq).title == "Correspondence port (Lean → Rocq)" &&
+      (shown `A rocq).title == "Correspondence (Lean → Rocq)" &&
+      (shown `A.interface rocq).title == "Correspondence A.interface (Lean → Rocq)")
+    s!"Wrong link titles: {(shown `port rocq).title}, {(shown `A.interface rocq).title}"
+  ensure ((shown `port (stmt `B)).reasons.map (·.message) == #["It has no current approval."])
+    s!"Wrong reasons: {repr (shown `port (stmt `B)).reasons}"
   let progress := projected.progress
   ensure ((validateOutstanding frontier (some progress)).toOption.any (·.isEmpty))
     "A project-only request must not contribute to any node count"
@@ -192,6 +233,34 @@ run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
   unless route.action == .createTarget proof && route.path.isEmpty do
     throw <| IO.userError "The requested proof must be reachable at its own key before a witness exists"
 
+  -- Each card lists the shared review and links to it. The context shows no list, and
+  -- nothing is left for the summary.
+  let html ← IO.FS.readFile (output / "html-multi" / "index.html")
+  let occurrences (text : String) := (html.splitOn text).length - 1
+  let reviewRow := "Correspondence port: A → B"
+  unless occurrences "class=\"bp_open_work\"" == 2 && occurrences reviewRow == 2 &&
+      occurrences "Review of fidelity by Alice" == 0 &&
+      occurrences "--open-work\"" == 4 && occurrences "Requested proof:" == 1 do
+    throw <| IO.userError s!"Wrong open work on the port's cards: {occurrences "class=\"bp_open_work\""} lists, {occurrences reviewRow} reviews, {occurrences "--open-work\""} addresses"
+
+  let summaryPage (site : System.FilePath) := IO.FS.readFile (site / "html-multi" / "Blueprint-Summary" / "index.html")
+  if (← summaryPage output).contains "Open work without a card" then
+    throw <| IO.userError "The cards list all the port's work, so the summary must not"
+
+  -- Without the pages of A and B, the summary lists their work and names them.
+  let context := { book.toPart with content := book.toPart.content.extract 2 book.toPart.content.size }
+  let cfg := { config with destination := output / "context" }
+  let (messages, code) ← IO.FS.withIsolatedStreams <|
+    PreviewManifest.blueprintMainWithPreviewData context [] (by exact extension_impls%)
+      (config := cfg) (model := model)
+  unless code == 0 do throw <| IO.userError s!"Could not render the context: {messages}"
+  let html ← IO.FS.readFile (cfg.destination / "html-multi" / "index.html")
+  let some rest := ((← summaryPage cfg.destination).splitOn "Open work without a card (2)")[1]?
+    | throw <| IO.userError "The summary must list the two requests that no card shows"
+  unless !html.contains "class=\"bp_open_work\"" && rest.contains "A, B</code>" &&
+      rest.contains reviewRow && rest.contains "A</code>" && rest.contains "Requested proof:" do
+    throw <| IO.userError "The summary must name the nodes of the work it lists"
+
   -- Publish the source page alone. Neither the context nor the target has
   -- a page, but both must retain their exact addresses and endpoint roles.
   let excerpt := { book.toPart with content := book.toPart.content.extract 0 1 }
@@ -252,6 +321,16 @@ run_cmd liftTermElabM do
   let (items, rows) ← openRequests snapshot
   ensure (openRows.size == expected.size && items == rows)
     "The frontier must include every unfinished request exactly once"
+  for hasCard in #[fun _ => true, (· == `unrelated), (· == `matching)] do ensureReconciled frontier hasCard
+  -- The two judgments on one wrong witness are separate rows, and both propositions show.
+  let display := RealizationDisplay.Index.ofRecords frontier.toRecords
+  let shown := ((outstandingByNode frontier).getD `unrelated #[]).map display.openItem
+  let key := { stmt `unrelated with role := `proof }
+  ensure (shown.map (·.request) == #[.subject (.realization key), .requirement (.named (.realization key) `expectedProof)])
+    s!"Expected both judgments on the wrong witness: {shown.map (·.title)}"
+  ensure (shown.all fun item => item.reasons.any fun reason =>
+      reason.expected.contains "n + 1" && reason.actual == "True")
+    s!"A wrong witness must keep the requested proposition and the declared type: {repr (shown.map (·.reasons))}"
 
 -- Options select the policies for a build. Replaying under those same
 -- policies must reproduce the selected work, including the project default.
@@ -266,5 +345,25 @@ run_cmd liftTermElabM <| withOptions (·.erase `verso.blueprint.policies) do
   ensure (!policies.isEmpty && fresh.completionItems.any (·.policy.isSome) &&
       replay.completionItems == fresh.completionItems)
     "Configured replay and a fresh assessment selected different work"
+
+-- A dependency nobody has formalized is named by its whole label, even one that reads
+-- like a path. The record of the failure carries the label, so no reader parses it.
+#docs (Manual) dependency "Dependency" :=
+:::::::
+:::definition "area/topic/plan/step"
+A definition in prose.
+:::
+:::::::
+
+@[blueprint "waiting" (uses := ["area/topic/plan/step"])]
+theorem waiting : True := True.intro
+
+run_cmd liftTermElabM do
+  let .ok snapshot ← Assessment.run | throwError "Could not assess the dependency"
+  let (_, frontier, _) := snapshot.completionWithFrontier
+  let display := RealizationDisplay.Index.ofRecords frontier.toRecords
+  let shown := ((outstandingByNode frontier).getD `waiting #[]).map display.openItem
+  ensure (!shown.isEmpty && shown.all (·.waitsOn == #["area/topic/plan/step"]))
+    s!"Expected the theorem to wait on the definition: {repr shown}"
 
 end BlueprintCompletion

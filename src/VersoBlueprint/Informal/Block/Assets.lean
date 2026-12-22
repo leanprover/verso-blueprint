@@ -484,6 +484,53 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   line-height: 1.45;
 }
 
+.bp_code_summary_open_work {
+  display: inline-block;
+  margin-top: 0.35rem;
+  font-size: 0.82rem;
+}
+
+.bp_open_work {
+  margin-top: 0.6rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--bp-color-border-soft);
+  color: var(--bp-color-text-subtle);
+  font-size: 0.8rem;
+  font-style: normal;
+  line-height: 1.45;
+}
+
+.bp_open_work_title {
+  width: fit-content;
+  cursor: pointer;
+  font-weight: 600;
+  scroll-margin-top: 5rem;
+}
+
+.bp_open_work_list {
+  margin: 0.1rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bp_open_work_item {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.bp_open_work_name {
+  color: var(--bp-color-text);
+}
+
+.bp_open_work_node {
+  margin-right: 0.35rem;
+}
+
+.bp_open_work_proposition {
+  display: block;
+  padding-left: 1rem;
+}
+
 .bp_code_summary_status_mark {
   flex: none;
   display: inline-flex;

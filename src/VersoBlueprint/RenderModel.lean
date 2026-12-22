@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprint.Commands.Graph
 import VersoBlueprint.Commands.Summary
 import VersoBlueprint.ExternalRefSnapshot
+import VersoBlueprint.Informal.OpenWork
 import VersoBlueprint.Math
 import VersoBlueprint.Realizations.Assessment
 import VersoBlueprint.TraversalIndex
@@ -110,6 +111,7 @@ def RenderModel.install (model : RenderModel) (state : TraverseState) : Traverse
   let state := TraversalIndex.RenderOverviews.saveData state `summary model.summary
   let state := TraversalIndex.RenderOverviews.saveData state `completion model.summary.completion
   let state := TraversalIndex.RenderOverviews.saveData state `frontier model.frontier
+  let state := OpenWork.install state model.frontier
   TraversalIndex.RenderOverviews.saveData state `realizationDocuments model.realizationDocuments
 
 /-- Use Verso's initialization boundary for HTML, TeX and previews. -/
