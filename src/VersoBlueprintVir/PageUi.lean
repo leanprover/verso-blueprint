@@ -51,6 +51,7 @@ def mountPageController (bridgeObj : @& Js.Object) : DomM PageController := do
 
 def PageController.dispose (ctrl : PageController) : DomM Unit := do
   try
+    ctrl.typed.bridge.lifetime.abort
     if let some inlineCtrl := ctrl.inline? then
       inlineCtrl.dispose
     ctrl.relations.dispose

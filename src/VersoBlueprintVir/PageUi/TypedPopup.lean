@@ -184,28 +184,29 @@ private def loadDeclRows (bridge : HostBridge)
   if promises.isEmpty then
     return ← onDone (← loadedRows? items #[])
   let allProm ← Js.Promise.all (← Js.Array.ofArray promises)
-  discard <| DomM.onSettled allProm
+  discard <| bridge.onSettled allProm
     (onFulfilled := fun results => do
       if ← isCurrent then onDone (← loadedRows? items (← Js.Array.toLeanArray results)))
     (onRejected := fun _ => do
       if ← isCurrent then onDone none)
 
-private def loadBody
+private def loadBody (bridge : HostBridge)
     (loadChunk : Js.Function3 Js.String Js.String Js.Any (Js.Promise Js.Any))
     (isCurrent : DomM Bool)
     (loc : ChunkLocator)
     (onDone : Option (Array ManualBlock) → DomM Unit) : DomM Unit := do
   let prom ← requestChunk loadChunk VersoBlueprint.previewBodyStore loc
-  discard <| DomM.onSettled prom
+  discard <| bridge.onSettled prom
     (onFulfilled := fun result => do
       if ← isCurrent then onDone (← loadedBody? result loc))
     (onRejected := fun _ => do
       if ← isCurrent then onDone none)
 
 /-- Run `onReady` once the page's React host is ready, `onFail` if it cannot load. -/
-private def whenReactHostReady (ensureHost : Js.Function0 (Js.Promise Js.Any)) (isCurrent : DomM Bool)
+private def whenReactHostReady (bridge : HostBridge)
+    (ensureHost : Js.Function0 (Js.Promise Js.Any)) (isCurrent : DomM Bool)
     (onReady onFail : DomM Unit) : DomM Unit := do
-  discard <| DomM.onSettled (← ensureHost.call)
+  discard <| bridge.onSettled (← ensureHost.call)
     (onFulfilled := fun _ => do if ← isCurrent then onReady)
     (onRejected := fun _ => do if ← isCurrent then onFail)
 
@@ -266,8 +267,8 @@ def TypedPreviews.resolve
     if ← isCurrent then
       display (.inr (if html.isEmpty then unavailablePreviewHtml lookupKey else html)) title
       onCommitted
-  let fallback : DomM Unit :=
-    bridge.resolvePreviewAsync lookupKey
+  let fallback : DomM Unit := do
+    discard <| bridge.onSettled (← bridge.resolvePreview.call (← jsStr lookupKey))
       (fun result => do
         let title ← match ← jsFieldOpt result "manifestEntry" with
           | some entry => pure (Informal.BrowserString.trim (← jsStringField entry "title"))
@@ -276,11 +277,11 @@ def TypedPreviews.resolve
           showHtml (← jsStringField result "html") title
         else if showBodyless || (← jsStringField result "reason") != "semantic-preview-body-missing" then
           showHtml (← jsStringField result "diagnosticHtml") title)
-      (showHtml "" "")
+      (fun _ => showHtml "" "")
   match bridge.loadManifestEntry?, bridge.loadChunk?, bridge.ensureReactHost? with
   | some loadManifest, some loadChunk, some ensureHost =>
     let entryProm ← loadManifest.call (← jsStr lookupKey)
-    discard <| DomM.onSettled entryProm
+    discard <| bridge.onSettled entryProm
       (onFulfilled := fun entry => do
         if !(← isCurrent) then return ()
         if !(← jsIsPresent entry) then
@@ -297,13 +298,13 @@ def TypedPreviews.resolve
         let some items ← (if group then groupPanels? bridge entry else readRows entry)
           | return ← showHtml "" title
         if !items.isEmpty then
-          return ← whenReactHostReady ensureHost isCurrent (onFail := showHtml "" title) do
+          return ← whenReactHostReady bridge ensureHost isCurrent (onFail := showHtml "" title) do
             loadDeclRows bridge loadChunk isCurrent items fun
               | some rows => render fun cast => renderDeclList cast rows panelKey
               | none => showHtml "" title
         if let some loc ← decodeTypedBody? entry then
-          return ← whenReactHostReady ensureHost isCurrent (onFail := showHtml "" title) do
-            loadBody loadChunk isCurrent loc fun
+          return ← whenReactHostReady bridge ensureHost isCurrent (onFail := showHtml "" title) do
+            loadBody bridge loadChunk isCurrent loc fun
               | some blocks => render fun cast => cast.renderBlocks blocks
               | none => showHtml "" title
         fallback)

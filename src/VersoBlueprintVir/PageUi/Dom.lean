@@ -29,6 +29,8 @@ open VersoBlueprint.Runtime.PopupPlacement
 
 /-- Browser services supplied when mounting the page controller. -/
 structure HostBridge where
+  /-- Page lifetime, independent of individual surface requests. -/
+  lifetime : AbortController
   /-- `resolvePreview(key)` -> `Promise<BlueprintPreviewResult>` -/
   resolvePreview : Js.Function1 Js.String (Js.Promise Js.Any)
   /-- `renderHtmlInto(target, html, opts)` -/
@@ -187,6 +189,7 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
     else
       return none
   return {
+    lifetime := ← AbortController.create
     resolvePreview := ← getFn "resolvePreview"
     renderHtmlInto := ← getFn "renderHtmlInto"
     hydrate := ← getFn "hydrate"
@@ -198,12 +201,15 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
     resolveMathComponent? := ← getFnOpt "resolveMathComponent"
   }
 
-def HostBridge.resolvePreviewAsync (bridge : HostBridge) (lookupKey : String)
-    (onFulfilled : Js.Any → DomM Unit) (onRejected : DomM Unit) : DomM Unit := do
-  let prom ← bridge.resolvePreview.call (← jsStr lookupKey)
-  let okCb ← Js.Function.ofLeanVoid fun res => (onFulfilled res).toRuntime
-  let errCb ← Js.Function.ofLeanVoid fun _ => onRejected.toRuntime
-  discard <| Js.Promise.thenVoidWithRejection prom okCb errCb
+/-- Guard both native callbacks before entry into Lean. Keep the native chain
+so a live callback exception still rejects it. Surface freshness is separate. -/
+def HostBridge.onSettled (bridge : HostBridge) {α : Type} [JsHandleView α]
+    (promise : Js.Promise α) (onFulfilled : α → DomM Unit) (onRejected : Js.Any → DomM Unit) :
+    DomM (Js.Promise Js.Undefined) := do
+  let signal ← bridge.lifetime.getSignal
+  promise.thenVoidWithRejection
+    (← signal.unlessAborted (← DomM.domCallback onFulfilled))
+    (← signal.unlessAborted (← DomM.domCallback onRejected))
 
 def setAttr (el : @& Element) (name value : String) : DomM Unit := do
   el.setAttribute (← jsStr name) (← jsStr value)

@@ -98,6 +98,56 @@ def test_vir_client_matches_native_and_disposes(page, vir_client_site):
     assert result["disposed"]
 
 
+@pytest.mark.parametrize("outcome", ["fulfill", "reject"])
+def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page, vir_client_site, outcome):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async outcome => {
+        const client = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
+        const {program} = await client.getBlueprintProgram();
+        const panel = document.createElement('div');
+        panel.innerHTML = '<div class="bp_preview_panel_title"></div><div class="bp_preview_panel_body"></div>';
+        document.body.append(panel);
+
+        function request() {
+            let settle, chain;
+            let reads = 0, renders = 0;
+            const promise = new Promise((resolve, reject) => {
+                settle = () => outcome === 'reject' ? reject(Error('load failed')) :
+                    resolve({get ok() { reads++; return true; }, html: 'ok'});
+            });
+            // Observe the actual chain returned by the native Promise binding.
+            promise.then = (...args) => chain = Promise.prototype.then.call(promise, ...args);
+            const controller = program.call('VersoBlueprint.PageUi.mountPage', {
+                resolvePreview: () => promise,
+                renderHtmlInto() { renders++; throw Error('live render failure'); },
+                hydrate() {}
+            });
+            controller.createSurface({panel}).showPreview({previewKey: 'example'});
+            if (!chain) throw Error('No preview callback was installed');
+            return {controller, async finish() {
+                settle();
+                try { await chain; return {reads, renders}; }
+                catch (error) { return {reads, renders, error: String(error)}; }
+            }};
+        }
+
+        const previous = request();
+        previous.controller.dispose();
+        const disposedPage = await previous.finish();
+        const pending = request();
+        const current = request();
+        window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}));
+        window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
+        const live = await current.finish();
+        client.disposeBlueprintProgram();
+        const retired = await pending.finish();
+        return {disposedPage, live, retired};
+    }""", outcome)
+    assert result["disposedPage"] == result["retired"] == {"reads": 0, "renders": 0}
+    assert result["live"]["renders"] == 1
+    assert "live render failure" in result["live"]["error"]
+
+
 def test_vir_selector_is_lazy_shared_and_disposed(page, vir_client_site):
     requests = []
     page.on("request", lambda request: requests.append(request.url))

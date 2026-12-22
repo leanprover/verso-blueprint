@@ -39,7 +39,8 @@ def test_typed_popup_empty_project_prelude_overrides_page(declaration_page, exte
     panel = declaration_page.locator("#bp-inline-preview-panel")
     # KaTeX records the full input (including any injected macros) in MathML.
     annotation = panel.locator('[data-verso-math-mode] annotation[encoding="application/x-tex"]').first
-    expect(annotation).to_have_text("n + 1", timeout=15000)
+    annotation.wait_for(state="attached", timeout=15000)
+    assert annotation.text_content() == "n + 1"
 
 
 @pytest.mark.parametrize("failure", [
@@ -71,9 +72,9 @@ def test_declaration_popup_load_failure_shows_diagnostic_without_cache(page, dec
 
     declaration_trigger.hover()
     panel = page.locator("#bp-inline-preview-panel")
-    expect(panel).to_be_visible(timeout=15000)
+    panel.wait_for(state="visible", timeout=15000)
     message = panel.locator('.bp_preview_message[data-bp-preview-message="error"]')
-    expect(message).to_be_visible(timeout=15000)
+    message.wait_for(state="visible", timeout=15000)
     expect(message).to_contain_text("Preview unavailable")
     expect(message).to_contain_text(key)
     expect(panel.locator("li.bp_external_decl_item")).to_have_count(0)
