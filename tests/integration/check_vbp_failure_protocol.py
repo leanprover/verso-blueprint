@@ -52,6 +52,20 @@ def main : IO Unit := blueprintMain
 """
 
 
+def fixture_env() -> dict[str, str]:
+    """Keep Git and Lake independent of the caller's repository, ignores and status settings."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_CONFIG_NOSYSTEM="1",
+        # Git also looks for a default ignore file under XDG_CONFIG_HOME.
+        GIT_CONFIG_COUNT="1",
+        GIT_CONFIG_KEY_0="core.excludesFile",
+        GIT_CONFIG_VALUE_0=os.devnull,
+    )
+    return env
+
+
 def write_project(
     root: Path,
     name: str,
@@ -76,6 +90,7 @@ def assert_build_failure(
     result = subprocess.run(
         [str(LEAN_LOW_PRIORITY), "lake", "env", str(VBP), "build"],
         cwd=project,
+        env=fixture_env(),
         check=False,
         text=True,
         capture_output=True,
@@ -290,8 +305,12 @@ def main() -> int:
             alt_tmp = root / "alt-tmp"
             alt_tmp.mkdir()
 
-            subprocess.run(["git", "init", "-q"], cwd=post_fail, check=True)
-            (post_fail / ".git/info/exclude").write_text(
+            subprocess.run(
+                ["git", "init", "-q", "--template="], cwd=post_fail, env=fixture_env(), check=True,
+            )
+            exclude = post_fail / ".git/info/exclude"
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            exclude.write_text(
                 "/.lake/\n/lakefile.toml\n/lean-toolchain\n/lake-manifest.json\n"
                 "/PostRenderMain.lean\n/mode.txt\n/_out/\n/site/\n/single-site/\n",
                 encoding="utf-8",
@@ -300,7 +319,7 @@ def main() -> int:
             def run_vbp_build(mode: str, output_arg: str | None = None, *,
                               shadow_env: bool = False, expected_status: str = "") -> subprocess.CompletedProcess[str]:
                 (post_fail / "mode.txt").write_text(mode, encoding="utf-8")
-                env = dict(os.environ)
+                env = fixture_env()
                 if shadow_env:
                     env["TMPDIR"] = str(alt_tmp)
                     env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
@@ -315,7 +334,8 @@ def main() -> int:
                     text=True,
                     capture_output=True,
                 )
-                if result.returncode in (0, 17) and f"git-status={json.dumps(expected_status)}" not in result.stdout.splitlines():
+                expected_line = f"git-status={json.dumps(expected_status)}"
+                if result.returncode in (0, 17) and expected_line not in result.stdout.splitlines():
                     raise SystemExit(f"unexpected generator Git status for {mode}: {result.stdout}")
                 return result
 
@@ -500,6 +520,7 @@ def main (args : List String) : IO UInt32 := do
             r_cold_lock = subprocess.run(
                 [str(LEAN_LOW_PRIORITY), "lake", "env", str(VBP), "build", "--output", "École"],
                 cwd=cold_lock_project,
+                env=fixture_env(),
                 check=False,
                 text=True,
                 capture_output=True,
@@ -522,6 +543,7 @@ def main (args : List String) : IO UInt32 := do
                 [str(LEAN_LOW_PRIORITY), "lake", "lean", "ColdLockMain.lean",
                  "--", "--run", "ColdLockMain.lean", "--direct"],
                 cwd=cold_lock_project,
+                env=fixture_env(),
                 text=True,
                 capture_output=True,
                 timeout=90,
@@ -553,7 +575,7 @@ def main (args : List String) : IO UInt32 := do
                         (root / "missing.handoff.json", "missing route handoff file"),
                         (bad_handoff, "cannot read route handoff"),
                     ):
-                        env = dict(os.environ)
+                        env = fixture_env()
                         env["VBP_ROUTE_HANDOFF_FILE"] = str(handoff_target)
                         res = subprocess.run(
                             [

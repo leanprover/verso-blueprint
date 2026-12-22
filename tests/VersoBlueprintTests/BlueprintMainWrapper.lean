@@ -474,6 +474,25 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
       (← IO.FS.readFile (html / "notes")) == "user" do
     throw <| IO.userError "Linked marker allowed replacement"
 
+-- Give Git a visible work tree even when the test runs under an ignored .lake/.
+private def checkRecoveryVisibility (backup : System.FilePath) (page : String) : IO Unit := do
+  let some stage := backup.parent | throw <| IO.userError "Missing recovery stage"
+  let some root := stage.parent | throw <| IO.userError "Missing stage parent"
+  let some name := stage.fileName | throw <| IO.userError "Missing stage name"
+  IO.FS.withTempDir fun repo => do
+    let repo ← IO.FS.realPath repo
+    let path ← IO.getEnv "PATH"
+    let git (args : Array String) := IO.Process.run {
+      cmd := "git", args, cwd := some root, inheritEnv := false
+      env := #[("PATH", path), ("GIT_CONFIG_NOSYSTEM", some "1")] }
+    discard <| git #["init", "-q", "--template=", repo.toString]
+    let status ← git #[s!"--git-dir={repo / ".git"}", s!"--work-tree={root}",
+      "status", "--porcelain", "-uall", "--", name]
+    let rows := status.splitOn "\n" |>.filter (· != "")
+    let backupPrefix := s!"?? {name}/old/"
+    unless rows.contains (backupPrefix ++ page) && rows.all (·.startsWith backupPrefix) do
+      throw <| IO.userError s!"Expected only recovery files in Git status, got {status}"
+
 -- Fail the last installation after two replacements. With a second fault
 -- during recovery, preserve that backup and still restore the first format.
 #eval show IO Unit from do
@@ -486,6 +505,8 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
         IO.FS.writeFile (stage / name / "value") value
       return 0
     discard <| VersoBlueprint.OutputTransaction.run site (write "old")
+    if (← (site / ".gitignore").pathExists) || (← (site / "html-multi" / ".gitignore").pathExists) then
+      throw <| IO.userError "Published the staging ignore file with the site"
     let value (dir : System.FilePath) := IO.FS.readFile (dir / "value")
     let recovery ← IO.mkRef (none : Option System.FilePath)
     let rename (source target : System.FilePath) := do
@@ -513,6 +534,7 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
           message.contains "occupied" && (← value (site / "html-single")) == "new" &&
           (← value (stage / "old" / "html-single")) == "old" do
         throw <| IO.userError s!"Failed recovery lost diagnostics or the backup: {message}"
+      checkRecoveryVisibility (stage / "old") "html-single/value"
     else
       unless (← value (site / "html-single")) == "old" && !(← stage.pathExists) do
         throw <| IO.userError s!"Incomplete rollback: {message}"
@@ -527,6 +549,8 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
       IO.FS.writeFile (stage / "index.html") "original"
       return 0
     discard <| VersoBlueprint.OutputTransaction.run deck write (deck := true)
+    if ← (deck / ".gitignore").pathExists then
+      throw <| IO.userError "Published the staging ignore file with the deck"
     let backup ← IO.mkRef (none : Option System.FilePath)
     let rename (source target : System.FilePath) := do
       if source == deck then backup.set (some target)
@@ -543,6 +567,7 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
         (← deck.pathExists) != failRecovery && (!failRecovery || message.contains old.toString) &&
         (← IO.FS.readFile (restored / "index.html")) == "original" do
       throw <| IO.userError s!"Lost deck after failed install: {message}"
+    if failRecovery then checkRecoveryVisibility old "index.html"
 
 -- Reclaim interrupted renders only for the locked destination. Keep any backup.
 #eval show IO Unit from do

@@ -338,6 +338,11 @@ Work:
    references and the root and standalone-project Lake input declarations
 4. retire the local artifact-cache wrapper once UPC-0021's Lake-native,
    workspace-local configuration and administration surface is available
+5. follow up on #679 with interrupted-build cleanup tests. A first build can
+   leave a hidden stage above the directory used by a retry if the output
+   parent appears between runs. Cover interruption before the ownership marker
+   is written too. Reclaim only stages proven to belong to the locked
+   destination and preserve every `old/` recovery backup.
 
 ### Validation and Reference Catalogs
 

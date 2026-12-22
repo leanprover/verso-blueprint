@@ -2255,10 +2255,16 @@ Argument errors exit with code 2 before loading the project or generated data.
 generator a fresh output directory and publishes the result only after the
 generator exits successfully. A failed rebuild leaves the last successful site
 available, including when a project check fails after rendering. Only requested
-formats change. The generator stages output beside the destination and uses
-renames to publish it. Use a writable parent on the same filesystem with
-enough space for both copies. For a mounted volume, choose a subdirectory of
-the volume as the output path.
+formats change. The generator stages output in the nearest existing parent
+directory and uses renames to publish it. That directory must be writable and
+on the same filesystem as the destination, with enough space for both copies.
+For a mounted volume, choose a subdirectory of the volume as the output path.
+
+During generation, ordinary `git status` ignores the temporary build files.
+The project's ignore rules still govern published output. If rollback fails,
+use the recovery path in the error message to find the backup. Git may hide
+it if an ancestor directory is ignored.
+
 Use `vbp serve` to preview a site across rebuilds. A server started with its
 working directory inside a replaced HTML directory may need restarting.
 
