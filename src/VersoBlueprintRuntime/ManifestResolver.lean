@@ -121,10 +121,11 @@ private def isObject : Json → Bool
 private def field? (json : Json) (name : String) : Option Json :=
   json.getObjVal? name |>.toOption
 
+private def stringField? (json : Json) (name : String) : Option String :=
+  (field? json name).bind (·.getStr?.toOption)
+
 private def stringField (json : Json) (name : String) : String :=
-  match field? json name with
-  | some (.str value) => value
-  | _ => ""
+  (stringField? json name).getD ""
 
 private def boolField (json : Json) (name : String) : Bool :=
   match field? json name with
@@ -153,24 +154,14 @@ private def unavailableSourceLocation (message : String) : Json :=
 
 private structure Entry where
   raw : Json
-  key : String
-  targetKind : String
-  label : String
-  authoredLabel : String
-  facet : String
-  defaultPreview : Bool
-  href : String
+  metadata : ManifestPolicy.EntryMeta
   sourceLocation : Json
 deriving Inhabited
 
-private structure SourceDocument where
-  raw : Json
-deriving Inhabited
-
 private structure Index where
-  entriesByLabel : Std.HashMap String (Array Entry) := {}
+  entriesByLabel : Std.HashMap String (Array ManifestPolicy.EntryMeta) := {}
   entriesByKey : Std.HashMap String Entry := {}
-  sourceDocumentsById : Std.HashMap String SourceDocument := {}
+  sourceDocumentsById : Std.HashMap String Json := {}
 deriving Inhabited
 
 /--
@@ -187,9 +178,8 @@ structure PreparedManifest where
 private def decodeEntry (raw : Json) (index : Nat) : Except String Entry := do
   if !isObject raw then
     throw s!"Blueprint manifest entry {index} must be an object"
-  let key := trim (stringField raw "key")
-  if key.isEmpty then
-    throw s!"Blueprint manifest entry {index} is missing key"
+  let some metadata := ManifestPolicy.EntryMeta.read? (m := Id) (stringField? raw) (boolField raw)
+    | throw s!"Blueprint manifest entry {index} is missing key"
   let sourceLocation ←
     match field? raw "sourceLocation" with
     | some value => pure value
@@ -199,19 +189,10 @@ private def decodeEntry (raw : Json) (index : Nat) : Except String Entry := do
   match field? sourceLocation "ok" with
   | some (.bool _) => pure ()
   | _ => throw s!"Blueprint manifest entry {index} sourceLocation.ok must be boolean"
-  pure {
-    raw
-    key
-    targetKind := stringField raw "targetKind"
-    label := stringField raw "label"
-    authoredLabel := stringField raw "authoredLabel"
-    facet := stringField raw "facet"
-    defaultPreview := boolField raw "defaultPreview"
-    href := stringField raw "href"
-    sourceLocation
-  }
+  pure { raw, metadata, sourceLocation }
 
-private def decodeEntries (manifest : Json) : Except String (Array Entry × Std.HashMap String Entry) := do
+private def decodeEntries (manifest : Json) :
+    Except String (Array ManifestPolicy.EntryMeta × Std.HashMap String Entry) := do
   let rawEntries ← requiredArrayField manifest "previews"
     "Blueprint manifest must be an object with a previews array"
     "Blueprint manifest is missing previews array"
@@ -219,20 +200,21 @@ private def decodeEntries (manifest : Json) : Except String (Array Entry × Std.
   let mut entriesByKey : Std.HashMap String Entry := {}
   for index in [:rawEntries.size] do
     let entry ← decodeEntry rawEntries[index]! index
-    if entriesByKey.contains entry.key then
-      throw s!"Blueprint manifest contains duplicate key {entry.key}"
-    entries := entries.push entry
-    entriesByKey := entriesByKey.insert entry.key entry
+    let key := trim entry.metadata.key
+    if entriesByKey.contains key then
+      throw s!"Blueprint manifest contains duplicate key {key}"
+    entries := entries.push entry.metadata
+    entriesByKey := entriesByKey.insert key entry
   pure (entries, entriesByKey)
 
 private def decodeSourceDocuments (manifest : Json) :
-    Except String (Std.HashMap String SourceDocument) := do
+    Except String (Std.HashMap String Json) := do
   let rawDocuments ←
     match field? manifest "sourceDocuments" with
     | none | some .null => pure #[]
     | some (.arr values) => pure values
     | _ => throw "Blueprint manifest sourceDocuments must be an array"
-  let mut sourceDocumentsById : Std.HashMap String SourceDocument := {}
+  let mut sourceDocumentsById : Std.HashMap String Json := {}
   for index in [:rawDocuments.size] do
     let raw := rawDocuments[index]!
     if !isObject raw then
@@ -242,26 +224,28 @@ private def decodeSourceDocuments (manifest : Json) :
       throw s!"Blueprint source document {index} is missing id"
     if sourceDocumentsById.contains id then
       throw s!"Blueprint manifest contains duplicate source document {id}"
-    sourceDocumentsById := sourceDocumentsById.insert id { raw }
+    sourceDocumentsById := sourceDocumentsById.insert id raw
   pure sourceDocumentsById
 
 /-- Index references in manifest order. Selection, including alias precedence,
 belongs to ManifestPolicy. -/
-private def indexLabels (entries : Array Entry) : Except String (Std.HashMap String (Array Entry)) := do
-  let mut buckets : Std.HashMap String (Array Entry) := {}
+private def indexLabels (entries : Array ManifestPolicy.EntryMeta) :
+    Except String (Std.HashMap String (Array ManifestPolicy.EntryMeta)) := do
+  let mut buckets : Std.HashMap String (Array ManifestPolicy.EntryMeta) := {}
   let mut canonicalDefaults : Std.HashSet String := {}
   for entry in entries do
-    if !entry.label.isEmpty then
-      buckets := buckets.alter entry.label fun es => some ((es.getD #[]).push entry)
-    if !entry.authoredLabel.isEmpty && entry.authoredLabel != entry.label then
+    let label := entry.label.getD ""
+    if !label.isEmpty then
+      buckets := buckets.alter label fun es => some ((es.getD #[]).push entry)
+    if !entry.authoredLabel.isEmpty && entry.authoredLabel != label then
       buckets := buckets.alter entry.authoredLabel fun es => some ((es.getD #[]).push entry)
     if !entry.defaultPreview then continue
-    if entry.label.isEmpty ||
+    if label.isEmpty ||
         (entry.targetKind != "block" && entry.targetKind != "externalMarkup") then
       throw "Blueprint manifest default preview must identify a node"
-    if canonicalDefaults.contains entry.label then
-      throw s!"Blueprint manifest contains duplicate default preview for {entry.label}"
-    canonicalDefaults := canonicalDefaults.insert entry.label
+    if canonicalDefaults.contains label then
+      throw s!"Blueprint manifest contains duplicate default preview for {label}"
+    canonicalDefaults := canonicalDefaults.insert label
   return buckets
 
 private def Index.decode (manifest : Json) : Except String Index := do
@@ -270,103 +254,42 @@ private def Index.decode (manifest : Json) : Except String Index := do
   let entriesByLabel ← indexLabels entries
   pure { entriesByLabel, entriesByKey, sourceDocumentsById }
 
-private def Entry.toMeta (entry : Entry) : ManifestPolicy.EntryMeta := {
-  key := entry.key
-  targetKind := entry.targetKind
-  label := match field? entry.raw "label" with | some (.str s) => some s | _ => none
-  authoredLabel := entry.authoredLabel
-  facet := match field? entry.raw "facet" with | some (.str s) => some s | _ => none
-  defaultPreview := entry.defaultPreview
-  href := entry.href
-}
-
-private def previewKey (label facet : String) : String :=
-  ManifestPolicy.previewKey label facet
-
-private def declarationPreviewKey (declaration : String) : String :=
-  ManifestPolicy.declarationPreviewKey declaration
+private def Index.byKey (index : Index) (key : String) : Option ManifestPolicy.EntryMeta :=
+  index.entriesByKey[key]?.map (·.metadata)
 
 private def Index.candidates (index : Index) (label : String) : Array ManifestPolicy.EntryMeta :=
-  (index.entriesByLabel.getD label #[]).map Entry.toMeta
-
-private def entryForLabel? (index : Index) (label facet : String) (explicitFacet : Bool) : Option Entry :=
-  let resolved := ManifestPolicy.resolveLabelM (m := Id)
-    (fun k => index.entriesByKey.get? k |>.map Entry.toMeta)
-    index.candidates
-    label facet explicitFacet
-  if resolved.ok then index.entriesByKey.get? resolved.key else none
-
-private def entryForDeclaration? (index : Index) (declaration : String) : Option Entry :=
-  let resolved := ManifestPolicy.resolveDeclarationM (m := Id)
-    (fun k => index.entriesByKey.get? k |>.map Entry.toMeta)
-    index.candidates
-    declaration
-  if resolved.ok then index.entriesByKey.get? resolved.key else none
+  index.entriesByLabel.getD label #[]
 
 private def missingResult
-    (request : Request) (key reason message : String)
-    (label facet declaration : Option String := none) : Result := {
+    (request : Request) (key reason message : String) : Result := {
   requestId := request.id
   kind := request.kind
   key
   reason
-  label
-  facet
-  declaration
   sourceLocation := unavailableSourceLocation message
 }
 
-private def entryResult
-    (request : Request) (entry : Entry)
-    (label facet declaration : Option String := none) : Result := {
-  requestId := request.id
-  kind := request.kind
-  ok := true
-  key := stringField entry.raw "key"
-  label
-  facet
-  declaration
-  manifestEntry := some entry.raw
-  href := entry.href
-  sourceLocation := entry.sourceLocation
-}
-
-private def resolveLabel (index : Index) (request : Request) : Result :=
-  let label := requestString request
-  let requestedFacet := request.facet.map trim |>.filter (!·.isEmpty)
-  let facet := requestedFacet.getD "statement"
-  let key := previewKey label facet
-  if label.isEmpty then
-    missingResult request "" "missing-label" "label missing"
-      (label := some "") (facet := some facet)
-  else
-    match entryForLabel? index label facet requestedFacet.isSome with
-    | none =>
-        missingResult request key "label-entry-missing" "label entry missing"
-          (label := some label) (facet := some facet)
-    | some entry =>
-        entryResult request entry
-          (label := some label)
-          (facet := some (match field? entry.raw "facet" with
-            | some (.str value) => value
-            | _ => facet))
-
-private def resolveDeclaration (index : Index) (request : Request) : Result :=
-  let declaration := requestString request
-  let key := declarationPreviewKey declaration
-  if declaration.isEmpty then
-    missingResult request "" "missing-declaration" "declaration missing"
-      (declaration := some "")
-  else
-    match entryForDeclaration? index declaration with
-    | none =>
-        missingResult request key "declaration-entry-missing" "declaration entry missing"
-          (declaration := some declaration)
-    | some entry =>
-        entryResult request entry
-          (declaration := some (match field? entry.raw "label" with
-            | some (.str value) => value
-            | _ => declaration))
+/-- Reattach the original entry to the shared lookup result. Only the
+request envelope and source metadata belong to the native adapter. -/
+private def lookupResult (index : Index) (request : Request)
+    (result : ManifestPolicy.LookupResult) : Result :=
+  let entry := if result.ok then index.entriesByKey[trim result.key]? else none
+  let isLabel := request.kind == .label
+  {
+    requestId := request.id
+    kind := request.kind
+    ok := result.ok
+    key := result.key
+    reason := result.reason
+    label := if isLabel then some result.label else none
+    facet := if isLabel then some result.facet else none
+    declaration := if isLabel then none else some result.declaration
+    manifestEntry := entry.map (·.raw)
+    href := result.href
+    sourceLocation := match entry with
+      | some e => e.sourceLocation
+      | none => unavailableSourceLocation result.sourceLocationError
+  }
 
 private def resolvePreview (index : Index) (request : Request) : Result :=
   let key := requestString request
@@ -375,7 +298,10 @@ private def resolvePreview (index : Index) (request : Request) : Result :=
   else
     match index.entriesByKey.get? key with
     | none => missingResult request key "manifest-entry-missing" "manifest entry missing"
-    | some entry => { entryResult request entry with key }
+    | some entry => {
+        requestId := request.id, kind := request.kind, ok := true, key
+        manifestEntry := some entry.raw, href := entry.metadata.href
+        sourceLocation := entry.sourceLocation }
 
 private def resolveSourceDocument (index : Index) (request : Request) : Result :=
   let id := requestString request
@@ -390,7 +316,7 @@ private def resolveSourceDocument (index : Index) (request : Request) : Result :
         kind := request.kind
         ok := true
         key := id
-        value := some document.raw
+        value := some document
         sourceLocation := unavailableSourceLocation "source location unavailable"
       }
 
@@ -399,7 +325,7 @@ private def resolvedSource (index : Index) (rawRef : Json) : ResolvedSource :=
   let documentId := trim (stringField sourceRef "document")
   let document :=
     if documentId.isEmpty then none
-    else index.sourceDocumentsById.get? documentId |>.map (·.raw)
+    else index.sourceDocumentsById.get? documentId
   {
     sourceRef
     documentId
@@ -470,8 +396,11 @@ private def resolveSourceMetadata (index : Index) (request : Request) : Result :
 private def Index.resolve (index : Index) (request : Request) : Result :=
   match request.kind with
   | .preview => resolvePreview index request
-  | .label => resolveLabel index request
-  | .declaration => resolveDeclaration index request
+  | .label => lookupResult index request <|
+      ManifestPolicy.resolveLabelM (m := Id) index.byKey index.candidates
+        (requestString request) (request.facet.getD "") request.facet.isSome
+  | .declaration => lookupResult index request <|
+      ManifestPolicy.resolveDeclarationM (m := Id) index.byKey index.candidates (requestString request)
   | .sourceDocument => resolveSourceDocument index request
   | .sourceMetadata => resolveSourceMetadata index request
 

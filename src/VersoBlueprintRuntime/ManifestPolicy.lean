@@ -49,6 +49,24 @@ structure EntryMeta where
   href : String
 deriving Inhabited, BEq
 
+/-- Project only the fields used by lookup. A browser probe can read the
+selected object in place, without copying a manifest or parsing JSON. Keep
+absent labels and facets distinct from explicitly supplied empty strings. -/
+def EntryMeta.read? {m : Type → Type} [Monad m]
+    (string? : String → m (Option String)) (boolean : String → m Bool) :
+    m (Option EntryMeta) := do
+  let some key ← string? "key" | return none
+  if (trim key).isEmpty then return none
+  return some {
+    key
+    targetKind := (← string? "targetKind").getD ""
+    label := ← string? "label"
+    authoredLabel := (← string? "authoredLabel").getD ""
+    facet := ← string? "facet"
+    defaultPreview := ← boolean "defaultPreview"
+    href := (← string? "href").getD ""
+  }
+
 structure LookupResult where
   ok : Bool
   key : String
