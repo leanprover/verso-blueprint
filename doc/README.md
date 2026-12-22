@@ -12,18 +12,24 @@ to work on `verso-blueprint` itself.
   file layout, and GitHub Pages workflow.
 - [Getting Started](GETTING_STARTED.md): shortest path from copying the starter
   template to building, serving, and querying your first Blueprint site.
-- [Blueprint Manual](MANUAL.md): authoring directives, labels, Lean integration
-  (`@[blueprint]`, `autoDeps`, `{includeBlueprintModule}`, `{blueprint_node}`),
-  math/TeX/external markup, source provenance, rendering, grafting/Slides,
-  CLI options, and editor Infoview previews.
+- [Blueprint Manual](MANUAL.md): core authoring (labels, merge rules,
+  `uses`/`bpref`, block forms, groups/authors/metadata, current limits) and
+  topic guide hub:
+  - [Connecting Blueprints to Lean and Foreign Code](guides/lean-integration.md)
+  - [Math, External Markup, Source Provenance, and Citations](guides/math-and-provenance.md)
+  - [Rendering, Dependency Graph, Grafts, and Slides](guides/rendering-and-reuse.md)
+  - [Building, CLI, PDF Output, and Blueprint Options](guides/build-and-options.md)
+  - [Editor Infoview Graph and Previews](guides/editor-infoview.md)
 - [Migration guide (`v4.36` to `v4.37`)](MIGRATION_v437.md): upgrading an
   existing Blueprint project to the `v4.37` release line.
 
 ## Integration, APIs, and Runtime
 
-- [Lean APIs and runtime internals](API.md): `lake exe vbp query` wire
-  contracts, generated data files, graph and graft APIs, completion and
-  realization APIs, and completeness evidence.
+- [Lean APIs and runtime internals](API.md): API selector and reference hub:
+  - [CLI Query and Frontier Reference](reference/cli-query.md)
+  - [Completeness Evidence and Realizations API](reference/completeness-and-realizations.md)
+  - [Generated Data Files, Manifest, and Rendering API](reference/manifest-and-render.md)
+  - [Graph Data and Lean Graft APIs](reference/graph-and-graft.md)
 - [VIR runtime and client guide](VIR.md): VIR resource embedding, browser and
   widget hosts, manifest resolution, and client examples.
 - [Rosetta foreign-code API](design/ROSETTA_API.md): offline analysis replay

@@ -231,7 +231,7 @@ modules are private to each build. Replace client imports with the appropriate
 [Lean API](API.md) or CLI command.
 
 - For inspection, use `lake exe vbp query`.
-- For embedding in a Manual or slide deck, use [Lean grafts](API.md#lean-graft-and-render-apis).
+- For embedding in a Manual or slide deck, use [Lean grafts](reference/graph-and-graft.md#lean-graft-and-render-apis).
 - For interactive previews, use the bundled [Lean/VIR runtime](VIR.md).
   Rebuild with `lake exe vbp build` and deploy the complete site together.
 
@@ -421,7 +421,7 @@ Clients following Lean checks should switch to `validation.nativeState`,
 filtering on `complete`, which is valid on both axes. Diagnostic fields
 `sourceState` and `targetState` become `sourceNativeState` and `targetNativeState`.
 The new `completion` in the manifest and in `stats` covers the whole blueprint.
-[Query examples](API.md#completion-in-generated-sites) show how to combine filters.
+[Query examples](reference/cli-query.md#completion-in-generated-sites) show how to combine filters.
 
 ## Independent proof targets
 
@@ -738,7 +738,7 @@ On partial sites,
 `directUses?` and `reachableActions?` now recognize every recorded realization,
 including off-site keys with no navigation edges. An isolated recorded key
 returns `some #[]`. Use `file.findNodeRow?` to check whether the site includes
-a page for the label. See [Realization records and node queries](API.md#realization-records-and-node-queries).
+a page for the label. See [Realization records and node queries](reference/cli-query.md#realization-records-and-node-queries).
 
 `BlockData` and `BlockRender.RenderedContent` carry only the assessment and
 completion counts used by the heading. Drop the `realizations` argument
@@ -760,7 +760,7 @@ define them. A name beginning with `blueprint.policy` has no special meaning.
 
 Match `.reviewCorrespondence requirement` and read
 `requirement.subject.translation?` for its owner. Consumers of generated sites
-should follow the [CLI key contract](API.md#keyed-source-and-realization-data) and replace any joins
+should follow the [CLI key contract](reference/completeness-and-realizations.md#keyed-source-and-realization-data) and replace any joins
 on names with joins on the typed keys. In compact `frontier` output, read
 `relations[].key` for every relation. In place of the separate `project`
 field use `key.authored.project` or `key.policy.obligation.target.origin`
@@ -775,7 +775,7 @@ Changing the content covered by the review still requires reassessment.
 Rebuild with `lake exe vbp build` and deploy the generated files together.
 The CLI selectors `uses`, `used-by`, `group`, `node` and `node-compact` keep
 their response shapes. Direct readers of the old manifest should switch
-to these queries or [the Lean panel API](API.md#reading-dependencies-and-groups).
+to these queries or [the Lean panel API](reference/manifest-and-render.md#reading-dependencies-and-groups).
 
 - Bind `let index := file.index` once. Change `plan.run file` to `plan.run index`
   and use `index.ownerValues` and `index.tagValues` for the catalog.

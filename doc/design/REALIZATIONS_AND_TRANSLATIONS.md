@@ -177,7 +177,7 @@ Changing a sibling requirement's reviewer does not change an unchanged local jud
 A declared use selects native contracts of its target's ordinary Lean
 realizations at its explicit target origin or the consuming origin. Two rules
 decide the exact set
-([user summary](../MANUAL.md#dependency-graph)):
+([user summary](../guides/rendering-and-reuse.md#dependency-graph)):
 
 - The use requires all ordinary Lean declarations at the target label and
   selected origin, including both theorems and definitions where present.
@@ -376,7 +376,7 @@ The renderer builds the item list once per snapshot to produce node counts,
 blueprint totals and the outstanding rows saved in the manifest. Recomputing a
 selection from the visible pages would drop project-wide reviews and could
 count the same node twice.
-See the [Lean API](../API.md#node-and-blueprint-completion-in-lean) and
+See the [Lean API](../reference/completeness-and-realizations.md#node-and-blueprint-completion-in-lean) and
 [completion regression](../../tests/VersoBlueprintTests/BlueprintCompletion.lean).
 
 ## Migration and bounded example
