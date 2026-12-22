@@ -209,6 +209,15 @@ Read `PreviewCache.Entry.isAuthoredStatement` as before and remove assignments
 to it. The predicate now follows the occurrence role and the presence of blocks.
 The generated site format is unchanged.
 
+### Custom grafts
+
+`Graft.RenderContext.codeHtmlEntries` now returns an `Except` inside `IO`.
+Handle the error to show a diagnostic for an incomplete code-only group, or
+use `let panels ← IO.ofExcept (← ctx.codeHtmlEntries facet)` to fail the build.
+Prose entries still return their available panels. Replace
+`index.codeEntryCount entry` with `(index.codeEntries entry).size` for the
+count before display-level deduplication.
+
 ### Browser Runtime, Ranges, and Custom Stylesheets
 
 - **Removed standalone JS modules:** `-verso-data/api/data.mjs` and

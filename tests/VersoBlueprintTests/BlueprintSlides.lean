@@ -318,8 +318,7 @@ private def writeSlidesPreviewDataFiles
     ]
   }
   let index := file.index
-  index.codeEntryCount blockEntry == 3 &&
-    (index.codeEntries blockEntry).map (·.key) == #["a", "b", "c"]
+  (index.codeEntries blockEntry).map (·.key) == #["a", "b", "c"]
 
 /-- info: true -/
 #guard_msgs in

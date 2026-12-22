@@ -867,7 +867,7 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
     unless row == ExternalCode.resolveDeclRow context.snippets.locator? decl
         (Inline := VersoBlueprint.ChunkLocator) do
       throw <| IO.userError "Occurrence row disagrees with its declaration"
-    let #[(_, body)] ← context.codeHtmlEntries preview | throw <| IO.userError "Missing replayed panel"
+    let .ok #[(_, body)] ← context.codeHtmlEntries preview | throw <| IO.userError "Missing replayed panel"
     unless hasSubstr body expected do
       throw <| IO.userError s!"Replayed declaration lost '{expected}'"
 
@@ -951,8 +951,16 @@ end CanonicalSpellingFixture
       !hasSubstr validRendered "Blueprint code-only group incomplete" do
     throw <| IO.userError s!"Valid mixed code-only graft failed to render both panels: {validRendered}"
 
-  -- Missing second member: low-level collector still returns available body, while full
-  -- code-only graft rejects truncation with a diagnostic naming parent and missing member.
+  let repeated := { groupEntry with leanCodePreviewKeys := #[declKey, inlineKey, declKey] }
+  let panels ← IO.ofExcept (← validCtx.codeHtmlEntries repeated)
+  unless panels.map Prod.fst == #[declKey, inlineKey] do
+    throw <| IO.userError "Group panels must follow first-occurrence order"
+  for invalid in #[groupKey, proseKey, "unknown", "  "] do
+    let broken := { groupEntry with leanCodePreviewKeys := #[inlineKey, invalid] }
+    if (← validCtx.codeHtmlEntries broken).isOk then
+      throw <| IO.userError s!"Code group accepted invalid member {invalid}"
+
+  -- The collector and the full graft both reject a partial code-only preview.
   let missingSecondCache : PreviewManifest.HtmlCache.File := {
     fullCache with
     entries := fullCache.entries.filter (·.key != declKey)
@@ -960,6 +968,10 @@ end CanonicalSpellingFixture
   logs.set #[]
   let missingCtx :=
     Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some missingSecondCache) (logError := logError)
+  let .error reason ← missingCtx.codeHtmlEntries groupEntry
+    | throw <| IO.userError "Panel collection returned an incomplete code-only group"
+  unless hasSubstr reason declKey do
+    throw <| IO.userError s!"Missing panel diagnostic omitted its key: {reason}"
   let .none ← missingCtx.renderedContent? fullNode groupEntry
     | throw <| IO.userError "Full code-only graft silently truncated a missing member"
   let missingLogs ← logs.get

@@ -9,6 +9,7 @@ import VersoBlueprint.Informal.RealizationDisplay
 import Vir.Compiler.Interface.Classify.Core
 import VersoBlueprintVir.ExternalMarkup
 import VersoBlueprint.Lib.HtmlId
+import VersoBlueprintRuntime.CodeGroup
 import VersoBlueprintVir.Resources
 import Lean.Elab.Command
 import Std.Data.HashMap
@@ -739,13 +740,7 @@ public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit :=
       ("manifestInspectSource", toJson "VersoBlueprint.Manifest.inspectSource")])]
   writeDataFile dataDir "Commands/blueprint-vir.mjs" ("export default " ++ config.compress ++ ";\n")
 
-inductive EntryKind where
-  | block
-  | leanDecl
-  | inlineLeanCode
-  | citation
-  | externalMarkup
-deriving Inhabited, Repr, BEq, ToJson, FromJson
+deriving instance ToJson, FromJson for EntryKind
 
 /--
 Stable human-facing string form for Blueprint labels.
@@ -1454,7 +1449,7 @@ def Entry.isExternalMarkup (entry : Entry) : Bool :=
 /-- Whether this manifest entry is a Lean code preview, the only valid target of
 `Entry.leanCodePreviewKeys`. -/
 def Entry.isLeanCodePreview (entry : Entry) : Bool :=
-  entry.targetKind == .leanDecl || entry.targetKind == .inlineLeanCode
+  entry.targetKind.isLeanCodePreview
 
 /-- Index `manifest` given the keys that have a body. Generation passes its own default
 selection as `defaultKeysOverride?`, which `File.finalizePreviewReferences` then requires to
@@ -1463,21 +1458,21 @@ def PreviewArtifactIndex.ofKeys
     (manifest : File) (bodyKeys : Array String)
     (defaultKeysOverride? : Option (Lean.NameMap PreviewKey) := none) :
     PreviewArtifactIndex := Id.run do
-  let codePreviewKeys := manifest.previews.foldl
-    (fun (keys : Std.HashSet String) entry =>
-      if entry.isLeanCodePreview then keys.insert entry.key
-      else keys) {}
-  let bodyKeys := bodyKeys.foldl (fun (keys : Std.HashSet String) key => keys.insert key) {}
-  let bodyKeys := manifest.previews.foldl (init := bodyKeys) fun keys entry =>
-    if entry.isLeanCodePreview && !entry.declPopupItems.isEmpty then keys.insert entry.key else keys
-  let hasCodePair (key : String) := codePreviewKeys.contains key && bodyKeys.contains key
+  let mut kinds : Std.HashMap String EntryKind := {}
+  let mut bodies := bodyKeys.foldl (fun (keys : Std.HashSet String) key => keys.insert key) {}
+  for entry in manifest.previews do
+    kinds := kinds.insert entry.key entry.targetKind
+    if entry.isLeanCodePreview && !entry.declPopupItems.isEmpty then
+      bodies := bodies.insert entry.key
   let mut previewKeys : Std.HashSet String := {}
   let mut defaultKeys : Lean.NameMap PreviewKey := {}
   for entry in manifest.previews do
     if entry.codeOnlyPreview then
-      if entry.leanCodePreviewKeys.isEmpty ||
-          !entry.leanCodePreviewKeys.all (fun k => k != entry.key && hasCodePair k) then continue
-    else unless bodyKeys.contains entry.key do continue
+      let .ok _ := collectCodePanels (m := Id) entry.key entry.leanCodePreviewKeys true
+          (fun key => kinds[key]?.map (·, ()))
+          (fun key _ _ => if bodies.contains key then .ok () else .error s!"{key} (missing body)")
+        | continue
+    else unless bodies.contains entry.key do continue
     previewKeys := previewKeys.insert entry.key
     if defaultKeysOverride?.isNone && entry.defaultPreview then
       if let some key := PreviewKey.ofString? entry.key then
@@ -1698,10 +1693,6 @@ def Entry.matchesCode (entry : Entry) (decl : String) : Bool :=
 
 def externalMarkupEntryKey (label : Name) : String :=
   Informal.PreviewSource.externalMarkupKey label
-
-/-- Count available Lean-code preview entries before display-level deduplication. -/
-def Index.codeEntryCount (index : Index) (entry : Entry) : Nat :=
-  (entry.leanCodePreviewKeys.filterMap index.findEntry?).size
 
 /-- Return associated Lean-code preview entries in key order. -/
 def Index.codeEntries (index : Index) (entry : Entry) : Array Entry :=

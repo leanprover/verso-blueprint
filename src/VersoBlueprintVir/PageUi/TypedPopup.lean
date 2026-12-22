@@ -8,6 +8,7 @@ module
 public import VersoBlueprintVir.PageUi.Dom
 public import VersoBlueprintVir.PageUi.Surface
 public import VersoBlueprintVir.DeclSnippet
+public import VersoBlueprintRuntime.CodeGroup
 meta import Vir.Compiler.Interface.JsonSafeDecoder
 
 public section
@@ -32,6 +33,7 @@ namespace VersoBlueprint.Vir.PageUi
 open Lean.Vir
 open scoped Lean.Vir.Js
 open Lean.Vir.Browser
+open Informal.PreviewManifest
 open VersoBlueprint (ChunkLocator)
 open VersoBlueprint.PreviewBody (BodyChunk)
 open VersoBlueprint.DeclSnippet
@@ -41,6 +43,8 @@ open VersoBlueprint.Vir.Manual (CastRenderState)
 abbrev ManualBlock := Verso.Doc.Block Verso.Genre.Manual
 
 -- Generate decoders for the closed manifest types, never the loaded chunks.
+deriving instance Lean.Vir.Js.FromJsonSafe for EntryKind
+
 run_elab do
   Vir.Interface.JsonSafeDecoder.generateInstance
     `VersoBlueprint.Vir.PageUi.decodePopupRow (Lean.mkConst ``DeclPopupItem)
@@ -76,21 +80,21 @@ private def groupPanels? (bridge : HostBridge) (entry : Js.Any) : DomM (Option (
       let #[key, value] ← fields.toLeanArray | return none
       let .ok row ← decodePopupRow value | return none
       overrides := overrides.push (← jsAsString key, row)
-  let mut result : Array Panel := #[]
-  for raw in ← keys.toLeanArray do
-    let key ← jsAsString raw
+  let keys ← liftM ((← keys.toLeanArray).mapM jsAsString)
+  let member? (key : String) : DomM (Option (EntryKind × Js.Any)) := do
     let member ← lookup.call (← jsStr key)
     unless ← jsIsPresent member do return none
-    let kind ← jsStringField member "targetKind"
-    unless kind == "leanDecl" || kind == "inlineLeanCode" do return none
-    if let some (_, row) := overrides.find? (·.1 == key) then
-      result := result.push (.inl row)
-    else
-      match ← readRows member with
-      | some #[panel] => result := result.push panel
-      | some #[] => if kind == "inlineLeanCode" then result := result.push (.inr key) else return none
-      | _ => return none
-  return some result
+    let some raw ← jsFieldOpt member "targetKind" | return none
+    let .ok kind ← Js.decode? (α := EntryKind) raw | return none
+    return some (kind, member)
+  let panel (key : String) (kind : EntryKind) (member : Js.Any) : DomM (Except String Panel) := do
+    if let some (_, row) := overrides.find? (·.1 == key) then return .ok (.inl row)
+    match ← readRows member with
+    | some #[row] => return .ok row
+    | some #[] => if kind == .inlineLeanCode then return .ok (.inr key)
+    | _ => pure ()
+    return .error s!"{key} (unavailable code panel)"
+  return (← collectCodePanels (← jsStringField entry "key") keys true member? panel).toOption
 
 private def decodeTypedBody? (manifestEntry : Js.Any) : DomM (Option ChunkLocator) := do
   let some raw ← jsFieldOpt manifestEntry "typedBody" | return none
@@ -292,9 +296,6 @@ def TypedPreviews.resolve
         let group ← jsBoolField entry "codeOnlyPreview"
         let some items ← (if group then groupPanels? bridge entry else readRows entry)
           | return ← showHtml "" title
-        if group && items.isEmpty then
-          if showBodyless then showHtml "" title
-          return ()
         if !items.isEmpty then
           return ← whenReactHostReady ensureHost isCurrent (onFail := showHtml "" title) do
             loadDeclRows bridge loadChunk isCurrent items fun

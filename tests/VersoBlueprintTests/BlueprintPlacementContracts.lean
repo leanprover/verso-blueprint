@@ -383,7 +383,7 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
 
   -- A new reader gets only the files we just wrote, without traversal state.
   let context ← Graft.RenderContext.ofDataDirectory path
-  let native ← context.codeHtmlEntries mixed
+  let native ← IO.ofExcept (← context.codeHtmlEntries mixed)
   unless native.map (·.1) == mixed.leanCodePreviewKeys &&
       native.any (fun (_, body) => body.contains "siteNodeMixedInline") &&
       native.any (fun (_, body) => body.contains "siteNodeMixedExternal") do

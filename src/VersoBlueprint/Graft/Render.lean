@@ -138,14 +138,20 @@ private def panelHtml? (ctx : RenderContext) (facet panel : Entry) : IO (Option 
     hovers.set next
     return some html.render
 
-def codeHtmlEntries (ctx : RenderContext) (entry : Entry) : IO (Array (String × String)) := do
-  let mut result := #[]
-  for key in entry.leanCodePreviewKeys do
-    if result.any (·.1 == key) then continue
-    let some panel := ctx.manifestIndex?.bind (·.findEntry? key) | continue
-    let some html ← ctx.panelHtml? entry panel | continue
-    unless PreviewResources.textIsBlank html do result := result.push (key, html)
-  return result
+/-- Render each selected panel once. A missing panel makes a code-only preview
+incomplete. A prose preview keeps its available supplemental panels. -/
+def codeHtmlEntries (ctx : RenderContext) (entry : Entry) :
+    IO (Except String (Array (String × String))) := do
+  let lookup (key : String) := ctx.manifestIndex?.bind (·.findEntry? key)
+  collectCodePanels entry.key entry.leanCodePreviewKeys entry.codeOnlyPreview
+    (fun key => pure <| (lookup key).map fun panel => (panel.targetKind, panel))
+    fun key _ panel => do
+      let html? ← ctx.panelHtml? entry panel
+      if let some html := html? then
+        unless PreviewResources.textIsBlank html do return .ok (key, html)
+      if !panel.declPopupItems.isEmpty then return .error s!"{key} (unavailable typed code panel)"
+      if html?.isNone then return .error s!"{key} (missing from HTML cache)"
+      return .error s!"{key} (blank in HTML cache)"
 
 /-- An entry's prose or rendered body as HTML: its typed body rendered natively, else
 its rendered fragment. -/
@@ -159,30 +165,6 @@ public def bodyHtml? (ctx : RenderContext) (entry : Informal.PreviewManifest.Ent
 private structure ContentDiagnostic where
   title : String
   detail : String
-
-/-- Use the same selected panels as the graft. Only inspect the cache again to
-explain why the collector omitted a required member. -/
-private def codeOnlyGroupProblem?
-    (ctx : RenderContext) (entry : Informal.PreviewManifest.Entry)
-    (panels : Array (String × String)) : Option String := Id.run do
-  if entry.leanCodePreviewKeys.isEmpty then return some "no Lean code preview keys"
-  for key in entry.leanCodePreviewKeys do
-    if Informal.PreviewResources.textIsBlank key then return some "empty code preview key"
-    if key == entry.key then return some s!"{key} (references itself)"
-    let available := panels.any (·.1 == key)
-    if let some index := ctx.manifestIndex? then
-      let some member := index.findEntry? key | return some s!"{key} (missing from manifest)"
-      unless member.isLeanCodePreview do
-        return some s!"{key} (not a Lean code preview entry)"
-      if !member.declPopupItems.isEmpty && !available then
-        return some s!"{key} (unavailable typed code panel)"
-    unless available do
-      let some body := ctx.htmlCacheIndex.findHtml? key
-        | return some s!"{key} (missing from HTML cache)"
-      if Informal.PreviewResources.textIsBlank body then
-        return some s!"{key} (blank in HTML cache)"
-      return some s!"{key} (unavailable code panel)"
-  return none
 
 private def resolveRenderedContent
     (ctx : RenderContext)
@@ -201,9 +183,10 @@ private def resolveRenderedContent
         detail := s!"{entry.key} (blank rendered body)"
       }
     body := Informal.PreviewManifest.BlockRender.htmlFragment html
-  let codeEntries ← if node.compact then pure #[] else ctx.codeHtmlEntries entry
-  if !node.compact && entry.codeOnlyPreview then
-    if let some problem := ctx.codeOnlyGroupProblem? entry codeEntries then
+  let codeEntries ← if node.compact then pure (.ok #[]) else ctx.codeHtmlEntries entry
+  let codeEntries ← match codeEntries with
+    | .ok panels => pure panels
+    | .error problem =>
       ctx.logError s!"Blueprint preview: incomplete code-only group for {entry.key}: {problem}"
       return .error {
         title := "Blueprint code-only group incomplete"

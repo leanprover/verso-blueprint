@@ -128,13 +128,14 @@ lean_lib VersoBlueprintHtmlId where
   srcDir := "src"
   roots := #[`VersoBlueprint.Lib.HtmlId]
 
--- Declare after the core library so the resolver's whitespace leaf does not
--- inherit the generator's precompiled shared-library dependency.
+-- Keep shared whitespace and ordering helpers in the runtime library so
+-- browser imports do not depend on the generator's precompiled library.
 lean_lib VersoBlueprintRuntime where
   srcDir := "src"
   roots := #[
     `VersoBlueprintRuntime.BlockHeading,
     `VersoBlueprintRuntime.Chunk,
+    `VersoBlueprintRuntime.CodeGroup,
     `VersoBlueprintRuntime.DeclSnippet,
     `VersoBlueprintRuntime.PreviewBody,
     `VersoBlueprintRuntime.ManifestPolicy,
@@ -143,7 +144,8 @@ lean_lib VersoBlueprintRuntime where
     `VersoBlueprintRuntime.PopupState,
     `VersoBlueprintRuntime.Statement,
     `VersoBlueprintRuntime.Widget,
-    `VersoBlueprint.Lib.BrowserString
+    `VersoBlueprint.Lib.BrowserString,
+    `VersoBlueprint.Util.Array
   ]
 
 -- Non-core Lake workspace helper and `vbp` CLI main; kept after `VersoBlueprint`
