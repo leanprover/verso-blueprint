@@ -15,6 +15,8 @@ def leanStep (n : Nat) : Nat := n + 1
 
 theorem leanStep_eq (n : Nat) : leanStep n = Nat.succ n := rfl
 
+theorem leanConditionalTrue {α : Type} (x y : α) : (if True then x else y) = x := rfl
+
 set_option doc.verso true
 set_option verso.blueprint.project "IsabelleBlueprint"
 
@@ -55,17 +57,17 @@ Both realizations unfold the step definition to successor.
 lemma rosetta_step_two: "rosetta_step (rosetta_step x) = Suc (Suc x)"
   by (simp add: rosetta_identity)
 ```
+
+:::theorem "isabelle.conditional.true" (lean := "IsabelleBlueprint.leanConditionalTrue")
+Conditional simplification in Lean alongside the imported Isabelle/HOL library
+definition `HOL.if_True`.
+:::
+
+:::foreign_source "isabelle.conditional.true" (language := "isabelle") (origin := "isabelle2025_2") (context := "isabelle") (definition := "HOL.if_True") (extraLines := 1) (key := "hol-if-true-excerpt")
+External Isabelle/HOL theorem excerpted directly from `HOL.thy`.
+:::
 :::::::
 
-def holIfTrueExcerpt : Rosetta.SourceExcerptRequest := {
-  key := VersoRosetta.requestKey "isabelle" "hol-if-true-excerpt"
-  context := "isabelle"
-  target := .definition "HOL.if_True" 1
-}
-
-def document : Informal.BlueprintDocument :=
-  let base := manual.toPart
-  .capture { base with
-    content := base.content.push (.other (VersoRosetta.Block.lspSource holIfTrueExcerpt) #[]) }
+def document : Informal.BlueprintDocument := .capture manual.toPart
 
 end IsabelleBlueprint

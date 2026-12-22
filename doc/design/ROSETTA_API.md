@@ -11,11 +11,12 @@ while keeping live language-server execution in the optional
 ## Current workflow
 
 1. Compile `lspCode` blocks, `lspRef` roles, `Block.lspSource` external source
-   excerpts, or Blueprint foreign code blocks (`rust`, `rocq`, `c`, `isabelle`,
-   `foreign` with `(context := ...)`) into relocatable
-   `VersoRosetta.PendingRequest` / `Rosetta.SourceExcerptRequest` values.
-   Compilation starts no server during batch builds and does not require an
-   installed foreign toolchain.
+   excerpts, Blueprint foreign code blocks (`rust`, `rocq`, `c`, `isabelle`,
+   `foreign` with `(context := ...)`), or Blueprint `:::foreign_source`
+   directives (`(definition := ...)`, `(symbol := ...)`, or `(file := ...)`
+   with `(context := ...)`) into relocatable `VersoRosetta.PendingRequest` /
+   `Rosetta.SourceExcerptRequest` values. Compilation starts no server during
+   batch builds and does not require an installed foreign toolchain.
 2. In an offline or live analysis runner importing
    `VersoBlueprint.Rosetta.Analysis`, configure one `ContextProfile` per context
    (or use `Rosetta.ProverProfiles.IsabelleSessionConfig` and
@@ -59,13 +60,17 @@ validate their declared language against `profile.languageId` via `checkProfile?
 before client startup, cache lookup, or prefix recording). `lspRef` queries a
 written symbol in that context's composed scope using a profile-supplied
 language wrapper.
-`Block.lspSource` (`VersoRosetta.pendingSourceExcerpt` / `Rosetta.SourceTarget`)
-captures existing-workspace or external-library declaration excerpts
-(`SourceSnapshot`) into `Bundle.excerpts` and replays them with sanitized
-`data-rosetta-location` provenance via `collectRosettaExcerpts` and
-`VersoRosetta.enrich`. Workspace symbol discovery and existing-source excerpts
-remain separate core APIs; a server's display container name is not a
-compiler's qualified-name resolver.
+`:::foreign_source` and `Block.lspSource` (`VersoRosetta.pendingSourceExcerpt` /
+`Rosetta.SourceTarget` including `.definition`, `.symbol`, `.file`, and
+inclusive 1-based `.fileLines`) capture existing-workspace or external-library
+declaration excerpts (`SourceSnapshot`) into `Bundle.excerpts` and replay them
+with sanitized `data-rosetta-location` provenance via `collectRosettaExcerpts`
+and `VersoRosetta.enrich` (with `:::foreign_source` also registering the
+node's `(node, origin, format, role)` realization with a canonical tagged review
+binding and rendering inside a card-joining Blueprint panel alongside optional
+authored notes). Workspace symbol discovery and existing-source excerpts remain
+separate core APIs; a server's display container name is not a compiler's
+qualified-name resolver.
 
 Results describe evidence with explicit diagnostic coverage. They do not certify
 foreign proofs or change Blueprint proof progress. Unsupported features, valid

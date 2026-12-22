@@ -217,11 +217,19 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     .other (Informal.Block.externalMarkup {
       label := formalLabel, display, markup := { language, slot := "paper", raw } }) #[]
   let hidden := external .tex .hidden "private markup"
+  let foreignSource : PreviewSource.ManualBlock :=
+    .other (Informal.Block.informalForeignSource {
+      label := formalLabel
+      origin := `isabelle2025_2
+      language := `isabelle
+      displayLanguage := "Isabelle"
+      target := .definition "HOL.if_True" 1 })
+      #[.para #[.text "Foreign source body note"]]
   let proof := mark formalLabel .proof
   let cite : Doc.Inline Manual := .other {
     name := `Informal.Cite.Inline.bpCite
     data := toJson ({ kind := some .page, index := some "12" } : Informal.Cite.CiteInlineData) } #[]
-  let blocks := #[.concat #[mark formalLabel .authoredStatement, hidden], proof,
+  let blocks := #[.concat #[mark formalLabel .authoredStatement, hidden], foreignSource, proof,
     .para #[.text "Later"], proof, proof, .dl #[⟨#[cite], #[]⟩],
     external .tex .summary "summary payload", external .markdown .summary "summary payload",
     external .tex .source "visible source"]
@@ -236,6 +244,8 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   let wire := (Widget.writeDocumentJson doc).compress
   unless hasSubstr wire "p. 12" do
     throwError "Expected the citation locator in a description term"
+  unless hasSubstr wire "HOL.if_True" && hasSubstr wire "Foreign source body note" do
+    throwError "Expected foreign_source target summary and authored body in document preview"
   unless hasSubstr wire "External TeX markup (paper)" &&
       hasSubstr wire "External Markdown markup (paper)" && hasSubstr wire "visible source" do
     throwError "Expected language and slot in markup summaries, and source in source mode"

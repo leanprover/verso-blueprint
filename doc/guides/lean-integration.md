@@ -701,7 +701,8 @@ When a site builds, Blueprint captures ordinary Lean registrations, authored pro
 ## Attached Foreign Code and Rosetta Analysis
 
 Blueprint supports labeled inline foreign-language code blocks (`rust`, `rocq`,
-`c`, `isabelle`, and generic `foreign`):
+`c`, `isabelle`, and generic `foreign`) as well as the `:::foreign_source`
+directive for referencing existing workspace or library declarations:
 
 ````md
 :::definition "ffi_helper"
@@ -713,30 +714,44 @@ pub fn ffi_helper(x: i32) -> i32 {
     x + 1
 }
 ```
+
+:::foreign_source "ffi_helper" (language := "isabelle") (origin := "isabelle2025_2") (context := "isabelle") (definition := "HOL.if_True") (extraLines := 1)
+Optional prose note displayed beneath the excerpted Isabelle/HOL theorem.
+:::
 ````
 
 Current behavior:
 
-- every foreign code block attaches to the Blueprint node named by its label
-  and registers a 4-tuple `(node, origin, format, role)` realization source
-  (defaulting `origin` to the enclosing Blueprint project, `format` to the
-  language name, and `role` to `implementation`; override with `(origin := ...)`
-  and `(role := ...)`; generic `foreign` blocks require `(language := ...)` and
-  accept optional `(display := ...)`)
-- without a Rosetta analysis bundle, foreign blocks render in the standard
-  Blueprint code panel using built-in Rust highlighting or plain formatted text
+- every foreign code block and `:::foreign_source` directive attaches to the
+  Blueprint node named by its label, joins the preceding node card when
+  adjacent, and registers a 4-tuple `(node, origin, format, role)` realization
+  source (defaulting `origin` to the enclosing Blueprint project, `format` to
+  the language name, and `role` to `implementation` for inline code blocks or
+  `statement` for `:::foreign_source`; override with `(origin := ...)` and
+  `(role := ...)`; generic `foreign` blocks and `:::foreign_source` require
+  `(language := ...)` and accept optional `(display := ...)`)
+- `:::foreign_source` accepts exactly one Rosetta `SourceTarget` selector:
+  - `(definition := "<ref>")` with optional `(extraLines := <n>)`
+  - `(symbol := "<name>")` with optional `(container := "<container>")`
+  - `(file := "<relative/path>")` with optional 1-based inclusive
+    `(startLine := <n>)` and `(endLine := <m>)`
+- without a Rosetta analysis bundle, inline foreign blocks render in the
+  standard Blueprint code panel using built-in Rust highlighting or plain
+  formatted text, and `:::foreign_source` renders its target summary and
+  optional authored prose body
 - adding `(context := "<ctx>")` (and optional `(key := "<key>")`) compiles a
-  relocatable `VersoRosetta.PendingRequest` with zero live server dependency;
-  when `set_option rosetta.live true` is enabled in the Lean editor server
-  (`Elab.inServer = true`) with a registered live profile for `<ctx>`, Blueprint
-  foreign code blocks also project live diagnostics, hovers, and semantic tokens
-  into the editor after verifying that the declared language matches the
-  profile's `languageId`
+  relocatable `VersoRosetta.PendingRequest` (for inline code) or
+  `Rosetta.SourceExcerptRequest` (for `:::foreign_source`) with zero live
+  server dependency; when `set_option rosetta.live true` is enabled in the Lean
+  editor server (`Elab.inServer = true`) with a registered live profile for
+  `<ctx>`, inline Blueprint foreign code blocks also project live diagnostics,
+  hovers, and semantic tokens into the editor after verifying that the declared
+  language matches the profile's `languageId`
 - standalone `lspCode` blocks, inline `{lspRef}` references, and
-  `Block.lspSource` external source excerpts from `VersoRosetta` work directly
-  inside Blueprint chapters alongside foreign code panels (collected via
-  `collectRosettaRequests` / `collectRosettaExcerpts` and replayed from
-  `Bundle.excerpts`)
+  `Block.lspSource` external source excerpts from `VersoRosetta` also work
+  directly inside Blueprint chapters alongside foreign code and foreign source
+  panels (collected via `collectRosettaRequests` / `collectRosettaExcerpts` and
+  replayed from `Bundle.requests` / `Bundle.excerpts`)
 - live analysis runs out of band through the optional
   `VersoBlueprint.Rosetta.Analysis` module (`analyzeBlueprintWithRosetta`,
   `analyzeIsabelleBlueprint`, `saveRosettaBundle`) and Rosetta's

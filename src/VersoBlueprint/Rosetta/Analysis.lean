@@ -104,17 +104,17 @@ def saveRosettaBundle (path : System.FilePath) (bundle : Rosetta.Bundle) :
     return .error (toString err)
 
 private def validateForeignLanguageAgainstProfiles (profiles : Array Rosetta.ContextProfile)
-    (label : Informal.Data.Label) (language : Name) (pending : VersoRosetta.PendingRequest) :
+    (kindDesc : String) (label : Informal.Data.Label) (language : Name) (context : String) :
     Except String Unit := do
-  let matching := profiles.filter (·.key == pending.context)
+  let matching := profiles.filter (·.key == context)
   match matching.toList with
   | [profile] =>
-    Informal.ForeignCode.checkDeclaredLanguageMatchesProfile label language pending.context profile.languageId
+    Informal.ForeignCode.checkDeclaredLanguageMatchesProfile label language context profile.languageId kindDesc
   | _ =>
-    throw s!"expected one profile for context {pending.context}"
+    throw s!"expected one profile for context {context}"
 
 private def runValidatedAnalysis
-    (validateForeign : Except String (Informal.Data.Label → Name → VersoRosetta.PendingRequest → Except String Unit))
+    (validateForeign : Except String (String → Informal.Data.Label → Name → String → Except String Unit))
     (part : Part Manual)
     (options : Rosetta.AnalysisOptions)
     (srcDirs? : Option (Array System.FilePath))
@@ -129,7 +129,7 @@ private def runValidatedAnalysis
       if ← token.isCancelled then
         throw (toString (Rosetta.ClientError.cancelled "analysis"))
     let checkForeign ← MonadExcept.ofExcept validateForeign
-    MonadExcept.ofExcept (validateForeignBlocks checkForeign part model?)
+    MonadExcept.ofExcept (validateForeignPanels checkForeign part model?)
     let resolveSource ← ExceptT.mk (resolveSourceForPart part srcDirs? packageSrcDirs? workspaceRoot? model?)
     let requests ← MonadExcept.ofExcept (collectRosettaRequests resolveSource part model?)
     let excerpts ← MonadExcept.ofExcept (collectRosettaExcerpts part model?)
@@ -165,9 +165,9 @@ def analyzeIsabelleBlueprint (part : Part Manual)
     IO (Except String Rosetta.Bundle) :=
   let validateIsabelleForeign := do
     let (factCtx, termCtx?) ← cfg.validateContexts
-    pure fun (label : Informal.Data.Label) (language : Name) (pending : VersoRosetta.PendingRequest) => do
-      if pending.context == factCtx || termCtx? == some pending.context then
-        Informal.ForeignCode.checkDeclaredLanguageMatchesProfile label language pending.context "isabelle"
+    pure fun (kindDesc : String) (label : Informal.Data.Label) (language : Name) (context : String) => do
+      if context == factCtx || termCtx? == some context then
+        Informal.ForeignCode.checkDeclaredLanguageMatchesProfile label language context "isabelle" kindDesc
   runValidatedAnalysis validateIsabelleForeign
     part options srcDirs? packageSrcDirs? workspaceRoot? model?
     (fun requests excerpts =>

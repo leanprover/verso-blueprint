@@ -1143,7 +1143,8 @@ private def blockPartOwner? (state : TraverseState) (container : Manual.Block) :
     | some id, .ok label => some (some (id, s!"{label}"))
     | _, _ => none
   else if container.name == `Informal.Block.informalCode ||
-      container.name == `Informal.Block.informalForeignCode then
+      container.name == `Informal.Block.informalForeignCode ||
+      container.name == `Informal.Block.informalForeignSource then
     match container.id, container.data.getObjValAs? Data.Label "label" with
     | some id, .ok label =>
       if (Informal.TraversalIndex.Nodes.display? state label).isSome then
