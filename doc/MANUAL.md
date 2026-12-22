@@ -88,7 +88,9 @@ precedence over definition.
 
 A statement's Lean status covers both external associations and literate code
 (an incomplete external declaration stays visible even when a literate block
-is complete). Omitting a formalization chapter keeps its declarations and
+is complete). It also covers Lean attached only to the proof: if the `:::proof`
+block names a theorem whose proof contains `sorry`, the statement heading shows
+⚠ while the declaration stays in the proof panel. Omitting a formalization chapter keeps its declarations and
 status in headers and summaries while removing its code panels, local links,
 and code previews from the rendered document.
 

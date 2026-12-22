@@ -222,8 +222,9 @@ renderers receive traversed `inlineBlocks` separately for preview lookup keys.
 `leanCodePreviewKeys` lists available code previews only, shared by both facets.
 Each code-preview entry supplies its own declaration facts in `codeData`.
 Manifest-backed composite renderers pair the included `RenderedContent.codeBodies`
-with their `codeData`, so panel status follows the included bodies while heading
-status follows the project entry.
+with their `codeData`, so panel status follows the included bodies. Heading
+and relation marks use the node's captured assessment even when the statement
+has no `codeData`. A declaration attached only to the proof remains on that facet.
 Treat these keys as opaque; regenerate artifacts after changing source locations.
 Relation entries now carry `dependencies`, an array of records binding `facet`,
 `origin`, and `intent` together, instead of a separate `axes` array. Facet-specific

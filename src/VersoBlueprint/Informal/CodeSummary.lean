@@ -201,10 +201,10 @@ private def renderSummaryPreview (cdata : ComputedData)
     (hrefOf : Name → Option String) (lead? : Option BlockStatusMark := none) : Output.Html :=
   let items := summaryPreviewItems cdata hrefOf
   let declarations : Output.Html :=
-    if items.isEmpty then
-      html%{<p class="bp_code_hover_none">No Lean declarations are associated with this block yet.</p>}
-    else
+    if !items.isEmpty then
       html%{<ul class="bp_code_decl_list">{renderDeclSummaryItems items}</ul>}
+    else if lead?.isSome then .empty
+    else html%{<p class="bp_code_hover_none">No Lean declarations are associated with this block yet.</p>}
   -- The block's mark and what it means, so a reader learns the mark where it is used.
   let lead : Output.Html := match lead? with
     | some mark => html%{
@@ -212,7 +212,7 @@ private def renderSummaryPreview (cdata : ComputedData)
           <span class={s!"bp_code_summary_status_mark bp_code_link_status_{mark.classSuffix}"} aria-hidden="true">
             <span class="bp_code_status_symbol">{.text mark.symbol}</span>
           </span>
-          {.text mark.lead}
+          {.text (if items.isEmpty then mark.title else mark.lead)}
         </p>
       }
     | none => .empty
@@ -236,11 +236,9 @@ structure StatusVisual where
   absent : Bool := false
 deriving Inhabited, Repr
 
-private def statusVisual (hasSource : Bool) (statusMark : BlockStatusMark) : StatusVisual :=
-  if !hasSource then
-    { classSuffix := "absent", symbol := "○", absent := true }
-  else
-    { classSuffix := statusMark.classSuffix, symbol := statusMark.symbol }
+private def statusVisual : Option BlockStatusMark → StatusVisual
+  | none => { classSuffix := "absent", symbol := "○", absent := true }
+  | some mark => { classSuffix := mark.classSuffix, symbol := mark.symbol }
 
 private structure ExternalRenderHealth where
   failureCount : Nat := 0
@@ -495,20 +493,20 @@ def renderPanelIndicator (label : Data.Label) (cdata : ComputedData)
       { summaryTitle := inlinePanel.summaryTitle ++ "\n" ++ externalPanel.summaryTitle
         indicator := .seq #[inlinePanel.indicator, externalPanel.indicator] }
 
-private def headingStatusMark (data : BlockData) (source : BlockCodeData) : BlockStatusMark :=
+/-- The assessment covers the whole node, even when the declarations are on
+the proof. Local code still gets a diagnostic when capture is unavailable. -/
+private def headingStatusMark? (data : BlockData) (source : BlockCodeData) : Option BlockStatusMark := do
+  guard (!source.isEmpty || data.assessment.any (·.hasNative))
   let missingDeclaration := source.externalDecls.any fun decl => !decl.present || decl.provedStatus.any (·.isMissing)
   let mark := statusMarkFromAssessment missingDeclaration data.assessment
-  match data.completion with
-  | some counts =>
-    let progress := if counts.assessed then s!"{counts.satisfied} of {counts.total} obligations met"
-      else "No obligations selected"
-    { mark with title := s!"{mark.title} {progress}." }
-  | none => mark
+  let some counts := data.completion | return mark
+  let progress := if counts.assessed then s!"{counts.satisfied} of {counts.total} obligations met"
+    else "No obligations selected"
+  return { mark with title := s!"{mark.title} {progress}." }
 
 /-- The status mark a block's heading shows, for previews that list the block. -/
 def blockStatusVisual (data : BlockData) : StatusVisual :=
-  let source := data.codeData.getD {}
-  statusVisual (!source.isEmpty) (headingStatusMark data source)
+  statusVisual (headingStatusMark? data (data.codeData.getD {}))
 
 /-- Heading status and tooltip cover every association, independent of panel layout.
 The popup ends with the block's mark and what it means. -/
@@ -517,13 +515,13 @@ def renderParts (data : BlockData) (cdata : ComputedData) (hrefOf : Name → Opt
   if data.isProof then {} else
   let source := cdata.source.getD {}
   let renderHealth := externalRenderHealth source.externalDecls
-  let statusMark := headingStatusMark data source
-  let title := if source.isEmpty then "No associated Lean declarations" else
-    appendRenderHealthSummary (statusMark.title) renderHealth
-  let lead? := if source.isEmpty then none else some statusMark
-  { statusMark := if source.isEmpty then none else some statusMark
+  let statusMark := headingStatusMark? data source
+  let title := match statusMark with
+    | some mark => appendRenderHealthSummary mark.title renderHealth
+    | none => "No associated Lean declarations"
+  { statusMark
     codeEntry := renderCodeEntryWrap cdata.codeHref title
-      (renderSummaryPreview cdata hrefOf lead?) (statusVisual (!source.isEmpty) statusMark) renderHealth }
+      (renderSummaryPreview cdata hrefOf statusMark) (statusVisual statusMark) renderHealth }
 
 end CodeSummary
 end Informal

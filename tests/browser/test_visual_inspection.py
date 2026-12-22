@@ -41,10 +41,20 @@ def test_heading_status_distinguishes_each_formalization_state(named_site, page:
         "status_local_complete_prerequisite_open": ("◐", "requirements_open"),
         "status_fully_closed": ("✓", "proved"),
         "status_axiom": ("A", "axiom"),
+        "status_proof_attachment": ("✓", "proved"),
         "status_external_missing": ("!", "missing"),
     }
     observed = {label: heading_status(page, label) for label in expected}
     assert observed == expected
+    page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+    trigger = page.locator(
+        '[title="status_proof_attachment"] .bp_extra_slot_code .bp_code_summary_preview_wrap_active'
+    )
+    expect(trigger).to_have_accessible_name(re.compile("Proof: complete"))
+    trigger.focus()
+    popup = page.locator(".bp_code_summary_preview_panel:visible")
+    expect(popup).to_contain_text("Proof: complete")
+    expect(popup.locator(".bp_code_hover_none, .bp_code_decl_list")).to_have_count(0)
     assert_no_runtime_errors(errors)
 
 
