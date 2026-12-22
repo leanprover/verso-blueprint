@@ -24,9 +24,11 @@ documented Lean APIs, generated data files, CLI queries, or browser runtime
 internals. Regenerate site artifacts and update callers together when changing
 `verso-blueprint` revisions.
 
-- **Public Lean APIs:** `GraphModel`, `GraphData`, `GraphApi`, `Informal.Graft`,
-  `Informal.BlockRender`, `Informal.Data.analyzeDeclaration`,
-  `Informal.Realizations.Assessment`, and `Informal.Realizations.Completion`.
+- **Public Lean APIs:** `Informal.Graph.GraphModel`, `Informal.Graph.GraphData`,
+  `Informal.GraphApi`, `Informal.Graft`, `Informal.PreviewManifest.BlockRender`,
+  `Informal.Data.analyzeDeclaration`, `Informal.Realizations.Assessment`, and
+  `Informal.Realizations.Assessment.Completion` (module
+  `VersoBlueprint.Realizations.Completion`).
 - **Unstable agent CLI:** `lake exe vbp query` JSON shapes are unstable agent
   interfaces (discover live selectors via `lake exe vbp query selectors`).
 - **Private site format:** `-verso-data/` files (`blueprint-manifest.json`,

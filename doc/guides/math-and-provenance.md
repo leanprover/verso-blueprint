@@ -32,14 +32,13 @@ project's `tex_prelude` chunks in import order. `tex_prelude` is for math macro
 definitions shared between HTML (KaTeX/MathJax) and TeX; custom TeX package
 loads and options belong in the document's TeX preamble before the Blueprint
 prelude, where Blueprint checks runtime availability of `amsmath`, `amssymb`,
+and `mathtools` using LaTeX2e's `\IfPackageLoadedTF` (TeX Live 2022 or
+later) before emitting the chunks verbatim. With the shared import order, a
+later `\def` can redefine a macro used by an earlier chapter.
 
 Blueprint also supports best-effort KaTeX linting during elaboration. KaTeX is
 the renderer used by the generated HTML, so this helps catch math problems
 before the final site render.
-
-and `mathtools` using LaTeX2e's `\IfPackageLoadedTF` (TeX Live 2022 or
-later) before emitting the chunks verbatim. With the shared import order, a
-later `\def` can redefine a macro used by an earlier chapter.
 
 Blueprint nodes can also store raw external markup through `tex` and `md`
 code blocks:
@@ -109,8 +108,10 @@ The generated manifest entry is `targetKind: "externalMarkup"` with key
 the Markdown source, and its Lean preview keys and `codeData` still refer to
 `Nat.add_zero`. Because the directive has no authored Verso body, rendered pages
 and the HTML cache use a source-backed Markdown fragment for the visible body;
-HTML-cache generation can disable that fragment with
-`--external-markup-render none`.
+when invoking the Lean generator directly (`lake lean <GeneratorMain>.lean -- --run ...`),
+pass `--external-markup-render source` to force escaped source or
+`--external-markup-render none` to disable that fragment (these flags belong to
+the direct generator, not `lake exe vbp build`).
 
 If a label needs more than one external span, give each block a separate slot.
 Common slots are `statement` and `proof`; importer-specific slots are also
@@ -373,12 +374,32 @@ viewers and crop overlays remain Blueprint/Verso interface work.
 
 ## Citations and Bibliography
 
-Register bibliography entries with `@[bib_entry]` (or standard Verso
-bibliography items) and cite them inline with:
+Tag `Verso.Genre.Manual.Bibliography.Citable` declarations with `@[bib "key"]`
+and cite them inline. Because `Verso.Genre.Manual` also exports `citep`,
+`citet`, and `citehere`, qualify Blueprint citation roles with `Informal.` when
+`Verso.Genre.Manual` is open:
 
-- `{citep "key"}[]` — parenthetical citation
-- `{citet "key"}[]` — textual citation
-- `{citehere "key"}[]` — inline citation marker
+- `{Informal.citep "key"}[]` — parenthetical citation
+- `{Informal.citet "key"}[]` — textual citation
+- `{Informal.citehere "key"}[]` — inline citation marker
 
-Render the collected bibliography section with `{blueprint_bibliography}`.
-Projects that do not use citations can omit this page entirely.
+Citations also accept optional locators such as `(kind := theorem) (index := "4.2")`
+and multiple keys. Render the collected `@[bib "..."]` entries with
+`{blueprint_bibliography}`:
+
+```lean
+open Verso.Genre.Manual.Bibliography
+
+@[bib "knuth"]
+def knuthBib : Book where
+  title := inlines!"The Art of Computer Programming"
+  authors := #[inlines!"Donald E. Knuth"]
+  year := 1968
+
+-- Inside a chapter:
+-- See {Informal.citet "knuth" (kind := theorem) (index := "1")}[] for background.
+-- Inside the top-level Blueprint file:
+-- {blueprint_bibliography}
+```
+
+Projects that do not use citations can omit `{blueprint_bibliography}` entirely.

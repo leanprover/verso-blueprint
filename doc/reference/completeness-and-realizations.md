@@ -183,6 +183,8 @@ Lean registrations carry the typed module that compiled their declarations.
 The `DocumentKey` encodes the module name losslessly and identifies the selection.
 Source links and physical paths are presentation metadata. Only `AuthoredBatch.sources`
 uses the document reader. Those keys must have project-relative paths to
+external non-Lean files. Reviews over migrated selections may need to be
+recaptured and reassessed.
 
 ## Node and blueprint completion in Lean
 
@@ -234,7 +236,8 @@ environment. Its `ProvedStatus` is `proved`, `missing`, `axiomLike`, or
 `incomplete { knownSorry, unverified }`. `isProved` is true only after independently
 inspecting a closed transitive declaration graph with no reachable `sorryAx`
 and no coverage gap. Negative cached axiom footprints and zero source-reference
-counts never establish completion. See the [semantics matrix](../guides/rendering-and-reuse.md#dependency-graph)
+counts never establish completion. See the
+[semantics matrix](#transitive-sorry-analysis-semantics-and-trusted-boundary)
 and `ProvedStatus.ofInspection_not_reachable` for the precise trusted boundary.
 
 `analyzeDeclarations names` certifies related roots together when their whole
@@ -395,4 +398,7 @@ and checked-environment API form the trusted boundary of those theorems.
 For agents, use `lake exe vbp query status <label>` after building the current
 sources; see [CLI Query Reference](cli-query.md).
 
-Red graph warning markers identify unresolved Blueprint references. Missing native
+Red graph warning markers identify unresolved Blueprint references. Missing
+native declarations and unavailable sources remain detailed assessment
+diagnostics. Missing informal coverage is informational; it does not create a
+prose proofreading requirement.

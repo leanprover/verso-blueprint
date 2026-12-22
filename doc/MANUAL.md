@@ -16,8 +16,8 @@ contracts, and site data formats, see [API.md](API.md).
   proof requests, and foreign code / Rosetta analysis.
 - [Math, External Markup, Source Provenance, and Citations](guides/math-and-provenance.md):
   Verso math, `tex_prelude`, KaTeX linting, raw `tex`/`md` porting blocks,
-  `:::source_document` provenance, citations (`{citep}`, `{citet}`,
-  `{citehere}`, `@[bib_entry]`), and bibliography.
+  `:::source_document` provenance, citations (`Informal.citep`,
+  `Informal.citet`, `Informal.citehere`, `@[bib "key"]`), and bibliography.
 - [Rendering, Dependency Graph, Grafts, and Slides](guides/rendering-and-reuse.md):
   statement cards, status marks, popups, interactive `{blueprint_graph}`,
   `{blueprint_summary}`, grafting (`{blueprint_node}`), and Slides decks.
@@ -177,8 +177,6 @@ Supported statement-like and proof directives:
 - `:::proposition`
 - `:::theorem`
 - `:::corollary`
-- `:::remark`
-- `:::example_`
 - `:::proof`
 
 ## Groups, Authors, and Metadata
@@ -208,7 +206,9 @@ Statement-like directives can carry:
 - `(priority := "high" | "medium" | "low")`
 - `(pr_url := "https://github.com/org/repo/pull/123")`
 - `(issue_url := "https://github.com/org/repo/issues/109")`
-- `(policyOptOuts := "policy-id-1, policy-id-2")` — opts the node out of
+- `(policyOptOuts := "[{\"kind\":\"formalization\"}]")` — JSON array of
+  `PolicyOptOut` records (`"kind"`: `"formalization"` or `"informalization"`,
+  plus optional `"targetOrigin"` and `"targetFormat"`) opting the node out of
   matching configured realization/correspondence policies
 
 `pr_url` and `issue_url` accept any `http://` or `https://` URL after trimming

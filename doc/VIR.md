@@ -94,9 +94,11 @@ generator or a replacement for `lake exe vbp build`.
 
 ## Manifest resolver
 
-`VersoBlueprintRuntime.ManifestPolicy` owns the pure, dependency-free selection
-and source-provenance policy shared by both `VersoBlueprintRuntime.ManifestResolver`
-(the native JSON oracle) and the browser VIR program (`VersoBlueprintVir.Program`).
+`VersoBlueprint.Runtime.ManifestPolicy` (module `VersoBlueprintRuntime.ManifestPolicy`)
+owns the pure, dependency-free selection and source-provenance policy shared by
+both `VersoBlueprint.Runtime.ManifestResolver` (module
+`VersoBlueprintRuntime.ManifestResolver`, the native JSON oracle) and the
+browser VIR program (`VersoBlueprintVir.Program`).
 Keeping `Lean.Json` and `Std.HashMap` out of `VersoBlueprintVir.Program` reduces
 the published `.irpkg` package set substantially and avoids JSON parsing inside
 the Wasm interpreter.

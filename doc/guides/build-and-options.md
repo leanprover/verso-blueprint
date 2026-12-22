@@ -42,13 +42,27 @@ they update their pinned Blueprint revision. New generators should call
 For normal local and CI usage, prefer the project helper:
 
 ```bash
-lake exe vbp build
-lake exe vbp build --serve
+lake exe vbp build [--output <dir>] [--pdf] [--verbose] [--serve] [--port <n>] [--rosetta-bundle <file>]
+lake exe vbp serve [--site <dir>] [--port <n>]
+lake exe vbp discover
+lake exe vbp query [--site <dir>] <selector>
 ```
 
-Use `build --output <dir>` to choose a destination and `query --site <dir>` to
-read one. Paths must be nonempty; prefix a path beginning with `-` with `./`.
-Argument errors exit with code 2 before loading the project or generated data.
+- `vbp discover` inspects how `vbp` locates the project generator and chapters
+  without running a build.
+- `vbp build --rosetta-bundle <file>` attaches offline Rosetta foreign-code
+  analysis and automatically forwards `--rosetta-source-dir` and
+  `--rosetta-package-target` from Lake metadata. When driving the generator
+  directly (`lake lean <GeneratorMain>.lean -- --run ...`), pass
+  `--rosetta-bundle <file>` alongside optional companion flags
+  `--rosetta-source-dir`, `--rosetta-package-src-dir`, or
+  `--rosetta-package-target <json>` (those companion flags require
+  `--rosetta-bundle`), and pass `--external-markup-render markdown|source|none`
+  to control source-backed external-markup rendering.
+- Use `build --output <dir>` to choose a destination and `query --site <dir>`
+  (or `serve --site <dir>`) to read one. Paths must be nonempty; prefix a path
+  beginning with `-` with `./`. Argument errors exit with code 2 before loading
+  the project or generated data.
 
 `build` discovers the generator and uses Lake to build its imports. It gives the
 generator a fresh output directory and publishes the result only after the
@@ -99,11 +113,6 @@ Choose a path that does not yet exist for a new deck. The generator refuses to
 replace even an empty directory without a valid marker. For existing builds,
 follow the [one-time migration](../MIGRATION_v437.md#generated-output-directories).
 
-Use `lake exe vbp discover` to inspect how `vbp` locates the project generator
-and chapters without running a build. When driving the generator directly, pass
-`--rosetta-bundle <file>` (or `--rosetta-package-target <json>`) to attach
-offline Rosetta foreign-code analysis.
-
 ### PDF generation
 
 The project helper can emit TeX and compile a PDF in the same run:
@@ -121,8 +130,8 @@ assets that require it. Use `--pdf-engine <cmd>` for another
 lualatex-compatible command and `--pdf-runs <n>` to change the number of LaTeX
 passes. The generated prelude uses standard TeX Live packages plus the Source
 font packages; on Ubuntu CI, install `python3-pygments`, `texlive-luatex`,
-`texlive-latex-extra`, `texlive-fonts-recommended`, and
-`texlive-fonts-extra`, and `texlive-plain-generic`. With `lake exe vbp build`,
+`texlive-latex-extra`, `texlive-fonts-recommended`, `texlive-fonts-extra`,
+and `texlive-plain-generic`. With `lake exe vbp build`,
 `--pdf` implies TeX generation automatically; when invoking the Lean generator
 directly (`lake lean <GeneratorMain>.lean -- --run ...`), `--pdf` implies
 `--with-tex`, and `--with-tex` alone writes only the TeX tree under
@@ -237,39 +246,33 @@ Set `verso.blueprint.subNumberingPrefix "first"` together with
 `verso.blueprint.subNumberingCounter "document"` to recover chapter-only
 prefixes with document-order block counts.
 
-- `verso.blueprint.foldProofs`
-  - default: `true`
+- `verso.blueprint.foldProofs` (`Bool`, default `true`)
   - folds proof bodies in rendered Lean code panels after `by`
-- `verso.blueprint.foldProofBlocks`
-  - default: `false`
+- `verso.blueprint.foldProofBlocks` (`Bool`, default `false`)
   - renders proof blocks as collapsed disclosure blocks
-- `verso.blueprint.foldCodeBlocks`
-  - default: `false`
-  - renders Lean, Rust, and external code panels as collapsed disclosure blocks,
-    including panels produced by attribute-owned `{blueprint_node}` placements
-    and `{includeBlueprintModule}`
-- `verso.blueprint.relationPanels.openOnHover`
-  - default: `false`
+- `verso.blueprint.foldCodeBlocks` (`Bool`, default `false`)
+  - renders Lean, foreign (`rust`, `rocq`, `c`, `isabelle`, `foreign`), and
+    external code panels as collapsed disclosure blocks, including panels
+    produced by attribute-owned `{blueprint_node}` placements and
+    `{includeBlueprintModule}`
+- `verso.blueprint.relationPanels.openOnHover` (`Bool`, default `false`)
   - opens each block's relation popups (uses, used by, group) on hover rather
     than on click; a click still keeps a popup open. Grafts, Slides, and
     `{blueprint_node}` placements follow the option in effect where the block,
     or the placement, is elaborated
-- `verso.blueprint.trimTeXLabelPrefix`
-  - default: `false`
+- `verso.blueprint.trimTeXLabelPrefix` (`Bool`, default `false`)
   - trims TeX-style label prefixes when deriving Lean names
-- `verso.blueprint.math.lint`
-  - default: `true`
+- `verso.blueprint.math.lint` (`Bool`, default `true`)
   - runs best-effort KaTeX validation during elaboration
   - uses a local `node` executable from `PATH`; the worker source and KaTeX
     runtime are embedded in imported Lean artifacts, and linting is silently
     skipped if Node cannot start or the worker protocol fails
   - set this option to `false` to disable elaboration-time math linting
-- `verso.blueprint.externalCode.strictResolve`
-  - default: `false`
+- `verso.blueprint.externalCode.strictResolve` (`Bool`, default `false`)
   - upgrades unresolved or ambiguous external Lean names from warnings to errors
-- `verso.blueprint.externalCode.sourceLinkTemplate`
-  - default: `""` (automatic GitHub links when the source file belongs to a
-    Git checkout with a GitHub `origin` remote)
+- `verso.blueprint.externalCode.sourceLinkTemplate` (`String`, default `""`,
+  automatic GitHub links when the source file belongs to a Git checkout with a
+  GitHub `origin` remote)
   - builds source links for external declarations using `{path}`, `{relpath}`,
     `{repoRelpath}`, `{module}`, `{line}`, `{column}`, `{endLine}`, and `{endColumn}`
   - Lines in links are one-based. Columns are zero-based UTF-16 offsets, as
@@ -279,35 +282,28 @@ prefixes with document-order block counts.
   - `{relpath}` is relative to the Blueprint workspace when available.
     `{repoRelpath}` is relative to the source file's own Git checkout when
     available, and otherwise has the same value as `{relpath}`.
-- `verso.blueprint.summary.debugDiagnostics`
-  - default: `false`
+- `verso.blueprint.summary.debugDiagnostics` (`Bool`, default `false`)
   - keeps maintainer diagnostics hidden from `blueprint_summary` by default
   - set to `true` when debugging Blueprint rendering or external Lean
     declaration integration; the summary then includes diagnostics such as
     external declarations that resolved and checked but could not be rendered as
     HTML
-- `verso.blueprint.graph.defaultDirection`
-  - default: `TB`
+- `verso.blueprint.graph.defaultDirection` (`String`, default `"TB"`)
   - sets the fallback graph direction for `blueprint_graph` when
-    `(direction := ...)` is omitted
+    `(direction := ...)` is omitted (`"LR"`, `"RL"`, `"TB"`, or `"BT"`)
 - `verso.blueprint.graph.defaultPack` (`Bool`, default `false`)
   - sets the fallback component-packing behavior in the bundled Graphviz layout
     engine for `blueprint_graph` when `(pack := ...)` is omitted
-- `verso.blueprint.graph.defaultPreviewMode`
-  - default: `pinned`
+- `verso.blueprint.graph.defaultPreviewMode` (`String`, default `"pinned"`)
   - sets the fallback graph-node preview behavior for `blueprint_graph` when
-    `(preview := ...)` is omitted; accepts `pinned` and `hover`
-- `verso.blueprint.graph.defaultPreviewPlacement`
-  - default: `docked`
+    `(preview := ...)` is omitted; accepts `"pinned"` and `"hover"`
+- `verso.blueprint.graph.defaultPreviewPlacement` (`String`, default `"docked"`)
   - sets the fallback graph-node preview placement for `blueprint_graph` when
-    `(previewPlacement := ...)` is omitted; accepts `docked` and `anchored`
-- `verso.blueprint.debug.commands`
-  - default: `false`
+    `(previewPlacement := ...)` is omitted; accepts `"docked"` and `"anchored"`
+- `verso.blueprint.debug.commands` (`Bool`, default `false`)
   - emits debug info logs while elaborating Blueprint graph, summary, and
     bibliography commands
-- `verso.blueprint.profile`
-  - default: `false`
+- `verso.blueprint.profile` (`Bool`, default `false`)
   - enables timing logs for Blueprint directive and code-block elaboration
-- `verso.blueprint.widget`
-  - default: `true`
+- `verso.blueprint.widget` (`Bool`, default `true`)
   - enables or disables the Infoview graph, Statement Preview and Document Preview

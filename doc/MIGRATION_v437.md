@@ -69,7 +69,8 @@ all preview references, typed bodies, and chunk locators atomically before
 writing, and replaces output directories whole. A passing `lake exe vbp build`
 is the check; remove `vbp check` invocations from scripts and CI workflows.
 
-### Generated output directories
+<a id="generated-output-directories"></a>
+### C. Generated Output Directories
 
 Each generated format directory (`html-multi/`, `html-single/`, `tex/`, `pdf/`,
 or a Slides deck directory) now contains a `.vbp-generated.json` marker listing
@@ -158,8 +159,9 @@ Move proof-only prerequisites from statement blocks onto `:::proof` blocks.
   (`statement`, `implementation`, `proof` nullable roles) and
   `validation.axiomLike`. Use `vbp query realizations <label>` (add `--full`
   for document text), `why-not-complete <label>`, and `frontier <label>`
-  (`nextActions[*].action` payloads: `create-target`, `finish-native`,
-  `review-correspondence`; `cycles[*].requirements`).
+  (`nextActions[*].kind`: `create-target`, `finish-native`,
+  `review-correspondence`; typed `nextActions[*].action` payloads;
+  `cycles[*].requirements` and `cycles[*].realizations`).
 
 ## 4. Lean API, Review Bindings, and Custom Styling Changes
 
@@ -185,7 +187,7 @@ reviews under `vbp-binding-sha256-v6`. Realization keys are 4-tuples
 | `PreviewManifest.readFileWithoutGraphs` / `manifest.graphs` | `PreviewManifest.readFile` + `File.toGraphModel` (`Files.graphs` during generation) |
 | `Vbp.readManifestForQuery` | `Vbp.readManifestForSite` |
 | `PreviewManifest.collectNodeRows` | `File.nodes` + `File.findPrimaryQueryableEntry?` |
-| `row.realizations` / `entry.uses` / `entry.usedBy` / `file.groupForEntry?` | Bind `let index := file.index` and `file.realizationIndex`: `file.realizationIndex.node row.label`, `index.panels entry.label`, `(index.panels entry.label).siblings? entry.label`, `index.findGroup?`, `index.ownerValues`, `index.tagValues` |
+| `row.realizations` / `entry.uses` / `entry.usedBy` / `file.groupForEntry?` / `plan.run file` | Bind `let index := file.index` and `file.realizationIndex`: `file.realizationIndex.node row.label`, `index.panels entry.label`, `(index.panels entry.label).siblings? entry.label`, `index.findGroup?`, `index.ownerValues`, `index.tagValues`, `plan.run index` |
 | `entry.parentTitle` / `node.parentTitle` / `node.matchesText` | `index.parentTitle? node` / `index.nodeMatchesText node query` (group title stored only in `file.groups`) |
 | `HtmlCache.File.findHtml?` / `LeanCodePreview.renderWithState` | `Graft.RenderContext.ofDataDirectory` or `ofFiles`, then `bodyHtml?` and `codeHtmlEntries` |
 | `PreviewArtifactIndex.hasCacheKey` / `ofPersistedFiles` | `PreviewArtifactIndex.resolves` / `PreviewArtifactIndex.ofArtifacts manifest htmlCache` |
@@ -193,16 +195,18 @@ reviews under `vbp-binding-sha256-v6`. Realization keys are 4-tuples
 | `snapshot.frontier` (for completion) / `snapshot.policyOwners.contains` | `snapshot.completionWithFrontier` / `(snapshot.policyFor? key).isSome` |
 | `PreviewManifest.Entry.blockData` `realizations` arg | Dropped (`BlockData` carries only heading assessment & completion counts) |
 
-See [API.md](API.md) and its split reference guides under
-[`doc/reference/`](reference/manifest-and-render.md) for current signatures.
+See [API.md](API.md#reference-guide-map) for current signatures and detailed
+reference guides.
 
 ### Browser Runtime, Ranges, and Custom Stylesheets
 
 - **Removed standalone JS modules:** `-verso-data/api/data.mjs` and
   `-verso-data/api/preview.mjs` are gone; pages and Slides ship a private
   Lean/VIR runtime (`VersoBlueprintVir/PageUi/Surface.lean`, see [VIR.md](VIR.md)).
-  Declaration popups and typed prose bodies read `-verso-data/snippets/` and
-  `-verso-data/bodies/` and never fall back to the HTML cache.
+  Typed prose bodies and standard declaration/inline-code rows read
+  `-verso-data/snippets/` and `-verso-data/bodies/` and never fall back to the
+  HTML cache (prose or rich inline extensions outside the Cast subset
+  intentionally keep rendered fragments in `blueprint-html-cache.json`).
 - **Declaration kinds & `Lsp.Range`:** `externalDecls[].kind` reports the
   Lean environment's actual declaration kind (`"theorem"`, `"definition"`,
   `"structure"`, ...). External declaration ranges use zero-based `Lsp.Range`

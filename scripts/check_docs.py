@@ -2,15 +2,15 @@
 """Zero-dependency documentation integrity checker for Verso Blueprint.
 
 Verifies:
-1. Relative Markdown links (inline, multiline, and reference-style) resolve
-   inside the repository without escaping the repo root.
+1. Relative Markdown links (inline, multiline, angle-bracket, and
+   reference-style) resolve inside the repository without escaping the repo root.
 2. Markdown `#anchor` targets match GFM heading slugs or explicit HTML
    `id`/`name` anchors (skipping `#L12` / `#L12-L34` line ranges).
 3. Every tracked `doc/**/*.md` file (excluding `doc/roadmap/cards/`) is linked
    from `doc/README.md`.
-4. Every `doc/roadmap/cards/UPC-*/README.md` card is linked from
+4. Every `doc/roadmap/cards/{UPC,BPC}-*/README.md` card is linked from
    `doc/roadmap/README.md`.
-5. Documented `npm run <script>` and `./scripts/<file>` invocations exist.
+5. Documented `npm run <script>` and `(./)scripts/<file>` invocations exist.
 """
 
 from __future__ import annotations
@@ -30,16 +30,19 @@ from typing import Iterable
 EXTERNAL_SCHEME_RE = re.compile(r"^(?:https?:|mailto:|file:|data:)", re.IGNORECASE)
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 HTML_ANCHOR_RE = re.compile(
-    r"""<(?:a|span|div|h[1-6])\s+[^>]*(?:id|name)=["']([^"']+)["']""",
+    r"""<(?:a|span|div|h[1-6])\s+(?:[^>]*\s+)?(?:id|name)=["']([^"']+)["']""",
     re.IGNORECASE,
 )
-INLINE_LINK_RE = re.compile(r"""!?\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)""")
+INLINE_LINK_RE = re.compile(
+    r"""!?\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\((?:<([^>\n]+)>|([^)\s]+))(?:\s+"[^"]*")?\)"""
+)
 REF_DEF_RE = re.compile(r"""^\s*\[([^\]]+)\]:\s*<?([^\s>]+)>?""")
 LINE_RANGE_RE = re.compile(r"^L\d+(?:-L\d+)?$")
 NPM_RUN_RE = re.compile(r"\bnpm\s+run\s+([A-Za-z0-9:_-]+)([*<.{]?)")
 LOCAL_SCRIPT_RE = re.compile(
-    r"(?<![A-Za-z0-9_./-])\./scripts/([A-Za-z0-9._-]+)"
+    r"(?<![A-Za-z0-9_./-])(?:\./)?scripts/([A-Za-z0-9._*<>{}$-]+)"
 )
 PLACEHOLDER_CHARS = frozenset("*<>{}$")
 
@@ -54,10 +57,13 @@ class MarkdownDoc:
 
 
 def slugify_heading(text: str) -> str:
-    """Compute a GitHub-Flavored Markdown heading slug."""
+    """Compute a GitHub-Flavored Markdown heading slug (preserving `_`)."""
     s = text.strip()
     s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)
-    s = re.sub(r"[`*_~]", "", s)
+    # Strip inline code ticks, bold/italic `*`, strikethrough `~`, and emphasis `_`
+    # only at word boundaries so identifier underscores like `toggle_twice` stay intact.
+    s = re.sub(r"[`*~]", "", s)
+    s = re.sub(r"(?<!\w)_+|_+(?!\w)", "", s)
     s = re.sub(r"<[^>]+>", "", s)
     s = s.lower()
     out: list[str] = []
@@ -79,6 +85,10 @@ def strip_fenced_code(lines: Iterable[str]) -> list[str]:
             ch = token[0]
             length = len(token)
             if fence_char is None:
+                # Per CommonMark, a backtick fence info string cannot contain '`'.
+                if ch == "`" and "`" in line[m.end() :]:
+                    out.append(line)
+                    continue
                 fence_char = ch
                 fence_len = length
                 out.append("")
@@ -92,27 +102,36 @@ def strip_fenced_code(lines: Iterable[str]) -> list[str]:
     return out
 
 
-def mask_inline_code(line: str) -> str:
-    """Replace inline backtick code spans on a single line with spaces."""
+def strip_html_comments(text: str) -> str:
+    """Replace HTML comments with line-preserving spaces."""
+    return HTML_COMMENT_RE.sub(
+        lambda m: re.sub(r"[^\n]", " ", m.group(0)),
+        text,
+    )
+
+
+def mask_inline_code(text: str) -> str:
+    """Replace inline backtick code spans with line-preserving spaces."""
     result: list[str] = []
     i = 0
-    n = len(line)
+    n = len(text)
     while i < n:
-        if line[i] != "`":
-            result.append(line[i])
+        if text[i] != "`":
+            result.append(text[i])
             i += 1
             continue
         tick_end = i
-        while tick_end < n and line[tick_end] == "`":
+        while tick_end < n and text[tick_end] == "`":
             tick_end += 1
-        ticks = line[i:tick_end]
-        close = line.find(ticks, tick_end)
+        ticks = text[i:tick_end]
+        close = text.find(ticks, tick_end)
         if close == -1:
             result.append(ticks)
             i = tick_end
         else:
             span_end = close + len(ticks)
-            result.append(" " * (span_end - i))
+            span = text[i:span_end]
+            result.append(re.sub(r"[^\n]", " ", span))
             i = span_end
     return "".join(result)
 
@@ -157,7 +176,8 @@ def load_package_scripts(repo_root: Path) -> set[str] | None:
 
 def parse_markdown_doc(repo_root: Path, rel: str) -> MarkdownDoc:
     raw_lines = (repo_root / rel).read_text(encoding="utf-8").splitlines()
-    prose_lines = strip_fenced_code(raw_lines)
+    fenced_stripped = strip_fenced_code(raw_lines)
+    prose_lines = strip_html_comments("\n".join(fenced_stripped)).split("\n")
     anchors: set[str] = set()
     slug_counts: dict[str, int] = {}
 
@@ -230,12 +250,13 @@ def check_repo(repo_root: Path) -> tuple[list[str], int]:
     errors: list[str] = []
 
     for rel, doc in file_index.items():
-        masked_lines = [mask_inline_code(line) for line in doc.prose_lines]
-        prose_joined = "\n".join(masked_lines)
+        prose_joined = mask_inline_code("\n".join(doc.prose_lines))
+        masked_lines = prose_joined.split("\n")
 
         for m in INLINE_LINK_RE.finditer(prose_joined):
             line_no = prose_joined.count("\n", 0, m.start()) + 1
-            _check_link_target(repo_root, doc, line_no, m.group(2), file_index, errors)
+            target = m.group(2) if m.group(2) is not None else m.group(3)
+            _check_link_target(repo_root, doc, line_no, target, file_index, errors)
 
         for idx, line in enumerate(masked_lines, start=1):
             rm = REF_DEF_RE.match(line)
@@ -266,7 +287,7 @@ def check_repo(repo_root: Path) -> tuple[list[str], int]:
                 in_template = (repo_root / "project_template" / "scripts" / script_name).is_file()
                 if not in_root and not in_template:
                     errors.append(
-                        f"[missing-script] {rel}:{line_no} -> ./scripts/{script_name}"
+                        f"[missing-script] {rel}:{line_no} -> scripts/{script_name}"
                     )
 
     # Check doc/README.md index coverage (excluding roadmap cards).
@@ -284,16 +305,20 @@ def check_repo(repo_root: Path) -> tuple[list[str], int]:
             ):
                 errors.append(f"[unindexed-doc] {rel} is not linked from doc/README.md")
 
-    # Check doc/roadmap/README.md UPC-* card index coverage.
+    # Check doc/roadmap/README.md UPC-* and BPC-* card index coverage.
+    roadmap_cards = [
+        rel
+        for rel in md_files
+        if rel.startswith(("doc/roadmap/cards/UPC-", "doc/roadmap/cards/BPC-"))
+        and rel.endswith("/README.md")
+    ]
     roadmap_index = file_index.get("doc/roadmap/README.md")
-    if roadmap_index is not None:
+    if roadmap_cards and roadmap_index is None:
+        errors.append("[missing-index] doc/roadmap/README.md not found")
+    elif roadmap_index is not None:
         indexed_cards = set(roadmap_index.outgoing)
-        for rel in md_files:
-            if (
-                rel.startswith("doc/roadmap/cards/UPC-")
-                and rel.endswith("/README.md")
-                and rel not in indexed_cards
-            ):
+        for rel in roadmap_cards:
+            if rel not in indexed_cards:
                 errors.append(
                     f"[unindexed-card] {rel} is not linked from doc/roadmap/README.md"
                 )
@@ -321,7 +346,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {err}", file=sys.stderr)
         return 1
     print(
-        f"check_docs ok ({count} markdown files verified: links, anchors, doc/README.md index, scripts)"
+        f"check_docs ok ({count} markdown files verified: links, anchors, doc/README.md index, roadmap cards, scripts)"
     )
     return 0
 

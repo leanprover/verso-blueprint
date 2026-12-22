@@ -1,6 +1,6 @@
 # Realizations and assessment snapshots
 
-The [architectural contract](REALIZATION_MODEL.md) describes the version-one
+The [architectural contract](REALIZATION_MODEL.md) describes the current
 boundaries and deferred extensions. This guide describes the implemented API.
 The first snapshot example uses ordinary authoring/import and fresh native checks;
 its Alice judgments are explicitly mocked test data, not certified human reviews.
@@ -395,7 +395,7 @@ withdrawal/conflict/no-resurrection, and per-edge evidence reuse. The reversible
 normal source edits/builds for proof rewrite, admission, statement/mapping/prose
 changes, then restores the exact original source bytes. It must run under the
 maintainer's whole-tree resource cap. Validation receipts distinguish setup from
-capture time; this tiny example is not a FIR scalability certification.
+capture time; this tiny example is not a large-project scalability certification.
 
 Foreign Rocq/Rust resolution/checking, polymorphic independent-target matching,
 aggregate completion requests and the formal proof-layer port remain separate work.
@@ -451,8 +451,9 @@ either requirement. A correspondence review does not establish a runtime result.
 The pure pilot regression uses explicitly mocked evidence to test this distinction:
 a path-only source relocation stales two reviews, leaves the unrelated native
 proof complete, and exposes only the upstream translation as actionable. This is
-not a foreign-provider or performance certification. Existing P02/P03 and P22
-controls cover native/correspondence separation and prerequisite readiness.
+not a foreign-provider or performance certification. Existing
+`VersoBlueprintTests.BlueprintTranslations` controls cover native/correspondence
+separation and prerequisite readiness.
 
 Current binding mismatch diagnostics are conservative. Readable reasons should
 identify source, target, contract or dependency changes when supported by retained

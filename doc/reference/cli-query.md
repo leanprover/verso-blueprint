@@ -68,15 +68,13 @@ and `actionableStage` for graph readiness. Captured assessments live in
 assessment while `sourceDeclarationSnapshots` is display inventory rather than
 current validation evidence.
 
-Use the `@[blueprint]` attribute when a compiled definition-like
-declaration or theorem should appear as a compiled-declaration-backed Blueprint
-node. With no string argument, its Blueprint label is the declaration's
-qualified Lean name:
-
 ## Frontier, Backlog, and Diagnostics Wire Contract
 
-`coverageResult` and `correspondenceResult` judgments. Display links project
-their statuses from that record.
+The manifest's `frontier` contains exact-key `uses`, the direct requirement
+graph (`key`, `prerequisites`, `status`, and `ordinaryNative`), relation
+records, and typed `actions` with exact anchors. Each relation owns its
+independent `coverageResult` and `correspondenceResult` judgments, and display
+links project their statuses from that record.
 `vbp query frontier <label> [--full]` follows these identities across rendered and
 off-site nodes. From each reached target it also follows the pending, visible
 citation checks owned by that exact target, so a chain of prose citations reaches
@@ -492,6 +490,8 @@ are read back into separate reasons, with the `node` they concern. This reading
 is temporary: once checkers record these details as data, the reasons come from
 that data instead.
 
+### Language Views (`RealizationDisplay.Node.views`)
+
 Use `Informal.RealizationDisplay.Node.views` to derive the available languages
 from the node's realizations and exact link endpoints. The CLI includes this
 result in `realizations.views`, Lean first. The saved site omits it. Informal text is a
@@ -503,16 +503,7 @@ disagree. A realization with `linked` standing lists its witnessing links in
 complete semantic peer on the opposite side at the same node. Target coverage
 can still be open. Linked views list those witnesses in `through`.
 
-Use `status.isProved` or completion predicates for decisions; use `hasKnownSorry`
-and `hasUnverifiedCoverage` to distinguish observed holes from uncertainty.
-`status.reportJson` exposes `verdict`, `complete`, `knownSorry`, and `unverified`.
-Blocked queries may stop at the first checked witness on an axis; evidence
-arrays are not exhaustive. Clean results still require closed full inspection.
-Verdicts are `complete`, `incomplete` (known hole), `unverified` (no known hole,
-coverage incomplete), `missing`, and `axiom-like`. Incomplete results can contain
-both known holes and verification gaps. Each gap includes its `location`,
-`declaration`, and `reason`. Direct/inherited/unknown origins and optional source
-counts stay in the known-sorry evidence.
+## Status Queries (`vbp query status <label>`)
 
 `lake exe vbp query status <label>` returns `validation` separately from
 `sourceDeclarationSnapshots`. `validation.captured` distinguishes a captured
@@ -535,37 +526,32 @@ Use `status <label>` for the individual standings.
 
 Use `lake exe vbp query realizations <label>` and `why-not-complete <label>` for
 realization/link requirement results, and `lake exe vbp query diagnostics` for
-site-wide failed selections and source diagnostics. It replaces the former aggregate `verdict`, `complete`,
-`statementComplete`, `proofComplete` and `declarations` fields.
+site-wide failed selections and source diagnostics.
 `asOf: "captured-build"` means the answer describes the last generation;
 `"uncaptured"` means no assessment was supplied. Query does not recheck sources.
 Rebuild current sources before treating a persisted capture as current.
 The graph runtime consumes the graph's exported `actionableStage` rather
 than reconstructing readiness from status colors.
 
-The Lean resolver matches canonical and authored labels. A statement lookup
-can fall back to external markup if it has no block statement.
-An ordinary external directive has `provedStatus: null` in
-`externalDecls` while awaiting capture. The registration inventory persists across
-imports. `externalChecks` contains pairs of canonical names and statuses from
-the current capture. A null result in one of these pairs means the declaration
-could not be checked. Eager producers can supply a registration-time status.
-Inline facts and `externalDecls` entries carry each declaration's kind as readers name it
-(`"definition"`, `"theorem"`, `"structure"`, `"class"`, `"instance"`, `"inductive"`,
-`"constructor"`, `"recursor"`, `"axiom"`, `"opaque"` or `"quotient"`; Lean's kernel
-alone would call a structure inductive and an instance a definition) in
-`literateDeclarations.definedDefs` and
-`definedTheorems`. `definedTheorems` holds the theorems; `definedDefs` holds every
-other declaration. Missing external
-references (`present: false`) are visible in this display inventory. The captured
-assessment is completion authority. A declaration-keyed preview or
-a missing facet is not an aggregate completeness certificate. `readManifestStatus`
-and `readHtmlCacheStatus` report loading state, not Lean proof status.
+### Declaration Inventory and `ProvedStatus` JSON Notes
 
-Source counts are obtained only after semantic analysis using
-`withDirectRefCounts`; the obsolete count-only status constructors were removed.
-
-The status payload migrated from `containsSorry: [...]` to
-`incomplete: { knownSorry: [...], unverified: [...] }`; defaults are conservative.
-Regenerate persisted artifacts and handle both evidence arrays. The generated
-manifest schema validates the nested axes, origins, and verification reasons.
+- **Lean `ProvedStatus` predicates:** use `status.isProved`, `hasKnownSorry`,
+  and `hasUnverifiedCoverage` for decisions; `status.reportJson` exposes
+  `verdict` (`complete`, `incomplete`, `unverified`, `missing`, `axiom-like`),
+  `complete`, `knownSorry`, and `unverified` (see
+  [Completeness Evidence](completeness-and-realizations.md#lean-completeness-evidence)).
+  Source counts are obtained only after semantic analysis via
+  `withDirectRefCounts`.
+- **Declaration display inventory:** the Lean resolver matches canonical and
+  authored labels, and a statement lookup can fall back to external markup if
+  it has no block statement. `externalDecls` carries `provedStatus: null` while
+  awaiting capture; `externalChecks` pairs canonical names with captured
+  statuses (null when uncheckable). Inline facts and `externalDecls` record
+  each declaration's reader-facing kind (`"theorem"`, `"definition"`,
+  `"structure"`, `"class"`, `"instance"`, `"inductive"`, `"constructor"`,
+  `"recursor"`, `"axiom"`, `"opaque"`, `"quotient"`) across
+  `literateDeclarations.definedTheorems` (theorems) and `definedDefs` (all
+  other declarations). Missing external references (`present: false`) stay
+  visible in display inventory, while captured assessment remains completion
+  authority. In the private browser runtime, `readManifestStatus` and
+  `readHtmlCacheStatus` report loading state rather than Lean proof status.

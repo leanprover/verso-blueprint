@@ -237,9 +237,6 @@ clients must not depend on the value of the internal schema marker.
 
 ## Traversal, Prepared Renderers, and Preview Publication
 
-external non-Lean files. Reviews over migrated selections may need to be
-recaptured and reassessed.
-
 During Manual traversal, Blueprint records preview identities, rendered bodies, Lean-code
 associations, citations, graph data, and external-markup witnesses in traversal
 state and traversal domains. `HtmlDocument.traverse` runs Manual traversal and
@@ -409,10 +406,11 @@ sourced Blueprint nodes that share the same rendered Lean preview.
 
 The preview store validates the requested node's assessment and realization
 display on demand. A malformed unrelated node leaves other previews usable.
-The source panel joins each selected facet's source references with the
-declared documents. This lookup fetches no PDF, image or text assets.
+The source panel joins each selected facet's source references (`entry.sources`)
+with the declared documents without fetching PDF, image, or text assets.
 
-Here `ok: true` means the entry has provenance, not that an original excerpt is
+Nonempty `entry.sources` (or `ok: true` on the internal source-panel lookup
+result) means the entry has recorded provenance, not that an original excerpt is
 available. A source may have `document: null` when its document id cannot be
 joined, and an anchor-only span may have no displayable location. Clients should
 preserve the citation and anchor in those cases and distinguish metadata-only,
@@ -520,7 +518,10 @@ interface.
 
 The manifest’s `frontier` contains exact-key `uses`, the direct requirement
 graph (`key`, `prerequisites`, `status`, and `ordinaryNative`), relation records
-and typed `actions` with exact anchors. Each relation owns its independent
+(each owning independent `coverageResult` and `correspondenceResult` judgments),
+and typed `actions` with exact anchors. See
+[CLI Query and Frontier Reference](cli-query.md#frontier-backlog-and-diagnostics-wire-contract)
+for the wire contract and `vbp query frontier` behavior.
 
 ## Rendering source-backed previews
 
@@ -532,9 +533,9 @@ fragment; TeX falls back to escaped source. `.source` always emits escaped
 source; `.none` keeps
 external-markup entries semantic-only with no generated HTML-cache fragment.
 A relation to such a node has no preview key unless the node has another
-facet that resolves, such as a proof.
-Every other relation, graph and Lean code preview reference must resolve, or
-generation fails, as described under "Keyed source and realization data".
+facet that resolves, such as a proof. Every other relation, graph, and Lean
+code preview reference must resolve or generation fails (see
+[Traversal, Prepared Renderers, and Preview Publication](#traversal-prepared-renderers-and-preview-publication)).
 Plain/direct renderers without prepared resource data may still start from
 traversal preview candidates; browser
 preview APIs report semantic-only missing bodies as

@@ -410,11 +410,11 @@ The same flow can be read as four contracts:
    Page rendering and preview-data emission both consume the traversal state.
    HTML pages get the visible document, graph, summary, bibliography, inline
    preview triggers, and feature-specific assets. The Blueprint preview-data
-   extra step emits two structured files under `-verso-data/`:
-   `blueprint-manifest.json`, which contains semantic preview entries, the
-   node catalog, frontier and metadata, and `blueprint-html-cache.json`, which contains
-   opaque rendered fragments plus the hover side data needed to hydrate those
-   fragments inside generated pages.
+   extra step emits structured files under `-verso-data/`:
+   `blueprint-manifest.json` (semantic preview entries, node catalog, frontier,
+   and metadata), revisioned `bodies/` and `snippets/` chunk stores (typed prose
+   and highlighted Lean), `vir/` runtime packs, and `blueprint-html-cache.json`
+   (opaque rendered fragments plus hover side data for non-typed entries only).
 
 4. **Artifacts and runtime.**
    Browser code should treat the generated artifacts as immutable inputs. Page
@@ -664,7 +664,9 @@ The current paths are:
 This inventory is also the answer to "how many render contexts do we have?" for
 grafted Blueprint nodes. `VersoBlueprint.Graft.Render` owns the one concrete
 manifest/cache render context, `Informal.Graft.RenderContext`. It stores the
-manifest index, HTML-cache index, and error logger. `VersoBlueprint.Slides.Render`
+manifest index, HTML-cache index, typed body store (`typedBodies`), declaration
+snippet lookup (`snippets`), TeX prelude flag (`hasTexPrelude`), optional hover
+table (`hovers?`), and error logger. `VersoBlueprint.Slides.Render`
 uses that context with slide-specific render configuration. Manual
 grafts do not use a manifest render context, because they already have the live
 `TraverseState`; they still end at `Informal.Graft.renderNodeWithContent` so the
@@ -707,7 +709,7 @@ owners in [Workflow Sources Of Truth](#workflow-sources-of-truth).
 | Header-extra slot ordering and wrapper classes | `Informal.Block.Render.renderHeaderExtras` | group, uses, used-by, code, and custom extras in normal and manifest-backed nodes | single layout owner |
 | Relation chip, popup header data, and compact row payloads | `Informal.RelatedPanel.renderPanel` | normal Manual nodes and manifest/cache-backed nodes through `PreviewManifest.BlockRender` | Lean owns semantic entry selection, the popup's one-line header (its eyebrow), the owner's title and label for the accessible name and tooltip, open mode (`relationPanelOpenMode`), compact badge codes, and row status marks from `CodeSummary.blockStatusVisual`, which manifest-backed nodes apply to each related block's own manifest entry (`Index.statusOf`) rather than storing a copy on relation rows; one or many rows open the same popup |
 | Relation-row DOM and badge presentation | `VersoBlueprintVir.PageUi.RelationPanel` | compact relation payloads emitted by normal, grafted, Slides, and custom generated nodes | one Lean `DomM` hydration owner; its positional row schema and badge-code vocabulary stay aligned with `Informal.RelatedPanel` |
-| Relation popup opening, selection state, and loading/error messages | `VersoBlueprintVir.PageUi.RelationPanel` building its popup with `VersoBlueprintVir.PageUi.Surface` (`createPreviewPanel` / `createPreviewSurface`) on first open | relation chips emitted by normal, grafted, Slides, and custom generated nodes | single Lean `DomM` owner for click/hover opening, pinning, keyboard focus, and dismissal; pure placement/state transitions live in `VersoBlueprintRuntime.{PopupPlacement,PopupState}` |
+| Relation popup opening, selection state, and loading/error messages | `VersoBlueprintVir.PageUi.RelationPanel` building its popup with `VersoBlueprintVir.PageUi.Surface` (`createPreviewPanel` / `createPreviewSurface`) on first open | relation chips emitted by normal, grafted, Slides, and custom generated nodes | single Lean `DomM` owner for click/hover opening, pinning, keyboard focus, and dismissal; pure placement/state transitions live in `VersoBlueprint.Runtime.{PopupPlacement,PopupState}` (modules `VersoBlueprintRuntime.{PopupPlacement,PopupState}`) |
 | Code-summary trigger and template | `Informal.HoverRender.templatePreviewRoot`, configured by `Informal.CodeSummary.renderCodeSummaryPreview` | heading code badges and code-panel indicators | shared wrapper helper; the descriptor names the panel role and eyebrow, and the runtime builds the panel from the shared shell |
 | Declaration-level Lean status labels, classes, and symbols | `Informal.Data.ProvedStatus.presentation` | code-summary declaration rows, summary detail rows, heading status marks, heading code-entry icons, external-code rows/footers, rendered external declaration header badges | single presentation owner for declaration status; renderers still own their surrounding HTML |
 | Code-summary semantics, declaration rows, status marks, and indicators | `Informal.CodeSummary` using `ProvedStatus.presentation` for declaration-status vocabulary | node heading code extra and code-panel summary indicator | single code-summary owner; declaration status presentation is delegated to `ProvedStatus` |
@@ -721,10 +723,10 @@ owners in [Workflow Sources Of Truth](#workflow-sources-of-truth).
 | Highlighted inline Lean | `LeanCodePreview.supportsCast` selects leaf Lean blocks for `PreviewBody.pack` | Cast code rows and the native code panel renderer | the body store keeps these blocks separate from prose. Both consumers read the same records. `LeanCodePreview.leanBlockImpls` registers the block types used by admission and native replay |
 | Browser preview bodies | `VersoBlueprintVir.PageUi.TypedPopup` (`TypedPreviews.resolve`) for code rows and typed prose bodies; `Commands/preview-runtime-render.mjs` for rendered fragments | inline, relation, template and graph previews (`surface.showPreview`), on pages and slides | one selection rule gives priority to code rows, then typed prose, then rendered fragments. A typed body has no HTML recovery path; preview hydrators run on every popup |
 | Native typed body rendering | `Informal.PreviewBody.readChunk` (the `json-safe-v1` decoder for `encodeChunk`) and `Informal.PreviewBody.renderHtml`, behind `Graft.RenderContext.bodyHtml?` | grafts, Slides and tests | renders the same blocks as the browser with the native reference and math renderers; the HTML cache holds no copy |
-| Typed prose eligibility | `VersoBlueprintRuntime.PreviewBody.typedInlineExtensions`, applied by `Informal.PreviewBody.resolveBlocks` | the generator; the VIR renderers dispatch on the same names | a body with any other extension keeps its rendered fragment |
+| Typed prose eligibility | `VersoBlueprint.PreviewBody.typedInlineExtensions` (module `VersoBlueprintRuntime.PreviewBody`), applied by `Informal.PreviewBody.resolveBlocks` | the generator; the VIR renderers dispatch on the same names | a body with any other extension keeps its rendered fragment |
 | Browser data chunks | `createChunkCache` in `Commands/preview-runtime-chunks.mjs`, one bounded cache per store behind the bridge's `loadChunk(directory, decoder, locator)` | declaration snippets, highlighted inline Lean and typed prose | each store's directory and decoder are written once in `VersoBlueprint.ChunkStore` and sent with every request; `Program.lean` checks the decoders against the exports |
 | Browser preview panel behavior, shell, and lifecycle | `VersoBlueprintVir.PageUi.Surface` (`createPreviewPanel` — one-line header of eyebrow and title, whose label goes in the title's tooltip, close button, and body — `createPreviewSurface`, `hidePreviewSurfaces`, `previewMessageHtml`) and `VersoBlueprintVir.PageUi.Placement` (`bindDismissHandlers`, `bindPanelRepositioner`, `bindAnchoredPopover`, `bindPreviewTriggers`, `placeAnchoredPanel`), lazily exposed via `Commands/page-ui-vir.mjs` | every popup: code-summary, summary, inline, relation, Slides, graph, and graph-group previews | each surface owns one request generation from selection through React commit. A new selection, synchronous replacement, dismissal or teardown invalidates pending work. Hover timers and pinning stay with the interaction that controls them |
-| Browser inline-preview panel behavior, child panel, and nested hover behavior | `VersoBlueprintVir.PageUi.InlinePreview` configured with explicit host policies plus `VersoBlueprintVir.PageUi.Surface` and `Placement` | inline Lean links, bibliography links, nested previews | Lean `DomM` owner for preview lookup and nested-panel rules; pure state transitions live in `VersoBlueprintRuntime.PopupState`, while panel slots, header updates, close-button behavior, trigger lifetime, pointer checks, and resize/scroll binding share `PageUi.Surface` and `PageUi.Placement` |
+| Browser inline-preview panel behavior, child panel, and nested hover behavior | `VersoBlueprintVir.PageUi.InlinePreview` configured with explicit host policies plus `VersoBlueprintVir.PageUi.Surface` and `Placement` | inline Lean links, bibliography links, nested previews | Lean `DomM` owner for preview lookup and nested-panel rules; pure state transitions live in `VersoBlueprint.Runtime.PopupState` (module `VersoBlueprintRuntime.PopupState`), while panel slots, header updates, close-button behavior, trigger lifetime, pointer checks, and resize/scroll binding share `PageUi.Surface` and `PageUi.Placement` |
 | Browser graph previews | `Commands/graph.mjs` | Graph panels | Shares the page context and VIR surface helpers; node bodies come from `surface.showPreview` |
 | Browser summary and code-summary preview binders | `Informal.HoverRender.templatePreviewDescriptorAttrs` emitted by Lean and bound by `VersoBlueprintVir.PageUi.Template` via `Commands/page-ui-vir.mjs` | summary page labels and code-summary triggers in Manual pages, grafted nodes, and Slides | selector configuration is data on the rendered root; no per-feature JS binder owns this path |
 
@@ -925,13 +927,16 @@ missing rendered preview.
 
 The current implementation divides the work across three outputs.
 
-- `blueprint-html-cache.json` stores reusable rendered bodies. Those fragments
-  are small enough to use in hovers, relation panels, custom cards, Slides, and
-  generated consumers that provide their own wrapper.
+- `-verso-data/bodies/`, `-verso-data/snippets/`, and `blueprint-html-cache.json`
+  store reusable preview bodies: typed prose and highlighted Lean live in the
+  chunk stores, while `blueprint-html-cache.json` holds opaque HTML fragments
+  only for entries outside the typed subset (such as rich extensions, citations,
+  or source-backed external markup).
 - `blueprint-manifest.json` stores the semantic entry, including the generated
   page `href` and the entry key used as its canonical manifest identity. Every
-  relation, graph, and Lean-code `previewKey` it carries resolves through the
-  manifest and the rendered-fragment cache.
+  relation, graph, and Lean-code `previewKey` it carries resolves via
+  `PreviewArtifactIndex.resolves` against the manifest, chunk stores, and
+  (for non-typed entries) rendered-fragment cache.
 - the generated HTML page remains the owner of the exact page-level node shell:
   heading layout, wrapper attributes, relation-panel placement, code extras,
   folded state, and any future page-local affordances.
@@ -1080,12 +1085,13 @@ rather than page-local template bodies:
    path.
 
 Inline Blueprint references, citation references, and the `used by`/group
-relationship panels are now preview-data callers: the rendered page carries the
-canonical lookup key, while the preview body comes from the rendered-fragment
-cache. Those surfaces deliberately avoid page-local fallback templates so
-preview content has one generated source of truth. If the cache is unavailable
-or missing an entry, the browser renders a local diagnostic message instead of
-silently using stale local preview HTML.
+relationship panels are preview-data callers: the rendered page carries the
+canonical lookup key, while the preview body comes from the typed chunk stores
+(`bodies/`, `snippets/`) or, for non-typed entries, the rendered-fragment cache.
+Those surfaces deliberately avoid page-local fallback templates so preview
+content has one generated source of truth. If a required chunk or cache entry
+is unavailable or missing, the browser renders a local diagnostic message
+instead of silently using stale local preview HTML.
 
 ### Blueprint render entry point
 
@@ -1314,11 +1320,13 @@ for the proposed Lean and Lake replacement for this lookup.
 ### Traversal Indexes
 
 Functionally, the primary traversal indexes used by Blueprint have the shape
-below. The complete, authoritative code-side inventory is
-`Informal.TraversalIndex.allSpecs` (which also registers auxiliary stores such
-as `InlineCode.labelSpec`, `SourceDocuments`, `Graphs`, `ResolvedPlacements`,
-`DocstringBlocks`, `DocstringBlocks.selectionSpec`, `BlockPartJoins`, and
-`ExternalDeclSnippets`); the tables below summarize the main stores in prose.
+below. The complete, authoritative code-side inventory of `TraverseState.domains`
+specs is `Informal.TraversalIndex.allSpecs` (which also registers auxiliary
+stores such as `InlineCode.labelSpec`, `SourceDocuments`, `Graphs`,
+`ResolvedPlacements`, `DocstringBlocks`, `DocstringBlocks.selectionSpec`, and
+`BlockPartJoins`); `ExternalDeclSnippets` is stored separately in
+`TraverseState.contents` via `installRenderSources`. The tables below summarize
+the main stores in prose.
 
 | Index | Role | Functional map | Value description |
 | --- | --- | --- | --- |
