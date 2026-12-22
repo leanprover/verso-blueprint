@@ -8,7 +8,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import Locator, Page
 
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
@@ -147,7 +147,8 @@ def hold_preview_response(page: Page, resource: str, trigger):
         };
     }""", resource)
     trigger()
-    expect(page.locator("body")).to_have_attribute("data-response-held", "true", timeout=15000)
+    # Wait for the exact marker without snapshotting the entire page on each retry.
+    page.locator('body[data-response-held="true"]').wait_for(state="attached", timeout=15000)
     try:
         yield
     finally:

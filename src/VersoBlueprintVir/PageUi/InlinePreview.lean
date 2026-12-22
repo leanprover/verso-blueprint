@@ -212,7 +212,7 @@ private def InlineCtx.showChildFromTrigger (ctx : InlineCtx) (trigger : Element)
   | none => ctx.hideChild
   | some resolveLabel =>
     let prom ← resolveLabel.call (← jsStr label) (toAny (← js%{}))
-    let onOk ← domFn1Void fun res => do
+    let onOk (res : Js.Any) : DomM Unit := do
       if !(← isCurrent) then return ()
       if !(← jsIsPresent res) || !(← jsBoolField res "ok") then
         ctx.hideChild
@@ -227,9 +227,8 @@ private def InlineCtx.showChildFromTrigger (ctx : InlineCtx) (trigger : Element)
           if !title.isEmpty then pure title else pure label
         else pure label
       ctx.showChildForKey childSurface trigger key resolvedKey isCurrent titleOverride
-    let onErr ← domFn1Void fun _ => do
+    discard <| ctx.child.bridge.onSettled prom onOk fun _ => do
       if ← isCurrent then ctx.hideChild
-    discard <| Js.Promise.thenVoidWithRejection prom onOk onErr
 
 private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Element) : DomM Unit := do
   let some mainSurface ← ctx.mainSurfaceRef.get | return ()

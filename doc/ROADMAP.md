@@ -85,10 +85,9 @@ Open work:
   reference blueprint before optimizing React host or chunk caching.
 - [ ] **Producer organization:** separate capture, dense export validation,
   packing, codecs, and static HTML; share deterministic chunk partitioning.
-- [ ] **VIR lifetime and host APIs:** qualify upstream lazy React provider and
-  opt-in promise lifetime guards (`thenWhileLive` replacement) across
-  settlement, live rejection, `pagehide`, and bfcache; measure handle/Wasm
-  retention over repeated mount and chunk eviction.
+- [ ] **VIR host and memory use.** Evaluate the upstream lazy React provider
+  and measure handle and Wasm memory retention across repeated mounts and
+  chunk evictions.
 - [ ] **Richer source provenance UI:** expand compact source chips into fuller
   PDF/text excerpt and crop-overlay viewers while keeping source selection in
   Lean.
@@ -104,7 +103,6 @@ Update or remove each row when the second implementation disappears (see
 | Group traversal and missing-member handling | `PreviewArtifactIndex.ofKeys`, `TypedPopup.groupPanels?`, `Graft.RenderContext.codeOnlyGroupProblem?` | Move common member classification and ordering into one pure Lean helper; keep load failures at consumers. |
 | Declaration and reference markup | Native `DeclSnippet.renderDeclSnippetHtmlWithHovers` / `PreviewBody.resolvedReferenceDescr` vs VIR `DeclSnippet.renderDeclSnippet` / `Manual.renderResolvedReference` | Pilot the [shared renderer](DESIGN_RATIONALE.md#shared-rendering-plan) on one complete block with readable static HTML, matching links/labels, keyboard nav, and destination-local hovers before deleting native markup. |
 | Rich extensions separate delivery path | `PreviewManifest` fragments, `preview-runtime-render.mjs`, `DeclSnippet.renderDeclList`, `Graft.RenderContext` | Add typed renderers for remaining kinds; remove the HTML store and insertion paths together. |
-| Promise lifetime guard | `blueprint-vir-client.mjs` overriding `js.promise.thenVoidWithRejection` with `thenWhileLive` | Qualify upstream VIR guard across settlement, live rejection, `pagehide`, and restored pages; delete local override. |
 
 ### Data Model and Authoring Gaps
 
