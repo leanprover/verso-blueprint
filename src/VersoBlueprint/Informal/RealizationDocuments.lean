@@ -12,6 +12,10 @@ namespace Informal.RealizationDocuments
 
 open Lean Realizations
 
+/-- The same opaque selection reference at registration and in the site catalog. -/
+def selectionId (key : DocumentKey) : String :=
+  SHA256.text (Validation.BindingEncoding.documentKey key).compress
+
 /-- A path-free reference to one selection. Its identity is independent of its
 current bytes. Lean and Verso already render their content separately. -/
 structure Selection where
@@ -56,7 +60,7 @@ def capture (registry : Translations.Registry) : Capture := Id.run do
           byText := byText.insert doc.text hash
           payloads := payloads.push (Payload.mk hash doc.text)
           digest := some hash
-      let selection := SHA256.text (Validation.BindingEncoding.documentKey key).compress
+      let selection := selectionId key
       selections := selections.insert key { selection, name := documentName key.path, format := doc.format, digest }
   return { selections, payloads }
 

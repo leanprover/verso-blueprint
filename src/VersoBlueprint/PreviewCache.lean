@@ -38,6 +38,13 @@ def OccurrenceRole.merge (a b : OccurrenceRole) : OccurrenceRole :=
 
 namespace PreviewCache
 
+/-- The admitted holder and the exact document it selected. Different holders
+can share document bytes. This association stays internal to traversal. -/
+structure BodySource where
+  holder : Realizations.RealizationKey
+  selection : String
+deriving Repr, BEq, Inhabited, ToJson, FromJson, Quote
+
 inductive Facet where
   | statement
   | proof
@@ -110,14 +117,13 @@ deriving Inhabited, Repr, ToJson, FromJson
 
 /-- The selected facet's occurrence metadata and body form one persisted record. -/
 structure Entry extends Occurrence where
+  /-- Registration of the selected directive's own prose. Never inherited from the node. -/
+  bodySource : Option BodySource := none
   label : Name
   facet : Facet
   blocks : Array (Verso.Doc.Block Verso.Genre.Manual) := #[]
   /-- HTML-cache keys for associated Lean code previews. -/
   leanCodePreviewKeys : Array String := #[]
-  /-- Whether this statement preview entry comes from an authored Verso statement
-  body, which supersedes earlier adopted-docstring or attribute placements. -/
-  isAuthoredStatement : Bool := false
 deriving Inhabited, Repr, ToJson, FromJson
 
 def Entry.metadata (entry : Entry) : Metadata := {
@@ -128,6 +134,10 @@ def Entry.metadata (entry : Entry) : Metadata := {
 
 def Entry.hasRenderedBody (entry : Entry) : Bool :=
   !entry.blocks.isEmpty
+
+/-- A filled authored statement supersedes adopted or placed alternatives. -/
+def Entry.isAuthoredStatement (entry : Entry) : Bool :=
+  entry.occurrenceRole == some .authoredStatement && entry.hasRenderedBody
 
 def Entry.hasRenderablePreview (entry : Entry) : Bool :=
   entry.metadata.hasRenderablePreview entry.hasRenderedBody

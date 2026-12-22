@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprint.Vbp
+import VersoBlueprint.Realizations.Authoring
 import VersoBlueprintTests.BlueprintAttributeRendering
 import VersoBlueprintTests.BlueprintNumbering.ChapterA
 import VersoBlueprintTests.BlueprintNumbering.ChapterB
@@ -77,6 +78,10 @@ private def combine (docs : Array (Doc.VersoDoc Genre.Manual)) : Doc.VersoDoc Ge
   let (_, state) ← renderManualDocHtmlStringAndState impls compact
   unless (Resolve.resolveRenderedExternalDeclHref? state label decl).isNone do
     throw <| IO.userError "Compact placement advertised code it does not render"
+  let some entry := TraversalIndex.TraversalPreviews.entry? state (PreviewCache.key label .statement)
+    | throw <| IO.userError "Missing compact preview"
+  unless entry.bodySource.isNone do
+    throw <| IO.userError "Compact placement claimed authored prose"
 
 -- Each occurrence honors its own setting. The selected facet supplies the
 -- exported default, independently of the second occurrence's override.
@@ -472,5 +477,69 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
     { key := "visible", html := (blank ++ "<code>True</code>") }] }
   unless (cache.entries.filter (·.hasBody)).map (·.key) == #["visible"] do
     throw <| IO.userError "The cache treated Unicode whitespace as a rendered Lean fragment"
+
+-- The two facets share bytes. The site must identify the actual directive that
+-- supplied each body, independently of the other facet and of alternative prose.
+#docs (Genre.Manual) sameStatement "Statement only" :=
+:::::::
+:::theorem "same_body"
+A shared body.
+:::
+:::::::
+
+#docs (Genre.Manual) sameProof "Proof only" :=
+:::::::
+:::Informal.proof "same_body"
+A shared body.
+:::
+:::::::
+
+open Lean.Elab.Command in
+run_cmd liftCoreM <| Realizations.Authoring.configureProject `blueprintFixtures
+
+open Lean.Elab Command Term in
+run_cmd liftTermElabM do
+  let doc : Realizations.DocumentKey :=
+    ⟨.prose `blueprintFixtures, "tests/fixtures/realizations/verso/AlternativeProof.verso"⟩
+  liftM (m := TermElabM) (α := Unit) <| Realizations.Authoring.stage `bodySourceAlternative {
+    sources := #[⟨doc, `verso⟩]
+    realizations := #[{
+      key := ⟨`same_body, `alternative, `verso, `proof⟩
+      context := doc.context
+      body := .materialized #[] #[doc] }] }
+
+#eval show IO Unit from do
+  let model : RenderModel := blueprint_render_model%
+  let rows := model.frontier.realizations.filter (·.key.node == `same_body)
+  let selected (origin role : Name) := do
+    let some row := rows.find? (·.key == ⟨`same_body, origin, `verso, role⟩)
+      | throw <| IO.userError s!"Missing {origin} {role}"
+    let #[doc] := row.documents | throw <| IO.userError "Expected one selection"
+    return ({ holder := row.key, selection := doc.selection } : PreviewCache.BodySource)
+  let stmt ← selected `blueprintFixtures `statement
+  let prf ← selected `blueprintFixtures `proof
+  let alt ← selected `alternative `proof
+  unless stmt.selection != prf.selection && alt.selection != prf.selection do
+    throw <| IO.userError "Expected distinct selections even for identical prose"
+  for (docs, hasStatement, hasProof) in #[
+      (#[sameStatement], true, false), (#[sameProof], false, true),
+      (#[sameStatement, sameProof], true, true), (#[sameProof, sameStatement], true, true),
+      (#[folded], false, false)] do
+    let (html, state) ← renderManualDocHtmlStringAndState impls (combine docs) (model := model)
+    let files ← PreviewManifest.buildPreviewDataFiles impls (fun e => throw <| IO.userError e)
+      (PreviewManifest.PreparedPreviewState.prepare state)
+    let site := files.manifest
+    let source (facet : PreviewCache.Facet) :=
+      (TraversalIndex.TraversalPreviews.entry? state (PreviewCache.key `same_body facet)).bind (·.bodySource)
+    unless source .statement == (if hasStatement then some stmt else none) &&
+        source .proof == (if hasProof then some prf else none) &&
+        countSubstr html "A shared body." == hasStatement.toNat + hasProof.toNat do
+      throw <| IO.userError "Body provenance did not follow selected statement and proof occurrences"
+    let included := hasStatement || hasProof
+    for expected in #[stmt, prf, alt] do
+      let published := site.frontier.realizations.any fun row =>
+        row.key == expected.holder && row.documents.any (·.selection == expected.selection)
+      unless published == included do
+        throw <| IO.userError "Unexpected site selection for {repr expected.holder}"
 
 end Verso.VersoBlueprintTests.BlueprintPlacementContracts

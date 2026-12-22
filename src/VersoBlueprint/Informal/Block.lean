@@ -17,6 +17,7 @@ import VersoBlueprint.Commands.Common
 import VersoBlueprint.Data
 import VersoBlueprint.Docstring.References
 import VersoBlueprint.Environment
+import VersoBlueprint.Informal.RealizationDocuments
 import VersoBlueprint.Informal.Block.Assets
 import VersoBlueprint.Informal.Block.Common
 import VersoBlueprint.Informal.Block.Config
@@ -289,7 +290,7 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
     let blockRef ← getRef
     let label := cfg.label
     let hasAuthoredBody ← Source.Metadata.hasVisibleBlocks contents
-    let some ((retainedContents, sourceRef), count) ←
+    let some ((retainedContents, sourceRef), count, source) ←
       Environment.withDirective
         (cfg.resolveForDirective kind isProof hasAuthoredBody) blockRef do
         let parsedContents ← parseDirectiveSourceMetadata cfg contents
@@ -321,6 +322,10 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
     let mainMod ← getMainModule
     let sourceModule? := if mainMod.isAnonymous then none else some mainMod
     let data : BlockOccurrence := {
+      bodySource := do
+        let selected ← source
+        return { holder := ← selected.roleKey?
+                 selection := RealizationDocuments.selectionId selected.selectedDocumentKey }
       role
       sourceRef
       label
