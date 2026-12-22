@@ -1,19 +1,16 @@
 # Project Template
 
-This folder is a copyable starter Blueprint project.
+This folder is a copyable starter Blueprint project. Copy it into a new
+repository and run the workflow below to build a site under
+`_out/site/html-multi/`.
 
-To inspect the generated output, copy this folder and run the local workflow
-below; it writes the site to `_out/site/html-multi/`.
+The template keeps only the essential moving parts:
 
-The goal is not to show every feature. The goal is to give you one small
-project that already has the right moving parts:
-
-- a GitHub Pages workflow under `.github/workflows/`
-- chapter files with real Blueprint blocks
-- a Blueprint top-level file
-- a generator entry point
-- a local CI script for build-and-render checks
-- rendered graph and summary pages
+- chapter files with Blueprint directives, code attachments, and grafted views
+- a compiled Lean module with `@[blueprint]` declarations
+- a Blueprint top-level file with dependency graph and progress summary pages
+- a minimal generator entry point invoked by `lake exe vbp build`
+- a local check script (`scripts/ci-pages.sh`) and GitHub Pages workflows
 
 ## File Layout
 
@@ -25,6 +22,7 @@ project_template/
       pages.yml
   .gitignore
   lakefile.lean
+  lake-manifest.json
   lean-toolchain
   ProjectTemplate.lean
   ProjectTemplate/
@@ -42,98 +40,89 @@ project_template/
     ci-pages.sh
 ```
 
-The important files are:
+Key files:
 
-- `ProjectTemplate/Chapters/Addition.lean`: the first chapter
-- `ProjectTemplate/Formalization/Addition.lean`: an ordinary Lean module whose
-  tagged declarations become a generated chapter through
-  `{includeBlueprintModule}`
-- `ProjectTemplate/Chapters/Multiplication.lean`: the second chapter
-- `ProjectTemplate/Chapters/Collatz.lean`: a separate exploratory chapter with
-  the intentionally unfinished conjecture
-- `ProjectTemplate/Blueprint.lean`: the Blueprint top-level file
-- `ProjectTemplateMain.lean`: the rendering entry point
-- `source/addition-source.pdf`: a tiny committed source-document fixture used
-  by the addition chapter's source chip and preview
-- `lakefile.lean`: the package definition
-- `.github/workflows/blueprint-pages.yml`: copyable reusable Pages workflow
-  used by the template
-- `.github/workflows/pages.yml`: thin caller into the local reusable workflow
-  that builds and deploys the generated HTML to GitHub Pages
-- `scripts/ci-pages.sh`: the local command that the Pages workflow runs
+- `lakefile.lean`: package definition (`package ProjectTemplate`,
+  `lean_lib ProjectTemplate`) plus `weak.verso.blueprint.project` and
+  `weak.verso.blueprint.policies`.
+- `lake-manifest.json`: checked-in lockfile using a local `..` path pin for
+  in-repo CI; run `lake update` once after copying this folder into a
+  standalone repository.
+- `ProjectTemplate/Chapters/Addition.lean`, `Multiplication.lean`,
+  `Collatz.lean`: starter Verso Manual chapters.
+- `ProjectTemplate/Formalization/Addition.lean`: ordinary Lean module whose
+  `@[blueprint]` declarations become a generated chapter via
+  `{includeBlueprintModule}`.
+- `ProjectTemplate/Blueprint.lean`: Blueprint top-level file assembling
+  chapters, `{blueprint_graph}`, and `{blueprint_summary}`.
+- `ProjectTemplateMain.lean`: minimal generator entry point.
+- `source/addition-source.pdf`: small committed source-document fixture for the
+  addition chapter's source chip and preview.
+- `scripts/ci-pages.sh` and `.github/workflows/{blueprint-pages,pages}.yml`:
+  local build-and-verify script and GitHub Pages deployment workflows.
 
 ## What the template demonstrates
 
-- labels that identify Blueprint nodes
-- `:::definition`, `:::proposition`, `:::theorem`, and `:::proof`
-- local Lean code attached to a Blueprint label
-- local Rust code attached to a Blueprint label
-- a statement linked to an existing Lean declaration
-- an imported Lean module whose `@[blueprint]` declarations are included as a
-  source-ordered Blueprint chapter
-- source-document metadata attached to one theorem
-- group and author metadata
-- rendered progress summary and dependency graph pages
-- a separate Collatz chapter with one intentionally unfinished theorem so the
-  first graph render shows an in-progress proof state
-- basic math rendering in the informal text
+- author-chosen labels and `{uses ...}[]` dependency links
+- `:::definition`, `:::theorem`, and `:::proof` blocks with basic math
+- inline Lean and Rust code blocks attached to Blueprint labels
+- linking statements to existing Lean declarations (`lean := "Nat.add_assoc"`)
+- projecting `@[blueprint]` declarations from an imported Lean module via
+  `{includeBlueprintModule}`
+- grafting existing nodes and facets with `{blueprint_node ...}` in
+  `Collatz.lean`
+- `:::source_document` provenance metadata, groups, authors, and tags
+- rendered dependency graph and progress summary pages (including an
+  intentionally unfinished `sorry` theorem in `Collatz.lean`)
 
-## Recommended workflow
+## Build, Serve, and Adapt
 
 1. Copy this folder into a new repository.
-2. Rename `ProjectTemplate` to your project name.
-3. Keep the generator entry point and top-level file structure.
-4. Replace the addition, multiplication, and Collatz chapters with your own
-   content.
-
-Typical commands:
+2. Refresh dependencies so Lake fetches `VersoBlueprint` from Git instead of
+   the in-repo `..` path, then build:
 
 ```bash
 lake update
-./scripts/ci-pages.sh
-```
-
-Run `lake update` once after copying the template. After that, use
-`./scripts/ci-pages.sh` whenever you want the same local build-and-render check
-that the included GitHub Pages workflow runs. The script delegates to the
-project helper:
-
-```bash
 lake exe vbp build
 ```
 
-`vbp build` discovers the generator, then uses Lake to build its imports and
-execute it without requiring a separate generator executable target.
+`lake exe vbp build` discovers `ProjectTemplateMain.lean`, builds its imports,
+and writes `_out/site/html-multi/` (no separate generator executable target is
+required).
 
-To build a PDF locally, run:
+Useful local commands:
 
 ```bash
-lake exe vbp build --pdf
+lake exe vbp build --serve   # build and serve locally
+lake exe vbp build --pdf     # also write _out/site/pdf/main.pdf (needs lualatex)
+lake exe vbp query stats     # inspect generated progress counts
+./scripts/ci-pages.sh        # run the same build + output check used by CI
 ```
 
-This writes `_out/site/pdf/main.pdf` and requires a `lualatex`-compatible
-command on `PATH`.
+3. Rename `ProjectTemplate` to your project name in `lakefile.lean` (updating
+   both `weak.verso.blueprint.project` and `weak.verso.blueprint.policies`),
+   the module files, and `ProjectTemplateMain.lean`, then replace the starter
+   chapters with your own content.
 
 ## GitHub Pages
 
-The template includes `.github/workflows/pages.yml`.
-It also includes `.github/workflows/blueprint-pages.yml`.
+The template includes `.github/workflows/pages.yml` calling the reusable
+`.github/workflows/blueprint-pages.yml`:
 
-- on pull requests, it builds the Blueprint site and uploads the Pages artifact
-- on pushes to the repository default branch and on manual dispatch from that
-  branch, it deploys `_out/site/html-multi` to GitHub Pages
-- a manual run on another branch or tag builds a preview artifact in its own
+- on pull requests, it builds the site and uploads a Pages preview artifact
+- on pushes to the default branch (and manual dispatch from that branch), it
+  deploys `_out/site/html-multi` to GitHub Pages after verifying the artifact
+  matches the default-branch head
+- manual runs on other branches or tags upload a preview artifact in their own
   concurrency group
 
-Allow the default branch in the `github-pages` environment's deployment
-rules. Before publishing, the deploy job verifies that the artifact's commit
-is still the default-branch head. This also applies when retrying that job.
-Only the deploy job receives Pages write and OIDC token permissions.
+Before the first deployment, open **Settings → Pages**, select
+**GitHub Actions** as the publishing source, and allow the default branch in
+the `github-pages` environment's deployment rules.
 
-PR builds can upload preview artifacts before Pages is enabled. Before the first
-deployment, open **Settings → Pages** and select **GitHub Actions** as the
-publishing source.
+## Next Step
 
-## Next step
-
-Continue with [doc/GETTING_STARTED.md](../doc/GETTING_STARTED.md).
+Continue with the
+[Getting Started guide](https://github.com/leanprover/verso-blueprint/blob/v4.37.0/doc/GETTING_STARTED.md)
+(or `doc/GETTING_STARTED.md` if viewing this folder inside the `verso-blueprint`
+repository).
