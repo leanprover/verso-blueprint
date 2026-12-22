@@ -94,8 +94,9 @@ feature-failure messages.
 
 ## Repository boundary and validation
 
-VBP pins both Git packages to one URL/revision definition in `lakefile.lean`,
-selecting `subDir = "verso"` for the bridge. The explicit core Git dependency
+VBP pins both Git packages (`rosetta` and `«verso-rosetta»`) to the same
+repository URL and revision in `lakefile.lean`, selecting `/ "verso"` for the
+bridge. The explicit core Git dependency
 avoids inherited workspace-relative lockfile paths when VBP is itself a path
 dependency. Update both packages together and regenerate saved analysis after a
 schema or request-identity change.

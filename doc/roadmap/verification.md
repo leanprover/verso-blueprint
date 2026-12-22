@@ -1,7 +1,7 @@
 # Verification lane: strengthen the production proof boundary
 
 Owner: contribution/verification lane.
-Status: V1 implemented; V2a is the next bounded milestone.
+Status: V1, V2a, V2b, and leaf realization/validation laws implemented; V3 and V4 are the next bounded milestones.
 Foundation: [#467](https://github.com/leanprover/verso-blueprint/pull/467)
 established the production identified-evidence resolver and its laws;
 [#469](https://github.com/leanprover/verso-blueprint/pull/469) centralized admission
@@ -27,8 +27,8 @@ coordination records.
 | Ticket | Deliverable | Depends on | Scope |
 | --- | --- | --- | --- |
 | V1 (implemented) | Assembly acceptance, actual resolver-result bridge, input-facing priority laws | Landed #467 and #469 | `NodeAssembly/Laws.lean`; separate direct accepted-node return cleanup and regression |
-| V2a | Snapshot merge canonical union, normalization, uniqueness, and presence laws | V1 | Law module for `ExternalRef.mergeSnapshots` |
-| V2b | Raw/present membership on each facet; `Node.leanDecls` union; payload frame | V2a | Assembly/data law modules |
+| V2a (implemented) | Snapshot merge canonical union, normalization, uniqueness, and presence laws | V1 | `ExternalRef/Laws.lean`, `ExternalRef/FoldLaws.lean` |
+| V2b (implemented) | Raw/present membership on each facet; `NodeInventory.leanDecls` union; payload frame | V2a | `Node/MembershipLaws.lean`, `NodeAssembly/MembershipLaws.lean` (plus leaf laws in `Realizations/` & `Validation/`, audited by `LeafValidationAxiomAudit.lean`) |
 | V3 | Semantic environment coherence and accepted index exactness | V2b; merged #469 admission boundary | Pure state transitions and their law modules; boundary regressions |
 | V4 | Conservative completion through snapshot merge and captured native assessment | V2a; agreed status/coverage contract | Status/health law modules; coordinate with axiom-analysis owner |
 | V5 | Evidence persistence and rendering projection correspondence | Relevant V2/V3 results | One serializer/import or rendering boundary per ticket |
@@ -93,28 +93,26 @@ permit it, and the returned node's priority agrees with the original identified
 evidence. This does not yet prove actual node declaration membership, producer
 correctness, environment coherence, or whole-database confluence.
 
-## V2: facts reach the actual node
+## V2: facts reach the actual node (implemented)
 
-Next bounded milestone: V2a, a law module for the production
-`ExternalRef.mergeSnapshots` implementation. Limit its first ticket to the four
-snapshot properties below. Facet folds and actual node membership remain V2b;
-no environment or completion policy work belongs in V2a.
+V2a (`ExternalRef/Laws.lean`, `ExternalRef/FoldLaws.lean`) and V2b
+(`Node/MembershipLaws.lean`, `NodeAssembly/MembershipLaws.lean`) are
+implemented and audited by `tests/verification/AssemblyAxiomAudit.lean`
+(alongside leaf realization and validation laws audited by
+`tests/verification/LeafValidationAxiomAudit.lean`).
 
-First prove the actual snapshot merge preserves exactly the union of canonical
-names, normalizes macro scopes, emits unique canonical names, and preserves
-presence iff some corresponding input is present. Distinguish raw references
-from present associations; missing references remain useful evidence.
+V2a proves that `ExternalRef.mergeSnapshots` preserves exactly the union of
+canonical names, normalizes macro scopes, emits unique canonical names, and
+preserves presence iff some corresponding input is present, keeping raw
+references distinct from present associations.
 
-Lift through each facet's support fold independently. Then prove, for the
-actual accepted node, that `Node.leanDecls` contains exactly selected
-associations union payload declarations. Retain the payload disjunct for
-literate code and make canonical-name conventions explicit.
-
-Add a frame property for payload bodies, dependencies, numbering, literate/Rust
-code, markup, and unrelated metadata. Preserve explicit kind; allow the
-documented association-based inference when kind is not explicit. Do not claim
-literal equality of order-sensitive snapshot or support arrays under arbitrary
-permutations.
+V2b lifts through each facet's support fold independently and proves, for the
+actual accepted node, that `NodeInventory.leanDecls` contains exactly selected
+associations union payload declarations, with a frame property for payload
+bodies, dependencies, numbering, literate/foreign code, markup, and unrelated
+metadata (preserving explicit kind and association-based inference when kind is
+not explicit, without claiming literal array equality under arbitrary
+permutations).
 
 ## V3: coherent states and rejection
 
@@ -132,8 +130,8 @@ admission boundary, including the direct accepted-node return from
 
 ## V4: completion and evidence coverage
 
-Lift `ProvedStatus.mergeConservative_isProved` through snapshots and actual
-the captured native assessment, initially proving that an accepted non-proved observation
+Lift `ProvedStatus.mergeConservative_isProved` through snapshots and the actual
+captured native assessment, initially proving that an accepted non-proved observation
 cannot become certified complete. Include both facets, literate overlap,
 external-status overrides, and the nonempty-code requirement.
 

@@ -23,10 +23,11 @@ assessments instead remain diagnostics on the admitted objects they affect.
 
 A node is the mathematical home with a stable global label. Its realizations are
 current independently addressable accounts, with no cross-revision identity promise.
-The v5 model keys each realization by `(node, origin, format, role)`. An
+The v6 model keys each realization by `(node, origin, format, role)`. An
 origin is an opaque producer identity. The context pairs a project with an
 optional formal system for compilation and object identity. The key, context,
-and selected documents and declaration projections enter v5 review bindings.
+and selected documents and declaration projections enter `vbp-binding-sha256-v6`
+review bindings.
 
 A single Lean theorem supplies separate statement and proof realizations. Both
 refer to the same canonical declaration; the statement selects its meaning, and
