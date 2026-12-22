@@ -29,7 +29,10 @@ class VersoBlueprintSkillTests(unittest.TestCase):
 
     def test_vbp_reference_documents_public_surface(self) -> None:
         text = (SKILL_ROOT / "references" / "vbp.md").read_text(encoding="utf-8")
-        self.assertIn("lake exe vbp build [--output <dir>] [--pdf] [--verbose] [--serve] [--port <n>]", text)
+        self.assertIn(
+            "lake exe vbp build [--output <dir>] [--pdf] [--verbose] [--serve] [--port <n>] [--rosetta-bundle <file>]",
+            text,
+        )
         self.assertIn("lake exe vbp serve [--site <dir>] [--port <n>]", text)
         self.assertIn("lake exe vbp <subcommand> --help", text)
         self.assertIn("labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]", text)
@@ -151,7 +154,8 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn("Statement and proof dependencies are separate.", text)
         self.assertIn("Do not rename existing labels casually", text)
         self.assertIn("origin-based `docstring`", text)
-        self.assertIn("`context.language`", text)
+        self.assertIn("`versodocstring`", text)
+        self.assertNotIn("`context.language`", text)
         self.assertIn("`@[blueprint (docstring := false)]`", text)
         self.assertIn("takes default display precedence", text)
         self.assertIn("{includeBlueprintModule", text)

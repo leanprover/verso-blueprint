@@ -162,14 +162,14 @@ Embed the interactive dependency graph in a Manual document with `{blueprint_gra
 ## Docstrings And Prose Realizations
 
 Lean declaration docstrings attached via `@[blueprint]` or adopted via
-`(leanDocstring := "...")` register under the origin-based `docstring`
-realization (`statement` role), with their syntax format (`markdown` or `verso`)
-recorded in `context.language`. Authored directive bodies (`:::theorem`,
+`(leanDocstring := "...")` register under the origin-based `docstring` (for
+Markdown docstrings) or `versodocstring` (for Verso docstrings) realization
+format with the `statement` role. Authored directive bodies (`:::theorem`,
 `:::definition`, etc.) register under `verso` (`statement` role), and
 `:::proof` bodies register under `verso` (`proof` role).
 
-Authored `verso` statements and Lean `docstring` realizations coexist cleanly in
-either registration order. When both are present on a node, the authored `verso`
+Authored `verso` statements and Lean docstring realizations (`docstring` or
+`versodocstring`) coexist cleanly in either registration order. When both are present on a node, the authored `verso`
 statement takes default display precedence while both realizations remain
 independently addressable for correspondence claims and reviews. Pass
 `@[blueprint (docstring := false)]` when attaching multiple declarations to one
