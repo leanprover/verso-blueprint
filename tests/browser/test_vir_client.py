@@ -580,10 +580,11 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
     # keyboard dismissal, reference decoding, diagnostics and hydration. Mixed
     # groups share the existing body reader and Cast renderer for inline Lean.
     # CodeGroup adds the shared member selector. The ordering helper is inlined.
-    assert info["memberCount"] <= 88, info
+    # The manifest adapter shares one decoder across popup and resolver consumers.
+    assert info["memberCount"] <= 89, info
     assert info["totalIrBytes"] <= 1_510_000, info
     assert info["totalGzipBytes"] <= 570_000, info
-    assert info["packBytes"] <= 1_540_000, info
+    assert info["packBytes"] <= 1_541_000, info
     assert info["packGzipBytes"] <= 540_000, info
 
 

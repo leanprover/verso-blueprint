@@ -8,7 +8,7 @@ module
 public import VersoBlueprintVir.PageUi.Dom
 public import VersoBlueprintVir.PageUi.Surface
 public import VersoBlueprintVir.DeclSnippet
-public import VersoBlueprintRuntime.CodeGroup
+public import VersoBlueprintVir.Manifest
 meta import Vir.Compiler.Interface.JsonSafeDecoder
 
 public section
@@ -43,12 +43,6 @@ open VersoBlueprint.Vir.Manual (CastRenderState)
 abbrev ManualBlock := Verso.Doc.Block Verso.Genre.Manual
 
 -- Generate decoders for the closed manifest types, never the loaded chunks.
-deriving instance Lean.Vir.Js.FromJsonSafe for EntryKind
-
-def readEntryKind? (entry : Js.Any) : RuntimeM (Option EntryKind) := do
-  let some raw ← jsFieldOpt entry "targetKind" | return none
-  return (← Js.decode? (α := EntryKind) raw).toOption
-
 run_elab do
   Vir.Interface.JsonSafeDecoder.generateInstance
     `VersoBlueprint.Vir.PageUi.decodePopupRow (Lean.mkConst ``DeclPopupItem)
@@ -87,7 +81,7 @@ private def groupPanels? (bridge : HostBridge) (entry : Js.Any) : DomM (Option (
   let keys ← liftM ((← keys.toLeanArray).mapM jsAsString)
   let member? (key : String) : DomM (Option (EntryKind × Js.Any)) := do
     let member ← lookup.call (← jsStr key)
-    let some kind ← readEntryKind? member | return none
+    let some kind ← Manifest.readEntryKind? member | return none
     return some (kind, member)
   let panel (key : String) (kind : EntryKind) (member : Js.Any) : DomM (Except String Panel) := do
     if let some (_, row) := overrides.find? (·.1 == key) then return .ok (.inl row)

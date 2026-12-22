@@ -8,7 +8,7 @@ module
 meta import Vir.Attributes
 public import VersoBlueprintVir.ExternalMarkup
 import VersoBlueprint.Lib.HtmlId
-public import VersoBlueprintRuntime.ManifestPolicy
+public import VersoBlueprintVir.Manifest
 meta import VersoBlueprintRuntime.Chunk
 public import VersoBlueprintVir.DeclSnippet
 public import VersoBlueprintVir.PageUi
@@ -30,36 +30,20 @@ public def VersoBlueprint.ExternalMarkup.selectMarkup
 public def VersoBlueprint.HtmlId.encode (key : String) : String :=
   Informal.HtmlId.key key
 
-private def readEntryMeta? (obj : Lean.Vir.Js.Any) :
-    Lean.Vir.RuntimeM (Option EntryMeta) := do
-  if !(← VersoBlueprint.Vir.PageUi.jsIsPresent obj) then return none
-  EntryMeta.read? (VersoBlueprint.Vir.PageUi.jsStringField? obj)
-    (VersoBlueprint.Vir.PageUi.jsBoolField obj) (VersoBlueprint.Vir.PageUi.readEntryKind? obj)
-
 open Lean.Vir
 open VersoBlueprint.Vir.PageUi
-
-/-- Look directly into the host's keyed store. The host retains the complete
-entry, including source documents and rendered bodies. -/
-private def readByKey? (get : Js.Function1 Js.String Js.Any) (key : String) : RuntimeM (Option EntryMeta) := do
-  readEntryMeta? (← get.call (← jsStr key))
-
-/-- Read just the host bucket requested by the shared selection policy. -/
-private def readCandidates (get : Js.Function1 Js.String Js.Any) (label : String) :
-    RuntimeM (Array EntryMeta) := do
-  let some arr ← jsAsArray? (← get.call (← jsStr label)) | return #[]
-  (← arr.toLeanArray).filterMapM readEntryMeta?
+open VersoBlueprint.Vir.Manifest
 
 @[vir_export]
 public def VersoBlueprint.Manifest.resolveLabel
-    (entry candidates : Js.Function1 Js.String Js.Any)
+    (entry : Js.Function1 Js.String Js.Any) (file : Js.Object)
     (rawLabel rawFacet : String) (explicitFacet : Bool) : RuntimeM LookupResult :=
-  resolveLabelM (readByKey? entry) (readCandidates candidates) rawLabel rawFacet explicitFacet
+  resolveLabelM (readByKey? entry) (readCandidates file) rawLabel rawFacet explicitFacet
 
 @[vir_export]
 public def VersoBlueprint.Manifest.resolveDeclaration
-    (entry candidates : Js.Function1 Js.String Js.Any) (rawDecl : String) : RuntimeM LookupResult :=
-  resolveDeclarationM (readByKey? entry) (readCandidates candidates) rawDecl
+    (entry : Js.Function1 Js.String Js.Any) (file : Js.Object) (rawDecl : String) : RuntimeM LookupResult :=
+  resolveDeclarationM (readByKey? entry) (readCandidates file) rawDecl
 
 /-- Source selection/reference policy via typed VIR call (zero JSON). -/
 @[vir_export]

@@ -565,9 +565,14 @@ Manifest entries serialize several label-like fields with distinct roles:
   should prefer it when presenting or round-tripping labels that contain
   punctuation.
 
-For nonblank labels and declarations, the browser passes the lookup to Lean
-through VIR. The browser keeps the original manifest objects and builds the
-label index only when a lookup needs candidates. If fetching or decoding fails,
+Generation and native saved-site reads reject multiple defaults for a canonical
+label and defaults on non-node entries. The browser trusts those checks.
+For nonblank labels and declarations, VIR probes the key first. Only a lookup
+that needs candidates builds the label index. The native resolver and VIR
+index each entry under its canonical label and any distinct authored alias in
+manifest order. The browser keeps references to the original objects.
+
+If fetching or decoding fails,
 Lean resolves the request against an empty index for that attempt. Check
 `readManifestStatus()` to distinguish a load error from a missing entry.
 The next lookup retries the manifest load. If the VIR program itself fails to

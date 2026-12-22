@@ -38,7 +38,7 @@ export function resolveLabelWithVir(ready, file, rawLabel, rawFacet, explicitFac
   const result = ready.program.call(
     ready.entries.manifestResolveLabel,
     file.previews.get.bind(file.previews),
-    file.candidates,
+    file,
     typeof rawLabel === "string" ? rawLabel : "",
     typeof rawFacet === "string" ? rawFacet : "",
     Boolean(explicitFacet)
@@ -50,7 +50,7 @@ export function resolveDeclarationWithVir(ready, file, rawDeclaration) {
   const result = ready.program.call(
     ready.entries.manifestResolveDeclaration,
     file.previews.get.bind(file.previews),
-    file.candidates,
+    file,
     typeof rawDeclaration === "string" ? rawDeclaration : ""
   );
   return reattachLookupResult("declaration", result, file.previews);

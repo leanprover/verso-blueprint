@@ -229,26 +229,17 @@ private def decodeSourceDocuments (manifest : Json) :
     sourceDocumentsById := sourceDocumentsById.insert id raw
   pure sourceDocumentsById
 
-/-- Index references in manifest order. Selection, including alias precedence,
-belongs to ManifestPolicy. -/
-private def indexLabels (entries : Array ManifestPolicy.EntryMeta) :
-    Except String (Std.HashMap String (Array ManifestPolicy.EntryMeta)) := do
-  let mut buckets : Std.HashMap String (Array ManifestPolicy.EntryMeta) := {}
-  let mut canonicalDefaults : Std.HashSet String := {}
-  for entry in entries do
-    let label := entry.label.getD ""
-    if !label.isEmpty then
-      buckets := buckets.alter label fun es => some ((es.getD #[]).push entry)
-    if !entry.authoredLabel.isEmpty && entry.authoredLabel != label then
-      buckets := buckets.alter entry.authoredLabel fun es => some ((es.getD #[]).push entry)
-    if entry.defaultPreview then
-      canonicalDefaults ← Informal.PreviewManifest.recordDefault canonicalDefaults label entry.targetKind
-  return buckets
-
 private def Index.decode (manifest : Json) : Except String Index := do
   let (entries, entriesByKey) ← decodeEntries manifest
   let sourceDocumentsById ← decodeSourceDocuments manifest
-  let entriesByLabel ← indexLabels entries
+  let mut defaults := {}
+  for entry in entries do
+    if entry.defaultPreview then
+      defaults ← Informal.PreviewManifest.recordDefault defaults (entry.label.getD "") entry.targetKind
+  let entriesByLabel : Std.HashMap String (Array ManifestPolicy.EntryMeta) :=
+    ManifestPolicy.indexLabelsM (m := Id) entries {} "" (· == ·)
+      (fun e => (e.label.getD "", e.authoredLabel))
+      (fun index label e => index.alter label fun es => some ((es.getD #[]).push e))
   pure { entriesByLabel, entriesByKey, sourceDocumentsById }
 
 private def Index.byKey (index : Index) (key : String) : Option ManifestPolicy.EntryMeta :=
