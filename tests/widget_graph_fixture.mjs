@@ -6,12 +6,12 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 
-export function readWidgetFixture() {
+export function readWidgetFixture(siteDir) {
   const dir = mkdtempSync(join(tmpdir(), "vbp-widget-"));
   try {
     const source = "tests/WidgetGraphFixture.lean";
     const output = join(dir, "widget.json");
-    execFileSync("./scripts/lean-low-priority", ["lake", "lean", source, "--", "--run", source, output], {
+    execFileSync("./scripts/lean-low-priority", ["lake", "lean", source, "--", "--run", source, output, ...(siteDir ? [siteDir] : [])], {
       cwd: new URL("../", import.meta.url),
       encoding: "utf8", maxBuffer: 8 * 1024 * 1024,
     });

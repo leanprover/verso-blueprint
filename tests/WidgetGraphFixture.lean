@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprint
+import VersoBlueprint.PreviewBody
 
 open Lean Informal Informal.Widget Verso Verso.Genre.Manual
 
@@ -17,7 +18,7 @@ A neutral element preserves its argument.
 :::
 
 :::theorem "zero_add" (lean := "Nat.zero_add")
-For every natural number $`n`, we have $`0 + n = n`.
+For every natural number $`n`, we have $`0 + n = n`. Zero is a {bpref "neutral_element"}[neutral element].
 :::
 
 :::proof "zero_add"
@@ -25,15 +26,23 @@ Induct on the argument to show that zero is a {bpref "neutral_element"}[neutral 
 :::
 :::::::
 
-/-- Exercise the exact selected occurrence without ever building site HTML. -/
-private def sitePanels : IO (Array Json) := do
-  let model : RenderModel := blueprint_render_model%
-  let (_, state) ← traverseManualBlocks facetDoc.toPart.content
-    (model.withExtensions extension_impls%) (fun msg => throw (IO.userError msg))
+/-- Render a real site and read the selected occurrences and resolved references
+from its published manifest and typed chunks, just as a site consumer would. -/
+private def sitePanels (destination : System.FilePath) : IO (Array Json) := do
+  let code ← PreviewManifest.blueprintMainWithPreviewData facetDoc.toPart
+    ["--external-markup-render", "none"] extension_impls%
+    (config := { destination, emitTeX := false, emitHtmlSingle := .immediately, emitHtmlMulti := .no })
+  unless code == 0 do throw (IO.userError s!"Failed to generate statement site ({code})")
+  let dir := destination / "html-single" / "-verso-data"
+  let manifest ← PreviewManifest.readFile (dir / PreviewManifest.manifestFilename)
+  if manifest.previews.any (·.key == PreviewCache.proofKey `neutral_element) then
+    throw (IO.userError "A missing proof borrowed its statement")
+  let bodies ← Informal.PreviewBody.loadBodies (manifest.previews.filterMap (·.typedBody))
+    fun name => IO.FS.readFile (dir / VersoBlueprint.previewBodyStore.directory / name)
   let panel : String → IO Json := fun key => do
-    let some facet ← IO.ofExcept (RenderingResolution.facetByKey? state key)
+    let some entry := manifest.previews.find? (·.key == key)
       | throw (IO.userError s!"Missing facet {key}")
-    let entry := PreviewManifest.blockEntryOfFacet state facet
+    let some blocks := bodies[key]? | throw (IO.userError s!"Missing typed body {key}")
     let decls := (entry.codeData.map (·.displayExternalDecls)).getD #[]
     let data : StatementData := {
       -- The proof's reference title includes its relationship to the theorem.
@@ -41,18 +50,16 @@ private def sitePanels : IO (Array Json) := do
       heading := if entry.facet == .proof then { caption := entry.title, displayLabel := "" }
                  else entry.heading
       label := entry.authoredLabel
-      blocks := facet.preview.blocks
+      blocks
       decls := decls.map fun decl => {
         name := decl.written.toString, canReveal := false,
         badge := some (ExternalCode.headerBadgeForDecl decl) } }
     pure (writeStatementJson data)
-  let .none ← IO.ofExcept (RenderingResolution.facetByKey? state (PreviewCache.proofKey `neutral_element))
-    | throw (IO.userError "A missing proof borrowed its statement")
   #[PreviewCache.statementKey `zero_add, PreviewCache.proofKey `zero_add].mapM panel
 
 /-- Exercise the same Lean JSON encoders as the Infoview RPCs. -/
 def main (args : List String) : IO Unit := do
-  let [path] := args | throw (IO.userError "Expected an output path")
+  let path :: rest := args | throw (IO.userError "Expected an output path")
   let bundle ← IO.ofExcept (buildEmbeddedVirWidgetBundle ())
   let previewBundle ← IO.ofExcept (buildVirWidgetBundleOf VersoBlueprintVir.previewResources)
   let statement : StatementData := {
@@ -82,7 +89,10 @@ def main (args : List String) : IO Unit := do
   }
   let empty : GraphPanelData := { warnings := panel.warnings }
   let full : GraphPanelData := { panel with shownNodes := 10, focus := none }
-  let facets ← sitePanels
+  let facets ← match rest with
+    | [] => pure #[]
+    | [dir] => sitePanels dir
+    | _ => throw (IO.userError "Expected an output path and optional site directory")
   IO.FS.writeFile path (Json.mkObj [
     ("facets", Json.arr facets),
     ("bundle", toJson bundle),

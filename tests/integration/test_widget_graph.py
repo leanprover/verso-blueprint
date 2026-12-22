@@ -3,7 +3,9 @@ import json
 import subprocess
 from functools import cache
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
+import pytest
 from playwright.sync_api import expect
 
 
@@ -462,11 +464,18 @@ def test_widget_graph(page):
     expect(panel).to_have_count(0)
 
 
-def test_statement_ssr_and_hydration(page, browser):
-    """The typed statement produces usable HTML before the browser opens VIR."""
+@pytest.fixture(scope="session")
+def statement_site(tmp_path_factory):
+    root = tmp_path_factory.mktemp("statement") / "site"
     fixture = json.loads(subprocess.check_output(
-        ["node", "tests/integration/render_statement.mjs"], cwd=ROOT, text=True,
+        ["node", "tests/integration/render_statement.mjs", str(root)], cwd=ROOT, text=True,
     ))
+    return root / "html-single", fixture
+
+
+def test_statement_ssr_and_hydration(page, browser, statement_site):
+    """The typed statement produces usable HTML before the browser opens VIR."""
+    _, fixture = statement_site
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -482,7 +491,7 @@ def test_statement_ssr_and_hydration(page, browser):
         expect(theorem.get_by_role("button")).to_have_count(0)
         expect(proof).to_contain_text("Induct on the argument")
         expect(proof.locator(".decl")).to_have_count(0)
-        reference = proof.locator('[data-bp-preview-label="neutral_element"]')
+        reference = proof.locator('[data-bp-preview-key="neutral_element--statement"]')
         expect(reference).to_have_text("neutral element")
         expect(view.locator('style[data-precedence^="vbp-statement-"]')).to_have_count(1)
         return reference
@@ -497,7 +506,7 @@ def test_statement_ssr_and_hydration(page, browser):
     page.route("http://localhost/", lambda route: route.fulfill(body=html, content_type="text/html"))
     page.goto("http://localhost/")
     # The first panel comes from the editor fixture. The remaining pair comes
-    # directly from Manual traversal with the same label and different facets.
+    # from the generated site with the same label and different facets.
     statement = page.get_by_role("region", name="Lemma sum_even", exact=True)
     reference = check_static_facets(page)
     original_ref = reference.element_handle()
@@ -507,8 +516,9 @@ def test_statement_ssr_and_hydration(page, browser):
     expect(button).to_contain_text("Example.«sum.even»")
     original = button.element_handle()
     page.add_script_tag(content=fixture["script"])
-    page.evaluate("input => window.hydrate(input)", fixture["input"])
+    page.evaluate("window.hydrate", {"input": fixture["input"], "selector": "main"})
     try:
+        expect(page.locator("main")).to_have_attribute("data-hydrated", "true")
         button.click()
         page.wait_for_function("window.revealed === '0'")
         assert original.evaluate("node => node === document.querySelector('main button')")
@@ -522,3 +532,86 @@ def test_statement_ssr_and_hydration(page, browser):
     expect(page.locator('style[data-precedence^="vir-verso-cast-"]')).to_have_count(1)
     assert not original.evaluate("node => node.isConnected")
     assert not errors
+
+
+def test_generated_site_block(page, browser, statement_site):
+    """Substitute the complete statement at build time, preserving the site's anchor and siblings."""
+    site, fixture = statement_site
+    selector = "#--informal-preview-zero_add--statement"
+    # Use the browser's detached HTML parser as the fixture builder. No page
+    # scripts run here. Both readers below receive the same final HTML bytes.
+    html = page.evaluate("""([source, selector, statement]) => {
+        const doc = new DOMParser().parseFromString(source, "text/html");
+        const wrapper = doc.querySelector(selector);
+        const mount = doc.createElement("div");
+        mount.id = "statement-root";
+        mount.innerHTML = statement;
+        // Keep native relationship controls and the code summary outside React.
+        wrapper.replaceChildren(mount, wrapper.querySelector(".bp_extras"));
+        return "<!doctype html>" + doc.documentElement.outerHTML;
+    }""", [(site / "index.html").read_text(), selector, fixture["siteHtml"]])
+
+    cache_requests = []
+
+    def serve(route):
+        path = unquote(urlsplit(route.request.url).path)
+        if path == "/":
+            route.fulfill(body=html, content_type="text/html")
+        elif path == "/hydrate.js":
+            route.fulfill(body=fixture["script"], content_type="text/javascript")
+        else:
+            asset = (site / path.lstrip("/")).resolve()
+            assert asset.is_relative_to(site)
+            if asset.name == "blueprint-html-cache.json":
+                cache_requests.append(path)
+            if asset.is_file():
+                route.fulfill(path=asset)
+            else:
+                route.fulfill(status=404)
+
+    def open_statement(view):
+        view.route("http://localhost/**", serve)
+        view.goto("http://localhost/" + selector)
+        statement = view.locator(selector)
+        expect(statement).to_have_count(1)
+        expect(statement.get_by_role("region", name="Theorem 2 zero_add")).to_be_visible()
+        expect(statement.locator("math")).to_have_count(2)
+        expect(statement.locator(".decl")).to_have_text("✓ Nat.zero_add")
+        expect(statement.locator(".bp_extras")).to_have_count(1)
+        expect(view.locator("#--informal-preview-zero_add--proof")).to_have_count(1)
+        link = statement.get_by_role("link", name="neutral element")
+        expect(link).to_have_attribute("href", "#--informal-preview-neutral_element--statement")
+        expect(view.locator(link.get_attribute("href"))).to_have_count(1)
+        return link
+
+    with browser.new_context(java_script_enabled=False) as context:
+        static = context.new_page()
+        open_statement(static).click()
+        expect(static).to_have_url("http://localhost/#--informal-preview-neutral_element--statement")
+
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    link = open_statement(page)
+    original = link.element_handle()
+    link.focus()
+    page.add_script_tag(url="/hydrate.js")
+    page.evaluate("window.hydrate", {"input": fixture["input"], "selector": "#statement-root", "site": True})
+    try:
+        expect(page.locator("#statement-root")).to_have_attribute("data-hydrated", "true")
+        assert original.evaluate("node => node === document.activeElement")
+        assert page.evaluate("window.recovery") is None
+        link.hover()
+        panel = page.locator("#bp-inline-preview-panel")
+        expect(panel).to_contain_text("A neutral element preserves its argument", timeout=15000)
+        page.keyboard.press("Escape")
+        expect(panel).not_to_be_visible()
+        token = page.locator('.bp_code_panel .token[data-binding="const-Nat.zero_add"]:visible').first
+        token.hover()
+        expect(page.locator(".tippy-box").last).to_contain_text("zero_add")
+        link.click()
+        expect(page).to_have_url("http://localhost/#--informal-preview-neutral_element--statement")
+    finally:
+        page.evaluate("window.release()")
+    assert not original.evaluate("node => node.isConnected")
+    assert not errors
+    assert not cache_requests
