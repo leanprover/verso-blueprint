@@ -52,7 +52,6 @@ async function resolveRequest(data, request, manifest = fixture.manifest) {
       };
     }
     case "label":
-    case "declaration":
       // These policies now have one Lean authority. Static fixture expectations
       // guard semantics; Chromium compares the actual browser API to this oracle.
       return nativeLookup(manifest, request);
@@ -79,7 +78,6 @@ function valueIdentity(kind, result) {
   switch (kind) {
     case "preview":
     case "label":
-    case "declaration":
     case "sourceMetadata":
       return result.manifestEntry?.key || "";
     case "sourceDocument":
@@ -100,7 +98,6 @@ function snapshot(request, result) {
     reason: result.reason || "",
     label: Object.hasOwn(result, "label") ? result.label : null,
     facet: Object.hasOwn(result, "facet") ? result.facet : null,
-    declaration: Object.hasOwn(result, "declaration") ? result.declaration : null,
     valueIdentity: valueIdentity(request.kind, result),
     href: result.href || "",
     sourceLocationOk: hasSourceLocation ? !!sourceLocation?.ok : null,

@@ -40,7 +40,6 @@ def abiVersion : Nat := 1
 inductive RequestKind where
   | preview
   | label
-  | declaration
   | sourceDocument
   | sourceMetadata
 deriving Inhabited, Repr, BEq, ToJson, FromJson
@@ -89,7 +88,6 @@ structure Result where
   reason : String := ""
   label : Option String := none
   facet : Option String := none
-  declaration : Option String := none
   manifestEntry : Option Json := none
   /-- `some true`: source.manifestEntry; `some false`: source; `none`: indexed entry. -/
   inputEntryIsNested : Option Bool := none
@@ -262,16 +260,14 @@ request envelope and source metadata belong to the native adapter. -/
 private def lookupResult (index : Index) (request : Request)
     (result : ManifestPolicy.LookupResult) : Result :=
   let entry := if result.ok then index.entriesByKey[trim result.key]? else none
-  let isLabel := request.kind == .label
   {
     requestId := request.id
     kind := request.kind
     ok := result.ok
     key := result.key
     reason := result.reason
-    label := if isLabel then some result.label else none
-    facet := if isLabel then some result.facet else none
-    declaration := if isLabel then none else some result.declaration
+    label := some result.label
+    facet := some result.facet
     manifestEntry := entry.map (·.raw)
     href := result.href
     sourceLocation := match entry with
@@ -387,8 +383,6 @@ private def Index.resolve (index : Index) (request : Request) : Result :=
   | .label => lookupResult index request <|
       ManifestPolicy.resolveLabelM (m := Id) index.byKey index.candidates
         (requestString request) (request.facet.getD "") request.facet.isSome
-  | .declaration => lookupResult index request <|
-      ManifestPolicy.resolveDeclarationM (m := Id) index.byKey index.candidates (requestString request)
   | .sourceDocument => resolveSourceDocument index request
   | .sourceMetadata => resolveSourceMetadata index request
 

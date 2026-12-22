@@ -103,16 +103,17 @@ Keeping `Lean.Json` and `Std.HashMap` out of `VersoBlueprintVir.Program` reduces
 the published `.irpkg` package set substantially and avoids JSON parsing inside
 the Wasm interpreter.
 
-The private preview store invokes this policy for label and declaration lookups
+The private preview store invokes this policy for label lookups
 through the shared VIR program. Lean queries the host Map directly by key
 and asks for candidates only when that key is insufficient. The first such
 request indexes canonical and authored labels together for that manifest.
 Lean selects the target kind and gives a canonical default priority over the
-first matching authored alias. The loader still rejects duplicate canonical
-defaults. Lean reads only the candidates for the requested label or
-declaration and returns a
-typed lookup result whose `key` reattaches the original host entry and
-source-location objects without cloning.
+first matching authored alias. Native generation and saved-site loading reject
+duplicate canonical defaults. The browser adapter (`VersoBlueprintVir.Manifest`)
+reads only the candidates for the requested label. The selected key reattaches
+the original host entry and source location without cloning. Declaration
+previews already carry their generated keys and use `loadManifestEntry`
+directly. The private store no longer resolves declaration names.
 
 Each page context captures its base URL and fetch provider once. A slide deck
 imports the same page module. Concurrent readers share the in-flight request
@@ -135,8 +136,8 @@ Lean also owns assessment and realization decoding.
 sparse occurrence changes and requests the required chunks concurrently.
 A rich inline member can request its own fragment. The group fails as a unit
 if a required member is unavailable. Direct single-fragment reads and rendering can
-still skip VIR. Code-only composition, non-direct label resolution, declaration
-lookups, and source-metadata resolution require the matching generated-site
+still skip VIR. Code-only composition, label lookup, and source-metadata
+resolution require the matching generated-site
 runtime served over HTTP. Direct Node file loading does not provide that browser
 resource environment. The JSON campaign covers generated-data values, not
 arbitrary cyclic objects or callbacks supplied by a JavaScript application.

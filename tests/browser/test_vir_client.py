@@ -584,7 +584,7 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
     assert info["memberCount"] <= 89, info
     assert info["totalIrBytes"] <= 1_510_000, info
     assert info["totalGzipBytes"] <= 570_000, info
-    assert info["packBytes"] <= 1_541_000, info
+    assert info["packBytes"] <= 1_540_000, info
     assert info["packGzipBytes"] <= 540_000, info
 
 

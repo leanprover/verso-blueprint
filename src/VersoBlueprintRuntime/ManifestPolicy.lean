@@ -32,15 +32,6 @@ def previewKey (label facet : String) : String :=
   let facet := if facet.isEmpty then "statement" else facet
   if label.isEmpty then "" else s!"{label}--{facet}"
 
-def declarationPreviewKey (declaration : String) : String :=
-  let declaration := trim declaration
-  if declaration.isEmpty then
-    ""
-  else if declaration.startsWith "Informal.LeanCodePreview." then
-    declaration
-  else
-    "Informal.LeanCodePreview." ++ declaration
-
 structure EntryMeta where
   key : String
   targetKind : Option EntryKind
@@ -76,7 +67,6 @@ structure LookupResult where
   reason : String
   label : String
   facet : String
-  declaration : String
   href : String
   sourceLocationError : String
 deriving Inhabited, BEq
@@ -162,13 +152,13 @@ def resolveLabelM {m : Type → Type} [Monad m]
   if label.isEmpty then
     return {
       ok := false, key := "", reason := "missing-label", label := "", facet,
-      declaration := "", href := "", sourceLocationError := "label missing"
+      href := "", sourceLocationError := "label missing"
     }
   match ← selectLabelM getByKey getCandidates label facet key hasExplicit with
   | none =>
       return {
         ok := false, key, reason := "label-entry-missing", label, facet,
-        declaration := "", href := "", sourceLocationError := "label entry missing"
+        href := "", sourceLocationError := "label entry missing"
       }
   | some entry =>
       return {
@@ -177,51 +167,6 @@ def resolveLabelM {m : Type → Type} [Monad m]
         reason := ""
         label
         facet := entry.facet.getD facet
-        declaration := ""
-        href := entry.href
-        sourceLocationError := ""
-      }
-
-private def selectDeclarationM {m : Type → Type} [Monad m]
-    (getByKey : String → m (Option EntryMeta))
-    (getCandidates : String → m (Array EntryMeta))
-    (declaration key : String) : m (Option EntryMeta) := do
-  if let some entry ← getByKey key then
-    if entry.targetKind == some .leanDecl then
-      return some entry
-  let candidates ← getCandidates declaration
-  return candidates.find? fun entry =>
-    entry.targetKind == some .leanDecl && (entry.label == some declaration || entry.key == key)
-
-/--
-Single-source declaration resolution parameterized over an O(1) key probe and
-lazy candidate fallback.
--/
-def resolveDeclarationM {m : Type → Type} [Monad m]
-    (getByKey : String → m (Option EntryMeta))
-    (getCandidates : String → m (Array EntryMeta))
-    (rawDecl : String) : m LookupResult := do
-  let declaration := trim rawDecl
-  let key := declarationPreviewKey declaration
-  if declaration.isEmpty then
-    return {
-      ok := false, key := "", reason := "missing-declaration", label := "", facet := "",
-      declaration := "", href := "", sourceLocationError := "declaration missing"
-    }
-  match ← selectDeclarationM getByKey getCandidates declaration key with
-  | none =>
-      return {
-        ok := false, key, reason := "declaration-entry-missing", label := "", facet := "",
-        declaration, href := "", sourceLocationError := "declaration entry missing"
-      }
-  | some entry =>
-      return {
-        ok := true
-        key := entry.key
-        reason := ""
-        label := ""
-        facet := ""
-        declaration := entry.label.getD declaration
         href := entry.href
         sourceLocationError := ""
       }

@@ -2,7 +2,6 @@ import { dataUrl as coreDataUrl, htmlCacheUrl as coreHtmlCacheUrl, manifestUrl a
 import { escapeHtml, previewDebug } from "./preview-runtime-base.mjs";
 import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
 import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
-import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resolver.mjs";
 
   function createBlueprintStore(fields) {
     return Object.assign({
@@ -20,14 +19,6 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     if (typeof sourceLocation.ok !== "boolean") {
       throw new Error("Blueprint manifest entry " + index + " sourceLocation.ok must be boolean");
     }
-  }
-
-  // Invalid input needs neither a manifest fetch nor a VIR program.
-  function missingInput(fields, error) {
-    return {
-      ...fields, ok: false, key: "", manifestEntry: null, href: "",
-      sourceLocation: { ok: false, location: null, error }
-    };
   }
 
   function labelLookupOptions(options) {
@@ -148,14 +139,6 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       return store.promise;
     }
 
-    async function withManifestIndex(invoke) {
-      const previews = await loadStore(manifestStore);
-      // On failure, resolve against this attempt's empty map. Never publish it
-      // into the store, so the next request retries the fetch.
-      const file = manifestStore.decodedFile ?? { previews, labelIndex: [] };
-      return invoke(await getBlueprintProgram(), file);
-    }
-
     async function loadSourceDocument(id) {
       const key = typeof id === "string" ? id.trim() : "";
       if (!key) return null;
@@ -172,19 +155,32 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       const normalizedLabel = typeof label === "string" ? label.trim() : "";
       const lookup = labelLookupOptions(options);
       if (!normalizedLabel) {
-        return missingInput({ label: "", facet: lookup.facet, reason: "missing-label" }, "label missing");
+        return {
+          ok: false, key: "", label: "", facet: lookup.facet, reason: "missing-label",
+          manifestEntry: null, href: "",
+          sourceLocation: { ok: false, location: null, error: "label missing" }
+        };
       }
-      return withManifestIndex((ready, file) => resolveLabelWithVir(
-        ready, file, normalizedLabel, lookup.facet, lookup.explicitFacet
-      ));
-    }
-
-    async function resolveDeclaration(declName) {
-      const normalizedDecl = typeof declName === "string" ? declName.trim() : "";
-      if (!normalizedDecl) {
-        return missingInput({ declaration: "", reason: "missing-declaration" }, "declaration missing");
+      const previews = await loadStore(manifestStore);
+      // Resolve a failed attempt against empty data without caching it.
+      const file = manifestStore.decodedFile ?? { previews, labelIndex: [] };
+      const {program, entries} = await getBlueprintProgram();
+      const result = program.call(
+        entries.manifestResolveLabel, previews.get.bind(previews), file,
+        normalizedLabel, lookup.facet, lookup.explicitFacet
+      );
+      if (typeof result?.ok !== "boolean" || typeof result.key !== "string" ||
+          typeof result.reason !== "string" || typeof result.href !== "string") {
+        throw new Error("Invalid manifest resolver response");
       }
-      return withManifestIndex((ready, file) => resolveDeclarationWithVir(ready, file, normalizedDecl));
+      // VIR selects the key. Preserve the host entry and source location by identity.
+      const {sourceLocationError, ...selection} = result;
+      const manifestEntry = result.ok ? previews.get(result.key.trim()) : null;
+      if (result.ok && !manifestEntry) throw new Error("Resolved manifest entry missing from host");
+      return {
+        ...selection, manifestEntry,
+        sourceLocation: manifestEntry?.sourceLocation ?? {ok: false, location: null, error: sourceLocationError}
+      };
     }
 
     const dataApi = Object.freeze({
@@ -199,7 +195,6 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       loadManifest: () => loadStore(manifestStore),
       loadSourceDocument,
       resolveLabel,
-      resolveDeclaration,
       loadManifestEntry: key => loadEntry(manifestStore, key),
       loadHtmlCacheEntry: key => loadEntry(htmlStore, key),
       resolveSourceMetadata: source => resolveSourceMetadata(source, dataApi)
