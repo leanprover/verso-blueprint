@@ -811,35 +811,19 @@ class TestPreviewRuntimeRegressions:
 
         assert_no_runtime_errors(errors)
 
-    def test_preview_runtime_resolves_labels_and_declarations(self, server: str, page: Page):
+    def test_preview_runtime_resolves_labels(self, server: str, page: Page):
         errors = record_runtime_errors(page)
         page.goto(f"{server}/Preview-Relationships/")
 
         previews = page.evaluate(
             preview_store_script(
                 """
-                function resolutionSnapshot(result) {
-                    const snapshot = {
-                        ok: result.ok,
-                        reason: result.reason,
-                        key: result.key,
-                        href: result.href,
-                        sourceLocation: result.sourceLocation,
-                        targetKind: result.manifestEntry ? result.manifestEntry.targetKind : null
-                    };
-                    if ("label" in result) snapshot.label = result.label;
-                    if ("facet" in result) snapshot.facet = result.facet;
-                    if ("declaration" in result) snapshot.declaration = result.declaration;
-                    return snapshot;
-                }
                 return {
-                    labelStatement: resolutionSnapshot(await api.dataApi.resolveLabel("preview_facets")),
-                    labelProof: resolutionSnapshot(await api.dataApi.resolveLabel("preview_facets", { facet: "proof" })),
-                    missingLabel: resolutionSnapshot(await api.dataApi.resolveLabel("missing_preview_runtime_label")),
-                    declaration: resolutionSnapshot(await api.dataApi.resolveDeclaration("Nat.add")),
-                    missingDeclaration: resolutionSnapshot(
-                        await api.dataApi.resolveDeclaration("Missing.Declaration.For.Runtime")
-                    ),
+                    labelStatement: await api.dataApi.resolveLabel("preview_facets"),
+                    labelProof: await api.dataApi.resolveLabel("preview_facets", { facet: "proof" }),
+                    missingLabel: await api.dataApi.resolveLabel("missing_preview_runtime_label"),
+                    declaration: await api.dataApi.loadManifestEntry("Informal.LeanCodePreview.Nat.add"),
+                    missingDeclaration: await api.dataApi.loadManifestEntry("Informal.LeanCodePreview.Missing"),
                 };
                 """
             )
@@ -863,21 +847,12 @@ class TestPreviewRuntimeRegressions:
         assert previews["missingLabel"]["reason"] == "label-entry-missing"
         assert previews["missingLabel"]["key"] == "missing_preview_runtime_label--statement"
         assert_source_location_error(previews["missingLabel"], "label entry missing")
-        assert previews["declaration"]["ok"]
-        assert previews["declaration"]["reason"] == ""
-        assert previews["declaration"]["declaration"] == "Nat.add"
-        assert previews["declaration"]["key"] == "Informal.LeanCodePreview.Nat.add"
-        assert previews["declaration"]["targetKind"] == "leanDecl"
-        assert previews["declaration"]["href"].startswith("Core-Previews/")
-        assert "#--informal-preview-" in previews["declaration"]["href"]
-        assert_source_location_path(previews["declaration"], "Init/Prelude.lean")
-        assert previews["missingDeclaration"]["ok"] is False
-        assert previews["missingDeclaration"]["reason"] == "declaration-entry-missing"
-        assert previews["missingDeclaration"]["declaration"] == "Missing.Declaration.For.Runtime"
-        assert previews["missingDeclaration"]["key"] == (
-            "Informal.LeanCodePreview.Missing.Declaration.For.Runtime"
-        )
-        assert_source_location_error(previews["missingDeclaration"], "declaration entry missing")
+        declaration = previews["declaration"]
+        assert declaration["targetKind"] == "leanDecl"
+        assert declaration["href"].startswith("Core-Previews/")
+        assert "#--informal-preview-" in declaration["href"]
+        assert_source_location_path(declaration, "Init/Prelude.lean")
+        assert previews["missingDeclaration"] is None
 
         assert_no_runtime_errors(errors)
 

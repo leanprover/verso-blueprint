@@ -40,11 +40,6 @@ public def VersoBlueprint.Manifest.resolveLabel
     (rawLabel rawFacet : String) (explicitFacet : Bool) : RuntimeM LookupResult :=
   resolveLabelM (readByKey? entry) (readCandidates file) rawLabel rawFacet explicitFacet
 
-@[vir_export]
-public def VersoBlueprint.Manifest.resolveDeclaration
-    (entry : Js.Function1 Js.String Js.Any) (file : Js.Object) (rawDecl : String) : RuntimeM LookupResult :=
-  resolveDeclarationM (readByKey? entry) (readCandidates file) rawDecl
-
 /-- Source selection/reference policy via typed VIR call (zero JSON). -/
 @[vir_export]
 public def VersoBlueprint.Manifest.inspectSource

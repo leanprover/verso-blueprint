@@ -674,8 +674,6 @@ private def reactHostModuleMjs : String := include_str "Commands/blueprint-react
 
 private def previewRuntimeChunksModuleMjs : String := include_str "Commands/preview-runtime-chunks.mjs"
 
-private def manifestResolverModuleMjs : String := include_str "Commands/manifest-resolver.mjs"
-
 private def previewRuntimeModules : Array (String × String) := #[
   (previewRuntimeBaseModuleFilename, previewRuntimeBaseModuleMjs),
   (previewRuntimeDataModuleFilename, previewRuntimeDataModuleMjs),
@@ -686,8 +684,7 @@ private def previewRuntimeModules : Array (String × String) := #[
   ("preview-runtime-chunks.mjs", previewRuntimeChunksModuleMjs),
   ("page-ui-vir.mjs", pageUiVirModuleMjs),
   ("blueprint-vir-client.mjs", virClientModuleMjs),
-  ("blueprint-react-host.mjs", reactHostModuleMjs),
-  ("manifest-resolver.mjs", manifestResolverModuleMjs)
+  ("blueprint-react-host.mjs", reactHostModuleMjs)
 ]
 
 private def pageRuntimeModules : Array (String × String) := #[
@@ -736,7 +733,6 @@ public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit :=
       ("htmlId", toJson (`VersoBlueprint.HtmlId.encode).toString),
       -- Browser-only bindings must not enter the native generator's imports.
       ("manifestResolveLabel", toJson "VersoBlueprint.Manifest.resolveLabel"),
-      ("manifestResolveDeclaration", toJson "VersoBlueprint.Manifest.resolveDeclaration"),
       ("manifestInspectSource", toJson "VersoBlueprint.Manifest.inspectSource")])]
   writeDataFile dataDir "Commands/blueprint-vir.mjs" ("export default " ++ config.compress ++ ";\n")
 

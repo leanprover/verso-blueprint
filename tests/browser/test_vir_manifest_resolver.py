@@ -65,11 +65,10 @@ def test_data_api_uses_shared_lean_lookups_and_original_objects(page, vir_client
         const shared = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
         const ready = await shared.getBlueprintProgram();
         const originalProgram = ready.program;
-        const calls = {label: 0, declaration: 0};
+        let calls = 0;
         // Acceptance counters only; the timing campaign does not install this wrapper.
         ready.program = {call(entry, ...args) {
-            if (entry === ready.entries.manifestResolveLabel) calls.label++;
-            if (entry === ready.entries.manifestResolveDeclaration) calls.declaration++;
+            if (entry === ready.entries.manifestResolveLabel) calls++;
             return originalProgram.call(entry, ...args);
         }};
         const actual = [];
@@ -78,17 +77,15 @@ def test_data_api_uses_shared_lean_lookups_and_original_objects(page, vir_client
             for (const testCase of campaign) {
                 if (!testCase.expected.ok) continue;
                 const input = JSON.parse(testCase.input);
-                const requests = input.requests.filter(request =>
-                    request.kind === 'label' || request.kind === 'declaration');
+                const requests = input.requests.filter(request => request.kind === 'label');
                 if (!requests.length) continue;
                 const data = createBlueprintDataApi({fetchJson: async () => input.manifest});
                 const map = await data.loadManifest();
-                const before = calls.label + calls.declaration;
-                const outputs = await Promise.all(requests.map(request => request.kind === 'label'
-                    ? data.resolveLabel(request.value, request.facet ? {facet: request.facet} : undefined)
-                    : data.resolveDeclaration(request.value)));
+                const before = calls;
+                const outputs = await Promise.all(requests.map(request =>
+                    data.resolveLabel(request.value, request.facet ? {facet: request.facet} : undefined)));
                 const nonEmptyCount = requests.filter(request => typeof request.value === 'string' && request.value.trim()).length;
-                if ((calls.label + calls.declaration) - before !== nonEmptyCount) {
+                if (calls - before !== nonEmptyCount) {
                     throw Error('Expected one zero-copy VIR lookup per non-empty request');
                 }
                 outputs.forEach(output => {
@@ -118,13 +115,9 @@ def test_data_api_uses_shared_lean_lookups_and_original_objects(page, vir_client
             continue
         outputs = []
         for output in case["expected"]["results"]:
-            if output["kind"] not in ("label", "declaration"):
+            if output["kind"] != "label":
                 continue
-            fields = ("ok", "reason", "key", "manifestEntry", "href", "sourceLocation")
-            if output["kind"] == "label":
-                fields += ("label", "facet")
-            else:
-                fields += ("declaration",)
+            fields = ("ok", "reason", "key", "manifestEntry", "href", "sourceLocation", "label", "facet")
             outputs.append({field: output[field] for field in fields})
         if outputs:
             expected.append({"id": case["id"], "outputs": outputs})
@@ -146,23 +139,23 @@ def test_label_index_is_lazy_shared_and_preserves_host_identity(page, vir_client
             key: 'second--proof', label: 'second', authoredLabel: '__proto__',
             targetKind: 'block', facet: 'proof', defaultPreview: true, sourceLocation: {ok: false},
         };
-        const decl = {
-            key: 'alias', targetKind: 'leanDecl', label: 'constructor', sourceLocation: {ok: false},
+        const inherited = {
+            key: 'alias', targetKind: 'block', label: 'constructor', sourceLocation: {ok: false},
         };
         const probe = {
             key: 'other', get label() { reads++; return 'other'; }, sourceLocation: {ok: false},
         };
-        const data = createBlueprintDataApi({fetchJson: () => ({previews: [node, proof, decl, probe]})});
+        const data = createBlueprintDataApi({fetchJson: () => ({previews: [node, proof, inherited, probe]})});
         const direct = await data.resolveLabel('first');
         const before = reads;
         const alias = await data.resolveLabel('__proto__');
         const built = reads;
         const explicit = await data.resolveLabel('__proto__', {facet: 'proof'});
-        const declaration = await data.resolveDeclaration('constructor');
+        const constructor = await data.resolveLabel('constructor');
         const missing = await data.resolveLabel('toString');
         return {
             direct: direct.manifestEntry === node, alias: alias.manifestEntry === node,
-            explicit: explicit.manifestEntry === proof, declaration: declaration.manifestEntry === decl, missing: !missing.ok,
+            explicit: explicit.manifestEntry === proof, own: constructor.manifestEntry === inherited, missing: !missing.ok,
             lazy: before === 0, once: built === 1 && reads === built,
         };
     }""")
@@ -206,22 +199,18 @@ def test_manifest_fetch_failure_uses_lean_misses_and_retries(page, vir_client_si
         }});
         try {
             const empty = await api.resolveLabel(' ', 'proof');
-            const blank = await api.resolveDeclaration('');
             const noFetch = attempts === 0;
-            const [label, decl, canonical] = await Promise.all([
+            const [label, other] = await Promise.all([
                 api.resolveLabel(' a ', {facet: ' proof '}),
-                api.resolveDeclaration(' Foo '),
-                api.resolveDeclaration('Informal.LeanCodePreview.Foo')
+                api.resolveLabel('b'),
             ]);
             const failed = attempts === 1 && api.readManifestStatus().state === 'error';
             const retried = await api.resolveLabel('a');
             return {
-                noFetch: noFetch && empty.reason === 'missing-label' && empty.facet === 'proof' &&
-                    blank.reason === 'missing-declaration',
+                noFetch: noFetch && empty.reason === 'missing-label' && empty.facet === 'proof',
                 failed,
                 label: !label.ok && label.key === 'a--proof' && label.reason === 'label-entry-missing',
-                declaration: !decl.ok && decl.reason === 'declaration-entry-missing' &&
-                    decl.key === 'Informal.LeanCodePreview.Foo' && canonical.key === decl.key,
+                shared: !other.ok && other.key === 'b--statement',
                 retried: retried.manifestEntry === proof && retried.facet === 'proof' &&
                     attempts === 2 && api.readManifestStatus().state === 'ready'
             };
@@ -276,7 +265,7 @@ def test_source_metadata_uses_lean_policy_and_original_references(page, vir_clie
         const originalProgram = ready.program;
         let fullManifestPrepares = 0;
         ready.program = {call(entry, ...args) {
-            if (entry === ready.entries.manifestResolveLabel || entry === ready.entries.manifestResolveDeclaration) {
+            if (entry === ready.entries.manifestResolveLabel) {
                 fullManifestPrepares++;
             }
             return originalProgram.call(entry, ...args);
@@ -933,7 +922,7 @@ def test_data_api_full_manifest_costs(page, browser, vir_client_site, vir_client
     (bundle / "input-manifest.json").write_bytes(raw)
     (bundle / "warm.cpuprofile").write_text(json.dumps(profile))
     relative_sources = ["src/VersoBlueprint/Commands/preview-runtime-data.mjs",
-                        "src/VersoBlueprint/Commands/manifest-resolver.mjs",
+                        "src/VersoBlueprintVir/Manifest.lean",
                         "src/VersoBlueprintVir/Program.lean",
                         "src/VersoBlueprintRuntime/ManifestPolicy.lean",
                         "src/VersoBlueprintRuntime/ManifestResolver.lean",
