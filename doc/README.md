@@ -41,17 +41,14 @@ to work on `verso-blueprint` itself.
 - [Design rationale](DESIGN_RATIONALE.md): architecture boundaries,
   [workflow sources of truth](DESIGN_RATIONALE.md#workflow-sources-of-truth),
   and rendering/manifest invariants.
-- [Realization model](design/REALIZATION_MODEL.md): semantic contract for
-  multi-realization nodes, use cases, and regression controls.
+- [Realization model](design/REALIZATION_MODEL.md): semantic contract,
+  pipeline boundaries, three-way dependency model, use cases, and regression
+  controls.
 - [Realizations and translations](design/REALIZATIONS_AND_TRANSLATIONS.md):
-  capture/elaboration model, review bindings, completion selection, and pilot
-  contracts.
-- [Realization architecture review](design/REALIZATION_ARCHITECTURE_REVIEW.md):
-  historical architecture review notes for the realization pipeline.
+  implemented capture/elaboration model, `vbp-binding-sha256-v6` bindings,
+  completion selection, and pilot contracts.
 - [Helper dependency inference](HELPER_DEPENDENCY_INFERENCE.md): design record
   for transitive `autoDeps` inference through unassociated Lean helpers.
-- [FLT Fujisaki build profile](performance/FLT_FUJISAKI_BUILD_PROFILE.md):
-  historical `v4.33` workstation build-profile notes.
 
 ## Contributing, Maintenance, and Roadmap
 

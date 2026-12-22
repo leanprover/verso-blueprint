@@ -1,7 +1,5 @@
 # Blueprint Design Rationale
 
-Last updated: 2026-07-25
-
 This document records the current architecture boundaries and the reasons the
 Blueprint implementation is shaped the way it is.
 
@@ -91,78 +89,41 @@ Command modules are split by concern:
 - generic command CSS and lightweight asset-bundle plumbing in
   `VersoBlueprint/Commands/Common.lean`
 - the Lean `DomM` page UI engine in `VersoBlueprintVir/PageUi/` (`Dom`,
-  `Placement`, `Surface`, `InlinePreview`, `RelationPanel`, `Template`, and
-  `PageUi.lean`), lazily booted on first interaction by
+  `Placement`, `Surface`, `InlinePreview`, `RelationPanel`, `Template`,
+  `TypedPopup`, and `PageUi.lean`), lazily booted on first interaction by
   `VersoBlueprint/Commands/page-ui-vir.mjs`
-- shared graph-data browser helpers in `VersoBlueprint/blueprint-graph-core.mjs`
-- shared preview URL/key browser helpers in
-  `VersoBlueprint/blueprint-preview-core.mjs`
-- the private preview base/debug helpers in
-  `VersoBlueprint/Commands/preview-runtime-base.mjs`
-- the private preview-data/cache runtime helpers in
-  `VersoBlueprint/Commands/preview-runtime-data.mjs`
-- the private preview render helpers in
-  `VersoBlueprint/Commands/preview-runtime-render.mjs`
-- the private source metadata helpers in
-  `VersoBlueprint/Commands/preview-runtime-source-metadata.mjs`
-- the private preview hydration helpers in
-  `VersoBlueprint/Commands/preview-runtime-hydration.mjs`
-- the page and slide bootstrap in
-  `VersoBlueprint/Commands/preview-runtime-api.mjs`
-- the private graph runtime helpers in
-  `VersoBlueprint/Commands/graph-runtime-core.mjs`
-- the graph rendering client in `VersoBlueprint/Commands/graph.mjs`
-- descriptor-driven summary and code-summary preview binding in
-  `VersoBlueprintVir/PageUi/Template.lean`
+- shared graph-data and preview browser helpers in
+  `VersoBlueprint/blueprint-{graph,preview}-core.mjs`,
+  `blueprint-api-types.mjs`, `blueprint-page-runtime.mjs`, and
+  `blueprint-widget-host.mjs`
+- private runtime and VIR host modules under `VersoBlueprint/Commands/`
+  (`preview-runtime-{api,base,chunks,data,hydration,render,source-metadata}.mjs`,
+  `page-ui-vir.mjs`, `blueprint-{react-host,vir-client}.mjs`,
+  `manifest-resolver.mjs`, `graph.mjs`, `graph-runtime-{core,id}.mjs`)
 
-Informal-block support is now split across smaller modules instead of one large
-`Block.lean` bucket:
+Informal-block support is split across focused submodules under `Informal/Block/`:
 
-- `Informal/Block.lean`:
-  statement/proof block elaboration plus the top-level HTML block renderer
-- `Informal/Block/Assets.lean`:
-  block-specific CSS
-- `VersoBlueprintVir/PageUi/RelationPanel.lean`:
-  Lean `DomM` relation-panel preview binding (`uses`, `used by`, and group panels)
-- `Informal/Block/Store.lean`:
-  stored-block lookup, merge, and numbering-resolution helpers used during
-  traversal/rendering
+- `Informal/Block.lean` and `Informal/Block/{Config,Model,Traversal,Splice,Render}.lean`:
+  statement/proof directive parsing, model options, traversal, splicing, and
+  HTML rendering
+- `Informal/Block/{Assets,Common,Store,RelatedPanel}.lean`:
+  block CSS, shared block/code types, stored-block lookup/numbering, and
+  relation-panel emission
 - `Informal/MetadataView.lean`:
   shared metadata presentation policy used by block rendering and summary
   badges
-- `Informal/Block/Common.lean`:
-  shared block/code data structures and lightweight code-hover/panel markup
-  helpers
+- `VersoBlueprintVir/PageUi/RelationPanel.lean`:
+  Lean `DomM` relation-panel preview binding (`uses`, `used by`, and group panels)
 
 Shared preview and rendering helpers live in `VersoBlueprint/Lib/`, notably:
 
 - `HoverRender.lean`
 - `PreviewSource.lean`
 
-Shared and feature-specific browser assets are written as ESM source modules.
-Regular Manual pages receive them through `PreviewManifest.lean` and the
-generated `blueprint-page-runtime.mjs` entrypoint; slide decks receive the same
-runtime support files plus the slide-specific `blueprint-slide-runtime.mjs`
-entrypoint.
-The private source modules are:
-
-- `Commands/preview-runtime-data.mjs`
-- `Commands/preview-runtime-base.mjs`
-- `Commands/preview-runtime-render.mjs`
-- `Commands/preview-runtime-source-metadata.mjs`
-- `Commands/preview-runtime-hydration.mjs`
-- `Commands/page-ui-vir.mjs`
-- `Commands/preview-runtime-api.mjs`
-- `Commands/graph-runtime-core.mjs`
-- `Commands/graph.mjs`
-- `blueprint-graph-core.mjs`
-- `blueprint-preview-core.mjs`
-
-Per-command CSS overlays stay with their commands:
-
-- `Commands/graph.css`
-- `Commands/summary.css`
-- `Commands/bibliography.css`
+Shared and feature-specific browser assets are written as ESM source modules
+(regular Manual pages receive `blueprint-page-runtime.mjs` + support modules;
+slide decks add `blueprint-slide-runtime.mjs`; per-command CSS overlays stay
+beside their commands in `Commands/{graph,summary,bibliography}.css`).
 
 Browser asset composition is intentionally separate from physical emission.
 `Informal.Commands.BlueprintAssetBundle` in `Commands/Common.lean` records the
@@ -287,7 +248,7 @@ The same flow can be read as four contracts:
    Admission binds fresh observations to that exact model. A structural or import
    failure returns no partial snapshot. Graphs, summaries, headings and CLI status queries use
    `Snapshot.assessmentFor`; retained display snapshots are inventory only.
-   `Node.proseView`, `usesOn`, and `nativeRefsOn` are derived presentation
+   `NodeInventory.proseView`, `usesOn`, and `nativeRefsOn` are derived presentation
    helpers, not alternate semantic storage or completion authority.
 
    Capture takes Lean declarations and docstrings from the loaded compiled
@@ -709,12 +670,14 @@ grafts do not use a manifest render context, because they already have the live
 `TraverseState`; they still end at `Informal.Graft.renderNodeWithContent` so the
 block shell is assembled the same way.
 
-Traversal-time relation panels use `Informal.RelatedPanel.RelationContext`,
-which is deliberately narrower than the graft manifest/cache context: it only
-packages the live traversal state. Forward dependencies resolve through the
-canonical node index, while precomputed traversal indexes provide group members
-and reverse dependencies without rescanning every stored informal block for
-each rendered panel, manifest entry, or same-document graft.
+Traversal-time relation panels read the live `TraverseState` directly: forward
+dependencies resolve through the canonical node index, while precomputed
+traversal indexes (`RelatedPanelUsedByCache` and
+`RelatedPanelGroupMembersCache`) provide reverse dependencies and group members
+without rescanning every stored informal block for each rendered panel or
+same-document graft. Manifest readers instead derive dependency panels and
+group siblings in memory from `File.frontier.uses` and node `parent` links via
+`PreviewManifest.Index.panels`.
 
 ### Browser Rendering Path Inventory
 
@@ -831,11 +794,12 @@ rendered-fragment cache stores opaque HTML bodies keyed by preview keys for
 entries that have generated preview bodies, plus the Verso hover payloads
 needed by those bodies.
 
-Group membership is normalized inside the manifest itself. Entries carry only
-their optional `parent` label, while the top-level `groups` catalog stores each
-group's title, declaration state and traversal-ordered statement members once.
+Group metadata is normalized inside the manifest itself. Entries and node rows
+carry only their optional `parent` label, while the top-level `groups` catalog
+(`Relation.GroupMetadata`) stores each group's `label`, `title`, and `declared`
+state once; group membership is derived in memory from each node's `parent`.
 Lean and browser consumers join through the parent label instead of copying the
-title or the sibling array into every preview entry. Generation builds both from
+title or sibling list into every preview entry. Generation builds both from
 the same included nodes and takes the catalog title from
 `TraversalIndex.Groups.header`, so the join holds by construction.
 
@@ -1075,12 +1039,12 @@ rather than page-local template bodies:
    identities and blocks during traversal; citation traversal stores citation
    preview payloads under their own preview-data keys.
 2. `PreviewManifest.lean` owns the Blueprint generator entry point and emits
-   two files consumed by generated sites: the semantic Blueprint manifest and
-   the rendered-fragment cache. The cache stores rendered fragments plus their
-   Verso hover side table, while generated pages merge those hover payloads into
-   `-verso-docs.json`. It also emits informal-block relationship topology,
-   including uses and reverse uses on entries plus a shared group catalog,
-   while traversal state is still available. `Informal/ExternalMarkupRender.lean` owns the
+   the semantic Blueprint manifest, typed body/snippet chunk stores, and
+   rendered-fragment cache (whose Verso hover side table is merged into
+   `-verso-docs.json`). Exact dependency edges live once in `File.frontier.uses`,
+   and group titles live once in `File.groups`; `PreviewManifest.Panels` derives
+   per-node uses, reverse uses, and group siblings in memory.
+   `Informal/ExternalMarkupRender.lean` owns the
    source-backed external-markup fragment renderer so source selection,
    MD4Lean Markdown rendering, fallback source rendering, and the source-backed
    notice shell stay out of manifest entry construction.
@@ -1100,9 +1064,9 @@ rather than page-local template bodies:
    and preview hydration use separate functions and share the same stores.
 6. `VersoBlueprint.Graft` provides the `{blueprint_node}` grafting command
    and the Slides-only `blueprint_side_by_side` layout. Manual grafts resolve
-   their exact traversal preview through `PreviewSource.lean`, project that
-   preview into the same semantic entry shape emitted by `PreviewManifest.lean`,
-   then use the
+   facets and code panels through `RenderingResolution` (`facetByKey?`,
+   `codePreviewKeys`, `codePanelByKey`), project that preview into the same
+   semantic entry shape emitted by `PreviewManifest.lean`, then use the
    shared manifest-backed block renderer. `VersoBlueprint.Graft.Render` owns the
    reusable manifest/cache rendering path for generated consumers; Slides supply
    slide-specific link attributes, classes, and diagnostics while delegating the
@@ -1258,11 +1222,11 @@ facet argument; fixed `PreviewCache.statementKey` and `PreviewCache.proofKey` va
 identify a facet without establishing its presence or artifact availability.
 
 Manifest construction is still a whole-domain consumer rather than a
-one-label selection caller. It asks `PreviewSource` to enumerate decoded
-statement/proof traversal entries, because the manifest must emit every
-renderable statement and proof facet, not only the best preview for a label.
-Other preview families expose store-specific enumeration helpers, such as
-`TraversalIndex.LeanCodePreviews.entries` and
+one-label selection caller. It enumerates decoded statement/proof traversal
+entries through `TraversalIndex.TraversalPreviews.entries`, because the manifest
+must emit every renderable statement and proof facet, not only the best preview
+for a label. Other preview families expose store-specific enumeration helpers,
+such as `TraversalIndex.LeanCodePreviews.entries` and
 `TraversalIndex.CitationPreviews.entries`, so manifest construction assembles
 entries without knowing each traversal domain's raw JSON decoding details.
 
@@ -1349,9 +1313,12 @@ for the proposed Lean and Lake replacement for this lookup.
 
 ### Traversal Indexes
 
-Functionally, the traversal indexes used by Blueprint have this shape. The
-code-side inventory is `Informal.TraversalIndex.allSpecs`; the table below adds
-the operational detail that is easier to read in prose.
+Functionally, the primary traversal indexes used by Blueprint have the shape
+below. The complete, authoritative code-side inventory is
+`Informal.TraversalIndex.allSpecs` (which also registers auxiliary stores such
+as `InlineCode.labelSpec`, `SourceDocuments`, `Graphs`, `ResolvedPlacements`,
+`DocstringBlocks`, `DocstringBlocks.selectionSpec`, `BlockPartJoins`, and
+`ExternalDeclSnippets`); the tables below summarize the main stores in prose.
 
 | Index | Role | Functional map | Value description |
 | --- | --- | --- | --- |
@@ -1367,7 +1334,7 @@ the operational detail that is easier to read in prose.
 | `CitationPreviews` | runtime cache | `(citation label, citation style, locator kind, locator index)` -> `CitationPreviewData` | Bibliography hover payloads captured during citation traversal and rendered into preview data. |
 | `Bibliography` | semantic domain | citation label -> bibliography block anchor ids | Public cross-references target the block. Inline citations link to individual rows using `Cite.bibliographyEntryId`. |
 | `CitationUsages` | accumulator | citation label -> `CitationUsageData` plus citation use-site ids | Backlink data accumulated from citation inlines, including rendered use-site destinations and human-readable location summaries. |
-| `RelatedPanelUsedByCache` | internal index | informal label -> ordered reverse-dependency metadata keyed by source label | Compact reverse-dependency facts grouped by target label so used-by panels and manifest entries avoid a full node scan; canonical source-node data remains in `Nodes`. |
+| `RelatedPanelUsedByCache` | internal index | informal label -> ordered reverse-dependency metadata keyed by source label | Compact reverse-dependency facts grouped by target label so traversal-time used-by panels avoid a full node scan; canonical source-node data remains in `Nodes`. |
 | `RelatedPanelGroupMembersCache` | internal index | group label -> ordered statement labels | Group-member labels collected once by parent label so group panels and same-document grafts avoid a full node scan; canonical member data remains in `Nodes`. |
 
 The auxiliary indexes above are normalized out of `Nodes` for different
@@ -1385,7 +1352,7 @@ reasons:
 | `ExternalDeclAnchors` | Informal block traversal for rendered external declarations | Informal block rendering plus summary/graph/code-summary links that jump to rendered external rows | Store only occurrence-specific row anchors keyed by `(statement occurrence, canonical declaration)`. Each rendered row has its own destination, including repeated occurrences of one label. Canonical links select the statement facet first and then its declaration row. |
 | `CitationPreviews` | Citation inline traversal | `TraversalIndex.CitationPreviews.entries`, preview-manifest construction, and citation inline hovers via the shared lookup key | Store bibliography hover data once per rendered citation target and locator. Inline citations then carry a manifest key instead of owning page-local preview templates. |
 | `CitationUsages` | Citation inline traversal | `TraversalIndex.CitationUsages.hrefs`, `TraversalIndex.CitationUsages.data?`, and bibliography rendering | Accumulate bibliography backlinks by citation label. Each citation use contributes a rendered href plus a structured location summary, while bibliography entries remain the semantic/linkable destinations in `Bibliography`. |
-| `RelatedPanelUsedByCache` | `Informal.RelatedPanel.patchRelationCaches` after traversal | `TraversalIndex.RelatedPanelUsedByCache.data?`, used-by relation-panel rendering, and preview-manifest construction | Store only the source label plus dependency records binding each facet to its origin and intent. Resolve the source's canonical node data through `Nodes` instead of copying a full `BlockData` into every target cache. |
+| `RelatedPanelUsedByCache` | `Informal.RelatedPanel.patchRelationCaches` after traversal | `TraversalIndex.RelatedPanelUsedByCache.data?` and traversal-time used-by relation-panel rendering (`Informal/Block/RelatedPanel.lean`) | Store only the source label plus dependency records binding each facet to its origin and intent. Resolve the source's canonical node data through `Nodes` instead of copying a full `BlockData` into every target cache. |
 | `RelatedPanelGroupMembersCache` | `Informal.RelatedPanel.patchRelationCaches` after traversal | `TraversalIndex.RelatedPanelGroupMembersCache.data?`, group relation-panel rendering, and same-document graft construction | Store ordered statement labels once per parent label. Resolve canonical member data through `Nodes` instead of copying full statement records into the group cache. |
 
 The node registry retains external declaration rendering data captured during
