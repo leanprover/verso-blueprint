@@ -19,6 +19,9 @@ inductive EntryKind where
   | externalMarkup
 deriving Inhabited, Repr, BEq
 
+def EntryKind.isBlueprintNodeTarget (kind : EntryKind) : Bool :=
+  kind == .block || kind == .externalMarkup
+
 def EntryKind.isLeanCodePreview (kind : EntryKind) : Bool :=
   kind == .leanDecl || kind == .inlineLeanCode
 

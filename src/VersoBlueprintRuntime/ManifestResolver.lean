@@ -11,7 +11,7 @@ import VersoBlueprintRuntime.ManifestPolicy
 import Lean.Data.Json.Parser
 import Lean.Data.Json.Printer
 import Std.Data.HashMap
-import Std.Data.HashSet
+import VersoBlueprintRuntime.ManifestDefaults
 
 public section
 
@@ -178,7 +178,9 @@ structure PreparedManifest where
 private def decodeEntry (raw : Json) (index : Nat) : Except String Entry := do
   if !isObject raw then
     throw s!"Blueprint manifest entry {index} must be an object"
-  let some metadata := ManifestPolicy.EntryMeta.read? (m := Id) (stringField? raw) (boolField raw)
+  let kind? := (field? raw "targetKind").bind fun value =>
+    (fromJson? (α := Informal.PreviewManifest.EntryKind) value).toOption
+  let some metadata := ManifestPolicy.EntryMeta.read? (m := Id) (stringField? raw) (boolField raw) kind?
     | throw s!"Blueprint manifest entry {index} is missing key"
   let sourceLocation ←
     match field? raw "sourceLocation" with
@@ -239,13 +241,8 @@ private def indexLabels (entries : Array ManifestPolicy.EntryMeta) :
       buckets := buckets.alter label fun es => some ((es.getD #[]).push entry)
     if !entry.authoredLabel.isEmpty && entry.authoredLabel != label then
       buckets := buckets.alter entry.authoredLabel fun es => some ((es.getD #[]).push entry)
-    if !entry.defaultPreview then continue
-    if label.isEmpty ||
-        (entry.targetKind != "block" && entry.targetKind != "externalMarkup") then
-      throw "Blueprint manifest default preview must identify a node"
-    if canonicalDefaults.contains label then
-      throw s!"Blueprint manifest contains duplicate default preview for {label}"
-    canonicalDefaults := canonicalDefaults.insert label
+    if entry.defaultPreview then
+      canonicalDefaults ← Informal.PreviewManifest.recordDefault canonicalDefaults label entry.targetKind
   return buckets
 
 private def Index.decode (manifest : Json) : Except String Index := do

@@ -314,8 +314,11 @@ test("every cache record requires a nonempty rendered fragment", () => {
     "Blueprint HTML cache entry 0 (typed) has empty html");
 });
 
-test("a preview lookup leaves the node and group catalogs untouched", async () => {
-  const entry = { key: "alpha--statement", label: "alpha", targetKind: "block", sourceLocation: { ok: false } };
+test("a direct preview lookup skips defaults and the node and group catalogs", async () => {
+  const entry = {
+    key: "alpha--statement", label: "alpha", targetKind: "block", sourceLocation: { ok: false },
+    get defaultPreview() { assert.fail("unexpected default validation"); },
+  };
   const { dataApi } = createPagePreview({
     fetchJson: async () => ({
       previews: [entry],

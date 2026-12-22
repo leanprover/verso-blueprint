@@ -34,7 +34,7 @@ private def readEntryMeta? (obj : Lean.Vir.Js.Any) :
     Lean.Vir.RuntimeM (Option EntryMeta) := do
   if !(← VersoBlueprint.Vir.PageUi.jsIsPresent obj) then return none
   EntryMeta.read? (VersoBlueprint.Vir.PageUi.jsStringField? obj)
-    (VersoBlueprint.Vir.PageUi.jsBoolField obj)
+    (VersoBlueprint.Vir.PageUi.jsBoolField obj) (VersoBlueprint.Vir.PageUi.readEntryKind? obj)
 
 open Lean.Vir
 open VersoBlueprint.Vir.PageUi

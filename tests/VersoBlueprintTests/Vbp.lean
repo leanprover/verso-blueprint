@@ -1114,6 +1114,23 @@ and never through itself. -/
 #guard_msgs in
 #eval do
   let site ← freshVbpFixtureRoot
+  let rejects := fun (entry : Informal.PreviewManifest.Entry) (expected : String) => do
+    let file := { sampleManifest with previews := sampleManifest.previews.push entry }
+    writeRawManifestOnlySite site (toJson file)
+    try
+      let _ ← VersoBlueprint.Vbp.readManifestForSite site
+      pure false
+    catch err => pure (err.toString.contains expected)
+  let entry := sampleManifest.previews[1]!
+  let duplicate := { entry with key := "addition_assoc--proof", facet := .proof }
+  let invalid := { entry with key := "bad-default", targetKind := .leanDecl }
+  return (← rejects duplicate "duplicate default preview for addition_assoc") &&
+    (← rejects invalid "default preview must identify a node")
+
+/-- info: true -/
+#guard_msgs in
+#eval do
+  let site ← freshVbpFixtureRoot
   let staleManifestJson := Json.mkObj [
     ("previews", Json.arr #[]),
     ("realizationDocuments", Json.arr #[]),
