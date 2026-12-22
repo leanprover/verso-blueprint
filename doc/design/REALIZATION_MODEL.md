@@ -59,8 +59,9 @@ Keep three dependency concepts separate across the entire pipeline:
 2. **Validation prerequisites** gate completion without implicitly selecting
    the prerequisite's proof body into the dependent's binding.
 3. **Authored and display relationships** describe exposition, grouping, or
-   intent (`regular`, `auxiliary`, `technical`, `bpref`, `is_part_of`) and have
-   only their explicitly declared validation consequences.
+   intent (`regular`, `auxiliary`, `technical`, `bpref`, plus planned
+   decomposition relations such as `is_part_of`) and have only their explicitly
+   declared validation consequences.
 
 ### Compiled-Artifact Authority
 
@@ -144,6 +145,8 @@ text selections:
 6. **Meaningful support.** Built-in `proves(P, S)` requires exact formal target
    matching and native completeness, or a required mathematical review of that
    connection. Lint or testing alone cannot supply it (`missing-mathematical-support`).
+   Enforce this in evaluation, not only in constructors, so directly
+   constructed or deserialized translations cannot bypass the check.
    Non-`proves` kinds report contract-relative success (plus semantic target
    coverage for `formalization`). All required conditions remain conjunctive:
    native success cannot override a required rejection or vice versa.
@@ -171,6 +174,9 @@ text selections:
   Target universes stay rigid under bound-name renaming; retain the full term
   telescope and use named wrappers for specialization. Unsupported matching
   diagnoses rather than silently instantiating a general target.
+- **Classification:** distinguish proposition definitions from proof-valued
+  definitions consistently in selection, fingerprints, and native reporting,
+  never by declaration command spelling.
 - **Assumptions:** keep formal hypotheses, used native axioms, and authored
   correspondence assumptions separate; a passed native check is not an
   axiom-free claim.
@@ -195,8 +201,9 @@ binding, coverage, and approval outcome:
 - Conflicting payloads for one immutable evidence identity are structural
   admission errors (distinct from well-formed reviewer disagreement).
 - Required-review rejection prevents completion; optional exposition rejection
-  never vetoes unrelated mathematical obligations. Builds never silently renew
-  stale human judgments.
+  never vetoes unrelated mathematical obligations. Failure of an assessment
+  does not generally establish mathematical falsity. Builds never silently
+  renew stale human judgments.
 
 ### Conjunctive Completion Semantics
 
@@ -301,6 +308,11 @@ Alice judgments).
 
 ## 4. Regression Control Matrix
 
+Rows below combine controls already exercised by current tests with boundary
+targets reserved for deferred extensions (such as polymorphic independent-target
+matching and external PDF-region resolution); connect each deferred control
+when its corresponding provider or matching path lands.
+
 | Control | Required distinction |
 | --- | --- |
 | One declaration supplies S and P | Separate owned selections of one checked declaration. |
@@ -326,7 +338,7 @@ Alice judgments).
 
 ## 5. Deferred Extensions and Boundaries
 
-Deferred beyond version one:
+Deferred beyond the current release (`v4.37`):
 
 - Arbitrary completion predicates, aggregate "any/all/independent proofs"
   requests (must specify exact targets, assumption policy, satisfying relation

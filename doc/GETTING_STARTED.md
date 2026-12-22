@@ -57,7 +57,7 @@ lake exe vbp query work-queue
 Open [project_template/lakefile.lean](../project_template/lakefile.lean). It
 defines `package ProjectTemplate` and `lean_lib ProjectTemplate` (no separate
 generator `lean_exe` target is needed) and sets two Blueprint options in
-`leanOptions`:
+`leanOptions` (shown below renamed to `MyProject`):
 
 ```lean
 leanOptions := #[

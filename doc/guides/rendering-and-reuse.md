@@ -320,11 +320,13 @@ renders the same graft shell. See [Placing an attribute-owned node in a
 chapter](lean-integration.md#placing-an-attribute-owned-node-in-a-chapter) for the attribute-first
 workflow and its current code/proof limitations.
 
-In Slides decks, the same source command is available after importing
-`VersoBlueprint.Slides`, but the rendered node comes from the manifest/cache
-files passed to the deck generator:
+In Slides decks, `{blueprint_node}` and `:::blueprint_side_by_side` are
+available after importing both `VersoBlueprint` (or `VersoBlueprint.Graft`) and
+`VersoBlueprint.Slides`; the rendered node comes from the manifest/cache files
+passed to the deck generator:
 
 ```lean
+import VersoBlueprint
 import VersoBlueprint.Slides
 
 open VersoSlides
@@ -384,8 +386,11 @@ def main : IO UInt32 :=
   Informal.Slides.slidesMainWithBlueprintPreviews
     { outputDir := "_out/slides" }
     (previewManifest? := some "_out/site/html-multi/-verso-data/blueprint-manifest.json")
-    (%doc MyTalk.Deck.deck)
+    MyTalk.Deck.deck.toPart
 ```
+
+(If your deck file uses a module-level `#doc (Slides) "Talk" =>` instead of
+`#docs (Slides) deck ...`, pass `(%doc MyTalk.Deck)`.)
 
 Choose a dedicated slide output path. The generator creates the directory and
 replaces the whole deck on a successful rebuild. Keep the source site outside

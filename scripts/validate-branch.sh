@@ -13,6 +13,7 @@ Run the full branch-validation workflow:
 
 - Lean tests
 - Python harness/unit tests
+- documentation link, anchor, index, and script checks (`python3 scripts/check_docs.py`)
 - reference blueprint generation under `_out/reference-blueprints/`
 - test blueprint generation under `_out/test-blueprints/`
 - configured standalone test-blueprint regressions

@@ -2,9 +2,8 @@
 
 Back to [Blueprint Manual](../MANUAL.md) · [Documentation Index](../README.md).
 
-## Connecting Blocks to Lean
-
-Statement-like blocks can connect to Lean in three main ways.
+Statement-like blocks can connect to Lean in three main ways: inline Lean code,
+compiled code tagged with `@[blueprint]`, or existing Lean declarations.
 
 ## Inline Lean code
 
@@ -22,9 +21,9 @@ theorem nat_add_zero_right (n : Nat) : n + 0 = n := by
 ````
 
 This is the clearest way to connect a Blueprint entry to local formalization
-work in the same project. Use a labeled ```` ```internal ```` code block when
-a helper Lean snippet should be elaborated in the module without attaching as
-public Blueprint code for a node.
+work in the same project. Use an unlabeled ```` ```internal ```` code block
+when a helper Lean snippet should be elaborated in the module without attaching
+as public Blueprint code for a node.
 
 ## Compiled code tagged with `@[blueprint]`
 

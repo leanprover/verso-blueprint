@@ -372,8 +372,9 @@ python3 -m scripts.blueprint_harness create-worktree <name> --lightweight   # do
 ```
 
 `create-worktree` bases on `origin/<default-dev-branch>` by default (pass
-`--base <release-ref>` for backports), syncs root `.lake/`, and seeds reference
-clones unless `--lightweight` / `--skip-sync` is passed. Afterward, `generate`
+`--base <release-ref>` for backports), syncs root `.lake/` (skip with
+`--skip-sync`), and seeds reference clones (skip with `--skip-reference-sync`),
+or pass `--lightweight` to skip both. Afterward, `generate`
 and `validate` reuse the worktree's `.lake/` (avoiding local rebuilds unless
 `--allow-local-build` is passed); refresh explicitly with:
 
@@ -451,16 +452,16 @@ From a newly created release branch (e.g. `v4.37.0`) branched from the previous
 default-dev branch:
 
 ```bash
-python3 -m scripts.blueprint_harness start-release-line 4.37-rc1 --keep-maintenance 0 --keep-release-targets 2
+python3 -m scripts.blueprint_harness start-release-line 4.37-rc1 --keep-maintenance 0 --keep-release-targets
 python3 -m scripts.blueprint_harness prepare-pr --release-line-bootstrap
 ```
 
 - `--keep-maintenance COUNT`: number of inherited maintenance lines to keep as
   required backport targets (`0` drops all backport requirements; omitting it
   retains every inherited line).
-- `--keep-release-targets COUNT`: keeps older release targets in
-  `branch-policy.json` (for Pages publication) independently of required
-  backports.
+- `--keep-release-targets`: preserves existing release targets in
+  `branch-policy.json` and `tests/harness/projects.json` (for Pages
+  publication) even when retired from required backports.
 - `start-release-line` runs the toolchain/manifest updates above across root,
   `project_template`, and `tests/test_blueprints/*`, updates
   `branch-policy.json`, updates in-repo CI fixtures in

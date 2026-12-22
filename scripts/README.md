@@ -17,7 +17,8 @@ directory map of what lives under `scripts/`.
 - `./scripts/run-lean-tests.sh` — build and run `VersoBlueprintTests`, axiom
   policy checks, and Python source-schema integration checks
 - `python3 scripts/check_docs.py` — verify Markdown links, anchors,
-  `doc/README.md` index coverage, `UPC-*` card coverage, and script references
+  `doc/README.md` index coverage, `UPC-*`/`BPC-*` card coverage, and script
+  references
 - `./scripts/generate-review-artifacts.sh` — rebuild full reference catalog +
   all or selected local test blueprints
 - `./scripts/generate-reference-blueprints.sh` /
@@ -64,8 +65,8 @@ directory map of what lives under `scripts/`.
 - `blueprint_reference_harness.py` — `compose`, reference generation/validation,
   editable clones, pin bumps, and `prune` CLI
 - `blueprint_test_blueprints.py` — local test-blueprint fixture catalog
-  (`TestBlueprintRegistry.lean` + `tests/harness/test_blueprints.json`),
-  generation, and validation CLI
+  (`tests/VersoBlueprintTests/TestBlueprintRegistry.lean` +
+  `tests/harness/test_blueprints.json`), generation, and validation CLI
 - `blueprint_harness_backports.py` — backport exemption and release-line helper
   logic shared between `blueprint_harness` and `check_backport_pr`
 - `blueprint_harness_branches.py` — branch-policy loading, checkout role

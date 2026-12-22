@@ -89,6 +89,9 @@ graph edges. Statement and proof directives track their dependencies
 separately.
 
 ````md
+:::author "jason" (name := "Jason Example")
+:::
+
 :::definition "addition_spec" (lean := "Nat.add, Nat.succ")
 We write $`a + b` for the result of adding $`b` to $`a`.
 :::

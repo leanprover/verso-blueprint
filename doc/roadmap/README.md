@@ -1,6 +1,6 @@
 # Blueprint Roadmap Cards
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-22
 
 This directory tracks maintainer planning cards for scoped implementation and
 upstream follow-up work. Cards are not end-user setup docs, option references,
@@ -10,8 +10,9 @@ or release notes.
 
 - [`../ROADMAP.md`](../ROADMAP.md) owns the narrative roadmap for
   repository-local workstreams.
-- This file owns the short, maturity-grouped index of upstream asks that should
-  eventually move into `verso`, Lake, Lean, or a related upstream package.
+- This file owns the short, maturity-grouped index of upstream asks (`UPC-*`)
+  that should eventually move into `verso`, Lake, Lean, or a related upstream
+  package, plus local Blueprint cards (`BPC-*`).
 - [`cards/`](./cards/) owns actionable card details: status, evidence,
   workaround, and any local code or docs that can be removed after the work
   lands.
