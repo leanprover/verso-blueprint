@@ -629,18 +629,26 @@ private def exportInBothModes (state : TraverseState) :
     throw <| IO.userError "The whitespace fixture must emit a literal nonbreaking space"
   let mut state := initial
   let mut keys := #[]
+  let mut syntheticDefs : Array CodeDeclData := #[]
   let body : Array (Doc.Block Genre.Manual) := #[.para #[.text "identical-code-panel"]]
   for (blockId, decl, previewBlocks) in #[
       (`firstPanel, `firstPanelDecl, body), (`secondPanel, `secondPanelDecl, body),
       (`emptyPanel, `emptyPanelDecl, #[]),
       (`whitespacePanel, `whitespacePanelDecl, #[blank])] do
-    let metadata : InlineCodeData := { blockId, label, definedDefs := #[{ kind := .defn, name := decl, provedStatus := .proved }] }
+    let metadata : InlineCodeData := { blockId, label, declNames := #[decl] }
+    syntheticDefs := syntheticDefs.push { kind := .defn, name := decl, provedStatus := .proved }
     state := TraversalIndex.InlineCode.saveData state metadata
     let key := TraversalIndex.LeanCodePreviews.lookupInlineKey blockId
     keys := keys.push key
     let preview := LeanCodePreview.Entry.ofInlineBlocks blockId label previewBlocks
       (.unavailable "synthetic panel identity test")
     state := TraversalIndex.LeanCodePreviews.saveData state key (Lean.toJson preview)
+  if let some node := TraversalIndex.Nodes.node? state label then
+    state := TraversalIndex.Nodes.saveNode state {
+      node with
+      literateDeclarations := {
+        node.literateDeclarations with
+        definedDefs := node.literateDeclarations.definedDefs ++ syntheticDefs } }
   let preview := { facet.preview with leanCodePreviewKeys := keys ++ keys }
   state := TraversalIndex.TraversalPreviews.saveData state facetKey (Lean.toJson preview)
   let .ok (some resolved) := RenderingResolution.facetByKey? state facetKey
@@ -651,9 +659,7 @@ private def exportInBothModes (state : TraverseState) :
   let html ← renderManualBlocksHtmlWithState blocks manualImpls state
   let rendered := html.render
   unless (rendered.splitOn "identical-code-panel").length == 3 &&
-      hasSubstr rendered "bp_code_panel_decls\"><code>firstPanelDecl</code>, <code>secondPanelDecl</code>" &&
-      !hasSubstr rendered "<code>emptyPanelDecl</code>" &&
-      !hasSubstr rendered "<code>whitespacePanelDecl</code>" do
+      hasSubstr rendered "bp_code_panel_decls\"><code>firstPanelDecl</code>, <code>secondPanelDecl</code></span>" do
     throw <| IO.userError "Panel rendering conflated identity, equal HTML or empty output"
   let (files, errors) ← exportInBothModes state
   unless errors.isEmpty && (files.manifest.findEntry? keys[0]!).isSome &&

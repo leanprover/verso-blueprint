@@ -48,9 +48,6 @@ structure ComputedData where
   /-- Traversed panels supply preview keys, independently of project declaration facts. -/
   inlineBlocks : InlineCodeBlocks := #[]
 
-def ComputedData.ofInlineBlocks (blocks : InlineCodeBlocks) : ComputedData :=
-  { source := (BlockCodeData.ofInlineBlocks blocks).nonempty?, inlineBlocks := blocks }
-
 /-- The card's list of open work, which the heading's popup links to. -/
 structure OpenWorkLink where
   href : String
@@ -197,7 +194,7 @@ private def summaryPreviewItems (cdata : ComputedData)
   let declarations := source.summaryLiterateDeclarations
   let previewKeys := cdata.inlineBlocks.foldl (init := ({} : Lean.NameMap String)) fun keys block =>
     let key := Informal.LeanCodePreviewKey.inlineLookupKey block.blockId
-    block.declarations.foldl (fun keys decl => keys.insert decl.name key) keys
+    block.declNames.foldl (fun keys decl => keys.insert decl key) keys
   let inlineItems := (inlineDeclSummaryItems declarations.definedDefs declarations.definedTheorems hrefOf).map fun item =>
     { item with previewLookupKey? := previewKeys.get? item.previewName }
   inlineItems ++ externalDeclSummaryItems source.summaryExternalDecls hrefOf
@@ -442,7 +439,7 @@ private def renderInlinePanelIndicator (label : Data.Label) (cdata : ComputedDat
     (hrefOf : Name → Option String) : PanelIndicatorParts :=
   let codeData := (cdata.source.getD {}).literateDeclarations
   let orderedDecls := if cdata.inlineBlocks.isEmpty then codeData.declarations else
-    cdata.inlineBlocks.flatMap fun block => sortDeclsByCommand block.declarations
+    cdata.inlineBlocks.flatMap fun block => sortDeclsByCommand (codeData.forNames block.declNames).declarations
   let previewBody := renderSummaryPreview cdata hrefOf
   let summaryTitle := s!"Lean code for {label} (source snapshots, display only; not realization validation): " ++
     codeSummaryText label codeData.definedDefs codeData.definedTheorems

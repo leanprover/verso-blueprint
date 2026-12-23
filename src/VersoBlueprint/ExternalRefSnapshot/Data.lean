@@ -567,12 +567,20 @@ def resolveExternalRefSourceHref? (opts : Lean.Options) (workspaceRoot : System.
     (ref : Data.ExternalRef) : Lean.CoreM (Option String) := do
   return (← resolveExternalRefSource? opts workspaceRoot ref).2
 
-/-- Re-resolve `sourceHref?` and `provenance` on an `ExternalRef` using the
-project's options as the single authority for source links. -/
+/-- Re-resolve `sourceHref?`, `provenance`, and declaration ranges on an
+`ExternalRef` using the project's options and live capture environment as the single
+authority for source links (falling back to recorded ranges only if lookup returns
+`none`). This fills ranges omitted in `module` chapters and refreshes stale ones. -/
 def refreshExternalRefSourceHref (opts : Lean.Options) (workspaceRoot : System.FilePath)
     (ref : Data.ExternalRef) : Lean.CoreM Data.ExternalRef := do
   if !ref.present then
     return { ref with sourceHref? := none }
+  let ranges? ← findDeclarationRanges? ref.canonical
+  let ref := {
+    ref with
+    range? := ranges?.map (·.range.toLspRange) <|> ref.range?
+    selectionRange? := ranges?.map (·.selectionRange.toLspRange) <|> ref.selectionRange?
+  }
   let (provenance, sourceHref?) ← resolveExternalRefSource? opts workspaceRoot ref
   return { ref with provenance, sourceHref? }
 
@@ -662,30 +670,6 @@ def externalDeclSnippetLookup? (env : Environment) (decl : Name) :
 def externalDeclSnippetPairLookup? (env : Environment) (decl : Name) :
     Option (VersoBlueprint.DeclSnippet.DenseSubVersoExport × VersoBlueprint.DeclSnippet.ManualDeclSnippet) :=
   (externalDeclSnippetLookup? env decl).map fun p => (p.exports, p.snippet)
-
-def externalDeclSnippetPayloads (env : Environment) :
-    Array (Name × VersoBlueprint.DeclSnippet.ManualDeclPayload) :=
-  (externalDeclSnippetExt.getState env).groups.toArray.filterMap fun (decl, buckets) =>
-    if buckets.size == 1 then some (decl, buckets[0]!.1) else none
-
-def externalDeclSnippetConflicts (env : Environment) : Array ExternalDeclSnippetConflict :=
-  (externalDeclSnippetExt.getState env).conflicts
-
-def reportExternalDeclSnippetConflicts : CoreM Unit := do
-  let conflicts := externalDeclSnippetConflicts (← getEnv)
-  unless conflicts.isEmpty do
-    let lines := conflicts.map fun conflict =>
-      s!"  - {conflict.decl}: differing declaration snippet payload between modules '{conflict.firstModule}' and '{conflict.secondModule}'"
-    throwError m!"Conflicting canonical external declaration snippet payloads across imported modules:\n{String.intercalate "\n" lines.toList}"
-
-/-- Checked extraction and deterministic packing of canonical external declaration
-snippet chunks for `RenderModel`, static page rendering, widget previews, and `PreviewManifest`. -/
-def checkedExternalDeclSnippetStore : CoreM Informal.DeclSnippet.RenderExternalDeclSnippets := do
-  reportExternalDeclSnippetConflicts
-  let payloads := externalDeclSnippetPayloads (← getEnv)
-  match Informal.DeclSnippet.RenderExternalDeclSnippets.ofPayloads payloads with
-  | .ok store => return store
-  | .error err => throwError m!"Failed to pack external declaration snippet chunks: {err}"
 
 def workspaceRoot : Lean.CoreM System.FilePath := do
   let cwd ← liftM <| IO.currentDir

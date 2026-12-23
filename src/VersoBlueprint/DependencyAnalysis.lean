@@ -33,7 +33,8 @@ def infer (decl : Name) (info : ConstantInfo) : CoreM DeclarationReferences := d
 
 def inferDecl? (decl : Name) : CoreM DeclarationReferences := do
   let decl := decl.eraseMacroScopes
-  match (← getEnv).find? decl with
+  let env := (← getEnv).setExporting false
+  match env.find? decl with
   | some info => infer decl info
   | none => pure {}
 

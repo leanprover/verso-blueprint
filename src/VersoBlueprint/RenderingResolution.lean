@@ -83,7 +83,7 @@ def codePreviewKeys (state : TraverseState) (resolved : Facet) : Array String :=
     -- known declaration-free block without a preview has no panel to resolve.
     if (TraversalIndex.LeanCodePreviews.object? state key).isSome then some key else
       match TraversalIndex.InlineCode.data? state blockId with
-      | some block => if block.declarations.isEmpty then none else some key
+      | some block => if block.declNames.isEmpty then none else some key
       | none => some key
   return uniqueInOrder (resolved.preview.leanCodePreviewKeys ++ externalKeys ++ inlineKeys)
 
@@ -111,7 +111,10 @@ def codePanel (state : TraverseState) (key : String) (preview : LeanCodePreview.
       let block ← TraversalIndex.InlineCode.required state preview.target
       unless block.label == label do
         throw s!"Mismatched Blueprint inline-code owner for '{key}'"
-      pure (BlockCodeData.ofInlineBlocks #[block])
+      let literateDeclarations := match TraversalIndex.Nodes.node? state block.label with
+        | some node => node.literateDeclarations.forNames block.declNames
+        | none => {}
+      pure { literateDeclarations }
   return { preview, facts }
 
 /-- Required included code content and facts. Missing or malformed records remain

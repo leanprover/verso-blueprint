@@ -49,8 +49,10 @@ private partial def previewCodeBlocks
 
 /-- The origin of code written in the blueprint: "source", linked to the block's pinned lines in
 the blueprint's own file. -/
-private def inlineCodeOrigin (cdata : InlineCodeData) : IO Output.Html := do
-  let locations := cdata.declarations.filterMap (·.sourceLocation.location)
+private def inlineCodeOrigin (cdata : InlineCodeData) (decls : LiterateDeclarations) :
+    IO Output.Html := do
+  let locations := decls.declarations.filterMap (·.sourceLocation.location)
+  let locations := if locations.isEmpty then cdata.sourceLocation.location.toArray else locations
   let some first := locations[0]? | return .empty
   let startLine := locations.foldl (fun line loc => min line loc.range.start.line) first.range.start.line
   let endLine := locations.foldl (fun line loc => max line loc.range.end.line) first.range.end.line
@@ -80,17 +82,10 @@ block_extension Block.informalCode (data : InlineCodeData) where
       pure none
     else
       let previewBlocks := previewCodeBlocks id _contents
-      let declarations := cdata.declarations
-      if !declarations.isEmpty then
+      if !cdata.declNames.isEmpty then
         let previewKey := Informal.TraversalIndex.LeanCodePreviews.lookupInlineKey cdata.blockId
-        let sourceLocation :=
-          match declarations[0]? with
-          | some decl => decl.sourceLocation
-          | none =>
-              Informal.Data.SourceLocationResult.unavailable
-                "inline Lean preview source location unavailable"
         let previewData := toJson
-          (LeanCodePreview.Entry.ofInlineBlocks cdata.blockId cdata.label previewBlocks sourceLocation
+          (LeanCodePreview.Entry.ofInlineBlocks cdata.blockId cdata.label previewBlocks cdata.sourceLocation
             (sourceModule? := cdata.sourceModule?))
         let existingPreview? := Informal.TraversalIndex.LeanCodePreviews.object? (← get) previewKey
         modify fun s => Informal.TraversalIndex.LeanCodePreviews.saveData s previewKey previewData
@@ -122,6 +117,9 @@ block_extension Block.informalCode (data : InlineCodeData) where
         | pure .empty
       let { label, foldCodeBlock, foldProofs, .. } := cdata
       let s ← HtmlT.state
+      let decls := match Informal.TraversalIndex.Nodes.node? s label with
+        | some node => node.literateDeclarations.forNames cdata.declNames
+        | none => {}
       let attrs := s.htmlId id
       let panelHeader :=
         match Informal.TraversalIndex.Nodes.display? s label with
@@ -131,10 +129,10 @@ block_extension Block.informalCode (data : InlineCodeData) where
         Resolve.resolveInlineLeanDeclHref? s decl
       let panelSummary :=
         renderPanelIndicator label
-          (CodeSummary.ComputedData.ofInlineBlocks #[cdata])
+          { source := ({ literateDeclarations := decls } : BlockCodeData).nonempty?, inlineBlocks := #[cdata] }
           getDeclHref
       let panelAttrs := attrs.push ("data-bp-proof-fold", if foldProofs then "on" else "off")
-      let origin ← inlineCodeOrigin cdata
+      let origin ← inlineCodeOrigin cdata decls
       let code : Output.Html := .seq (← blocks.mapM goB)
       let panelBody := html%{
         <div class="bp_inline_code_rows">

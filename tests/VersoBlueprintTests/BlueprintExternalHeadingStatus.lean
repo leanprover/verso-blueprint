@@ -114,22 +114,22 @@ private def unavailableHeading (rendered : CodeSummary.RenderParts) : Bool :=
 /-- info: true -/
 #guard_msgs in
 #eval!
-  let codeData : InlineCodeData := {
-    blockId := `status.inline.panel.block
-    label := `status.inline.panel
-    definedDefs := #[{ kind := .defn, name := `inlineDef, provedStatus := .proved }]
-    definedTheorems := #[{ kind := .thm, name := `inlineThm, provedStatus := inlineProofGapStatus }]
+  let source : BlockCodeData := {
+    literateDeclarations := {
+      definedDefs := #[{ kind := .defn, name := `inlineDef, provedStatus := .proved }]
+      definedTheorems := #[{ kind := .thm, name := `inlineThm, provedStatus := inlineProofGapStatus }]
+    }
   }
   let headingData : BlockData := {
     kind := .definition
-    codeData := some (BlockCodeData.ofInlineBlocks #[codeData])
+    codeData := some source
     label := `status.inline.panel
     count := 1
   }
-  let headingHtml := (CodeSummary.renderParts headingData { source := some (BlockCodeData.ofInlineBlocks #[codeData]) } (fun _ => none)).codeEntry.render
+  let headingHtml := (CodeSummary.renderParts headingData { source := some source } (fun _ => none)).codeEntry.render
   let parts := CodeSummary.renderPanelIndicator
     `status.inline.panel
-    { source := some (BlockCodeData.ofInlineBlocks #[codeData]) }
+    { source := some source }
     (fun _ => none)
   let html := parts.indicator.render
   hasSubstr parts.summaryTitle "status.inline.panel" &&

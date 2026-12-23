@@ -490,7 +490,7 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Relation and requirement identities | Authors name their own relations and checks. Policy expansion selects the active owner and generates obligation and review keys. A generated key names its obligation. Only authored overrides require a separate association. | `TranslationKey` and `RequirementKey` in the registry and captured site. Only `Validation.BindingEncoding` projects identities into the v6 hash domain. | retirement, approvals, completion, frontier actions, display joins |
 | Attribute-module ownership and first-application order | Attribute elaboration | `Environment.State.blueprintAttributeLabelsByModule`; node semantics remain in `Environment.State.inventory` | `{includeBlueprintModule}`, exact-module diagnostics |
 | Group and author declarations | Elaboration | `Environment.State.groups` and `Environment.State.authors` | block rendering, summary, graph/group panels |
-| Inline Lean and foreign attachments | Elaboration plus traversal | semantic code refs in environment; render-time code-panel indexes in `TraversalIndex.InlineCode` and `TraversalIndex.ForeignInlineCode` | block renderers, code panels, manifest entries |
+| Inline Lean and foreign attachments | Capture owns inline Lean proof status (`RenderNode.literateDeclarations`); elaboration plus traversal own block placement, declaration names, and code-panel indexes | semantic code refs in environment; block-local identity (`InlineCodeData` without `provedStatus`) in compiled blocks; render-time code-panel indexes in `TraversalIndex.InlineCode` and `TraversalIndex.ForeignInlineCode` | block renderers, code panels, manifest entries |
 | External Lean declaration snapshots | Elaboration / declaration snapshot registration | `ExternalRef` records on semantic nodes, enriched with presence/status/source/render data | block renderers, code-summary badges, summary, graph, manifest |
 | Numbering, hrefs, anchors, preview keys, and placement folding policy | Traversal for each HTML layout | In-memory `TraverseState` and `TraversalIndex` domains in the checked `HtmlDocument`. Emission projects the fields needed by site readers into the manifest and pages. | page rendering, preview manifest, browser triggers |
 | Statement/proof preview source blocks | Directive registration identifies authored prose. Traversal selects the occurrence. | `TraversalIndex.TraversalPreviews` stores the selected `PreviewCache.Entry` with its optional `bodySource` from `BlockOccurrence`. | manifest/cache emission, same-document manual grafts |
@@ -1007,12 +1007,15 @@ paths that share data and status helpers.
 This is the path for a rendered informal statement with a nearby Blueprint Lean
 code block:
 
-1. `Informal/Code.lean` elaborates the Lean block and records
-   `InlineCodeData`.
-2. `RenderNode` captures external associations and lightweight literate declaration
-   facts. `Informal/Block.lean` resolves these project facts for the heading,
-   independently of the traversed code panels. Omitting a code chapter changes
-   content and link availability, while retaining declaration status.
+1. `Informal/Code.lean` elaborates the Lean block and records block-local
+   `InlineCodeData` (block identity, label, declaration names, source location,
+   and folding settings — without a second `provedStatus` copy).
+2. `RenderNode` captures external associations and authoritative capture-time
+   `literateDeclarations` proof statuses (`RenderNode.ofNode` /
+   `literateDeclarationsOf`). `Informal/Block.lean` resolves these project facts
+   for the heading independently of traversed code panels, while inline-code
+   renderers and `RenderingResolution.codePanel` project panel-local facts from
+   `RenderNode.literateDeclarations.forNames`.
 3. `Informal/CodeSummary.lean` computes the heading badge, summary hover body,
    and code-panel indicator from their respective project or panel declaration facts.
 4. `Informal/Block/Common.lean` provides the shared panel/header helpers used

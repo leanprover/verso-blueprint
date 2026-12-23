@@ -1,3 +1,8 @@
+-- Keep the generator entry point non-module so `blueprint_render_model%`
+-- receives transitive `.olean.private` and `.olean.server` artifacts for
+-- proof/sorry verification, semantic fingerprints, declaration ranges, and
+-- compiled docstrings while all library/chapter modules under
+-- `ProjectTemplate/` use Lean's `module` system.
 import VersoManual
 import VersoBlueprint.PreviewManifest
 import ProjectTemplate.Blueprint

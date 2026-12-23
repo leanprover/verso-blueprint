@@ -467,6 +467,24 @@ def ExternalRef.ofName (name : Name) (origin : ExternalOrigin := .directiveLean)
 def ExternalRef.observedStatus (ref : ExternalRef) : Option ProvedStatus :=
   if ref.present then ref.provedStatus else some .missing
 
+/-- Preserve direct sorry evidence (and syntax-counted reference counts) from
+{lit}`original` when refreshing a chapter-elaborated status with a
+{name}`ProvedStatus.proved` or {name}`ProvedStatus.incomplete` capture-time
+status. Blocking {name}`ProvedStatus.missing` and
+{name}`ProvedStatus.axiomLike` capture statuses take precedence over prior
+inline evidence. -/
+def ProvedStatus.preserveDirectRefCounts (captured original : ProvedStatus) : ProvedStatus :=
+  let origDirect : Array SorryInfo := match original with
+    | .incomplete orig => orig.knownSorry.filter (·.origin == .direct)
+    | _ => #[]
+  match captured with
+  | .incomplete info =>
+    .incomplete { info with knownSorry := SorryInfo.mergeEvidence (info.knownSorry ++ origDirect) }
+  | .proved =>
+    if origDirect.isEmpty then .proved
+    else .incomplete { knownSorry := SorryInfo.mergeEvidence origDirect }
+  | other => other
+
 /-- Prefer the resolved declaration's link, then try the authored spelling. -/
 def ExternalRef.href? (ref : ExternalRef) (lookup : Name → Option String) : Option String :=
   if ref.present then lookup ref.canonical <|> lookup ref.written else lookup ref.written
