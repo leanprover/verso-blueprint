@@ -368,6 +368,23 @@ run_meta do
   unless matchingLabels.any (fun entry => (entry.getObjValAs? String "label").toOption ==
       some "proof.attachments.only") do
     throw <| IO.userError "Code query omitted a proof-only association"
+  -- The statement heading reports the node's assessment even when only the
+  -- proof has a declaration panel. Related entries carry the same mark.
+  for (name, expected) in #[("proof.attachments.only", "proved"),
+      ("proof.attachments.admitted", "warning"), ("proof.attachments.mixed", "missing")] do
+    let key := Name.mkSimple name
+    let some data := TraversalIndex.Nodes.capturedData? state key
+      | throw <| IO.userError s!"Missing captured node {name}"
+    let heading := CodeSummary.renderParts data { source := data.codeData } (fun _ => none)
+    let entry := heading.codeEntry.render
+    unless data.codeData.isNone && heading.statusMark.any (·.classSuffix == expected) &&
+        entry.contains s!"bp_code_link_status_{expected}" && entry.contains "bp_code_summary_status" &&
+        !entry.contains "bp_code_hover_none" && !entry.contains "bp_code_decl_list" &&
+        !entry.contains "No associated Lean declarations" do
+      throw <| IO.userError s!"Expected a {expected} heading without statement code for {name}"
+    unless (CodeSummary.blockStatusVisual data).classSuffix == expected &&
+        (index.statusOf key).any (·.classSuffix == expected) do
+      throw <| IO.userError s!"Related entry for {name} disagrees with its heading"
   for (label, complete) in #[("proof.attachments.only", true), ("proof.attachments.admitted", false)] do
     let .ok (some statusQuery) := VersoBlueprint.Vbp.parseQueryPlan ["status", label]
       | throw <| IO.userError "Status query failed to parse"

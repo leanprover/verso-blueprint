@@ -109,6 +109,14 @@ axiom statusAxiom : statusBase = 2
 Condition: the Lean code is an existing library declaration.
 :::
 
+:::theorem "status_proof_attachment" (parent := "status_group")
+Multiplication of natural numbers is commutative.
+:::
+
+:::proof "status_proof_attachment" (lean := "Nat.mul_comm")
+Only the proof names the Lean declaration.
+:::
+
 :::definition "status_external_missing" (parent := "status_group") (lean := "Nat.doesNotExist")
 Condition: the named Lean declaration does not exist. Generation warns about
 this block.
