@@ -393,7 +393,7 @@ def declSnippetManifestModel : Informal.RenderModel := blueprint_render_model%
   let some emittedChunk := files.declSnippetChunks.find? (·.chunkName == loc.chunkName)
     | throw <| IO.userError s!"missing emitted chunk {loc.chunkName} in files.declSnippetChunks"
   unless emittedChunk.revision == loc.revision &&
-      contentRevisionHex emittedChunk.json == loc.revision do
+      VersoBlueprint.contentRevisionHex emittedChunk.json == loc.revision do
     throw <| IO.userError "emitted chunk revision mismatch"
   unless (Json.parse emittedChunk.json).isOk && (emittedChunk.json.splitOn expectedDecl).length > 1 do
     throw <| IO.userError s!"emitted chunk JSON missing {expectedDecl}"

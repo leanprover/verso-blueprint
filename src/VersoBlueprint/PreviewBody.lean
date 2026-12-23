@@ -105,54 +105,23 @@ partial def isBlank (blocks : Array PreviewSource.ManualBlock) : Bool :=
     | .concat children => isBlank children
     | _ => false
 
-/-- An encoded body chunk ready to write to `previewBodyStore.directory`. -/
-structure PackedChunk where
-  chunkName : String
-  revision : String
-  json : String
-deriving Repr
-
-/-- Append a batch of bodies to the store, returning locators for this batch.
-Each batch starts a fresh chunk so prose never loads highlighted code. -/
+/-- Pack bodies into `previewBodyStore` and return this batch's locators. The batch
+continues `previous` in fresh chunks, so prose never loads highlighted code. -/
 def pack (bodies : Array (String × Array PreviewSource.ManualBlock)) (perChunk : Nat := 32)
-    (previous : Array PackedChunk := #[]) :
-    Array PackedChunk × Std.HashMap String ChunkLocator := Id.run do
-  let sorted := bodies.qsort (·.1 < ·.1)
-  let limit := max 1 perChunk
-  let mut chunks := previous
-  let mut locators := {}
-  let mut start := 0
-  while start < sorted.size do
-    let records := sorted.extract start (start + limit)
-    let json := encodeChunk { records }
-    let revision := VersoBlueprint.DeclSnippet.contentRevisionHex json
-    let chunkName := VersoBlueprint.previewBodyStore.chunkName chunks.size revision
-    chunks := chunks.push { chunkName, revision, json }
-    for (key, _) in records do
-      locators := locators.insert key { chunkName, revision, recordKey := key }
-    start := start + limit
-  return (chunks, locators)
+    (previous : Array VersoBlueprint.PackedChunk := #[]) :
+    Array VersoBlueprint.PackedChunk × Std.HashMap String ChunkLocator :=
+  VersoBlueprint.previewBodyStore.pack (fun records => encodeChunk { records }) bodies perChunk previous
 
 /-! ## Native reading and rendering
 
 Slides and grafts use the generated reader for the same Manual blocks that Cast
 receives in the browser. Reading a saved site requires no traversal state. -/
 
-/-- Load each addressed chunk once for both prose and highlighted inline panels.
-Use the same generated decoder for both. -/
+/-- Load each addressed chunk once for both prose and highlighted inline panels,
+from disk or from memory. Use the same generated decoder for both. -/
 def loadBodies (locators : Array ChunkLocator) (load : String → IO String) :
-    IO (Std.HashMap String (Array PreviewSource.ManualBlock)) := do
-  let mut bodies := {}
-  let mut read : Std.HashSet String := {}
-  for loc in locators do
-    if read.contains loc.chunkName then continue
-    read := read.insert loc.chunkName
-    let bytes ← load loc.chunkName
-    let chunk ← IO.ofExcept <| (Json.parse bytes >>= readChunk).mapError
-      (s!"Blueprint body chunk {loc.chunkName}: " ++ ·)
-    for (key, blocks) in chunk.records do
-      bodies := bodies.insert key blocks
-  return bodies
+    IO (Std.HashMap String (Array PreviewSource.ManualBlock)) :=
+  VersoBlueprint.previewBodyStore.load (fun json => (readChunk json).map (·.records)) load locators
 
 /-- The native rendering of a resolved reference, the HTML `Inline.informal` renders. -/
 def resolvedReferenceDescr : InlineDescr where

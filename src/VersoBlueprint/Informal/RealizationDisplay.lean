@@ -37,8 +37,10 @@ structure RequirementRef where
   node : String
   /-- `realization`, `declaration`, `link` or `claim`. -/
   kind : String
-  /-- The realization's slug, or the link's name. -/
+  /-- The realization's slug, or the link's `address`. -/
   subject : String
+  /-- The display name of the link of a `link` or `claim` requirement. -/
+  link : String := ""
   /-- The declaration of a `declaration` requirement. -/
   declaration : String := ""
   /-- The claim of a `claim` requirement. -/
@@ -108,9 +110,10 @@ structure Realization where
   requirements : Array Requirement := #[]
   /-- Reasons on the realization itself, beyond its requirements' own. -/
   reasons : Array Reason := #[]
-  /-- When nothing checks it, the complete links that tie it to a complete
-  realization of its node, such as a reviewed correspondence between a reader's
-  statement and a checked Lean statement. Empty otherwise. -/
+  /-- When nothing checks it, the addresses of the complete links that tie it to a
+  complete realization of its node, such as a reviewed correspondence between a
+  reader's statement and a checked Lean statement. The node's `links` hold each one,
+  with its name, which two links can share. Empty otherwise. -/
   checkedThrough : Array String := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
@@ -128,6 +131,8 @@ deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 /-- A directed relation between realizations, such as a proof proving a statement. -/
 structure Link where
   key : Realizations.TranslationKey
+  /-- Its stable address (`linkAddress`). `name` is for display and need not be unique. -/
+  address : String
   coverageResult : Option Validation.Status := none
   correspondenceResult : Option Validation.Status := none
   name : String
@@ -166,7 +171,8 @@ structure View where
   standing : Validation.Standing
   /-- The role of the realization with the minimum standing, when they disagree. -/
   role : String := ""
-  /-- For a `linked` view, the links that tie its realizations to checked content. -/
+  /-- For a `linked` view, the addresses of the links that tie its realizations to
+  checked content. -/
   through : Array String := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
@@ -224,10 +230,10 @@ def Node.views (node : Node) : Array View := Id.run do
       let mut seen : Std.HashSet String := {}
       let mut through := #[]
       for row in mine do
-        for name in row.checkedThrough do
-          if !seen.contains name then
-            seen := seen.insert name
-            through := through.push name
+        for address in row.checkedThrough do
+          if !seen.contains address then
+            seen := seen.insert address
+            through := through.push address
       return through
     { language, realizations := mine.map (·.slug), standing, role, through }
 
@@ -257,6 +263,27 @@ target. A check about the same subject does not select that check. -/
 def Index.hasLink (index : Index) (tr : Frontier.RelationIncidence) : Bool :=
   !tr.key.isPolicy || !tr.required.isEmpty || !tr.claims.isEmpty ||
     tr.target.all fun ep => index.models[ep.realization]?.any (! ·.planned)
+
+/-- Hex digits of a link address: short enough for a URL, and 48 bits, so two links of
+one site share an address only by a collision `checkLinkAddresses` rejects. -/
+def linkAddressLength : Nat := 12
+
+/-- A link's address: the first `linkAddressLength` hex digits of the SHA-256 of its
+typed key, so it does not change when other links are added, reordered or retired.
+Card URLs, requirement references and queries all address a link by it. -/
+def linkAddress (key : Realizations.TranslationKey) : String :=
+  String.ofList ((SHA256.text (Validation.BindingEncoding.translationKey key).compress).toList.take linkAddressLength)
+
+/-- Reject a site whose relations include two links with one address, naming both.
+Generation checks this once. Readers of a saved site rely on it. -/
+def checkLinkAddresses (relations : Array Frontier.RelationIncidence) : Except String Unit := do
+  let mut seen : Std.HashMap String Realizations.TranslationKey := {}
+  for row in relations do
+    let address := linkAddress row.key
+    if let some other := seen[address]? then
+      if other != row.key then
+        throw s!"links {(toJson other).compress} and {(toJson row.key).compress} share the address {address}; rename one"
+    seen := seen.insert address row.key
 
 private def displayLinkName (tr : Frontier.RelationIncidence) : String :=
   match tr.key with
@@ -339,7 +366,8 @@ private def Index.reviewers (index : Index) (required : Array Realizations.Requi
 
 private def Index.ref (index : Index) (key : Realizations.RequirementKey) : RequirementRef :=
   let name (n : Name) := n.toString (escape := false)
-  let linkAddress (link : Realizations.TranslationKey) :=
+  -- The node to look a link up by, and its display name.
+  let linkNode (link : Realizations.TranslationKey) :=
     match link with
     | .authored _ id =>
       let first := index.relations[link]? >>= fun tr => tr.source[0]?
@@ -358,11 +386,12 @@ private def Index.ref (index : Index) (key : Realizations.RequirementKey) : Requ
     { key, node := name realization.node, kind := "declaration", subject := index.slug realization "",
       declaration := object.native, name := title }
   | .translation link =>
-    let (node, subject) := linkAddress link
-    { key, node, kind := "link", subject, name := title }
+    let (node, display) := linkNode link
+    { key, node, kind := "link", subject := linkAddress link, link := display, name := title }
   | .claim claim =>
-    let (node, subject) := linkAddress claim.translation
-    { key, node, kind := "claim", subject, claim := name claim.name, name := title }
+    let (node, display) := linkNode claim.translation
+    { key, node, kind := "claim", subject := linkAddress claim.translation, link := display,
+      claim := name claim.name, name := title }
 
 /-- The registry's prefix for evidence that does not discharge its requirement. -/
 private def undischargedPrefix : String := "Evidence does not discharge requirement. "
@@ -451,10 +480,10 @@ private def Index.realization (index : Index) (row : Frontier.RealizationRow) : 
   project := row.project, role := row.key.role.toString (escape := false)
   declarations := row.declarations, documents := row.documents, standing := row.standing
   requirements := row.required.map index.requirement, reasons := reasons row.issues
-  checkedThrough := row.witnesses.filterMap fun key => index.relations[key]?.map displayLinkName }
+  checkedThrough := row.witnesses.map linkAddress }
 
 def Index.link (index : Index) (row : Frontier.RelationIncidence) : Link := {
-  key := row.key
+  key := row.key, address := linkAddress row.key
   coverageResult := row.coverageResult.map (·.status)
   correspondenceResult := row.correspondenceResult.map (·.status)
   name := displayLinkName row, kind := row.kind.wireName
@@ -517,8 +546,10 @@ what it waits on, by an address the agent can look up next.
 structure Explanation where
   /-- `realization`, `proof-target` or `link`. A link explains its claims' requirements too. -/
   kind : String
-  /-- The realization's slug, or the link's name. -/
-  name : String
+  /-- The realization's slug, a proof target's address, or the link's `address`. -/
+  subject : String
+  /-- The display name of a `link`, which another link can share. -/
+  link : String := ""
   standing : Validation.Standing
   /-- Reasons on the subject itself, beyond its requirements. -/
   reasons : Array Reason := #[]
@@ -570,8 +601,9 @@ private def causes (known : Array Requirement) (blocking : Array Requirement) : 
     queue := queue ++ requirement.waitsOn
   return found
 
-private def explanation (node : Node) (kind name : String) (standing : Validation.Standing)
-    (reasons : Array Reason) (requirements : Array Requirement) : Option Explanation := Id.run do
+private def explanation (node : Node) (kind subject : String) (standing : Validation.Standing)
+    (reasons : Array Reason) (requirements : Array Requirement) (link : String := "") :
+    Option Explanation := Id.run do
   if standing == .complete then return none
   let blocking := blocking requirements
   let known := node.proofTargets.map (·.toRequirement) ++ node.realizations.flatMap (·.requirements) ++ node.links.flatMap (fun link =>
@@ -582,18 +614,18 @@ private def explanation (node : Node) (kind name : String) (standing : Validatio
     else "unchecked-content"
   let causes := causes known blocking
   let start := (blocking.find? (actionRank · == 0)).orElse (fun _ => causes[0]?) |>.orElse (fun _ => blocking[0]?)
-  return some { kind, name, standing, reasons, blocking, causes, note, start := start.map (·.ref) }
+  return some { kind, subject, link, standing, reasons, blocking, causes, note, start := start.map (·.ref) }
 
 /-- A realization checked through its links has nothing to explain: its
-`checkedThrough` names the links that vouch for it. -/
+`checkedThrough` addresses the links that vouch for it. -/
 def Node.explainRealization? (node : Node) (realization : Realization) : Option Explanation :=
   if realization.standing == .linked then none else
   explanation node "realization" realization.slug realization.standing
     realization.reasons realization.requirements
 
 def Node.explainLink? (node : Node) (link : Link) : Option Explanation :=
-  explanation node "link" link.name link.standing link.reasons
-    (link.requirements ++ link.claims.flatMap (·.requirements))
+  explanation node "link" link.address link.standing link.reasons
+    (link.requirements ++ link.claims.flatMap (·.requirements)) (link := link.name)
 
 /-- Why each of the node's realizations and links that is not complete is not. -/
 def Node.explanations (node : Node) : Array Explanation :=

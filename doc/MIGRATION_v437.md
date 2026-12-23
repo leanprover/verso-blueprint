@@ -1,7 +1,7 @@
 # Migrating from v4.36 to v4.37 (Realizations)
 
 This guide covers upgrading an existing Verso Blueprint project from `v4.36.0`
-to the `v4.37.0` release line (Lean `v4.37.1`, internal manifest schema **43**,
+to the `v4.37.0` release line (Lean `v4.37.1`, internal manifest schema **44**,
 graph schema **12**, validation binding **`vbp-binding-sha256-v6`**).
 
 ## 1. Preflight on `v4.36.0` and Safe Rollback
@@ -34,8 +34,10 @@ lake exe vbp query work-queue --site _out/site-v437 > _out/work-queue-v437.json
 lake exe vbp query status <label> --site _out/site-v437 > _out/status-v437.json
 ```
 
-Always deploy the regenerated HTML, `-verso-data/bodies/`,
-`-verso-data/snippets/`, manifest, HTML cache, and VIR runtime together. To
+Always deploy the whole regenerated site together, with everything under
+`-verso-data/`: the manifest, the HTML cache, the VIR runtime, `bodies/`,
+`snippets/` and `documents/`. Without `documents/`, pages and compact queries
+still work, but `vbp query realizations --full` fails. To
 roll back, restore the previous `lean-toolchain`, `lakefile.lean`, and
 `lake-manifest.json` and redeploy `_out/site-v436`.
 
@@ -187,7 +189,12 @@ reviews under `vbp-binding-sha256-v6`. Realization keys are 4-tuples
 | `PreviewManifest.readFileWithoutGraphs` / `manifest.graphs` | `PreviewManifest.readFile` + `File.toGraphModel` (`Files.graphs` during generation) |
 | `Vbp.readManifestForQuery` | `Vbp.readManifestForSite` |
 | `PreviewManifest.collectNodeRows` | `File.nodes` + `File.findPrimaryQueryableEntry?` |
-| `row.realizations` / `entry.uses` / `entry.usedBy` / `file.groupForEntry?` / `plan.run file` | Bind `let index := file.index` and `file.realizationIndex`: `file.realizationIndex.node row.label`, `index.panels entry.label`, `(index.panels entry.label).siblings? entry.label`, `index.findGroup?`, `index.ownerValues`, `index.tagValues`, `plan.run index` |
+| `row.realizations` / `entry.uses` / `entry.usedBy` / `file.groupForEntry?` / `plan.run file` | Bind `let index := file.index` and `file.realizationIndex`: `file.realizationIndex.node row.label`, `index.panels entry.label`, `(index.panels entry.label).siblings? entry.label`, `index.findGroup?`, `index.ownerValues`, `index.tagValues`, `plan.run index loadDocuments` (or `plan.runOnSite site`) |
+| `file.realizationDocumentIndex` / `realizationDocuments[*].text` | `Informal.RealizationDocuments.readTexts dataDir entries`; `realizationDocuments` is now the directory of `-verso-data/documents/` (locator and `byteCount` per digest). Copy `documents/` with the rest of `-verso-data/`. |
+| `realizations.documents[*].digest = null` for Verso prose | Only Lean source has a null digest. Verso prose, including authored alternatives, now has a digest and text. |
+| Link name as identity (`requirement.ref.subject`) | The link's `address` (12 hex digits of its typed key's SHA-256). Its display name is in `ref.link`. Generation rejects a site where two links share an address. |
+| Link names in `checkedThrough` and `through`; `name` in `why-not-complete` explanations | Link addresses, to look up in the node's `links`; `subject`, a realization's slug or a link's address, with a link's display name in `link` |
+| `VersoBlueprint.DeclSnippet.contentRevisionHex` / `PreviewBody.PackedChunk` | `VersoBlueprint.contentRevisionHex` / `VersoBlueprint.PackedChunk` |
 | `entry.parentTitle` / `node.parentTitle` / `node.matchesText` | `index.parentTitle? node` / `index.nodeMatchesText node query` (group title stored only in `file.groups`) |
 | `HtmlCache.File.findHtml?` / `LeanCodePreview.renderWithState` | `Graft.RenderContext.ofDataDirectory` or `ofFiles`, then `bodyHtml?` and `codeHtmlEntries` |
 | `PreviewArtifactIndex.hasCacheKey` / `ofPersistedFiles` | `PreviewArtifactIndex.resolves` / `PreviewArtifactIndex.ofArtifacts manifest htmlCache` |

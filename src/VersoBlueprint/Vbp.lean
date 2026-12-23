@@ -133,13 +133,13 @@ def MissingLabel.toJson (missing : MissingLabel) : Json :=
   ]
 
 private def withNode (index : ManifestIndex) (label : String)
-    (mkJson : NodeRow → NodeOccurrenceMetadata → Option Entry → Json) :
-    Except MissingLabel Json :=
+    (answer : NodeRow → NodeOccurrenceMetadata → Option Entry → α) :
+    Except MissingLabel α :=
   match (do
     let row ← index.findNodeRow? label
     let node ← index.nodeMetadata? row
-    return mkJson row node (index.primaryEntry? row)) with
-  | some json => .ok json
+    return answer row node (index.primaryEntry? row)) with
+  | some answer => .ok answer
   | none => .error { label }
 
 private structure LabelFilter where
@@ -250,9 +250,37 @@ private partial def parseProseBacklogOptions :
         parseProseBacklogOptions rest { opts with full := true }
   | arg :: _, _ => .error s!"unknown prose-backlog option '{arg}'"
 
+/-- A query's answer from the manifest alone, and what it still needs from the site. -/
+private structure Answer where
+  /-- The digests of the realization document texts it shows. -/
+  digests : Std.HashSet String := {}
+  /-- The response, given those texts by digest. -/
+  json : Std.HashMap String String → Json
+
 /-- A parsed query. Run many plans against the same `file.index` to share lookups and joins. -/
 structure QueryPlan where
-  run : ManifestIndex → Except MissingLabel Json
+  private answer : ManifestIndex → Except MissingLabel Answer
+
+/-- A query that the manifest answers. -/
+private def QueryPlan.ofManifest (run : ManifestIndex → Except MissingLabel Json) : QueryPlan :=
+  { answer := fun index => (run index).map fun json => { json := fun _ => json } }
+
+/-- Run the plan. `loadDocuments` reads the texts at the given directory entries, by
+digest, and is called only if the answer shows some (`RealizationDocuments.readTexts`).
+An unknown label is a result. A text that cannot be read is an error of `m`. -/
+def QueryPlan.run [Monad m] [MonadExceptOf IO.Error m] (plan : QueryPlan) (index : ManifestIndex)
+    (loadDocuments : Array Informal.RealizationDocuments.DirectoryEntry → m (Std.HashMap String String) :=
+      fun _ => throw <| IO.userError "this query shows realization documents; pass a loader for them") :
+    m (Except MissingLabel Json) := do
+  match plan.answer index with
+  | .error missing => return .error missing
+  | .ok answer =>
+    if answer.digests.isEmpty then return .ok (answer.json {})
+    let texts ← loadDocuments (index.file.realizationDocuments.filter (answer.digests.contains ·.recordKey))
+    for digest in answer.digests do
+      unless texts.contains digest do
+        throw <| IO.userError s!"the site's store has no realization document {digest}"
+    return .ok (answer.json texts)
 
 private structure QuerySelector where
   name : String
@@ -265,7 +293,7 @@ private def QuerySelector.noArg
   name
   usage := name
   parse := fun
-    | [] => .ok { run := fun index => .ok (run index) }
+    | [] => .ok (.ofManifest fun index => .ok (run index))
     | _ => .error s!"invalid arguments for query selector '{name}'; expected '{name}'"
 }
 
@@ -277,7 +305,7 @@ private def QuerySelector.oneArg
     name
     usage
     parse := fun
-      | [argument] => .ok { run := run argument }
+      | [argument] => .ok (.ofManifest (run argument))
       | _ => .error s!"invalid arguments for query selector '{name}'; expected '{usage}'"
   }
 
@@ -288,23 +316,35 @@ private def QuerySelector.oneNode
   QuerySelector.oneArg name "label" fun label index =>
     withNode index label (run index)
 
-/-- Reader metadata stays the same in compact and full responses. -/
-private def documentJson (bodies : Informal.RealizationDocuments.Index) (full : Bool)
+/-- One selection. Its size comes from the manifest's directory, so that only a response
+that shows the text needs it. Both are absent when the selection has no digest. -/
+private def documentJson (sizes : Std.HashMap String Nat) (texts : Std.HashMap String String)
     (doc : Informal.RealizationDocuments.Selection) : Json := Id.run do
   let result := toJson doc
   let some digest := doc.digest | return result
-  let text := bodies[digest]!
-  let result := result.setObjVal! "byteCount" (toJson text.utf8ByteSize)
-  return if full then result.setObjVal! "text" (.str text) else result
+  let result := result.setObjVal! "byteCount" (toJson sizes[digest]?)
+  return match texts[digest]? with
+    | some text => result.setObjVal! "text" (.str text)
+    | none => result
 
-/-- Add language choices and expand the selected documents for this query. -/
-private def realizationsJson (manifest : ManifestFile) (node : Informal.RealizationDisplay.Node)
-    (full : Bool) : Json :=
-  let bodies := manifest.realizationDocumentIndex
-  let rows := node.realizations.map fun r =>
-    (toJson { r with documents := #[] }).setObjVal! "documents" (.arr (r.documents.map (documentJson bodies full)))
-  let result := (toJson { node with realizations := #[] }).setObjVal! "realizations" (.arr rows)
-  result.setObjVal! "views" (toJson node.views)
+/-- A node's realizations with their language choices. A full answer shows the texts of
+the selected documents, and a compact one lists them. -/
+private def realizationsAnswer (index : ManifestIndex) (row : NodeRow) (full : Bool) : Answer :=
+  let node := index.file.realizationIndex.node row.label
+  let selected : Std.HashSet String := node.realizations.foldl (init := {}) fun digests r =>
+    digests.insertMany (r.documents.filterMap (·.digest))
+  let sizes : Std.HashMap String Nat := index.file.realizationDocuments.foldl (init := {}) fun sizes entry =>
+    if selected.contains entry.recordKey then sizes.insert entry.recordKey entry.byteCount else sizes
+  let nodeJson (texts : Std.HashMap String String) : Json :=
+    let rows := node.realizations.map fun r =>
+      (toJson { r with documents := #[] }).setObjVal! "documents" (.arr (r.documents.map (documentJson sizes texts)))
+    (toJson { node with realizations := #[] }).setObjVal! "realizations" (.arr rows)
+      |>.setObjVal! "views" (toJson node.views)
+  { digests := if full then selected else {}
+    json := fun texts => responseJson [
+      ("label", nameJson row.label),
+      ("asOf", Json.str (if row.assessment.isSome then "captured-build" else "uncaptured")),
+      ("realizations", nodeJson texts)] }
 
 private def parseOptionalFullFlag (name : String) : List String → Except String Bool
   | [] => .ok false
@@ -314,13 +354,13 @@ private def parseOptionalFullFlag (name : String) : List String → Except Strin
 /-- Both selectors accept one exact label. Register the separator as consuming
 the following argument so the global site parser leaves even `--site` alone. -/
 private def QuerySelector.oneNodeWithFull (name : String)
-    (run : ManifestIndex → NodeRow → NodeOccurrenceMetadata → Option Entry → Bool → Json) :
+    (answer : ManifestIndex → NodeRow → NodeOccurrenceMetadata → Option Entry → Bool → Answer) :
     QuerySelector :=
   let usage := s!"{name} <label> [--full]"
   let invalid := s!"invalid arguments for query selector '{name}'; expected '{usage}'"
   let plan (label : String) (full : Bool) : Except String QueryPlan :=
-    .ok { run := fun index =>
-      withNode index label fun row node entry => run index row node entry full }
+    .ok { answer := fun index =>
+      withNode index label fun row node entry => answer index row node entry full }
   let plain (label : String) (full : Bool) :=
     if label.startsWith "--" then .error (invalid ++ " (use '--' before labels starting with '--')")
     else plan label full
@@ -343,14 +383,12 @@ private def querySelectors : List QuerySelector := [
     ["--completion", "--native-state", "--owner", "--tag", "--kind"]
     fun args => do
       let filter ← parseLabelFilter args {}
-      return {
-        run := fun index =>
+      return .ofManifest fun index =>
           let stageMap := if filter.nativeState?.isSome then index.file.frontier.actionableStageMap else {}
           .ok <| responseJson [
             ("labels", Json.arr (nodeSummaries index fun row node _ =>
               filter.matches row node (stageMap.get? row.label)))
-          ]
-      },
+          ],
   QuerySelector.oneNode "node" fun index _ node entry =>
     nodeResponseJson index node entry,
   QuerySelector.oneNode "node-compact" fun index row node entry =>
@@ -358,19 +396,14 @@ private def querySelectors : List QuerySelector := [
   QuerySelector.oneNode "status" fun index row _ _ =>
     nodeStatusJson index.file row (index.file.frontier.actionableStageMap.get? row.label),
   QuerySelector.oneNodeWithFull "frontier" fun index row node entry full =>
-    frontierJson index row node entry (full := full),
+    { json := fun _ => frontierJson index row node entry (full := full) },
   QuerySelector.custom "outstanding" "outstanding [--offset <n>] [--limit <n>]" ["--offset", "--limit"]
     fun args => do
       let (offset, limit) ← parseOutstandingPage args
-      return { run := fun index => .ok (outstandingResponse index.file offset limit) },
+      return .ofManifest fun index => .ok (outstandingResponse index.file offset limit),
   -- The records a card's realizations section, popups and link pages render.
   QuerySelector.oneNodeWithFull "realizations" fun index row _ _ full =>
-    let manifest := index.file
-    responseJson [
-      ("label", nameJson row.label),
-      ("asOf", Json.str (if row.assessment.isSome then "captured-build" else "uncaptured")),
-      ("realizations", realizationsJson manifest (manifest.realizationIndex.node row.label) full)
-    ],
+    realizationsAnswer index row full,
   -- Selected work and facet-level popup details are independent projections.
   QuerySelector.oneNode "why-not-complete" fun index row node _ =>
     let manifest := index.file
@@ -425,10 +458,10 @@ private def querySelectors : List QuerySelector := [
     []
     fun args => do
       let opts ← parseProseBacklogOptions args {}
-      return { run := fun index => .ok (proseBacklogJson index opts) },
+      return .ofManifest fun index => .ok (proseBacklogJson index opts),
   QuerySelector.custom "diagnostics" "diagnostics [--full]" [] fun args => do
     let full ← parseOptionalFullFlag "diagnostics" args
-    return { run := fun index => .ok (diagnosticsJson index (full := full)) },
+    return .ofManifest fun index => .ok (diagnosticsJson index (full := full)),
   QuerySelector.noArg "metadata" fun index =>
     responseJson [
       ("entries", Json.arr (nodeSummaries index fun _ node _ => node.hasTriageMetadata))
@@ -485,5 +518,12 @@ def readManifestForSite (site : FilePath) : IO ManifestFile := do
     let displayPath ← formatSiteArtifactPath manifestPath
     throw <| IO.userError s!"missing Blueprint manifest at {displayPath}; run `lake exe vbp build` first"
   Informal.PreviewManifest.readFile manifestPath
+
+/-- Run one plan on a generated site. To run several, read the manifest once and pass its
+index to `QueryPlan.run`. -/
+def QueryPlan.runOnSite (plan : QueryPlan) (site : FilePath) : IO (Except MissingLabel Json) := do
+  let index := (← readManifestForSite site).index
+  let dataDir ← dataDirForSite site
+  plan.run index (Informal.RealizationDocuments.readTexts dataDir)
 
 end VersoBlueprint.Vbp

@@ -462,13 +462,13 @@
  *
  * @typedef {Object} BlueprintManifestFile
  * @property {BlueprintProgress | null} completion Progress across the entire blueprint.
- * @property {43} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {44} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.
  * @property {Array<[string, number]>} offsiteOrder Referenced off-site labels paired with counts of preceding site nodes.
  * @property {BlueprintGroupMetadata[]} groups Normalized group catalog referenced by node `parent` fields.
- * @property {Array.<{digest: string, text: string}>} realizationDocuments Selected text bodies shared by digest.
+ * @property {Array<BlueprintChunkLocator & {byteCount: number}>} realizationDocuments Where each selected document's text is stored in the `documents` store and its UTF-8 size, one entry per digest (its `recordKey`), in digest order.
  * @property {BlueprintSourceDocument[]} sourceDocuments Declared original source documents.
  * @property {string} texPrelude Project-wide TeX macro prelude shared by math formulas in this site.
  */

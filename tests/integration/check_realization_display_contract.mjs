@@ -16,7 +16,7 @@ const check = {
 };
 const missing = { status: "pending", codes: ["witness-unavailable"], blockedBy: [] };
 const manifest = {
-  vbpInternalSchemaVersion: 43, offsiteOrder: [],
+  vbpInternalSchemaVersion: 44, offsiteOrder: [],
   completion: { blueprint: { satisfied: 1, total: 3 }, nodes: { satisfied: 0, total: 1 }, unassessedNodes: 0 },
   groups: [], previews: [], realizationDocuments: [], sourceDocuments: [], texPrelude: "",
   frontier: {
@@ -262,24 +262,35 @@ try {
   assert.equal(response(sourceOnly, "outstanding").outstandingCount, null);
   assert.equal(response(unassessed, "outstanding").outstandingCount, 0);
 
-  // Full queries read the copied document table. Reject a missing or mismatched body at load.
+  // Full queries read texts from the copied site's document store. The manifest must
+  // locate each selected digest exactly once, and the located chunk must be there.
   const copy = structuredClone(manifest);
   const digest = createHash("sha256").update("").digest("hex");
   copy.frontier.realizations[0].documents[0].digest = digest;
   const full = ["realizations", label, "--full"];
-  for (const [bodies, expected] of [
+  const chunkName = "documents-0-1.json";
+  const locator = { chunkName, revision: "1", recordKey: digest, byteCount: 0 };
+  for (const [locators, expected] of [
     [[], /missing realization document/],
-    [[{ digest, text: "changed" }], /realization document digest mismatch/],
+    [[locator, locator], /duplicate or unreferenced realization document/],
+    [[locator], new RegExp(chunkName)],
   ]) {
-    copy.realizationDocuments = bodies;
+    copy.realizationDocuments = locators;
     const result = query(copy, full);
     assert.equal(result.status, 1);
     assert.equal(result.stdout, "");
     assert.match(result.stderr, expected);
   }
-  copy.realizationDocuments = [{ digest, text: "" }];
+  // Listing the documents needs no chunk, so only the full answer failed above.
+  const listed = query(copy, full.slice(0, 2));
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.equal(JSON.parse(listed.stdout).realizations.realizations[0].documents[0].byteCount, 0);
+  mkdirSync(join(dataDir, "documents"), { recursive: true });
+  writeFileSync(join(dataDir, "documents", chunkName),
+    JSON.stringify({ records: [{ fst: digest, snd: "" }] }));
   const restored = query(copy, full);
   assert.equal(restored.status, 0, restored.stderr);
+  assert.equal(JSON.parse(restored.stdout).realizations.realizations[0].documents[0].text, "");
 
   // Copied sites must be able to supply exactly the work their pages advertise.
   rejectProgress(hidden, site => { site.completion.blueprint.total++; });

@@ -151,7 +151,7 @@ public def copyBlueprintSiteData (outputDir : System.FilePath)
   if let some manifest := manifest? then
     copy manifest Informal.PreviewManifest.manifestFilename
     let dataDir := manifest.parent.getD "."
-    for store in [VersoBlueprint.declSnippetStore, VersoBlueprint.previewBodyStore] do
+    for store in VersoBlueprint.chunkStores do
       let source := dataDir / store.directory
       let unsupported (what : String) : IO Unit :=
         throw <| IO.userError s!"Blueprint slides: chunk store {source} {what}; the deck keeps its previous chunks"

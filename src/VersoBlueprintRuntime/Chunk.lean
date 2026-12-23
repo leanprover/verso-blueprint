@@ -40,6 +40,15 @@ def declSnippetStore : ChunkStore :=
 def previewBodyStore : ChunkStore :=
   { directory := "bodies", decoder := "VersoBlueprint.PreviewBody.decodeChunk", chunkPrefix := "bodies" }
 
+/-- Realization document text, keyed by its SHA-256 digest, for alternative realizations
+that the page does not render itself. -/
+def realizationDocumentStore : ChunkStore :=
+  { directory := "documents", decoder := "VersoBlueprint.RealizationDocuments.decodeChunk",
+    chunkPrefix := "documents" }
+
+/-- Every chunk store a site may have, for code that handles them all alike. -/
+def chunkStores : Array ChunkStore := #[declSnippetStore, previewBodyStore, realizationDocumentStore]
+
 /-- Lowercase hexadecimal, as content revisions and content ids are written. -/
 def isLowerHex (text : String) : Bool :=
   !text.isEmpty && text.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')

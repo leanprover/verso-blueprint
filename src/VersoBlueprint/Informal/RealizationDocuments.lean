@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprint.Translations
+import VersoBlueprintRuntime.Chunk
 
 /-! Public document selections for realizations. The admitted registry owns
 identity and order. Only identical UTF-8 content is shared. -/
@@ -16,8 +17,9 @@ open Lean Realizations
 def selectionId (key : DocumentKey) : String :=
   SHA256.text (Validation.BindingEncoding.documentKey key).compress
 
-/-- A path-free reference to one selection. Its identity is independent of its
-current bytes. Lean and Verso already render their content separately. -/
+/-- A path-free reference to one selection. `selection` identifies its document key, which
+for a source fragment can include a digest of the text. `digest` is absent exactly for Lean code, which renders separately
+(`rendersSeparately`); every other selection carries its text. -/
 structure Selection where
   selection : String
   name : String
@@ -25,9 +27,17 @@ structure Selection where
   digest : Option String
   deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
+/-- A selected text, from capture to the site's `realizationDocumentStore`. -/
 structure Payload where
   digest : String
   text : String
+  deriving Inhabited, Repr, BEq, ToJson, FromJson
+
+/-- Where the site's store has one text, and its size, so that listing documents opens no
+chunk. `recordKey` is the text's digest. -/
+structure DirectoryEntry extends VersoBlueprint.ChunkLocator where
+  /-- UTF-8 bytes of the text, counted when it is packed. -/
+  byteCount : Nat
   deriving Inhabited, Repr, BEq, ToJson, FromJson
 
 /-- Local to capture. Document keys never cross the public boundary. -/
@@ -39,6 +49,15 @@ structure Capture where
 private def documentName (path : String) : String :=
   let file := (path.splitOn "#").headD path
   ((file.replace "\\" "/").splitOn "/").getLastD file
+
+/-- Lean code renders from its declarations, so its text is not copied. Every
+other document keeps its text, including the Verso prose of a node's own block:
+which body a site actually shows is not known here, so the site's emission cannot
+yet drop it (ROADMAP: realization document payload). The rule reads the document
+key alone, so no realization selecting a document can withhold its text from
+another. -/
+private def rendersSeparately (key : DocumentKey) : Bool :=
+  key.context.system == some `lean
 
 /-- Intern by exact text before hashing. Repeated references preserve their
 own selection and position, even when their filenames and content agree. -/
@@ -52,7 +71,7 @@ def capture (registry : Translations.Registry) : Capture := Id.run do
       -- Admission guarantees the existence and context of every selection.
       let doc := (registry.document? key).get!
       let mut digest := none
-      unless key.context.system == some `lean || doc.format == `verso do
+      unless rendersSeparately key do
         if let some found := byText[doc.text]? then
           digest := some found
         else
@@ -64,22 +83,16 @@ def capture (registry : Translations.Registry) : Capture := Id.run do
       selections := selections.insert key { selection, name := documentName key.path, format := doc.format, digest }
   return { selections, payloads }
 
-/-- A copied site contains everything needed to resolve selections offline. -/
-abbrev Index := Std.HashMap String String
-
-def index (payloads : Array Payload) : Index :=
-  payloads.foldl (fun out p => out.insert p.digest p.text) {}
-
-/-- Resolve all referenced bytes once at the file boundary. Distinguish a missing
-body from captured empty text and separately rendered source. -/
-def validate (payloads : Array Payload) (used : Std.HashSet String) : Except String Unit := do
+/-- Check at the file boundary that `directory` locates each digest the selections use
+(`used`) exactly once, and nothing else. The store's writer checks each text against
+its digest (`RealizationDocuments.pack`). -/
+def validate (directory : Array DirectoryEntry) (used : Std.HashSet String) :
+    Except String Unit := do
   let mut missing := used
-  for body in payloads do
-    unless SHA256.text body.text == body.digest do
-      throw s!"realization document digest mismatch: {body.digest}"
-    unless missing.contains body.digest do
-      throw s!"duplicate or unreferenced realization document: {body.digest}"
-    missing := missing.erase body.digest
+  for loc in directory do
+    unless missing.contains loc.recordKey do
+      throw s!"duplicate or unreferenced realization document: {loc.recordKey}"
+    missing := missing.erase loc.recordKey
   if let some digest := missing.toArray[0]? then
     throw s!"missing realization document: {digest}"
 

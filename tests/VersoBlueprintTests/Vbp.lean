@@ -20,8 +20,18 @@ private def executeQueryResult (manifest : ManifestFile) (args : List String) :
     Except String (Except VersoBlueprint.Vbp.MissingLabel Json) :=
   match VersoBlueprint.Vbp.parseQueryPlan args with
   | .ok none => .ok (.ok VersoBlueprint.Vbp.querySelectorsJson)
-  | .ok (some plan) => .ok (plan.run manifest.index)
+  | .ok (some plan) => (plan.run (m := Except IO.Error) manifest.index).mapError toString
   | .error err => .error err
+
+/-- Run a query as the CLI does, reading the document texts it needs from `site`. -/
+private def executeSiteQueryResult (site : System.FilePath) (manifest : ManifestFile) (args : List String) :
+    IO (Except String (Except VersoBlueprint.Vbp.MissingLabel Json)) := do
+  match VersoBlueprint.Vbp.parseQueryPlan args with
+  | .ok none => return .ok (.ok VersoBlueprint.Vbp.querySelectorsJson)
+  | .ok (some plan) =>
+    let dataDir ← VersoBlueprint.Vbp.dataDirForSite site
+    return .ok (← plan.run manifest.index (Informal.RealizationDocuments.readTexts dataDir))
+  | .error err => return .error err
 
 private def executeQuery (manifest : ManifestFile) (args : List String) : Except String Json :=
   match executeQueryResult manifest args with
@@ -385,7 +395,7 @@ private def waitingFrontier : Informal.Frontier.Work :=
     | .ok json =>
       match (json.getObjValAs? (Array Json) "explanations").toOption with
       | some #[explanation] =>
-        (explanation.getObjValAs? String "name").toOption == some "lean.proof" &&
+        (explanation.getObjValAs? String "subject").toOption == some "lean.proof" &&
         (explanation.getObjValAs? String "standing").toOption == some "waiting" &&
         ((explanation.getObjValD "causes").getArrVal? 0 |>.toOption |>.bind fun cause =>
           ((cause.getObjValD "ref").getObjValAs? String "node").toOption) == some "addition_spec" &&
@@ -2461,6 +2471,10 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
     (actual == (← keys full) && actual.size == 2 && canonical actual == canonical (r.translations.map (·.key)) &&
       compact.all fun row => jsonStringField? row "name" == some "formalization (statement)" &&
         (jsonField? row "project").isNone)
+  let addresses (rows : Array Json) := rows.map (jsonStringField? · "address")
+  expect "links named alike carry distinct addresses, the same in compact and full rows"
+    (addresses compact == addresses full && addresses compact == actual.map (some <| Informal.RealizationDisplay.linkAddress ·) &&
+      (addresses compact)[0]? != (addresses compact)[1]?)
 
 #eval show IO Unit from do
   let root := `root
@@ -3950,8 +3964,10 @@ end TypedFrontier
     system := if format == `lean then some `lean else none
     standing := .unassessed, documents := selections }
   let accounts := #[account `markdown docs] ++ rendered.map (fun d => account d.format #[d])
+  let .ok (documentChunks, documentLocators) := Informal.RealizationDocuments.pack payloads
+    | throw <| IO.userError "Document store rejected"
   let dashManifest : ManifestFile := {
-    realizationDocuments := payloads
+    realizationDocuments := documentLocators
     frontier := fixtureSnapshot { realizations := accounts }
     nodes := #[
       mkRow "-draft" (some .theorem) none,
@@ -3985,6 +4001,10 @@ end TypedFrontier
     let dataDir := siteDir / "html-multi" / "-verso-data"
     IO.FS.createDirAll dataDir
     IO.FS.writeFile (dataDir / Informal.PreviewManifest.manifestFilename) (toJson dashManifest).compress
+    -- The realizations query reads texts from the site's document store.
+    IO.FS.createDirAll (dataDir / VersoBlueprint.realizationDocumentStore.directory)
+    for chunk in documentChunks do
+      IO.FS.writeFile (dataDir / VersoBlueprint.realizationDocumentStore.directory / chunk.chunkName) chunk.json
     for cliArgs in [
       ["query", "--site", siteDir.toString, "frontier", "--", "--site"],
       ["query", "--site", siteDir.toString, "frontier", "--full", "--", "--site"],
@@ -4016,6 +4036,44 @@ end TypedFrontier
           ("format", toJson d.format), ("digest", .null)]]
       unless code == 0 && actual.toOption == some expectedRows do
         throw <| IO.userError s!"CLI realizations failed for {cliArgs}: code={code}, out={out}"
+    -- Queries that share one index each load only what they show. Listing the documents
+    -- opens no chunk, and reading them opens each chunk once.
+    let index := (← VersoBlueprint.Vbp.readManifestForSite siteDir).index
+    let store := VersoBlueprint.realizationDocumentStore
+    let run (args : List String) (keep : String → Bool := fun _ => true) :
+        IO (Except String (Except VersoBlueprint.Vbp.MissingLabel Json) × Array String) := do
+      let .ok (some plan) := VersoBlueprint.Vbp.parseQueryPlan args | throw <| IO.userError s!"No plan for {args}"
+      let opened ← IO.mkRef #[]
+      let load (entries : Array Informal.RealizationDocuments.DirectoryEntry) := do
+        let texts : Std.HashMap String String ← store.load
+          (fun json => return (← Informal.RealizationDocuments.readChunk json).records)
+          (fun name => do opened.modify (·.push name); IO.FS.readFile (dataDir / store.directory / name))
+          (entries.map Informal.RealizationDocuments.DirectoryEntry.toChunkLocator)
+        return texts.filter fun digest _ => keep digest
+      let result ← (plan.run index load).toBaseIO
+      return (result.mapError toString, ← opened.get)
+    let documents (json : Json) : Array Json := ((json.getObjVal? "realizations" >>= (·.getObjValAs? (Array Json) "realizations"))
+      |>.toOption.getD #[]).flatMap fun row => (row.getObjValAs? (Array Json) "documents").toOption.getD #[]
+    let sizes (json : Json) := (documents json).map fun d => (d.getObjValAs? Nat "byteCount").toOption
+    let shown (json : Json) := (documents json).map fun d => (d.getObjValAs? String "text").toOption
+    let sizeOf := texts.map (some ·.utf8ByteSize) ++ rendered.map fun _ => none
+    let (.ok (.ok _), #[]) ← run ["status", "«--site»"] | throw <| IO.userError "Status must open no document chunk"
+    let (.ok (.ok compact), #[]) ← run ["realizations", "--", "--site"]
+      | throw <| IO.userError "A compact listing must open no document chunk"
+    let (.ok (.ok full), opened) ← run ["realizations", "--full", "--", "--site"]
+      | throw <| IO.userError "A full listing must follow a compact one on the same index"
+    unless sizes compact == sizeOf && sizes full == sizeOf && (shown compact).all (·.isNone) &&
+        shown full == texts.map some ++ rendered.map (fun _ => none) &&
+        opened == documentChunks.map (·.chunkName) do
+      throw <| IO.userError s!"Wrong documents: {compact.compress} then {full.compress}, opening {opened}"
+    -- A label that is missing is an answer. A text that is missing is a failure.
+    let (.ok (.error _), #[]) ← run ["realizations", "absent", "--full"]
+      | throw <| IO.userError "An unknown label must be reported without reading documents"
+    for text in texts do
+      let digest := Informal.SHA256.text text
+      let (.error message, _) ← run ["realizations", "--full", "--", "--site"] (· != digest)
+        | throw <| IO.userError "A text that the store lacks must fail the query"
+      unless message.contains digest do throw <| IO.userError s!"The failure must name the document: {message}"
     -- A literal `--` is a node label here. Quoting protects a label named `--site`.
     for (nodeArgs, expectedLabel) in [
       (["query", "--site", siteDir.toString, "node", "--"], "--"),
@@ -4653,7 +4711,7 @@ open Verso Genre Manual Informal VersoBlueprintTests.Blueprint.Support in
       throw <| IO.userError s!"CLI lost one of its two typed proof causes: {causesOut}"
     let (hopOut, hopCode) ← cli VersoBlueprint.Vbp.Main.query ["why-not-complete", "query-hop-root"]
     let explanations ← IO.ofExcept (Json.parse hopOut >>= (·.getObjValAs? (Array RealizationDisplay.Explanation) "explanations"))
-    unless hopCode == 0 && explanations.any (fun why => why.name == hop.slug &&
+    unless hopCode == 0 && explanations.any (fun why => why.subject == hop.slug &&
         why.causes.map (·.ref.node) == #["query-offsite-gap"] &&
         why.start.map (·.node) == some "query-offsite-gap") do
       throw <| IO.userError s!"CLI did not retain the final off-site cause: {hopOut}"
@@ -4774,7 +4832,7 @@ open Verso Genre Manual Informal in
       ("012", "«012»"),
       ("plain", "plain")] do
     for mkArgs in nodeSelectors do
-      match executeQueryResult manifest (mkArgs pub), executeQueryResult manifest (mkArgs canon) with
+      match ← executeSiteQueryResult site manifest (mkArgs pub), ← executeSiteQueryResult site manifest (mkArgs canon) with
       | .ok (.ok pubJson), .ok (.ok canonJson) =>
           unless pubJson.compress == canonJson.compress do
             throw <| IO.userError s!"Selector {mkArgs pub} disagreed with {mkArgs canon}"
@@ -4786,7 +4844,7 @@ open Verso Genre Manual Informal in
   -- Unknown labels, over-quoting, and malformed names must yield typed MissingLabel across all selectors.
   for bad in #["missing-label", "«plain»", "««x»»"] do
     for mkArgs in nodeSelectors do
-      match executeQueryResult manifest (mkArgs bad) with
+      match ← executeSiteQueryResult site manifest (mkArgs bad) with
       | .ok (.error missing) =>
           unless missing == { label := bad } && jsonHasApiStability missing.toJson &&
               jsonStringField? missing.toJson "error" == some "unknown-label" &&

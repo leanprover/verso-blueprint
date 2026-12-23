@@ -244,7 +244,12 @@ Option parsing happens first. Use `«--site»` to address a node named
 a literal label after `--`, as in `vbp query realizations --full -- --site`.
 
 In Lean, bind `let index := file.index` once per loaded site. For each
-`VersoBlueprint.Vbp.QueryPlan`, `plan.run index` returns `Except MissingLabel Json`.
+`VersoBlueprint.Vbp.QueryPlan`, `plan.run index loadDocuments` returns
+`Except MissingLabel Json` in `IO`. Pass
+`Informal.RealizationDocuments.readTexts dataDir` as the loader. Only
+`realizations --full` calls it, and other plans can omit it. An unknown label is a
+result, and a document that cannot be read is an `IO` error. For a single query,
+`plan.runOnSite site` reads the manifest and supplies the loader.
 The first panel query computes the forward, reverse and group views. Later
 queries on that index share the result.
 For CLI callers, check the exit status and the output stream together.
@@ -324,7 +329,7 @@ a node with a Lean statement ready for a proof. `proseOnlyCount` instead
 counts nodes with prose and no native role. Neither count bounds the other.
 
 The generator uses `snapshot.completionWithFrontier` to produce the completion
-index, frontier and matching `realizationDocuments` table together. For
+index, frontier and the matching realization document texts together. For
 completion it records only unfinished judgments, attached to their existing
 requirement and relation rows or listed in `openRealizations`.
 For coverage and correspondence, a relation stores `null` when the judgment
@@ -380,9 +385,10 @@ same records. The CLI fields described below belong to the resulting view.
   or claim. A separate audit may have the same subject.
 * `prerequisites` on a check records its contract. `blockedBy` records its
   current causes. A cause can name a retired check with no live row.
-  A reference to a retired policy check keeps the exact key, names the
-  source node and uses the relation kind as its subject. This address
-  does not imply that the page or relation still exists.
+  A reference to a retired policy check keeps the exact key and names the
+  source node. Its `subject` is the link's address, as for any link, and
+  `link` is the relation kind. The reference does not imply that the page or
+  relation still exists.
 * For an active translation, `snapshot.policyFor? key` gives its policy
   obligation, if any. It returns `none` for a displaced generated key.
 * A relation's `spec.authored` records its project, name, kind and ordered
@@ -414,7 +420,8 @@ projection. Claims have their own standing.
 The ordered `documents` array on a realization keeps each selection's `format`,
 basename (`name`), opaque `selection` and `digest`. Inline sources may have an
 empty basename. The selection identifies the document key, including its
-context and any fragment. Its content may change without changing that key.
+context and any fragment. A fragment can include a digest of the text, so an
+edit may change the selection too.
 Neither a basename nor a digest identifies a realization or a review subject.
 
 Treat `selection` as an opaque token within a site. It hashes the document
@@ -422,17 +429,23 @@ key using `Validation.BindingEncoding.documentKey`, so a change to that
 encoding can change the token. The full path is omitted, but someone who
 knows the context can check a guessed path against the hash.
 
-For external text, look up `digest` in the top-level `realizationDocuments`
-array of `{digest, text}` records. Each digest is the lowercase SHA-256 of the
-exact UTF-8 text. Equal text shares one record, even across distinct selections.
-Separately rendered Lean and Verso sources have `digest: null`. Both CLI
-modes omit `text` and `byteCount` for these selections. A copied site needs
-no original files.
+The manifest's `realizationDocuments` array is the directory of the site's
+document store. Each entry locates one text in a chunk of
+`-verso-data/documents/`. Its `recordKey` is the text's digest and `byteCount`
+its size in UTF-8 bytes. Each digest is the lowercase SHA-256 of the exact
+UTF-8 text, which the generator checks when it writes the store. Equal text
+shares one entry, even across distinct selections.
+
+A selection of Lean source has `digest: null`, because Lean renders
+separately. Its response has neither `byteCount` nor `text`. Every other
+selection, including Verso prose and empty text, has a digest. Its response
+has `byteCount` in both modes and `text` only with `--full`. The compact
+response opens no document chunk. A copied site needs no original files.
 
 Load a saved manifest with `Informal.PreviewManifest.readFile` before running
-a query plan. The reader checks document references and digests. Query plans
-assume those checks have passed. Use `file.realizationDocumentIndex` for
-repeated lookups.
+a query plan. The reader checks that the directory locates every selected
+document exactly once. If a chunk lacks a text that `--full` shows, the query
+fails instead of returning an empty text.
 
 `realizations.proofTargets` lists independent Lean proof requirements awaiting
 witnesses. Each entry carries a requirement, including its exact `ref.key`,
@@ -447,7 +460,9 @@ and status. Native standing continues to describe available native content.
 `realizations.prerequisites` holds the requirements elsewhere that the node's open
 requirements wait on, directly or through others, so every chain can be followed
 from a single query response. Each requirement carries its `ref` (the node, subject
-and name to look it up by), its `status` with prerequisites and `localStatus` on
+and name to look it up by; a link's subject is its stable `address`, the first 12
+hex digits of the SHA-256 of its typed key, unique within the site, with its display
+name in `link`), its `status` with prerequisites and `localStatus` on
 its own evidence, `reviewOutOfDate` for a stale selected review, its `reasons`
 with stable diagnostic codes, the `waitsOn` references it is blocked by,
 `inCycle`, and its `evidence`: what was recorded for
@@ -477,7 +492,7 @@ facet-level `explanations` list. An optional prose facet can report `no-requirem
 the node has met all requested obligations.
 
 Pages and the CLI both compute the facet list with
-`Informal.RealizationDisplay.Node.explanations` on the derived view. Each explanation has the subject (`kind`, `name`), its
+`Informal.RealizationDisplay.Node.explanations` on the derived view. Each explanation has the subject (`kind`, `subject`), its
 `standing`, its own `reasons`, the requirements still open in
 `blocking`, and in `causes` the requirements where the chains of what they wait
 on end: requirements whose own evidence fails or that sit in a cycle, possibly
@@ -490,6 +505,9 @@ are read back into separate reasons, with the `node` they concern. This reading
 is temporary: once checkers record these details as data, the reasons come from
 that data instead.
 
+`subject` is a realization's slug, or a link's `address`. For a link, `link` is its
+display name, which another link of the node can share.
+
 ### Language Views (`RealizationDisplay.Node.views`)
 
 Use `Informal.RealizationDisplay.Node.views` to derive the available languages
@@ -498,10 +516,11 @@ result in `realizations.views`, Lean first. The saved site omits it. Informal te
 view when a link touches it, and a node with only Lean code and unlinked prose
 has no view switch. A view gives the slugs of its realizations, the minimum of
 their standings in registry order, and the role of that realization when they
-disagree. A realization with `linked` standing lists its witnessing links in
-`checkedThrough`. Each witness has complete correspondence and an independently
+disagree. A realization with `linked` standing lists the addresses of its
+witnessing links in `checkedThrough`. Find each one, and its name, by `address`
+in the node's `links`. Each witness has complete correspondence and an independently
 complete semantic peer on the opposite side at the same node. Target coverage
-can still be open. Linked views list those witnesses in `through`.
+can still be open. Linked views list the same addresses in `through`.
 
 ## Status Queries (`vbp query status <label>`)
 

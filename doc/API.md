@@ -32,8 +32,8 @@ internals. Regenerate site artifacts and update callers together when changing
 - **Unstable agent CLI:** `lake exe vbp query` JSON shapes are unstable agent
   interfaces (discover live selectors via `lake exe vbp query selectors`).
 - **Private site format:** `-verso-data/` files (`blueprint-manifest.json`,
-  `blueprint-html-cache.json`, `bodies/`, `snippets/`, `blueprint-page-runtime.mjs`)
-  are private to one `verso-blueprint` revision (currently manifest schema 43,
+  `blueprint-html-cache.json`, `bodies/`, `snippets/`, `documents/`, `blueprint-page-runtime.mjs`)
+  are private to one `verso-blueprint` revision (currently manifest schema 44,
   graph schema 12, validation binding `vbp-binding-sha256-v6`).
 
 ## Reference Guide Map

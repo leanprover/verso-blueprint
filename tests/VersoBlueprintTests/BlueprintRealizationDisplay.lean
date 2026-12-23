@@ -7,6 +7,7 @@ import VersoBlueprintTests.BlueprintAssessmentSnapshot.Owner
 import VersoBlueprint.Realizations.Authoring
 import VersoBlueprint.Realizations.Assessment
 import VersoBlueprint.Informal.RealizationDisplay
+import VersoBlueprint.Informal.RealizationDocuments.Store
 
 /-! The display projection of the assessment snapshot fixture: one node with
 Lean and Verso realizations, proves links, and a correspondence whose claim needs
@@ -69,10 +70,10 @@ run_cmd liftTermElabM do
     s!"Agreeing realizations name no role: {repr proseView}"
   -- Nothing checks prose, and the correspondence waits for Alice's review.
   let explanations := node.explanations
-  ensure (explanations.all fun e => e.kind != "realization" || e.name.startsWith "verso." && e.note == "no-requirements")
+  ensure (explanations.all fun e => e.kind != "realization" || e.subject.startsWith "verso." && e.note == "no-requirements")
     s!"Only unchecked prose is unfinished among the realizations: {repr explanations}"
-  let some why := explanations.find? (·.name == "proseCorrespondence") | throwError "Missing link explanation"
-  ensure (why.standing == .awaitingReview && why.blocking.map (·.name) == #["aliceReview"] &&
+  let some why := explanations.find? (·.link == "proseCorrespondence") | throwError "Missing link explanation"
+  ensure (why.standing == .awaitingReview && correspondence.address == why.subject && why.blocking.map (·.name) == #["aliceReview"] &&
       why.blocking.all (·.reasons.any (·.code == "no-current-review")) &&
       why.start == why.blocking[0]?.map (·.ref))
     s!"The correspondence starts at its missing review: {repr why}"
@@ -163,22 +164,23 @@ run_cmd liftTermElabM do
     let dispNode := (RealizationDisplay.Index.build reg).node `co_node
     let some dispVerso := dispNode.realizations.find? (·.language == "verso") | throwError "Missing verso display row"
     let some dispRocq := dispNode.realizations.find? (·.language == "rocq") | throwError "Missing rocq display row"
-    ensure (dispRocq.checkedThrough == #["co_corr"] && dispRocq.standing == .linked &&
+    ensure (dispRocq.checkedThrough == #[RealizationDisplay.linkAddress relKey] && dispRocq.standing == .linked &&
       dispVerso.checkedThrough.isEmpty && dispVerso.standing == .unassessed &&
       reg.linkedWitnessesFor rocqKey == #[relKey] && (reg.linkedWitnessesFor versoKey).isEmpty)
       s!"Only opposite-side target is checkedThrough: rocq={repr dispRocq.checkedThrough} verso={repr dispVerso.checkedThrough}"
     ensure ((dispNode.views.find? (·.language == "rocq")).any (fun view =>
-        view.standing == .linked && view.through == #["co_corr"]) &&
+        view.standing == .linked && view.through == #[RealizationDisplay.linkAddress relKey]) &&
         (dispNode.views.find? (·.language == "verso")).all (·.standing != .linked))
       s!"Display views must match opposite-side linked rule: {repr dispNode.views}"
-    ensure (dispNode.explanations.any (·.name == dispVerso.slug) &&
-        !dispNode.explanations.any (·.name == dispRocq.slug))
+    ensure (dispNode.explanations.any (·.subject == dispVerso.slug) &&
+        !dispNode.explanations.any (·.subject == dispRocq.slug))
       s!"Unchecked co-source must keep its explanation while linked opposite target is explained away: {repr dispNode.explanations}"
     ensure (reg.standingFor (.realization rocqKey) == .linked &&
         reg.standingFor (.realization versoKey) == .unassessed)
       "Registry standing must agree with display projection on co-source vs opposite target"
 
-  let extraKey := Realizations.TranslationKey.authored relKey.project `another_corr
+  -- Another project can give its link the same name. Only the address tells them apart.
+  let extraKey := Realizations.TranslationKey.authored `second `co_corr
   let extraReview : Realizations.RequirementKey := .named (.translation extraKey) `rev1
   let twoLinks : Translations.Input := { fullCo with
     translations := fullCo.translations.push (contrib `extraLink {
@@ -193,10 +195,21 @@ run_cmd liftTermElabM do
     id := `extraApproval, requirement := extraReview, binding := extraBinding
     observation := .review { criterion := `corr, reviewer := `Alice, outcome := .passed, coverage := .dependencyClosure } }) }
     | throwError "Second witness approval rejected"
-  let twoDisplay := (RealizationDisplay.Index.build two).node `co_node
-  ensure (two.linkedWitnessesFor rocqKey == #[extraKey, relKey] &&
-      (twoDisplay.realizations.find? (·.key == rocqKey)).any (·.checkedThrough == #["another_corr", "co_corr"]))
-    "Witness keys and display names both retain canonical order after reversed insertion"
+  let addresses (keys : Array Realizations.TranslationKey) := keys.map RealizationDisplay.linkAddress
+  for (reg, witnesses, waiting) in #[(baseReg, #[], #[relKey]), (twoBase, #[relKey], #[extraKey]),
+      (two, #[relKey, extraKey], #[])] do
+    let node := (RealizationDisplay.Index.build reg).node `co_node
+    let some row := node.realizations.find? (·.key == rocqKey) | throwError "Missing linked row"
+    let some view := node.views.find? (·.language == "rocq") | throwError "Missing linked view"
+    ensure (reg.linkedWitnessesFor rocqKey == witnesses && row.checkedThrough == addresses witnesses &&
+        view.through == addresses witnesses)
+      s!"Expected the witnesses {repr witnesses}: {repr row.checkedThrough}, {repr view.through}"
+    ensure (row.checkedThrough.all fun address => node.links.any fun link =>
+        link.address == address && link.name == "co_corr" && witnesses.contains link.key)
+      "Each witness must resolve to one of the node's links, which has its name"
+    let open_ := node.explanations.filter (·.kind == "link")
+    ensure (open_.map (·.subject) == addresses waiting && open_.all (·.link == "co_corr"))
+      s!"An explanation must identify the link that is still open: {repr open_}"
 
   let rocqReq : Realizations.RequirementKey := .named (.realization rocqKey) `pendingTarget
   let mixed : Translations.Input := { baseCo with
@@ -215,7 +228,7 @@ run_cmd liftTermElabM do
   let mixedLink ← linkNamed mixedNode "co_corr"
   let some mixedVerso := mixedNode.realizations.find? (·.language == "verso") | throwError "Missing mixed-target prose"
   ensure (mixedLink.standing == .waiting && mixedLink.correspondenceResult == some .complete &&
-      mixedVerso.standing == .linked && mixedVerso.checkedThrough == #["co_corr"] &&
+      mixedVerso.standing == .linked && mixedVerso.checkedThrough == #[RealizationDisplay.linkAddress relKey] &&
       mixedReg.linkedWitnessesFor versoKey == #[relKey])
     "A complete correspondence with one checked target can witness prose while coverage waits"
   ensure ((fromJson? (α := RealizationDisplay.Link) (toJson mixedLink)).toOption == some mixedLink)
@@ -285,14 +298,27 @@ run_cmd liftTermElabM do
       | throwError "Missing variant statement row"
     let some primeRow := dispNode.realizations.find? (fun r => r.role == "statement'2")
       | throwError "Missing statement'2 row"
-    ensure (linkedRow.checkedThrough == #["slug_corr"] && primeRow.checkedThrough.isEmpty)
+    ensure (linkedRow.checkedThrough == #[RealizationDisplay.linkAddress slugRelKey] && primeRow.checkedThrough.isEmpty)
       s!"Only exact linked key gets checkedThrough: linked={repr linkedRow} prime={repr primeRow}"
-    ensure (dispNode.explanations.any (·.name == primeRow.slug) &&
-        !dispNode.explanations.any (·.name == linkedRow.slug))
+    ensure (dispNode.explanations.any (·.subject == primeRow.slug) &&
+        !dispNode.explanations.any (·.subject == linkedRow.slug))
       s!"Unrelated statement'2 row must keep its explanation: {repr dispNode.explanations}"
     ensure (reg.standingFor (.realization ed2Key) == .linked &&
         reg.standingFor (.realization primeKey) == .unassessed)
       "Registry standing must agree on linked edition vs unrelated statement'2"
+
+-- A manifest names the chunk files. No store may read a name that leads elsewhere.
+run_cmd liftTermElabM <| IO.FS.withTempDir fun dataDir => do
+  for store in VersoBlueprint.chunkStores do
+    IO.FS.createDirAll (dataDir / store.directory)
+    let name := store.chunkName 0 "1f"
+    IO.FS.writeFile (dataDir / store.directory / name) "{}"
+    ensure ((← store.readFile dataDir name) == "{}") s!"The {store.directory} store must read its own chunk"
+    IO.FS.writeFile (dataDir / "outside.json") "{}"
+    for other in ["../outside.json", (dataDir / "outside.json").toString, "outside.json", ""] do
+      let refused ← try discard <| store.readFile dataDir other; pure false
+        catch ex => pure <| (← ex.toMessageData.toString).contains "invalid chunk name"
+      ensure refused s!"The {store.directory} store read {other}"
 
 /-- Own failing evidence comes first; a cycle is marked on each member; chains are
 followed through prerequisites to where they end. -/
@@ -349,6 +375,20 @@ run_cmd liftTermElabM do
         !e.current && e.mismatch == "stale-content" && e.note == "MOCK test judgment; not a human review") &&
       r.reasons.all (fun reason => reason.code == "stale-content" && (reason.message.splitOn "MOCK").length == 1))
     s!"Unexpected stale review evidence: {repr review}"
+  -- A claim's requirement names its link by the link's address, and by its name for display.
+  ensure (review.all fun r => r.ref.kind == "claim" && r.ref.subject == correspondence.address &&
+      r.ref.link == correspondence.name && correspondence.address == RealizationDisplay.linkAddress correspondence.key &&
+      native.address != correspondence.address)
+    s!"A claim's requirement must address its link by the link's key: {repr (review.map (·.ref))}"
+  -- Two projects can name a link alike on one node; their addresses differ.
+  ensure (RealizationDisplay.linkAddress (.authored `P `formalization) !=
+      RealizationDisplay.linkAddress (.authored `Q `formalization))
+    "Links named alike in two projects need distinct addresses"
+  -- An address is a short hex prefix, fit for a URL, and the site's links pass the
+  -- uniqueness check every manifest gets.
+  ensure (correspondence.address.length == RealizationDisplay.linkAddressLength &&
+      correspondence.address.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f'))
+    s!"A link address must be {RealizationDisplay.linkAddressLength} lowercase hex digits: {correspondence.address}"
   -- Native evidence lists the axioms the checked proof relies on.
   let some leanProof := node.realizations.find? (·.slug == "lean.proof") | throwError "Missing lean.proof"
   ensure (leanProof.requirements.any fun r => r.evidence.any fun e => e.kind == "check" && e.outcome == "passed")
@@ -433,6 +473,21 @@ private def input (keys : Array DocumentKey) (other : String) : Input := {
   realizations := #[add `account { key, context := ctx, body := .materialized #[] keys, required := #[review] }]
   requirements := #[add `rule { key := review, expected := .review `faithful `Alice }] }
 
+/-- The texts a packed store holds, read back through its chunk codec. -/
+private def storedTexts (payloads : Array RealizationDocuments.Payload) :
+    TermElabM (Std.HashMap String String) := do
+  let .ok (chunks, locators) := RealizationDocuments.pack payloads | throwError "Document store rejected"
+  ensure (locators.map (·.recordKey) == (payloads.map (·.digest)).qsort (· < ·)) "Locators must follow digest order"
+  let mut texts := {}
+  for chunk in chunks do
+    let .ok json := Json.parse chunk.json | throwError "Unreadable document chunk"
+    let .ok decoded := RealizationDocuments.readChunk json | throwError "Undecodable document chunk"
+    for (digest, text) in decoded.records do
+      ensure (locators.any fun loc => loc.recordKey == digest && loc.chunkName == chunk.chunkName)
+        "A locator must name the chunk holding its text"
+      texts := texts.insert digest text
+  return texts
+
 private def project (keys : Array DocumentKey) (text := "other\n") :
     TermElabM (Option ContentBinding × Array RealizationDocuments.Selection × Array RealizationDocuments.Payload) := do
   let .ok registry := admit (input keys text) | throwError "Document fixture rejected"
@@ -440,11 +495,13 @@ private def project (keys : Array DocumentKey) (text := "other\n") :
   let node := (RealizationDisplay.Index.ofRecords records).node `X
   let #[row] := node.realizations | throwError "Missing realization"
   let used := records.documentDigests
-  ensure (RealizationDocuments.validate payloads used).isOk "Invalid document table"
-  ensure (RealizationDocuments.validate #[] used).toOption.isNone "Accepted a missing payload"
-  ensure (RealizationDocuments.validate (payloads.modify 0 fun p => { p with text := "wrong" }) used).toOption.isNone
+  let .ok (_, locators) := RealizationDocuments.pack payloads | throwError "Document store rejected"
+  ensure (RealizationDocuments.validate locators used).isOk "Invalid document locators"
+  ensure (RealizationDocuments.validate #[] used).toOption.isNone "Accepted a missing document"
+  ensure (RealizationDocuments.validate (locators ++ locators) used).toOption.isNone "Accepted a duplicate locator"
+  ensure (RealizationDocuments.pack (payloads.modify 0 fun p => { p with text := "wrong" })).toOption.isNone
     "Accepted a mismatched digest"
-  let bodies := RealizationDocuments.index payloads
+  let bodies ← storedTexts payloads
   ensure (!((toJson node).compress.contains "private-root")) "Leaked a private document path"
   ensure (row.documents.map (fun d => d.digest.bind (bodies[·]?)) ==
     keys.map (fun k => (registry.document? k).map (·.text))) "Selection order or contents changed"
@@ -462,20 +519,25 @@ run_cmd liftTermElabM do
   ensure (reversed == ordered.swapIfInBounds 0 1 && empty.map (·.selection) == ordered.map (·.selection) &&
     empty[2]!.digest != ordered[2]!.digest) "Selection identity depends on position or content"
 
--- Equal bytes do not turn separately rendered content into an external payload.
+-- Lean code renders separately, so equal bytes do not give it a payload. Every
+-- Verso text keeps its own, so an authored alternative is never lost; equal bytes
+-- share one payload.
 run_cmd liftTermElabM do
   let verso : DocumentKey := ⟨ctx, "notes.verso"⟩
+  let alternative : DocumentKey := ⟨ctx, "alternative.verso"⟩
   let native : DocumentKey := ⟨Context.forSystem `lean `Library, "Notes.lean"⟩
-  let account (format : Name) (doc : DocumentKey) : Realization :=
-    { key := { key with format }, context := doc.context, body := .materialized #[] #[doc] }
+  let account (format : Name) (doc : DocumentKey) (role := key.role) : Realization :=
+    { key := { key with format, role }, context := doc.context, body := .materialized #[] #[doc] }
   let base := input #[first] "other"
   let .ok registry := admit { base with
     documents := base.documents ++ #[
       add `proseDoc { key := verso, format := `verso, text := sharedText },
+      add `alternativeDoc { key := alternative, format := `verso, text := "alternative\n" },
       -- The context determines native rendering, even with a generic text format.
       add `nativeDoc { key := native, format := `text, text := sharedText }]
     realizations := base.realizations ++ #[
-      add `prose (account `verso verso), add `native (account `lean native)] }
+      add `prose (account `verso verso), add `alternative (account `verso alternative (role := `proof)),
+      add `native (account `lean native)] }
     | throwError "Separately rendered document fixture rejected"
   let (records, payloads) := Frontier.records registry {} {}
   let index := RealizationDisplay.Index.ofRecords records
@@ -483,13 +545,52 @@ run_cmd liftTermElabM do
   ensure (records.realizations.map (·.key) == keys && keys == canonical keys)
     "Display records must keep the canonical key order from admission"
   let docs := (index.node key.node).realizations.flatMap (·.documents)
-  let #[payload] := payloads | throwError "Expected only the Markdown payload"
-  ensure (payload.text == sharedText && docs.size == 3 &&
-    docs.any (fun d => d.format == `markdown && d.digest == some payload.digest) &&
-    docs.any (fun d => d.format == `verso && d.digest.isNone) &&
-    docs.any (fun d => d.name == "Notes.lean" && d.digest.isNone))
-    "Lean and Verso must retain selections without referring to identical external text"
+  let digestOf (name : String) := (docs.find? (·.name == name)).bind (·.digest)
+  let bodies ← storedTexts payloads
+  ensure (payloads.size == 2 && digestOf "notes.md" == digestOf "notes.verso" &&
+    (digestOf "notes.md" >>= (bodies[·]?)) == some sharedText &&
+    (digestOf "alternative.verso" >>= (bodies[·]?)) == some "alternative\n")
+    "Verso documents keep their text, sharing equal bytes"
+  ensure ((docs.find? (·.name == "Notes.lean")).any (·.digest.isNone))
+    "Lean must retain its selection without referring to identical external text"
 
 end DocumentSelections
+
+/-! An authored Verso alternative staged through `Authoring.stage`, as a project
+registers one, keeps its text on the site. Before the document store it had no
+digest, like the block's own prose, so its text was lost. -/
+namespace AuthoredVersoAlternative
+
+open Realizations
+
+private def alternativeProof : RealizationKey := ⟨label, `authoredAlternativeProse, `verso, `proof⟩
+private def alternativeDocument : DocumentKey :=
+  ⟨Context.prose project, "tests/fixtures/realizations/verso/AlternativeProof.verso"⟩
+
+run_cmd liftTermElabM do
+  liftM (m := TermElabM) (α := Unit) <| Realizations.Authoring.stage `authoredVersoAlternative {
+    sources := #[⟨alternativeDocument, `verso⟩]
+    realizations := #[{
+      key := alternativeProof, context := alternativeDocument.context
+      body := .materialized #[] #[alternativeDocument] }] }
+
+run_cmd liftTermElabM do
+  let .ok snapshot ← Realizations.Assessment.run | throwError "Capture rejected the fixture"
+  let (records, payloads) := Frontier.records snapshot.registry {} {}
+  let texts ← DocumentSelections.storedTexts payloads
+  let node := (RealizationDisplay.Index.ofRecords records).node label
+  let textOf (key : RealizationKey) : Option String := do
+    let row ← node.realizations.find? (·.key == key)
+    let doc ← row.documents[0]?
+    texts[← doc.digest]?
+  let expected ← IO.FS.readFile alternativeDocument.path
+  ensure (textOf alternativeProof == some expected)
+    s!"The authored Verso alternative must keep its exact text: {repr (textOf alternativeProof)}"
+  -- The block's own proof keeps its text too, until the site knows which body it
+  -- shows (ROADMAP: realization document payload).
+  ensure ((textOf versoProof).any (!·.isEmpty))
+    "The block's own Verso proof keeps its text in the store"
+
+end AuthoredVersoAlternative
 
 end BlueprintRealizationDisplay

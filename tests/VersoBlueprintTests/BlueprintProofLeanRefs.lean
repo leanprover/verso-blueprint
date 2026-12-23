@@ -353,7 +353,7 @@ run_meta do
   let .ok (some query) := VersoBlueprint.Vbp.parseQueryPlan ["node", "proof.references"]
     | throw <| IO.userError "Node query failed to parse"
   let index := files.manifest.index
-  let .ok result := query.run index
+  let .ok result ← query.run index
     | throw <| IO.userError "Node query reported unknown label"
   let .ok proofJson := result.getObjVal? "proof"
     | throw <| IO.userError "Node query omitted the proof facet"
@@ -361,7 +361,7 @@ run_meta do
     throw <| IO.userError "Node query dropped proof reference metadata"
   let .ok (some codeQuery) := VersoBlueprint.Vbp.parseQueryPlan ["code", "attachedResult"]
     | throw <| IO.userError "Code query failed to parse"
-  let .ok codeResult := codeQuery.run index
+  let .ok codeResult ← codeQuery.run index
     | throw <| IO.userError "Code query failed unexpectedly"
   let .ok matchingLabels := codeResult.getObjValAs? (Array Json) "labels"
     | throw <| IO.userError "Code query omitted its labels"
@@ -371,7 +371,7 @@ run_meta do
   for (label, complete) in #[("proof.attachments.only", true), ("proof.attachments.admitted", false)] do
     let .ok (some statusQuery) := VersoBlueprint.Vbp.parseQueryPlan ["status", label]
       | throw <| IO.userError "Status query failed to parse"
-    let .ok status := statusQuery.run index
+    let .ok status ← statusQuery.run index
       | throw <| IO.userError s!"Status query reported unknown label for {label}"
     let .ok validation := status.getObjVal? "validation"
       | throw <| IO.userError "Status query omitted captured validation"
@@ -405,7 +405,7 @@ run_meta do
       throw <| IO.userError s!"Generated Lean code preview lost the checked status of {decl}"
   let .ok (some mixedQuery) := VersoBlueprint.Vbp.parseQueryPlan ["status", mixedLabel]
     | throw <| IO.userError "Mixed proof status query failed to parse"
-  let .ok mixed := mixedQuery.run index
+  let .ok mixed ← mixedQuery.run index
     | throw <| IO.userError "Mixed proof status query reported unknown label"
   let .ok validation := mixed.getObjVal? "validation"
     | throw <| IO.userError "Mixed proof lost its captured assessment"
