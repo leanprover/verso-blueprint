@@ -646,7 +646,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     let plainBadCfg := mkCfg "plain-bad"
     let (plainBadOut, plainBadCode) ← IO.FS.withIsolatedStreams <|
       blueprintMain graphDoc (extensionImpls := impls) (options := []) (config := plainBadCfg)
-        (model := projectModel incoherentModel)
+        (model? := some (projectModel incoherentModel))
     unless plainBadCode != 0 &&
         plainBadOut.contains "graph '" &&
         plainBadOut.contains "custom_assessed" &&
@@ -657,7 +657,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     let previewBadCfg := mkCfg "preview-bad"
     let (previewBadOut, previewBadCode) ← IO.FS.withIsolatedStreams <|
       blueprintMainWithPreviewData graphDoc ["--external-markup-render", "none"] impls
-        (config := previewBadCfg) (model := projectModel incoherentModel)
+        (config := previewBadCfg) (model? := some (projectModel incoherentModel))
     unless previewBadCode != 0 &&
         previewBadOut.contains "graph '" &&
         previewBadOut.contains "custom_assessed" &&
@@ -669,7 +669,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     let plainGoodCfg := mkCfg "plain-good"
     let (plainGoodOut, plainGoodCode) ← IO.FS.withIsolatedStreams <|
       blueprintMain graphDoc (extensionImpls := impls) (options := []) (config := plainGoodCfg)
-        (model := projectModel readyModel)
+        (model? := some (projectModel readyModel))
     unless plainGoodCode == 0 do
       throw <| IO.userError
         s!"Plain blueprintMain rejected valid control graph: code={plainGoodCode}, out={plainGoodOut}"
@@ -684,7 +684,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     let previewGoodCfg := mkCfg "preview-good"
     let (previewGoodOut, previewGoodCode) ← IO.FS.withIsolatedStreams <|
       blueprintMainWithPreviewData graphDoc ["--external-markup-render", "none"] impls
-        (config := previewGoodCfg) (model := projectModel readyModel)
+        (config := previewGoodCfg) (model? := some (projectModel readyModel))
     unless previewGoodCode == 0 do
       throw <| IO.userError
         s!"Preview blueprintMainWithPreviewData rejected valid control graph: code={previewGoodCode}, out={previewGoodOut}"
@@ -707,7 +707,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     let plainDupValidCfg := mkCfg "plain-dup-valid"
     let (plainDupValidOut, plainDupValidCode) ← IO.FS.withIsolatedStreams <|
       blueprintMain graphDoc (extensionImpls := impls) (options := [])
-        (config := plainDupValidCfg) (model := projectModel dupValidFirst)
+        (config := plainDupValidCfg) (model? := some (projectModel dupValidFirst))
     unless plainDupValidCode == 0 do
       throw <| IO.userError
         s!"Plain blueprintMain rejected valid-first duplicate label: code={plainDupValidCode}, out={plainDupValidOut}"
@@ -725,7 +725,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     let previewDupValidCfg := mkCfg "preview-dup-valid"
     let (previewDupValidOut, previewDupValidCode) ← IO.FS.withIsolatedStreams <|
       blueprintMainWithPreviewData graphDoc ["--external-markup-render", "none"]
-        impls (config := previewDupValidCfg) (model := projectModel dupValidFirst)
+        impls (config := previewDupValidCfg) (model? := some (projectModel dupValidFirst))
     unless previewDupValidCode == 0 do
       throw <| IO.userError
         s!"Preview blueprintMainWithPreviewData rejected valid-first duplicate: code={previewDupValidCode}, out={previewDupValidOut}"
@@ -735,7 +735,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     let plainDupInvalidCfg := mkCfg "plain-dup-invalid"
     let (plainDupInvalidOut, plainDupInvalidCode) ← IO.FS.withIsolatedStreams <|
       blueprintMain graphDoc (extensionImpls := impls) (options := [])
-        (config := plainDupInvalidCfg) (model := projectModel dupInvalidFirst)
+        (config := plainDupInvalidCfg) (model? := some (projectModel dupInvalidFirst))
     unless plainDupInvalidCode != 0 &&
         plainDupInvalidOut.contains "actionable proof requires an incomplete proof" do
       throw <| IO.userError
@@ -744,7 +744,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     let previewDupInvalidCfg := mkCfg "preview-dup-invalid"
     let (previewDupInvalidOut, previewDupInvalidCode) ← IO.FS.withIsolatedStreams <|
       blueprintMainWithPreviewData graphDoc ["--external-markup-render", "none"]
-        impls (config := previewDupInvalidCfg) (model := projectModel dupInvalidFirst)
+        impls (config := previewDupInvalidCfg) (model? := some (projectModel dupInvalidFirst))
     unless previewDupInvalidCode != 0 &&
         previewDupInvalidOut.contains "actionable proof requires an incomplete proof" do
       throw <| IO.userError

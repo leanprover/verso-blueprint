@@ -25,14 +25,17 @@ structure Handoff where
   lockedDestination : String
   stagingDirectory : String
   workspaceRoot : String
+  renderModelFile? : Option String := none
   deriving ToJson, FromJson
 
 /-- The private stage owns this file. Its lifetime covers the child process,
 and the file stays outside the tree that will be published. -/
-def handoffEnv (destination stage workspace : FilePath) : IO (String × Option String) := do
+def handoffEnv (destination stage workspace : FilePath)
+    (renderModelFile? : Option FilePath := none) : IO (String × Option String) := do
   let some parent := stage.parent | throw <| IO.userError s!"Invalid stage {stage}"
   let path := parent / "handoff.json"
-  let handoff : Handoff := ⟨destination.toString, stage.toString, workspace.toString⟩
+  let handoff : Handoff :=
+    ⟨destination.toString, stage.toString, workspace.toString, renderModelFile?.map (·.toString)⟩
   IO.FS.withFile path .writeNew fun handle => do
     handle.putStr (toJson handoff).compress
     handle.flush

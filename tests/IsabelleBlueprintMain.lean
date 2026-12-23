@@ -38,7 +38,7 @@ def main (args : List String) : IO UInt32 := do
       ["--output", output, "--with-html-single", "--with-html-multi", "--with-tex",
        "--rosetta-bundle", bundle]
       (extensionImpls := by exact extension_impls%)
-      (model := doc.model)
+      (model? := some doc.model)
       (rosettaSourceDirs := #["tests"])
       (rosettaPackageSrcDirs := #[("VersoBlueprint", "tests")])
   | ["baseline", output] =>
@@ -46,7 +46,7 @@ def main (args : List String) : IO UInt32 := do
     Informal.PreviewManifest.blueprintMainWithPreviewData doc.text
       ["--output", output, "--with-html-single", "--with-html-multi", "--with-tex"]
       (extensionImpls := by exact extension_impls%)
-      (model := doc.model)
+      (model? := some doc.model)
   | _ =>
     throw <| IO.userError
       "usage: isabelle-blueprint-docs plan FILE | analyze BUNDLE [ISABELLE_EXE [ROOT]] | render BUNDLE OUTPUT | baseline OUTPUT"

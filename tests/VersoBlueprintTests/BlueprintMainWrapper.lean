@@ -167,6 +167,7 @@ private def freshPdfSmokeRoot : IO System.FilePath :=
           "--without-html-single"
         ])
         (config := config)
+        (model? := some blueprint_render_model%)
     let html ← IO.FS.readFile (outDir / "html-multi" / "index.html")
     pure <|
       code == 0 &&
@@ -237,6 +238,7 @@ private def writeFakePdfEngine (root : System.FilePath) : IO System.FilePath := 
           engine := engine.toString
           runs := 1
         })
+        (model? := some blueprint_render_model%)
     let code1 ← runPdfBuild
     let pdfDir := outDir / "pdf"
     IO.FS.writeFile (pdfDir / "main.aux") "stale aux"
@@ -332,7 +334,7 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
     IO.FS.writeFile (staged / "post-render.txt") "ready"
   let (messages, code) ← IO.FS.withIsolatedStreams <|
     PreviewManifest.blueprintMain pdfSmokeDoc.toPart (options := ["--with-html-single"])
-      (config := cfg) (extraSteps := [step])
+      (config := cfg) (extraSteps := [step]) (model? := some blueprint_render_model%)
   unless code == 0 && (← seen.get) == #["html-single", "html-multi"] do
     throw <| IO.userError s!"Did not render both layouts in order: {messages}"
   for layout in ← seen.get do
@@ -341,7 +343,7 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
   let destination := root / "incomplete"
   let (_, code) ← IO.FS.withIsolatedStreams <|
     PreviewManifest.blueprintMain pdfSmokeDoc.toPart (options := [])
-      (config := { cfg with destination, maxTraversals := 0 })
+      (config := { cfg with destination, maxTraversals := 0 }) (model? := some blueprint_render_model%)
   unless code != 0 && !(← destination.pathExists) do
     throw <| IO.userError "An incomplete traversal emitted files"
 
@@ -365,7 +367,7 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
         ("emitHtmlMulti", { cfg with emitHtmlMulti := how })] do
       let (messages, code) ← IO.FS.withIsolatedStreams <|
         PreviewManifest.blueprintMain pdfSmokeDoc.toPart (options := [])
-          (config := config) (extraSteps := [step])
+          (config := config) (extraSteps := [step]) (model? := some blueprint_render_model%)
       unless code == 2 && hasSubstr messages field && hasSubstr messages ".immediately or .no" &&
           !(← called.get) &&
           !(← file.pathExists) && !(← words.pathExists) && !(← cfg.destination.pathExists) do
@@ -373,7 +375,7 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
   for flag in ["--delay-html-single", "--resume-html-single", "--delay-html-multi", "--resume-html-multi"] do
     let (messages, code) ← IO.FS.withIsolatedStreams <|
       PreviewManifest.blueprintMainWithPreviewData pdfSmokeDoc.toPart
-        [flag, file.toString] extension_impls% (config := cfg)
+        [flag, file.toString] extension_impls% (config := cfg) (model? := some blueprint_render_model%)
     unless code == 2 && hasSubstr messages s!"Unknown option {flag}" &&
         !hasSubstr PreviewManifest.helpText flag && !(← cfg.destination.pathExists) &&
         !(← file.pathExists) && !(← words.pathExists) do
@@ -386,7 +388,8 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
   let replay := ["--rosetta-bundle", (root / "missing.bundle").toString]
   let obsolete := { cfg with emitHtmlMulti := EmitHtml.resumeFrom file }
   let run (config : RenderConfig) (args : List String) := IO.FS.withIsolatedStreams <|
-    PreviewManifest.blueprintMainWithPreviewData pdfSmokeDoc.toPart args extension_impls% (config := config)
+    PreviewManifest.blueprintMainWithPreviewData pdfSmokeDoc.toPart args extension_impls%
+      (config := config) (model? := some blueprint_render_model%)
   for (config, args, diagnostic) in #[
       (cfg, ["--depth", "abc"], "Expected a natural number"),
       (cfg, ["--external-markup-render", "markdwon"], "Unknown value"),
@@ -422,7 +425,7 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
     Verso.reportError "failed after rendering"
   let (messages, code) ← IO.FS.withIsolatedStreams <|
     Informal.PreviewManifest.blueprintMain pdfSmokeDoc.toPart (options := []) (config := cfg)
-      (extraSteps := [fail])
+      (extraSteps := [fail]) (model? := some blueprint_render_model%)
   unless code != 0 && hasSubstr messages "failed after rendering" &&
       (← IO.FS.readFile (html / "index.html")) == "old" && !(← (destination / "extra").pathExists) do
     throw <| IO.userError "failed post-render step published a partial site"
@@ -596,7 +599,7 @@ private def checkRecoveryVisibility (backup : System.FilePath) (page : String) :
   for flag in ["--dump-manifest", "--dump-html-cache"] do
     let (messages, code) ← IO.FS.withIsolatedStreams <|
       Informal.PreviewManifest.blueprintMainWithPreviewData pdfSmokeDoc.toPart
-        [flag] extension_impls% (config := { maxTraversals := 0 })
+        [flag] extension_impls% (config := { maxTraversals := 0 }) (model? := some blueprint_render_model%)
     unless code != 0 && hasSubstr messages "has not converged" &&
         !hasSubstr messages "\"previews\"" && !hasSubstr messages "\"entries\"" do
       throw <| IO.userError "CLI dump exported an incomplete traversal"
@@ -645,9 +648,35 @@ This statement has a pending native proof.
   for options in #[[], ["--dump-manifest"]] do
     let (messages, code) ← IO.FS.withIsolatedStreams <|
       PreviewManifest.blueprintMainWithPreviewData text options extension_impls%
-        (config := { cfg with destination }) (model := inconsistent)
+        (config := { cfg with destination }) (model? := some inconsistent)
     unless code != 0 && hasSubstr messages "Invalid Blueprint manifest: finishNative proof action" &&
         !(← destination.pathExists) && !hasSubstr messages "\"previews\"" do
       throw <| IO.userError s!"An invalid prepared catalog produced output: {messages}"
+
+-- Standalone generator invocations without an explicit `model?`, `--render-model`,
+-- or `vbp build` handoff must fail loudly instead of silently using an empty model;
+-- passing `--render-model <file>` must load the captured model and succeed.
+#eval show IO Unit from IO.FS.withTempDir fun root => do
+  let cfg : RenderConfig := { features := {}, destination := root / "missing-model", emitHtmlSingle := .no }
+  let (plainOut, plainCode) ← IO.FS.withIsolatedStreams <|
+    PreviewManifest.blueprintMain pdfSmokeDoc.toPart (options := []) (config := cfg)
+  unless plainCode == 2 && hasSubstr plainOut "No Blueprint RenderModel provided" &&
+      !(← cfg.destination.pathExists) do
+    throw <| IO.userError s!"blueprintMain without model did not fail loudly: code={plainCode}, out={plainOut}"
+  let (previewOut, previewCode) ← IO.FS.withIsolatedStreams <|
+    PreviewManifest.blueprintMainWithPreviewData pdfSmokeDoc.toPart [] extension_impls% (config := cfg)
+  unless previewCode == 2 && hasSubstr previewOut "No Blueprint RenderModel provided" &&
+      !(← cfg.destination.pathExists) do
+    throw <| IO.userError s!"blueprintMainWithPreviewData without model did not fail loudly: code={previewCode}, out={previewOut}"
+  let modelFile := root / "captured-model.json"
+  let captured : RenderModel := blueprint_render_model%
+  IO.FS.writeFile modelFile (Lean.toJson captured).compress
+  let okDest := root / "from-file"
+  let (fileOut, fileCode) ← IO.FS.withIsolatedStreams <|
+    PreviewManifest.blueprintMainWithPreviewData pdfSmokeDoc.toPart
+      [PreviewManifest.renderModelFlag, modelFile.toString]
+      extension_impls% (config := { cfg with destination := okDest })
+  unless fileCode == 0 && (← (okDest / "html-multi" / "index.html").pathExists) do
+    throw <| IO.userError s!"--render-model did not render cleanly: code={fileCode}, out={fileOut}"
 
 end Verso.VersoBlueprintTests.BlueprintMainWrapper

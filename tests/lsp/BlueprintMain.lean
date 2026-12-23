@@ -72,7 +72,7 @@ private def withCppLanguageId (bundle : Bundle) (langId : String) : Bundle :=
 private def runDoc (doc : Informal.BlueprintDocument) (args : List String) : IO UInt32 :=
   Informal.PreviewManifest.blueprintMainWithPreviewData doc.text args
     (extensionImpls := by exact extension_impls%)
-    (config := { emitTeX := true }) (model := doc.model)
+    (config := { emitTeX := true }) (model? := some doc.model)
     (rosettaPackageSrcDirs := #[("RosettaReplayFixture", ".")])
 
 def main (args : List String) : IO UInt32 := do

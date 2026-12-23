@@ -193,7 +193,7 @@ private def runChecks : IO Unit := do
          "--rosetta-bundle", synthBundlePath.toString, "--rosetta-source-dir", "tests",
          "--rosetta-package-src-dir", "VersoBlueprint=tests"]
         (extensionImpls := by exact extension_impls%)
-        (model := localIsabelleModel)
+        (model? := some localIsabelleModel)
     assertTrue s!"native blueprintMainWithPreviewData replay succeeded: {streamOut}" (exitCode == 0)
     let htmlSingle ← IO.FS.readFile (outDir / "html-single" / "index.html")
     let htmlMulti ← IO.FS.readFile (outDir / "html-multi" / "index.html")
@@ -372,7 +372,7 @@ private def runChecks : IO Unit := do
          "--rosetta-bundle", placedBundlePath.toString, "--rosetta-source-dir", "tests",
          "--rosetta-package-src-dir", "VersoBlueprint=tests"]
         (extensionImpls := by exact extension_impls%)
-        (model := localIsabelleModel)
+        (model? := some localIsabelleModel)
     assertTrue s!"placement-only replay with valid bundle succeeded: {placedValidOut}" (placedValidCode == 0)
     for (name, relPath) in #[("single", "html-single/index.html"), ("multi", "html-multi/index.html")] do
       let html ← IO.FS.readFile (placedValidDir / relPath)
@@ -390,7 +390,7 @@ private def runChecks : IO Unit := do
          "--rosetta-bundle", emptyBundlePath.toString, "--rosetta-source-dir", "tests",
          "--rosetta-package-src-dir", "VersoBlueprint=tests"]
         (extensionImpls := by exact extension_impls%)
-        (model := localIsabelleModel)
+        (model? := some localIsabelleModel)
     assertTrue s!"placement-only replay with empty bundle failed with exit 1 (got {placedEmptyCode}: {placedEmptyOut})"
       (placedEmptyCode == 1 && placedEmptyOut.contains "missing analysis")
     assertTrue "rejected placement-only replay wrote no output directory" (!(← placedEmptyDir.pathExists))
@@ -543,7 +543,7 @@ private def runChecks : IO Unit := do
         excerptPart
         ["--output", pendingDir.toString, "--with-html-single", "--without-html-multi", "--without-tex"]
         (extensionImpls := by exact extension_impls%)
-        (model := localIsabelleModel)
+        (model? := some localIsabelleModel)
     assertTrue s!"un-enriched excerpt render succeeded: {pendingOut}" (pendingCode == 0)
     let pendingHtml ← IO.FS.readFile (pendingDir / "html-single" / "index.html")
     assertTrue "un-enriched Block.lspSource emits data-rosetta-pending"
@@ -555,7 +555,7 @@ private def runChecks : IO Unit := do
         ["--output", replayedDir.toString, "--with-html-single", "--with-html-multi", "--with-tex",
          "--rosetta-bundle", exBundlePath.toString, "--rosetta-source-dir", "tests"]
         (extensionImpls := by exact extension_impls%)
-        (model := localIsabelleModel)
+        (model? := some localIsabelleModel)
     assertTrue s!"replayed excerpt render succeeded: {replayedOut}" (replayedCode == 0)
     for (name, relPath) in #[("single", "html-single/index.html"), ("multi", "html-multi/index.html")] do
       let html ← IO.FS.readFile (replayedDir / relPath)

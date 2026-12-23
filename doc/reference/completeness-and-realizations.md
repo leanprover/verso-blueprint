@@ -258,7 +258,8 @@ node or complete document identity (system, project and path), never by
 matching diagnostic text. These diagnostics do not change completion policy.
 
 Use `Assessment.run` or `Capture.observe` for reusable evidence. During
-`blueprint_render_model%`, capture can consume a fresh native check immediately
+render-model capture (`vbp build`'s out-of-`Main` capture or the internal/test
+`blueprint_render_model%`), capture can consume a fresh native check immediately
 and skip its fingerprint. It still checks dependency availability and computes
 full fingerprints for supplied evidence, reviews and dependency selections.
 The render model publishes the resulting judgments. Temporary bindings from

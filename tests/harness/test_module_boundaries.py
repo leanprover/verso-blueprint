@@ -120,7 +120,7 @@ class ModuleBoundaryTests(unittest.TestCase):
             "`package VersoBlueprint` must not warn on non-module Blueprint generators",
         )
 
-    def test_project_template_uses_module_system_for_library_and_non_module_generator(self) -> None:
+    def test_project_template_uses_module_system(self) -> None:
         template_root = REPO_ROOT / "project_template"
         template_lakefile = (template_root / "lakefile.lean").read_text(encoding="utf-8")
         self.assertRegex(
@@ -129,29 +129,20 @@ class ModuleBoundaryTests(unittest.TestCase):
             "`project_template/lakefile.lean` must enable `experimental.module`",
         )
         non_modules: list[str] = []
-        lib_files = [
+        template_files = [
             path
             for path in sorted(template_root.rglob("*.lean"))
-            if ".lake" not in path.parts and path.name not in ("lakefile.lean", "ProjectTemplateMain.lean")
+            if ".lake" not in path.parts and path.name != "lakefile.lean"
         ]
-        self.assertGreater(len(lib_files), 0)
-        for path in lib_files:
+        self.assertGreater(len(template_files), 0)
+        for path in template_files:
             rest = strip_leading_comments(path.read_text(encoding="utf-8"))
             if not re.match(r"^module(?:\s|$)", rest):
                 non_modules.append(path.relative_to(REPO_ROOT).as_posix())
         self.assertEqual(
             non_modules,
             [],
-            f"All library/chapter Lean files under project_template/ must declare `module`: {non_modules}",
-        )
-        # The standalone generator entry point stays non-module so
-        # `blueprint_render_model%` sees transitive `.olean.private`/`.olean.server`.
-        main_rest = strip_leading_comments(
-            (template_root / "ProjectTemplateMain.lean").read_text(encoding="utf-8")
-        )
-        self.assertIsNone(
-            re.match(r"^module(?:\s|$)", main_rest),
-            "project_template/ProjectTemplateMain.lean must stay non-module for capture visibility",
+            f"All Lean files under project_template/ (including ProjectTemplateMain.lean) must declare `module`: {non_modules}",
         )
 
 

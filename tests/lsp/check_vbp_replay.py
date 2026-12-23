@@ -373,7 +373,7 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
         'def main (args : List String) : IO UInt32 :=\n'
         '  Informal.PreviewManifest.blueprintMainWithPreviewData genDoc.toPart args\n'
         '    (extensionImpls := by exact extension_impls%)\n'
-        '    (model := genModel)\n'
+        '    (model? := some genModel)\n'
         f'-- replay-run: {run_tag}\n'
     )
     (gen_collision_dir / "BlueprintMain.lean").write_text(gen_src)
@@ -435,7 +435,7 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
         'def main (args : List String) : IO UInt32 :=\n'
         '  Informal.PreviewManifest.blueprintMainWithPreviewData looseDoc.toPart args\n'
         '    (extensionImpls := by exact extension_impls%)\n'
-        '    (model := looseModel)\n'
+        '    (model? := some looseModel)\n'
     )
     (loose_dir / "lakefile.toml").write_text(
         'name = "LooseDriver"\n'

@@ -226,7 +226,9 @@ statement judgment. Introducing `sorry` still prevents final completion.
 Explicitly selected proof content does change its binding.
 Evidence, current-review selections and evaluation state do not enter the binding.
 
-During `blueprint_render_model%`, a generated native declaration check can
+During render-model capture (`vbp build`'s out-of-`Main` capture via
+`Informal.writeRenderModelFromEnv`, or the internal/test `blueprint_render_model%`),
+a generated native declaration check can
 consume a fresh observation in the same checked environment without computing
 a reusable fingerprint. Capture first resolves the source inventory, policies
 and uses. If any other contract selects the object, including a review of a

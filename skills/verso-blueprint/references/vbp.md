@@ -53,12 +53,13 @@ Defaults:
 
 `discover` reports the Lake-backed package, generator entry point, generator module, generator source file, and default output paths. Fields ending in `Guess`, such as `topLevelBlueprintModuleGuess` and `chapterCandidateGuesses`, are convention-based hints for agents and may be null or incomplete. The JSON includes `"apiStability":"unstable"` and a `discoveryErrors` array. When Lake workspace discovery fails or no generator entry point can be found, package and generator fields are null and `discoveryErrors` explains why.
 
-`build` discovers the generator, then uses Lake's Lean-file runner to build its
-imports and execute it through Lean's interpreter:
-
-```bash
-lake lean <GeneratorMain>.lean -- --run <GeneratorMain>.lean --output <output>
-```
+`build` discovers the generator, prepares its imports in Lake, captures the
+project's `RenderModel` outside `*Main.lean` at `.private` visibility (so
+`*Main.lean` itself can use Lean's `module` system), writes the captured model
+to the private build stage, and runs the generator (using a matching native
+`lean_exe` binary when declared, or Lean's interpreter with `module` IR setup
+otherwise). Direct generator runs without `vbp build` must pass
+`--render-model <file>` (or supply `(model? := some ...)` in tests).
 
 `build --verbose` passes `--verbose` through to the generator run, enabling
 Blueprint generation phase progress. `build` resolves the final destination and

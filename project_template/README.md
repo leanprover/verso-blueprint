@@ -55,10 +55,11 @@ Key files:
   `{includeBlueprintModule}`.
 - `ProjectTemplate/Blueprint.lean`: Blueprint top-level file assembling
   chapters, `{blueprint_graph}`, and `{blueprint_summary}`.
-- `ProjectTemplateMain.lean`: minimal generator entry point (kept non-module
-  so whole-project capture sees transitive `.olean.private` and `.olean.server`
-  artifacts while all files under `ProjectTemplate/` use Lean's `module`
-  system).
+- `ProjectTemplateMain.lean`: minimal `module` generator entry point. All files
+  in the template (library, formalizations, chapters, and generator) use Lean's
+  `module` system; `lake exe vbp build` runs whole-project capture outside
+  `ProjectTemplateMain.lean` at `.private` visibility and hands the resulting
+  `RenderModel` to the generator at runtime.
 - `source/addition-source.pdf`: small committed source-document fixture for the
   addition chapter's source chip and preview.
 - `scripts/ci-pages.sh` and `.github/workflows/{blueprint-pages,pages}.yml`:

@@ -30,7 +30,7 @@ def main (args : List String) : IO UInt32 := do
         doc.text
         rest
         manualImpls
-        (model := doc.model)
+        (model? := some doc.model)
     | none =>
       IO.eprintln s!"unknown curated test blueprint `{slug}`"
       usage

@@ -1098,6 +1098,7 @@ end CanonicalSpellingFixture
     let (output, code) ← IO.FS.withIsolatedStreams <|
       Informal.PreviewManifest.blueprintMainWithPreviewData
         manualGraftMarginChaptersDoc.toPart [] manualImpls (config := config)
+        (model? := some blueprint_render_model%)
     unless code == 0 do
       throw <| IO.userError s!"Failed to render two-chapter margin graft fixture: {output}"
     let sourceHtml ← IO.FS.readFile (outDir / "html-multi" / "Source-Chapter" / "index.html")

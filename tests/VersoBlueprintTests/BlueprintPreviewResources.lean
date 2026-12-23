@@ -377,7 +377,7 @@ private def readFiles (root : System.FilePath) : IO EmittedFiles := do
     let (messages, code) ← IO.FS.withIsolatedStreams <|
       PreviewManifest.blueprintMainWithPreviewData text
         ["--external-markup-render", "none", "--verbose"] impls (config := cfg)
-        (extraSteps := [step]) (model := model)
+        (extraSteps := [step]) (model? := some model)
     unless code == 0 && (← renders.get) == 2 && (← seen.get) do
       throw <| IO.userError s!"{modeName}: code={code}, renders={← renders.get}: {messages}"
     unless hasSubstr messages "Finalized and serialized" && !(hasSubstr messages "stringify") do
@@ -411,7 +411,7 @@ private def readFiles (root : System.FilePath) : IO EmittedFiles := do
     let plain := { cfg with destination := root / s!"{modeName}-plain" }
     let (_, code) ← IO.FS.withIsolatedStreams <|
       PreviewManifest.blueprintMain text (extensionImpls := impls)
-        (options := []) (config := plain) (model := model)
+        (options := []) (config := plain) (model? := some model)
     unless code == 0 && (← renders.get) == 1 do
       throw <| IO.userError "Plain generation unexpectedly prepared preview resources"
     let plainSite := siteDirectory plain.toConfig mode
@@ -823,7 +823,7 @@ Fourth emitter group member.
   let plainCfg := { cfg with destination := root / "plain-custom" }
   let (_, plainCode) ← IO.FS.withIsolatedStreams <|
     PreviewManifest.blueprintMain part (extensionImpls := customImpls)
-      (options := []) (config := plainCfg) (model := model)
+      (options := []) (config := plainCfg) (model? := some model)
   unless plainCode == 0 do
     throw <| IO.userError s!"Plain custom-hook generation failed with exit code {plainCode}"
   for (rel, members, _) in pages do
@@ -833,7 +833,7 @@ Fourth emitter group member.
       throw <| IO.userError s!"Plain generation dropped custom Block.informal hook in {rel}"
   let ordinaryCfg := { cfg with destination := root / "prepared-ordinary" }
   let (_, ordCode) ← IO.FS.withIsolatedStreams <|
-    PreviewManifest.blueprintMainWithPreviewData part [] impls (config := ordinaryCfg) (model := model)
+    PreviewManifest.blueprintMainWithPreviewData part [] impls (config := ordinaryCfg) (model? := some model)
   unless ordCode == 0 do
     throw <| IO.userError s!"Prepared ordinary group generation failed with exit code {ordCode}"
   checkTables ordinaryCfg.destination false
@@ -864,7 +864,7 @@ Fourth emitter group member.
   let wrappedCfg := { cfg with destination := root / "prepared-discarded-first" }
   let (_, wrappedCode) ← IO.FS.withIsolatedStreams <|
     PreviewManifest.blueprintMainWithPreviewData wrappedPart [] hideOnceImpls
-      (config := wrappedCfg) (model := model)
+      (config := wrappedCfg) (model? := some model)
   unless wrappedCode == 0 do
     throw <| IO.userError s!"Prepared wrapped group generation failed with exit code {wrappedCode}"
   checkTables wrappedCfg.destination true

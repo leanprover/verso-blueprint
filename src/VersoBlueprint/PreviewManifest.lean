@@ -3166,20 +3166,47 @@ private def runWithOptions (parsed : Except String α) (run : α → IO UInt32) 
     IO.eprintln message
     return 2
 
-/-- Generate a document using semantic data captured after all generator imports. -/
+private def resolveRenderModel (explicit? : Option RenderModel)
+    (cliPath? : Option System.FilePath) (dest : System.FilePath) :
+    IO (Except String RenderModel) := do
+  if let some model := explicit? then
+    return .ok model
+  if let some path := cliPath? then
+    return ← RenderModel.fromJsonFile path
+  let canonicalDest ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath dest
+  match ← VersoBlueprint.OutputTransaction.generatorHandoff? canonicalDest with
+  | some handoff =>
+      match handoff.renderModelFile? with
+      | some path =>
+          RenderModel.fromJsonFile (System.FilePath.mk path)
+      | none =>
+          return .error "Blueprint route handoff does not specify a RenderModel file; rebuild with `lake exe vbp build` or pass `--render-model <file>`."
+  | none =>
+      return .error "No Blueprint RenderModel provided. Build with `lake exe vbp build`, pass `--render-model <file>`, or supply `(model? := some ...)` explicitly."
+
+/-- Generate a document using semantic data captured by `vbp build` or passed explicitly. -/
 def blueprintMain (text : Part Manual)
     (extensionImpls : ExtensionImpls := by exact extension_impls%)
     (options : List String)
     (config : RenderConfig := {})
     (extraSteps : List BlueprintExtraStep := [])
     (pdfOptions : PdfOptions := {})
-    (model : RenderModel := by exact blueprint_render_model%) : IO UInt32 :=
-  runWithOptions (parseRenderConfigOptions config options) fun cfg =>
-    blueprintMainCore text (model.withExtensions extensionImpls) (withBuildMetadataAssets cfg)
-      extraSteps pdfOptions none model.projectTexPreludeChunks
+    (model? : Option RenderModel := none) : IO UInt32 :=
+  runWithOptions (do
+    let (renderModelPath?, rest) ← parseRenderModelOption options
+    let cfg ← parseRenderConfigOptions config rest
+    return (renderModelPath?, cfg)) fun (renderModelPath?, cfg) => do
+    match ← resolveRenderModel model? renderModelPath? cfg.destination with
+    | .error message =>
+        IO.eprintln message
+        return 2
+    | .ok model =>
+        blueprintMainCore text (model.withExtensions extensionImpls) (withBuildMetadataAssets cfg)
+          extraSteps pdfOptions none model.projectTexPreludeChunks
 
 private structure PreviewOptions where
   config : RenderConfig
+  renderModelPath? : Option System.FilePath
   rosetta : RosettaReplayOptions
   externalMarkup : Informal.ExternalMarkupRender.Config
   pdf : PdfOptions
@@ -3189,6 +3216,7 @@ private structure PreviewOptions where
 selects one of the same two files prepared for a site. -/
 private def parsePreviewOptions (config : RenderConfig) (args : List String) :
     Except String PreviewOptions := do
+  let (renderModelPath?, args) ← parseRenderModelOption args
   let (rosetta, args) ← parseRosettaReplayOptions args
   let (externalMarkup, args) ← parseExternalMarkupRenderOptions {} args
   let (dump?, args) : Option (Files → Json) × List String :=
@@ -3199,7 +3227,7 @@ private def parsePreviewOptions (config : RenderConfig) (args : List String) :
     else (none, args)
   let (pdf, args) ← parsePdfOptions args
   let config ← parseRenderConfigOptions config args
-  return { config, rosetta, externalMarkup, pdf, dump? }
+  return { config, renderModelPath?, rosetta, externalMarkup, pdf, dump? }
 
 def blueprintMainWithPreviewData
     (text : Part Manual)
@@ -3207,7 +3235,7 @@ def blueprintMainWithPreviewData
     (extensionImpls : ExtensionImpls)
     (config : RenderConfig := {})
     (extraSteps : List BlueprintExtraStep := [])
-    (model : RenderModel := by exact blueprint_render_model%)
+    (model? : Option RenderModel := none)
     (rosettaSourceDirs : Array System.FilePath := #[])
     (rosettaPackageSrcDirs : Array (String × System.FilePath) := #[]) : IO UInt32 := do
   if options.contains helpFlag then
@@ -3217,6 +3245,11 @@ def blueprintMainWithPreviewData
     IO.println schemaString
     return 0
   runWithOptions (parsePreviewOptions config options) fun parsed => do
+    let model ← match ← resolveRenderModel model? parsed.renderModelPath? parsed.config.destination with
+      | .ok model => pure model
+      | .error message =>
+          IO.eprintln message
+          return 2
     let rosettaOptions := parsed.rosetta
     let (text, model) ← match rosettaOptions.bundle? with
       | none => pure (text, model)

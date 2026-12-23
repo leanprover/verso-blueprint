@@ -295,10 +295,16 @@ The same flow can be read as four contracts:
    store is persisted. Compiler version strings and provider implementation bytes
    are not mathematical review content.
 
-2. **Environment to traversal.**
-   `blueprintMain` and `blueprintMainWithPreviewData` capture a `RenderModel`
-   after the generator's imports. Capture serializes the runtime rendering
-   projection without carrying a Lean environment into the generator.
+2. **Environment to traversal (out-of-`Main` capture).**
+   `vbp build` captures a `RenderModel` outside `*Main.lean` by running
+   `Informal.writeRenderModelFromEnv` against the generator's parsed imports at
+   `OLeanLevel.private` (`.olean` + `.olean.server` + `.olean.private`) via Lake,
+   writing the serialized `RenderModel` JSON to the private `OutputTransaction`
+   staging area without quoting it into `*Main.lean`'s AST or requiring
+   `*Main.lean` to be non-module. `blueprintMain` and
+   `blueprintMainWithPreviewData` load that `RenderModel` at runtime from the
+   route handoff (or an explicit `--render-model <file>` / `(model? := some ...)`),
+   without carrying a Lean environment into the generator.
    The model initializes Verso's traversal state through a standard extension
    initializer, before visiting any chapter, title, or nested block.
 
@@ -503,7 +509,7 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Realization documents | Admission owns the ordered document keys and text. `Frontier.records` derives selections and shared UTF-8 payloads together from that registry. | Path-free selections on realizations and one `realizationDocuments` table in the render model, restricted to included nodes in the manifest | Offline readers and `vbp query realizations` derive byte counts and optionally inline text |
 | Original source documents | Preview-data emission from captured source provenance | `PreviewManifest.File.sourceDocuments` (`Informal.Source.Document`) | source provenance panels, grafts, browser runtime |
 | Project completion | `Assessment.Snapshot.completionItems` selects requests. `completionWithFrontier` exports counts and unfinished judgments together. | `Frontier.Snapshot` marks selected unfinished judgments on the project records. Coverage and correspondence each store one status shared by display and completion. `File.completion` and node counts also account for satisfied requests that offline readers cannot reconstruct. | CLI status and outstanding pages. The loader reconciles counts against the same fold used for queries. |
-| Native declaration checks and semantic fingerprints | Compiled Lean environment and realization capture | Replay observations carry full descriptors. Fresh rendering checks availability and computes descriptors for content selected by durable contracts, then exports outcomes only. | Assessment, review freshness and render model |
+| Native declaration checks and semantic fingerprints | Compiled Lean environment and out-of-`Main` realization capture (`vbp build` at `OLeanLevel.private`) | Replay observations carry full descriptors. Fresh rendering runs `Informal.writeRenderModelFromEnv` outside `*Main.lean`, checks availability and computes descriptors for content selected by durable contracts, and passes outcomes only to the generator via the staged `RenderModel` handoff. | Assessment, review freshness and render model |
 | Declaration snippets | Preview-data emission | content-hashed chunks in `-verso-data/snippets/`, stored through `declSnippetStore` | browser runtime and deck export. During generation, native panels and manifest validation share an index of the decoded chunks. Same-document grafts can look up individual chunks in the traversal state |
 | Typed preview bodies | Preview-data emission | content-hashed chunks in `-verso-data/bodies/`, stored through `previewBodyStore` | browser typed popups, grafts, Slides |
 | VIR program and runtime | `VersoBlueprintVir.resources.forSite` | `-verso-data/vir/<content id>.virres` and the runtime directory `-verso-data/vir/<content id>/` | browser runtime |

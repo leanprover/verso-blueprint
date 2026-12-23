@@ -154,7 +154,7 @@ lean_lib VersoBlueprintRuntime where
 -- so Lake assigns them outside the precompiled core library.
 lean_lib VersoBlueprintLakeWorkspace where
   srcDir := "src"
-  roots := #[`VersoBlueprint.LakeWorkspace, `VersoBlueprint.VbpMain]
+  roots := #[`VersoBlueprint.LakeWorkspace, `VersoBlueprint.LakeCapture, `VersoBlueprint.VbpMain]
 
 -- Optional live Rosetta analysis runner; kept after `VersoBlueprint` so Lake
 -- assigns it outside the core library and neither core chapters nor offline replay import it.

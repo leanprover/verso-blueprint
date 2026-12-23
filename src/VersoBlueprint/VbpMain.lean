@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprint.LakeWorkspace
+public import VersoBlueprint.LakeCapture
 public import VersoBlueprint.Vbp
 public import VersoBlueprint.OutputTransaction
 public import VersoBlueprint.OutputTransaction.Handoff
@@ -57,6 +58,10 @@ private def buildOptionLines : List String := [
   "--verbose           Show Blueprint generation phase progress",
   "--serve             Serve the generated html-multi directory after build",
   "--port <n>          Serve on a fixed TCP port; requires --serve",
+  "--with-html-single  Emit single-page HTML output",
+  "--without-html-single  Skip single-page HTML output",
+  "--with-html-multi   Emit multi-page HTML output",
+  "--without-html-multi  Skip multi-page HTML output",
   "--rosetta-bundle <file>  Replay a saved Rosetta analysis bundle into the built site"
 ]
 
@@ -158,11 +163,13 @@ private structure GeneratorContext where
   generatorFile : FilePath
 
 private def lineImportModule? (line : String) : Option String :=
-  let line := line.trimAscii.toString
-  if line.startsWith "import " then
-    firstToken? ((line.drop "import ".length).toString)
-  else
-    none
+  let tokens := line.trimAscii.toString.splitOn " " |>.filter (!·.isEmpty)
+  let rec afterImport : List String → Option String
+    | "public" :: rest | "meta" :: rest => afterImport rest
+    | "import" :: "all" :: mod :: _ => some mod
+    | "import" :: mod :: _ => some mod
+    | _ => none
+  afterImport tokens
 
 private def docModule? (text : String) : Option String :=
   text.splitOn "\n" |>.findSome? fun line =>
@@ -293,6 +300,7 @@ structure BuildOptions where
   verbose : Bool := false
   serve : Bool := false
   port? : Option Nat := none
+  htmlFlags : Array String := #[]
   rosettaBundle? : Option FilePath := none
 
 private def maxTcpPort : Nat := 65535
@@ -359,6 +367,11 @@ private partial def parseBuildOptionsCore : List String → BuildOptions → Exc
         match arg, args with
         | "--verbose", args => parseBuildOptionsCore args { opts with verbose := true }
         | "--serve", args => parseBuildOptionsCore args { opts with serve := true }
+        | "--with-html-single", args
+        | "--without-html-single", args
+        | "--with-html-multi", args
+        | "--without-html-multi", args =>
+            parseBuildOptionsCore args { opts with htmlFlags := opts.htmlFlags.push arg }
         | "--port", raw :: args =>
             match parseTcpPort raw with
             | .ok port => parseBuildOptionsCore args { opts with port? := some port }
@@ -429,12 +442,15 @@ behind `lake lean`; it builds the generator's imports, constructs the required
 module setup, and loads package native libraries while reusing the workspace
 that VBP already loaded for project discovery.
 -/
-def generatorLeanArgs (generatorFile output : FilePath) (verbose : Bool) : Array String :=
-  let args := #["--run", generatorFile.toString, "--output", output.toString]
+def generatorRunArgs (output : FilePath) (verbose : Bool) : Array String :=
+  let args := #["--output", output.toString]
   if verbose then
     args ++ #["--verbose"]
   else
     args
+
+def generatorLeanArgs (generatorFile output : FilePath) (verbose : Bool) : Array String :=
+  #["--run", generatorFile.toString] ++ generatorRunArgs output verbose
 
 private def pdfGeneratorArgs (opts : BuildOptions) : Array String :=
   let args := if opts.pdf then #[Informal.PreviewManifest.pdfFlag] else #[]
@@ -446,9 +462,9 @@ private def pdfGeneratorArgs (opts : BuildOptions) : Array String :=
   | some runs => args ++ #[Informal.PreviewManifest.pdfRunsFlag, toString runs]
   | none => args
 
-private def prepareGeneratorCommand
-    (context : GeneratorContext) (opts : BuildOptions) : IO IO.Process.SpawnArgs := do
-  let args := generatorLeanArgs context.generatorFile opts.output opts.verbose ++ pdfGeneratorArgs opts
+private def prepareBuildCommands
+    (context : GeneratorContext) (opts : BuildOptions) : IO VersoBlueprint.LakeCapture.PreparedBuild := do
+  let args := generatorRunArgs opts.output opts.verbose ++ opts.htmlFlags ++ pdfGeneratorArgs opts
   let args ← match opts.rosettaBundle? with
     | some bundle => do
         let mut extra := #[Informal.PreviewManifest.rosettaBundleFlag, bundle.toString]
@@ -459,8 +475,23 @@ private def prepareGeneratorCommand
           extra := extra ++ #[Informal.PreviewManifest.rosettaPackageTargetFlag, (toJson target).compress]
         pure (args ++ extra)
     | none => pure args
-  context.workspace.runBuild do
-    Lake.prepareLeanCommand context.generatorFile args
+  VersoBlueprint.LakeCapture.prepareBuildCommands context.workspace context.generatorFile args
+
+private def runPreparedCapture
+    (generatorFile : FilePath) (spawnArgs : IO.Process.SpawnArgs)
+    (renderModelFile : FilePath) : IO UInt32 := do
+  try
+    let child ← IO.Process.spawn {
+      spawnArgs with
+        env := spawnArgs.env ++ #[("VBP_CAPTURE_OUTPUT_FILE", some renderModelFile.toString)]
+    }
+    let code ← child.wait
+    unless code == 0 do
+      IO.eprintln s!"vbp build: Blueprint capture failed with exit code {code}: {generatorFile}"
+    pure code
+  catch err =>
+    IO.eprintln s!"vbp build: Blueprint capture failed: {err}"
+    pure 1
 
 private def runPreparedGenerator
     (generatorFile : FilePath) (spawnArgs : IO.Process.SpawnArgs)
@@ -533,15 +564,29 @@ def build (args : List String) : IO UInt32 := do
               try
                 let canonicalOutput ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath opts.output
                 let code ← VersoBlueprint.OutputTransaction.run canonicalOutput fun stage => do
-                  -- Build generator imports before acquiring the destination lock.
-                  let spawnArgs ← try
-                      prepareGeneratorCommand context { opts with output := stage }
+                  -- Build capture and generator prerequisites before acquiring the destination lock.
+                  let prepared ← try
+                      prepareBuildCommands context { opts with output := stage }
                     catch error =>
                       IO.eprintln s!"vbp build: generator run failed: {error}"
                       return pure 1
                   return do
-                    let env ← VersoBlueprint.OutputTransaction.handoffEnv canonicalOutput stage context.workspace.root.dir
-                    runPreparedGenerator context.generatorFile spawnArgs #[env]
+                    try
+                      let some stageParent := stage.parent
+                        | throw <| IO.userError s!"Invalid stage {stage}"
+                      let renderModelFile? ← match prepared.captureSpawnArgs? with
+                        | some captureSpawnArgs => do
+                            let renderModelFile := stageParent / "render-model.json"
+                            let captureCode ← runPreparedCapture context.generatorFile captureSpawnArgs renderModelFile
+                            if captureCode != 0 then
+                              return captureCode
+                            pure (some renderModelFile)
+                        | none => pure none
+                      let env ← VersoBlueprint.OutputTransaction.handoffEnv canonicalOutput stage
+                        context.workspace.root.dir (renderModelFile? := renderModelFile?)
+                      runPreparedGenerator context.generatorFile prepared.generatorSpawnArgs #[env]
+                    finally
+                      VersoBlueprint.LakeCapture.cleanupTempFiles prepared.tempFiles
                 pure (canonicalOutput, code)
               catch err =>
                 IO.eprintln s!"vbp build: {err.toString}"

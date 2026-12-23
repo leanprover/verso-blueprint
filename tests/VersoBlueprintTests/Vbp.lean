@@ -1175,11 +1175,12 @@ and never through itself. -/
 #guard_msgs in
 #eval
   show Bool from
-    match VersoBlueprint.Vbp.Main.parseBuildOptions ["--output", "_out/custom", "--serve", "--port", "8080"] {} with
+    match VersoBlueprint.Vbp.Main.parseBuildOptions ["--output", "_out/custom", "--serve", "--port", "8080", "--with-html-single", "--without-html-multi"] {} with
     | .ok opts =>
         opts.output.toString == "_out/custom" &&
           opts.serve &&
-          opts.port? == some 8080
+          opts.port? == some 8080 &&
+          opts.htmlFlags == #["--with-html-single", "--without-html-multi"]
     | .error _ => false
 
 /-- info: true -/
@@ -1411,7 +1412,7 @@ open Verso Genre Manual in
   let config : Verso.Genre.Manual.RenderConfig := {
     destination := site, htmlDepth := 2, emitHtmlSingle := .no, features := {} }
   let generate text := Informal.PreviewManifest.blueprintMainWithPreviewData text []
-    (by exact extension_impls%) (config := config)
+    (by exact extension_impls%) (config := config) (model? := some blueprint_render_model%)
   let (_, code) ← IO.FS.withIsolatedStreams <|
     generate originalRouteDoc.toPart
   unless code == 0 do throw <| IO.userError "Initial route fixture failed to render"
@@ -1590,7 +1591,7 @@ open Verso Genre Manual in
     destination := site7, htmlDepth := 2, emitHtmlSingle := .no, features := {} }
   let generate (config : RenderConfig) := IO.FS.withIsolatedStreams <|
     Informal.PreviewManifest.blueprintMainWithPreviewData originalRouteDoc.toPart []
-      (by exact extension_impls%) (config := config)
+      (by exact extension_impls%) (config := config) (model? := some blueprint_render_model%)
   let (_, single) ← generate { cfg with emitHtmlSingle := .immediately, emitHtmlMulti := .no }
   let refused ← try
       discard <| generate cfg
@@ -1608,9 +1609,11 @@ open VersoBlueprint.OutputTransaction in
   let site := root / "site"
   IO.FS.createDirAll root
   discard <| VersoBlueprint.OutputTransaction.run site fun stage => pure do
-    let (_, path) ← handoffEnv site stage root
+    let modelFile := root / "render-model.json"
+    let (_, path) ← handoffEnv site stage root (renderModelFile? := some modelFile)
     let some h ← readHandoff? stage path | throw <| IO.userError "Missing output handoff"
-    unless h.lockedDestination == site.toString && h.workspaceRoot == root.toString do
+    unless h.lockedDestination == site.toString && h.workspaceRoot == root.toString &&
+        h.renderModelFile? == some modelFile.toString do
       throw <| IO.userError "Output handoff roundtrip mismatch"
     IO.FS.createDir (stage / "html-single")
     IO.FS.writeFile (stage / "html-single" / "result") "ok"
@@ -1675,7 +1678,8 @@ open Verso Genre Manual in
     let config : Verso.Genre.Manual.RenderConfig := {
       destination := site, emitHtmlSingle := .no, features := {} }
     let (output, code) ← IO.FS.withIsolatedStreams <|
-      Informal.PreviewManifest.blueprintMainWithPreviewData doc [] (by exact extension_impls%) (config := config)
+      Informal.PreviewManifest.blueprintMainWithPreviewData doc [] (by exact extension_impls%)
+        (config := config) (model? := some blueprint_render_model%)
     unless code == 0 do throw <| IO.userError s!"Could not generate included node fixture: {output}"
     let manifest ← VersoBlueprint.Vbp.readManifestForSite site
     let some row := manifest.findNodeRow? "query-bodyless"
@@ -2058,7 +2062,8 @@ open Verso Genre Manual in
   let config : Verso.Genre.Manual.RenderConfig := {
     destination := site, emitHtmlSingle := .no, features := {} }
   let (output, code) ← IO.FS.withIsolatedStreams <|
-    Informal.PreviewManifest.blueprintMainWithPreviewData liveAuditRenderedDoc.toPart [] (by exact extension_impls%) (config := config)
+    Informal.PreviewManifest.blueprintMainWithPreviewData liveAuditRenderedDoc.toPart []
+      (by exact extension_impls%) (config := config) (model? := some blueprint_render_model%)
   unless code == 0 do
     throw <| IO.userError s!"Could not generate live audit site: {output}"
   let manifest ← VersoBlueprint.Vbp.readManifestForSite site
@@ -3849,6 +3854,10 @@ end TypedFrontier
   unless VersoBlueprint.Vbp.Main.topLevelBlueprintModuleFromSource?
         "import VersoBlueprint\nimport Blueprint\ndef main := blueprintMain\n" == some "Blueprint" &&
       VersoBlueprint.Vbp.Main.topLevelBlueprintModuleFromSource?
+        "module\npublic import Foo.Blueprint\npublic def main := blueprintMain\n" == some "Foo.Blueprint" &&
+      VersoBlueprint.Vbp.Main.topLevelBlueprintModuleFromSource?
+        "module\nmeta import all Bar.Blueprint\npublic def main := blueprintMain\n" == some "Bar.Blueprint" &&
+      VersoBlueprint.Vbp.Main.topLevelBlueprintModuleFromSource?
         "import Foo.Blueprint\ndef main := blueprintMain\n" == some "Foo.Blueprint" &&
       VersoBlueprint.Vbp.Main.topLevelBlueprintModuleFromSource?
         "import Blueprint\ndef main := blueprintMain (%doc Custom.Manual)\n" == some "Custom.Manual" &&
@@ -4580,7 +4589,7 @@ open Verso Genre Manual Informal VersoBlueprintTests.Blueprint.Support in
     let site ← freshVbpFixtureRoot
     let config : RenderConfig := { destination := site, emitHtmlSingle := .no, features := {} }
     let (messages, code) ← IO.FS.withIsolatedStreams <|
-      PreviewManifest.blueprintMainWithPreviewData doc [] (by exact extension_impls%) (config := config) (model := nativeEvidenceModel)
+      PreviewManifest.blueprintMainWithPreviewData doc [] (by exact extension_impls%) (config := config) (model? := some nativeEvidenceModel)
     unless code == 0 do throw <| IO.userError s!"Could not generate the native evidence fixture: {messages}"
     let manifest ← VersoBlueprint.Vbp.readManifestForSite site
     let readCard (node : String) (role : Name) (standing : Validation.Standing) := do
@@ -4695,7 +4704,7 @@ open Verso Genre Manual Informal in
   let config : RenderConfig := { destination := site, emitHtmlSingle := .no, features := {} }
   let (messages, code) ← IO.FS.withIsolatedStreams <|
     PreviewManifest.blueprintMainWithPreviewData labelAddressDoc.toPart []
-      (by exact extension_impls%) (config := config) (model := labelAddressModel)
+      (by exact extension_impls%) (config := config) (model? := some labelAddressModel)
   unless code == 0 do
     throw <| IO.userError s!"Could not generate label-addressing fixture: {messages}"
   let manifest ← VersoBlueprint.Vbp.readManifestForSite site

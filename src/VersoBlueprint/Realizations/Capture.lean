@@ -930,6 +930,16 @@ def observe (p : Plan) (readFile : System.FilePath → IO String := IO.FS.readFi
     TermElabM (Except (Array Diagnostic) Observations) :=
   observeCore p readFile none
 
+/-- Internal render hook returning serialized output. Both callbacks are trusted.
+They must not save the facts or expose transient bindings as replayable evidence.
+Use `observe` or `collect` for reusable observations or standalone inventories. -/
+def projectRendered (raw : Raw)
+    (demand : Facts → Except (Array Diagnostic) (Std.HashSet ObjectKey))
+    (render : Facts → CaptureM String) : CaptureM String := do
+  let p := plan raw
+  let answers ← ExceptT.mk (observeCore p IO.FS.readFile (some demand))
+  render (← full (replay p answers))
+
 /-- Internal render hook. Both callbacks are trusted. They must not save the
 facts or embed transient bindings in the term. Use `observe` or `collect` for
 reusable observations or standalone inventories with full descriptors. -/

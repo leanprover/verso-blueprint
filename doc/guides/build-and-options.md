@@ -12,6 +12,8 @@ defines the generator `main`, such as `ProjectTemplateMain.lean`.
 Minimal example:
 
 ```lean
+module
+
 import VersoManual
 import VersoBlueprint.PreviewManifest
 import ProjectTemplate.Blueprint
@@ -19,7 +21,7 @@ import ProjectTemplate.Blueprint
 open Verso Doc
 open Verso.Genre Manual
 
-def main (args : List String) : IO UInt32 :=
+public def main (args : List String) : IO UInt32 :=
   Informal.PreviewManifest.blueprintMainWithPreviewData
     (%doc ProjectTemplate.Blueprint)
     args
@@ -64,10 +66,15 @@ lake exe vbp query [--site <dir>] <selector>
   beginning with `-` with `./`. Argument errors exit with code 2 before loading
   the project or generated data.
 
-`build` discovers the generator and uses Lake to build its imports. It gives the
-generator a fresh output directory and publishes the result only after the
-generator exits successfully. A failed rebuild leaves the last successful site
-available, including when a project check fails after rendering. Only requested
+`build` discovers the generator, runs out-of-`Main` whole-project Blueprint
+capture at `.private` visibility through Lake (writing the captured
+`RenderModel` to the private staging area), and then invokes the generator
+(building and running a matching `lean_exe` natively when declared, or running
+the generator file via Lean's interpreter). It gives the
+generator a fresh output directory and publishes the result only after both
+capture and the generator exit successfully. A failed rebuild leaves the last
+successful site available, including when capture fails or a project check fails
+after rendering. Only requested
 formats change. The generator stages output in the nearest existing parent
 directory and uses renames to publish it. That directory must be writable and
 on the same filesystem as the destination, with enough space for both copies.

@@ -39,10 +39,21 @@ deriving Inhabited, FromJson, ToJson
 def RenderModel.projectTexPrelude (model : RenderModel) : String :=
   Macros.joinChunks model.projectTexPreludeChunks
 
+def RenderModel.fromJsonString (serialized : String) : Except String RenderModel :=
+  Json.parse serialized >>= fromJson?
+
 def RenderModel.fromJsonString! (serialized : String) : RenderModel :=
-  match Json.parse serialized >>= fromJson? with
+  match RenderModel.fromJsonString serialized with
   | .error error => panic! s!"Invalid Blueprint render model: {error}"
   | .ok model => model
+
+def RenderModel.fromJsonFile (path : System.FilePath) : IO (Except String RenderModel) := do
+  try
+    let serialized ← IO.FS.readFile path
+    return (RenderModel.fromJsonString serialized).mapError fun err =>
+      s!"Invalid Blueprint render model at '{path}': {err}"
+  catch err =>
+    return .error s!"Could not read Blueprint render model at '{path}': {err}"
 
 def RenderModel.resolveStatementBlocks? (model : RenderModel) (ref : StatementBlocksRef) :
     Option Realizations.Capture.PreparedBlocks :=

@@ -28,3 +28,4 @@ def main (args : List String) : IO UInt32 :=
     externalMarkdownLeanRunDoc.toPart
     args
     (extensionImpls := by exact extension_impls%)
+    (model? := some blueprint_render_model%)

@@ -209,6 +209,25 @@ def parseRosettaReplayOptions (args : List String) :
     throw s!"{rosettaSourceDirFlag}, {rosettaPackageSrcDirFlag}, and {rosettaPackageTargetFlag} require {rosettaBundleFlag}"
   return (opts, rest)
 
+def renderModelFlag : String := "--render-model"
+
+private partial def parseRenderModelOptionCore :
+    List String → Option System.FilePath → List String →
+    Except String (Option System.FilePath × List String)
+  | [], path?, rest => .ok (path?, rest.reverse)
+  | flag :: args, path?, rest => do
+      if flag == renderModelFlag then
+        if path?.isSome then
+          throw s!"{renderModelFlag} may only be given once"
+        let (file, more) ← parseFlagFilename renderModelFlag args
+        parseRenderModelOptionCore more (some file) rest
+      else
+        parseRenderModelOptionCore args path? (flag :: rest)
+
+def parseRenderModelOption (args : List String) :
+    Except String (Option System.FilePath × List String) :=
+  parseRenderModelOptionCore args none []
+
 def dumpSchemaFlag : String := "--dump-schema"
 def dumpManifestFlag : String := "--dump-manifest"
 def dumpHtmlCacheFlag : String := "--dump-html-cache"
@@ -216,6 +235,7 @@ def helpFlag : String := "--help"
 
 def helpText : String := String.intercalate "\n" [
   "Blueprint manifest/cache options:",
+  s!"  {renderModelFlag} <file>  Read the captured Blueprint RenderModel JSON from <file> (supplied automatically by `lake exe vbp build`).",
   s!"  {dumpSchemaFlag}       Print the semantic manifest JSON Schema and exit.",
   s!"  {dumpManifestFlag}     Print the generated semantic manifest JSON and exit.",
   s!"  {dumpHtmlCacheFlag}  Print the generated rendered-fragment cache JSON and exit.",

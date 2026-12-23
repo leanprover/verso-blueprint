@@ -61,7 +61,7 @@ private def render (bundlePath output kind : String) : IO UInt32 := do
     let doc := if kind == "blueprint" then RosettaDocs.blueprintDocument else RosettaDocs.graftedBlueprintDocument
     Informal.PreviewManifest.blueprintMainWithPreviewData doc.text
       (arguments ++ ["--rosetta-bundle", bundlePath])
-      (extensionImpls := by exact extension_impls%) (model := doc.model)
+      (extensionImpls := by exact extension_impls%) (model? := some doc.model)
       (rosettaSourceDirs := #["tests"])
   | "plain" =>
     let bundle ← IO.ofExcept (← loadRosettaBundle bundlePath)
@@ -85,7 +85,7 @@ def main (args : List String) : IO UInt32 := do
     let document := RosettaDocs.blueprintDocument
     Informal.PreviewManifest.blueprintMainWithPreviewData document.text
       ["--output", output, "--with-html-single", "--without-html-multi", "--with-tex"]
-      (extensionImpls := by exact extension_impls%) (model := document.model)
+      (extensionImpls := by exact extension_impls%) (model? := some document.model)
   | ["check", bundlePath] =>
     let bundle ← IO.ofExcept (← loadRosettaBundle bundlePath)
     let requestPlan ← requests

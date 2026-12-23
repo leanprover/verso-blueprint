@@ -343,7 +343,7 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
     emitHtmlSingle := .immediately
     emitHtmlMulti := .no }
   let (messages, code) ← IO.FS.withIsolatedStreams <|
-    PreviewManifest.blueprintMainWithPreviewData siteNodeDoc.toPart [] impls (config := config) (model := model)
+    PreviewManifest.blueprintMainWithPreviewData siteNodeDoc.toPart [] impls (config := config) (model? := some model)
   unless code == 0 do
     throw <| IO.userError s!"Site node generation failed: {messages}"
   let path := output / "html-single" / "-verso-data"

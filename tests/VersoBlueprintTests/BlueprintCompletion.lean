@@ -170,7 +170,7 @@ run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
   let config : RenderConfig := { destination := output, emitHtmlSingle := .no, features := {} }
   let (messages, code) ← IO.FS.withIsolatedStreams <|
     PreviewManifest.blueprintMainWithPreviewData book.toPart [] (by exact extension_impls%)
-      (config := config) (model := model)
+      (config := config) (model? := some model)
   unless code == 0 do throw <| IO.userError s!"Could not render the port: {messages}"
   let site ← VersoBlueprint.Vbp.readManifestForSite output
   let index := site.index
@@ -198,7 +198,7 @@ run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
   let cfg := { config with destination := output / "excerpt" }
   let (messages, code) ← IO.FS.withIsolatedStreams <|
     PreviewManifest.blueprintMainWithPreviewData excerpt [] (by exact extension_impls%)
-      (config := cfg) (model := model)
+      (config := cfg) (model? := some model)
   unless code == 0 do throw <| IO.userError s!"Could not render the excerpt: {messages}"
   let partialSite ← VersoBlueprint.Vbp.readManifestForSite cfg.destination
   unless partialSite.nodes.map (·.label) == #[`A] &&

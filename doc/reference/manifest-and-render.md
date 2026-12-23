@@ -41,9 +41,13 @@ In practice:
 - keep the manifest and cache from the same generated site; keys are shared,
   but the rendered HTML is not a portable semantic source
 
-Generator-side data flow is capture, traversal, then rendering and private site data.
-`blueprintMain` and `blueprintMainWithPreviewData` automatically capture an
-`Informal.RenderModel` after the generator's imports. Compiled chapter blocks
+Generator-side data flow is out-of-`Main` capture (`lake exe vbp build`),
+traversal, then rendering and private site data. `vbp build` captures an
+`Informal.RenderModel` from the generator's imports at `.private` visibility
+and hands the serialized model file to `blueprintMain` /
+`blueprintMainWithPreviewData` at runtime (or callers can pass `--render-model
+<file>` or `(model? := some ...)` explicitly; invoking a generator without any
+model fails loudly with exit code 2). Compiled chapter blocks
 contain `BlockOccurrence` values with a label, statement/proof facet, source location,
 presentation settings and an optional reference to the directive's authored prose.
 Inline references contain only their label. The generator resolves node metadata
@@ -66,7 +70,7 @@ def projectDocument : Informal.BlueprintDocument :=
 def generateBlueprint (document : Informal.BlueprintDocument) (args : List String)
     (impls : Verso.Genre.Manual.ExtensionImpls) : IO UInt32 :=
   Informal.PreviewManifest.blueprintMainWithPreviewData document.text args impls
-    (model := document.model)
+    (model? := some document.model)
 ```
 
 Direct Verso callers use `document.model.withExtensions impls` for traversal,

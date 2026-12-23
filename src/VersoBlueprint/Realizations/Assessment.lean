@@ -51,6 +51,20 @@ def run : TermElabM (Except (Array Diagnostic) Snapshot) := do
     assess started (← ExceptT.mk (collect raw)) policies
   action.run
 
+/-- Plan and assess under the same policies, returning serialized render data
+without quoting it into an elaborated term. The trusted render callback must
+not retain the snapshot or expose its temporary bindings as replay evidence. -/
+def renderToString (render : Snapshot → TermElabM String) : TermElabM String := do
+  let action : CaptureM String := do
+    let (raw, policies) ← configured
+    let started ← IO.monoMsNow
+    projectRendered raw (Elaboration.renderDemand · policies) fun facts => do
+      let snapshot ← assess started facts policies
+      liftM (render snapshot)
+  match ← action.run with
+  | .ok rendered => return rendered
+  | .error issues => throwError m!"Cannot capture Blueprint realization state: {repr issues}"
+
 /-- Plan and assess under the same policies. The trusted render callback
 must not retain the snapshot or quote its temporary bindings in the returned
 term. Use `run` for reusable evidence. -/

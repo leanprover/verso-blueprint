@@ -79,4 +79,4 @@ def main (args : List String) : IO UInt32 :=
   let off := args.contains "--policies-off"
   Informal.PreviewManifest.blueprintMainWithPreviewData
     frontierDoc.toPart (args.filter (· != "--policies-off")) (extensionImpls := by exact extension_impls%)
-    (model := if off then withoutPolicies else withPolicies)
+    (model? := some (if off then withoutPolicies else withPolicies))

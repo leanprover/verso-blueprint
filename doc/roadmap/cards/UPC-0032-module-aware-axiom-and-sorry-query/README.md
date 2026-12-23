@@ -4,7 +4,7 @@ Status: open
 Kind: upstream-api
 Priority: high
 Origin: upstream-lean
-Last reviewed: 2026-12-06
+Last reviewed: 2026-12-23
 Owner: none
 Issue: none linked
 PR: none linked
@@ -34,6 +34,23 @@ Confirmed directly across:
 
 ## Preliminary Analysis
 
+- **Upstream Lean 4 `master` update (Dec 2026 — PRs `#15556` and `#17137`):**
+  Lean core deliberately **removed `exportedAxiomsExt` from `.olean` files**
+  (`#15556`) so proof axiom changes do not invalidate downstream `.olean`
+  builds, and made `Lean.collectAxioms` error by default on unloaded imported
+  bodies (`#17137`, returning `CollectedAxioms { axioms, unresolved }`). For
+  display-only editor queries (`onUnresolved := .interactive`), Lean invokes
+  `lake collect-axioms` as an external process that loads `.olean.private`
+  (`importModules ... (level := .private) (loadExts := false)`).
+  - This confirms Blueprint's out-of-`Main.lean` `.private`-level capture
+    architecture (`vbp build` capturing outside `module` elaboration) aligns
+    with upstream Lean's module-system model.
+  - Once Blueprint bumps to a toolchain containing `#15556`/`#17137`,
+    `Lean.collectAxiomsCore` directly provides `{ axioms, unresolved }`
+    coverage reporting (removing most of `SorryAnalysis.lean`'s custom
+    body-access/coverage machinery), though Blueprint still needs
+    `.olean.private` + `.olean.server` at capture time for semantic
+    fingerprinting, `autoDeps`, `declarationRangesExt`, and docstrings.
 - Blueprint's verification contract requires distinguishing: (a) completely inspected declarations with zero `sorryAx` and only standard axioms, (b) declarations with a direct or transitive `sorryAx`, (c) genuine non-standard axioms, and (d) declarations whose transitive closure crosses a body-hidden module boundary (unverified/incomplete coverage).
 - `Lean.collectAxioms` returns only an `Array Name` of axioms with no coverage status, and callers inspecting `ConstantInfo` directly see `.axiomInfo` for body-hidden theorems/defs/opaques unless they explicitly consult `Lean.getOriginalConstKind?`.
 - Caching transitive inspection across many declarations in a single `Environment` also currently relies on `unsafe ptrEq` on `Environment` (`ProvedStatus.lean`, `Validation/Semantic.lean:161`) because `Environment` exposes no cheap identity/generation key.

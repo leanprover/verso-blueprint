@@ -131,16 +131,15 @@ file layout. The starter modules illustrate the core authoring patterns:
   document combining `{include}`, `{includeBlueprintModule}`,
   `{blueprint_graph}`, and `{blueprint_summary}`.
 - [ProjectTemplateMain.lean](../project_template/ProjectTemplateMain.lean):
-  minimal `main` entry point calling
+  minimal `module` `main` entry point calling
   `Informal.PreviewManifest.blueprintMainWithPreviewData`. All library,
-  formalization, and chapter files under `ProjectTemplate/` use Lean's `module`
-  system, while `ProjectTemplateMain.lean` intentionally stays a non-module
-  entry point so whole-project Blueprint capture receives transitive
-  `.olean.private` and `.olean.server` artifacts (proof/definition bodies,
-  declaration source ranges, and compiled docstrings).
+  formalization, chapter, and generator files in the template use Lean's
+  `module` system; `lake exe vbp build` captures the project `RenderModel`
+  outside `ProjectTemplateMain.lean` using `.olean.private` and `.olean.server`
+  artifacts, then passes it to the generator at runtime.
 
-For low-level debugging without `vbp`, you can invoke the generator directly
-via `lake lean ProjectTemplateMain.lean -- --run ProjectTemplateMain.lean --output _out/site`.
+For low-level debugging with an explicit captured model JSON, you can pass
+`--render-model <file>` directly to a generator binary or `lean --run` call.
 
 ## 6. Adapt the template to your project
 

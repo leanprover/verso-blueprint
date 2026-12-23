@@ -162,7 +162,7 @@ private def usesSharedMathNode (json : String) : Bool :=
     let (messages, code) ← IO.FS.withIsolatedStreams <| PreviewManifest.blueprintMain text
       (extensionImpls := impls)
       (options := ["--output", out.toString, "--without-html-single", "--without-html-multi"])
-      (config := { emitTeX := true }) (model := model)
+      (config := { emitTeX := true }) (model? := some model)
     unless code == 0 do throw <| IO.userError messages
     let tex ← IO.FS.readFile (out / "tex" / "main.tex")
     let preamble := TeX.withStandardMathFallbacks model.projectTexPrelude ++ "\n% End Blueprint TeX prelude"
@@ -410,7 +410,7 @@ private def lualatexAvailable : IO Bool := do
       let (messages, code) ← IO.FS.withIsolatedStreams <| PreviewManifest.blueprintMain text
         (extensionImpls := extension_impls%)
         (options := ["--output", out.toString, "--without-html-single", "--without-html-multi"])
-        (config := { emitTeX := true }) (model := caseModel)
+        (config := { emitTeX := true }) (model? := some caseModel)
         (pdfOptions := { enabled := pdfEnabled, runs := 1 })
       unless code == 0 do throw <| IO.userError messages
       let tex ← IO.FS.readFile (out / "tex" / "main.tex")
@@ -448,7 +448,7 @@ private def lualatexAvailable : IO Bool := do
     let (messages, code) ← IO.FS.withIsolatedStreams <| PreviewManifest.blueprintMain docstringImages.toPart
       (extensionImpls := impls) (options := ["--output", out.toString, "--without-html-single", "--without-html-multi"])
       (config := { emitTeX := true, extraFilesTeX := [(swatch, "swatch.png")] })
-      (model := model) (pdfOptions := { enabled := pdfEnabled, runs := 1 })
+      (model? := some model) (pdfOptions := { enabled := pdfEnabled, runs := 1 })
     unless code == 0 do throw <| IO.userError messages
     let tex ← IO.FS.readFile (out / "tex" / "main.tex")
     unless (← IO.FS.readBinFile (out / "tex" / "swatch.png")) == pngBytes &&

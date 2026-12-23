@@ -24,8 +24,8 @@ open Verso.Genre.Manual
 
 namespace Informal
 
-private def elabRenderModel (externalDeclSnippets : DeclSnippet.RenderExternalDeclSnippets)
-    (snapshot : Realizations.Assessment.Snapshot) : Lean.Elab.Term.TermElabM Expr := do
+private def serializeRenderModel (externalDeclSnippets : DeclSnippet.RenderExternalDeclSnippets)
+    (snapshot : Realizations.Assessment.Snapshot) : Lean.Elab.Term.TermElabM String := do
   let env ← getEnv
   let state := Environment.informalExt.getState env
   let (completion, frontier, realizationDocuments) := snapshot.completionWithFrontier
@@ -83,14 +83,36 @@ private def elabRenderModel (externalDeclSnippets : DeclSnippet.RenderExternalDe
     docstringBlocks := snapshot.renderDocstringBlocks
     externalDeclSnippets
     projectTexPreludeChunks }
-  let serialized := (toJson model).compress
-  Lean.Elab.Term.elabTerm (← `(RenderModel.fromJsonString! $(quote serialized))) none
+  return (toJson model).compress
 
-/-- Capture runtime data without carrying a Lean environment into the generator. -/
-elab "blueprint_render_model%" : term => do
+/-- Single canonical Blueprint capture entry point returning compressed `RenderModel` JSON. -/
+def captureRenderModelJson : Lean.Elab.Term.TermElabM String := do
   Environment.reportImportedConflicts
   let externalDeclSnippets ← refreshCheckedExternalDeclSnippetStore
-  Realizations.Assessment.elabRender (elabRenderModel externalDeclSnippets)
+  Realizations.Assessment.renderToString (serializeRenderModel externalDeclSnippets)
+
+/-- Write the captured `RenderModel` JSON directly to `path` without quoting it into a Lean term.
+Used by `vbp build`'s out-of-`Main` capture step. -/
+def writeRenderModelToFile (path : System.FilePath) : Lean.Elab.Command.CommandElabM Unit := do
+  let serialized ← Lean.Elab.Command.liftTermElabM <|
+    withOptions (fun opts => maxHeartbeats.set opts 0) do
+      Core.withCurrHeartbeats captureRenderModelJson
+  IO.FS.writeFile path serialized
+
+/-- Write the captured `RenderModel` JSON to the file named by `VBP_CAPTURE_OUTPUT_FILE`. -/
+def writeRenderModelFromEnv : Lean.Elab.Command.CommandElabM Unit := do
+  let some rawPath ← IO.getEnv "VBP_CAPTURE_OUTPUT_FILE"
+    | throwError "VBP_CAPTURE_OUTPUT_FILE environment variable is not set"
+  if rawPath.trimAscii.isEmpty then
+    throwError "VBP_CAPTURE_OUTPUT_FILE environment variable is empty"
+  writeRenderModelToFile (System.FilePath.mk rawPath)
+
+/-- Internal/test elaborator capturing runtime data in the current environment.
+Production projects use `lake exe vbp build`, which captures via `writeRenderModelFromEnv`
+outside `*Main.lean`. -/
+elab "blueprint_render_model%" : term => do
+  let serialized ← captureRenderModelJson
+  Lean.Elab.Term.elabTerm (← `(RenderModel.fromJsonString! $(quote serialized))) none
 
 end Informal
 

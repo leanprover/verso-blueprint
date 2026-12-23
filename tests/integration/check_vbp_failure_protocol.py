@@ -286,7 +286,7 @@ def main() -> int:
                 "    else if mode == \"wrong-case-dest\" then [\"--output\", \"Site\"]\n"
                 "    else args\n"
                 "  let code ← Informal.PreviewManifest.blueprintMainWithPreviewData doc renderArgs\n"
-                "    (by exact extension_impls%) (config := cfg) (model := model)\n"
+                "    (by exact extension_impls%) (config := cfg) (model? := some model)\n"
                 "  if code != 0 then return code\n"
                 # Observe provenance while the staging tree and handoff still exist.
                 '  let status ← IO.Process.run { cmd := "git", args := #["status", "--porcelain"] }\n'
@@ -514,6 +514,7 @@ def main (args : List String) : IO UInt32 := do
   expectConflict
   Informal.PreviewManifest.blueprintMainWithPreviewData doc.toPart args
     (by exact extension_impls%) (config := { htmlDepth := 2, emitHtmlSingle := .no, features := {} })
+    (model? := some blueprint_render_model%)
 """,
                 encoding="utf-8",
             )
@@ -598,6 +599,136 @@ def main (args : List String) : IO UInt32 := do
                     if not has_non_ascii:
                         fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
                     fcntl.flock(barrier_fh.fileno(), fcntl.LOCK_UN)
+
+            # Out-of-Main capture on a pure `module` Blueprint project:
+            # 1) A valid `module` project builds via `vbp build` without `blueprint_render_model%`
+            #    in `*Main.lean` and leaves `git status` clean.
+            # 2) When capture fails (conflicting imported labels across two `module` chapters),
+            #    `vbp build` aborts before publishing, preserves the previous site, and leaves
+            #    `git status` clean (no leaked temp/capture files).
+            mod_capture = root / "mod-capture-project"
+            (mod_capture / "ModCap").mkdir(parents=True)
+            shutil.copy(PACKAGE_ROOT / "lean-toolchain", mod_capture / "lean-toolchain")
+            (mod_capture / "lakefile.toml").write_text(
+                'name = "ModCap"\n'
+                f'packagesDir = {json.dumps(str(PACKAGE_ROOT / ".lake" / "packages"), ensure_ascii=False)}\n'
+                '[leanOptions]\n'
+                'experimental.module = true\n'
+                'weak.verso.blueprint.project = "ModCap"\n'
+                'weak.verso.blueprint.policies = "[]"\n'
+                '[[require]]\nname = "VersoBlueprint"\n'
+                f'path = {json.dumps(str(PACKAGE_ROOT), ensure_ascii=False)}\n'
+                '[[lean_lib]]\nname = "ModCap"\n',
+                encoding="utf-8",
+            )
+            (mod_capture / "ModCap/A.lean").write_text(
+                "module\n"
+                "public import VersoBlueprint\n"
+                "open Verso Genre Manual Informal\n"
+                "public section\n"
+                "#doc (Manual) \"Chapter A\" =>\n"
+                ":::theorem \"modcap.shared\"\nFirst statement.\n:::\n",
+                encoding="utf-8",
+            )
+            (mod_capture / "ModCap/B.lean").write_text(
+                "module\n"
+                "public import VersoBlueprint\n"
+                "open Verso Genre Manual Informal\n"
+                "public section\n"
+                "#doc (Manual) \"Chapter B\" =>\n"
+                ":::theorem \"modcap.other\"\nSecond statement.\n:::\n",
+                encoding="utf-8",
+            )
+            (mod_capture / "ModCap/Blueprint.lean").write_text(
+                "module\n"
+                "public import VersoBlueprint\n"
+                "public import ModCap.A\n"
+                "open Verso Genre Manual Informal\n"
+                "public section\n"
+                "#doc (Manual) \"ModCap Blueprint\" =>\n"
+                "{include 1 ModCap.A}\n",
+                encoding="utf-8",
+            )
+            (mod_capture / "ModCapMain.lean").write_text(
+                "module\n"
+                "import VersoManual\n"
+                "import VersoBlueprint.PreviewManifest\n"
+                "import ModCap.Blueprint\n"
+                "import ModCap.B\n"
+                "open Verso Doc\n"
+                "open Verso.Genre Manual\n"
+                "public def main (args : List String) : IO UInt32 :=\n"
+                "  Informal.PreviewManifest.blueprintMainWithPreviewData\n"
+                "    (%doc ModCap.Blueprint)\n"
+                "    args\n"
+                "    (extensionImpls := by exact extension_impls%)\n",
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "init", "-q", "--template="], cwd=mod_capture, env=fixture_env(), check=True)
+            mod_exclude = mod_capture / ".git/info/exclude"
+            mod_exclude.parent.mkdir(parents=True, exist_ok=True)
+            mod_exclude.write_text(
+                "/.lake/\n/lakefile.toml\n/lean-toolchain\n/lake-manifest.json\n"
+                "/ModCap/\n/ModCapMain.lean\n/site/\n",
+                encoding="utf-8",
+            )
+            r_mod_ok = subprocess.run(
+                [str(LEAN_LOW_PRIORITY), "lake", "env", str(VBP), "build", "--output", "site"],
+                cwd=mod_capture,
+                env=fixture_env(),
+                check=False,
+                text=True,
+                capture_output=True,
+                timeout=120,
+            )
+            if r_mod_ok.returncode != 0 or not (mod_capture / "site/html-multi/index.html").is_file():
+                raise SystemExit(
+                    f"module out-of-Main vbp build failed: rc={r_mod_ok.returncode}\n"
+                    f"stdout:\n{r_mod_ok.stdout}\nstderr:\n{r_mod_ok.stderr}"
+                )
+            good_manifest = (mod_capture / "site/html-multi/-verso-data/blueprint-manifest.json").read_text(encoding="utf-8")
+            if "modcap.shared" not in good_manifest:
+                raise SystemExit("module out-of-Main vbp build missing expected label in manifest")
+            r_mod_git = subprocess.run(
+                ["git", "status", "--porcelain"], cwd=mod_capture, env=fixture_env(),
+                check=True, text=True, capture_output=True,
+            )
+            if r_mod_git.stdout.strip():
+                raise SystemExit(f"module out-of-Main vbp build dirtied git tree:\n{r_mod_git.stdout}")
+            # Introduce a conflicting imported label in ModCap/B.lean (imported only by ModCapMain,
+            # not ModCap.Blueprint) so all library modules still compile, and out-of-Main capture
+            # catches the conflict before publishing.
+            (mod_capture / "ModCap/B.lean").write_text(
+                "module\n"
+                "public import VersoBlueprint\n"
+                "open Verso Genre Manual Informal\n"
+                "public section\n"
+                "#doc (Manual) \"Chapter B\" =>\n"
+                ":::theorem \"modcap.shared\"\nConflicting duplicate statement.\n:::\n",
+                encoding="utf-8",
+            )
+            r_mod_fail = subprocess.run(
+                [str(LEAN_LOW_PRIORITY), "lake", "env", str(VBP), "build", "--output", "site"],
+                cwd=mod_capture,
+                env=fixture_env(),
+                check=False,
+                text=True,
+                capture_output=True,
+                timeout=120,
+            )
+            if r_mod_fail.returncode == 0 or "Blueprint capture failed" not in r_mod_fail.stderr:
+                raise SystemExit(
+                    f"expected out-of-Main capture failure on conflicting imported labels: rc={r_mod_fail.returncode}\n"
+                    f"stdout:\n{r_mod_fail.stdout}\nstderr:\n{r_mod_fail.stderr}"
+                )
+            if (mod_capture / "site/html-multi/-verso-data/blueprint-manifest.json").read_text(encoding="utf-8") != good_manifest:
+                raise SystemExit("failed out-of-Main capture overwrote existing published site")
+            r_mod_git_after = subprocess.run(
+                ["git", "status", "--porcelain"], cwd=mod_capture, env=fixture_env(),
+                check=True, text=True, capture_output=True,
+            )
+            if r_mod_git_after.stdout.strip():
+                raise SystemExit(f"failed out-of-Main capture leaked temp files:\n{r_mod_git_after.stdout}")
     return 0
 
 
