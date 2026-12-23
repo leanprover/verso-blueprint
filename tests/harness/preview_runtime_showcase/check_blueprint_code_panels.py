@@ -116,6 +116,10 @@ def main() -> int:
         else default_test_blueprint_site_dir("preview_runtime_showcase", Path(__file__))
     )
     code_panels = load(out_root / "Code-Panels" / "index.html")
+    stylesheets = re.findall(r'href="(-verso-data/blueprint-[0-9a-f]{64}\.css)"', code_panels.partition("</head>")[0])
+    if len(stylesheets) != 1:
+        fail("expected one linked Blueprint stylesheet on the code panels page")
+    panel_css = load(out_root / stylesheets[0])
 
     require_contains(code_panels, "<strong>rendered premise</strong>", "docstring reference content")
     require_contains(code_panels, "<code>panel_docstring_target</code>", "empty docstring reference fallback")
@@ -161,11 +165,11 @@ def main() -> int:
         fail("stale expand hint markup still present")
     if "bp_external_decl_render_error" in code_panels or "Render failed:" in code_panels:
         fail("unexpected external declaration render failure remains in showcase")
-    if re.search(r"\.bp_code_hover_list\s*\{[^}]*(padding-left:\s*1\.1rem|margin:\s*0\.12rem 0 0)", code_panels):
+    if re.search(r"\.bp_code_hover_list\s*\{[^}]*(padding-left:\s*1\.1rem|margin:\s*0\.12rem 0 0)", panel_css):
         fail("shared code hover list spacing should not indent rendered declarations")
-    if ".bp_external_decl_list > .bp_external_decl_item_rendered + .bp_external_decl_item_rendered" in code_panels:
+    if ".bp_external_decl_list > .bp_external_decl_item_rendered + .bp_external_decl_item_rendered" in panel_css:
         fail("rendered external declaration separator CSS should be gone")
-    if "border-top-color: var(--bp-color-border-strong)" in code_panels:
+    if "border-top-color: var(--bp-color-border-strong)" in panel_css:
         fail("rendered external declaration separator bar should be gone")
     # A declaration's first line is its code; nothing above it restates the kind.
     for gone in ("bp_external_decl_kicker", "bp_external_decl_kind", "bp_external_decl_header_meta"):
@@ -182,22 +186,22 @@ def main() -> int:
         fail("rendered declaration markup should keep the original declaration class contract")
     # A rendered declaration is a row wherever it shows, never a card, so panels and
     # previews draw it alike; no panel-only rule may restyle it.
-    row_rule = re.search(r"\.bp_external_decl_rendered \.declaration \{([^}]*)\}", code_panels)
+    row_rule = re.search(r"\.bp_external_decl_rendered \.declaration \{([^}]*)\}", panel_css)
     if not row_rule or "border: 0;" not in row_rule.group(1) or "background: transparent;" not in row_rule.group(1):
         fail("rendered declarations should be plain rows, not cards")
-    if ".bp_code_panel .bp_external_decl_rendered .declaration" in code_panels:
+    if ".bp_code_panel .bp_external_decl_rendered .declaration" in panel_css:
         fail("a panel-only declaration style would make previews draw declarations differently")
-    line_rule = re.search(r"(?m)^\.bp_external_decl_line \{([^}]*)\}", code_panels)
+    line_rule = re.search(r"(?m)^\.bp_external_decl_line \{([^}]*)\}", panel_css)
     if line_rule is None or "grid-template-columns: minmax(0, 1fr) auto" not in line_rule.group(1):
         fail("a declaration's origin and status should sit at the end of its first line")
-    if ".bp_code_panel_wrapper .bp_code_block > summary::before" not in code_panels:
+    if ".bp_code_panel_wrapper .bp_code_block > summary::before" not in panel_css:
         fail("missing code-panel collapse indicator")
-    if ".bp_code_panel_wrapper .bp_code_block[open] > summary::before" not in code_panels:
+    if ".bp_code_panel_wrapper .bp_code_block[open] > summary::before" not in panel_css:
         fail("missing open-state code-panel collapse indicator")
-    if ".bp_code_panel_wrapper .bp_code_block > summary::-webkit-details-marker" not in code_panels:
+    if ".bp_code_panel_wrapper .bp_code_block > summary::-webkit-details-marker" not in panel_css:
         fail("missing native marker suppression for code-panel collapse indicator")
     signature_rule = re.search(
-        r"\.bp_external_decl_rendered \.bp_external_decl_signature\.hl\.lean \{([^}]*)\}", code_panels
+        r"\.bp_external_decl_rendered \.bp_external_decl_signature\.hl\.lean \{([^}]*)\}", panel_css
     )
     if signature_rule is None or "margin: 0;" not in signature_rule.group(1) or "text-indent: -4ch;" not in signature_rule.group(1):
         fail("a declaration's signature should sit flush and wrap with a hanging indent")

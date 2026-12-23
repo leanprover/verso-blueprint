@@ -5,11 +5,10 @@ Author: Emilio J. Gallego Arias
 -/
 
 /-!
-Blueprint's own stylesheets declare themselves with a leading marker. Pages re-emit
-exactly the marked sheets in a fixed order (`Informal.PreviewManifest.blueprintCascadeCss`)
-until Verso orders its inline stylesheets (roadmap card UPC-0027). Stylesheets from Verso
-or from a project are never marked, so they keep their place even when their rules
-mention Blueprint classes.
+Blueprint's self-contained stylesheets declare themselves with a leading marker.
+`Informal.PreviewManifest.withBlueprintCascade` moves them to a single ordered
+file at Manual emission. They must not depend on page-relative URLs. Verso
+and project stylesheets keep their place even when they mention Blueprint classes.
 -/
 
 namespace Informal.Stylesheet

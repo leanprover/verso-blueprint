@@ -128,8 +128,13 @@ beside their commands in `Commands/{graph,summary,bibliography}.css`).
 Browser asset composition is intentionally separate from physical emission.
 `Informal.Commands.BlueprintAssetBundle` in `Commands/Common.lean` records the
 ordered CSS and any feature-local JavaScript fragments needed by a Blueprint
-feature. Manual pages consume CSS through Verso `HtmlAssets` and load runtime
-JavaScript through the generated ESM page runtime. Slides load runtime
+feature. At Manual emission, `withBlueprintCascade` removes only the marked
+Blueprint sheets from Verso's unordered inline set. It sorts them by rank
+and content and links one shared stylesheet after the remaining inline rules
+and before project head entries. Keep these sheets self-contained because
+relative URLs in a file resolve against its own directory. Only the layout being emitted
+gets the updated asset set. Manual pages load JavaScript
+through the generated ESM page runtime. Slides load runtime
 JavaScript through the generated ESM slide runtime. Harness tests discover
 browser `include_str` references directly from the Lean source and verify that
 the corresponding Lake inputs and library-level `needs` declarations cover
@@ -506,6 +511,7 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Native declaration checks and semantic fingerprints | Compiled Lean environment and realization capture | Replay observations carry full descriptors. Fresh rendering checks availability and computes descriptors for content selected by durable contracts, then exports outcomes only. | Assessment, review freshness and render model |
 | Declaration snippets | Preview-data emission | content-hashed chunks in `-verso-data/snippets/`, stored through `declSnippetStore` | browser runtime and deck export. During generation, native panels and manifest validation share an index of the decoded chunks. Same-document grafts can look up individual chunks in the traversal state |
 | Typed preview bodies | Preview-data emission | content-hashed chunks in `-verso-data/bodies/`, stored through `previewBodyStore` | browser typed popups, grafts, Slides |
+| Manual Blueprint styles | Extensions register marked rules. `withBlueprintCascade` owns their order at emission. | One `-verso-data/blueprint-<digest>.css` per HTML layout with marked rules. Each page links the file at the same cascade position. | Manual pages, including copied sites |
 | VIR program and runtime | `VersoBlueprintVir.resources.forSite` | `-verso-data/vir/<content id>.virres` and the runtime directory `-verso-data/vir/<content id>/` | browser runtime |
 | Manifest lookup precedence | `VersoBlueprint.Runtime.ManifestPolicy` | Derived at lookup from preview keys, labels, facets and defaults using the shared `EntryKind`. Both resolvers use `indexLabelsM` to group canonical and authored labels in manifest order. On first fallback VIR replaces the file’s preview array reference with an index of the same objects. | VIR page clients and the native resolver |
 | Interaction state | Browser runtime | DOM state, plus runtime references for behaviour, React roots and request generations | previews, panels, graph controls, custom wrappers |

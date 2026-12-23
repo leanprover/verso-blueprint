@@ -62,6 +62,22 @@ def text_baseline(locator: Locator) -> float:
 
 
 class TestPreviewRuntimeRegressions:
+    def test_manual_pages_share_the_ordered_blueprint_stylesheet(self, server: str, page: Page):
+        # The nested page must load the same asset through the Manual base URL.
+        urls = []
+        for path in ("/", "/Core-Previews/"):
+            page.goto(server + path)
+            sheets = page.evaluate(
+                """() => Array.from(document.styleSheets)
+                    .filter(sheet => sheet.href?.includes('/-verso-data/blueprint-'))
+                    .map(sheet => ({url: sheet.href, rules: sheet.cssRules.length}))"""
+            )
+            assert len(sheets) == 1 and sheets[0]["rules"] > 0
+            urls.append(sheets[0]["url"])
+            inline = page.locator("head style").all_text_contents()
+            assert not any("/* verso-blueprint stylesheet" in sheet for sheet in inline)
+        assert urls[0] == urls[1]
+
     def test_html_cache_rejects_blank_bodies(self, server: str, page: Page):
         page.goto(server)
         result = page.evaluate(r"""async () => {
