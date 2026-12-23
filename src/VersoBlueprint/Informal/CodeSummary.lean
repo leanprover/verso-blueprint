@@ -47,6 +47,11 @@ structure ComputedData where
 def ComputedData.ofInlineBlocks (blocks : InlineCodeBlocks) : ComputedData :=
   { source := (BlockCodeData.ofInlineBlocks blocks).nonempty?, inlineBlocks := blocks }
 
+/-- The card's list of open work, which the heading's popup links to. -/
+structure OpenWorkLink where
+  href : String
+  count : Nat
+
 /--
 Rendered fragments produced by `CodeSummary.renderParts` for an informal block heading.
 -/
@@ -198,7 +203,8 @@ The Lean code popup body: one row per declaration, then, for a heading, the plai
 sentence saying what the block's status means, then any rendering diagnostics.
 -/
 private def renderSummaryPreview (cdata : ComputedData)
-    (hrefOf : Name → Option String) (lead? : Option BlockStatusMark := none) : Output.Html :=
+    (hrefOf : Name → Option String) (lead? : Option BlockStatusMark := none)
+    (openWork? : Option OpenWorkLink := none) : Output.Html :=
   let items := summaryPreviewItems cdata hrefOf
   let declarations : Output.Html :=
     if !items.isEmpty then
@@ -216,6 +222,11 @@ private def renderSummaryPreview (cdata : ComputedData)
         </p>
       }
     | none => .empty
+  let openWork : Output.Html := match openWork? with
+    | some link => html%{
+        <a class="bp_code_summary_open_work" href={link.href}>{.text s!"Open work ({link.count})"}</a>
+      }
+    | none => .empty
   let failures := externalRenderFailures (cdata.source.getD {}).externalDecls
   let diagnostics : Output.Html :=
     if failures.isEmpty then .empty else
@@ -224,6 +235,7 @@ private def renderSummaryPreview (cdata : ComputedData)
     <div class="bp_code_summary_preview_content">
       {declarations}
       {lead}
+      {openWork}
       {diagnostics}
     </div>
   }
@@ -294,6 +306,7 @@ private def renderCodeSummaryPreview (previewTitle : String) (trigger : Output.H
     (titleAttr? := some "data-bp-preview-title")
     trigger
     body
+    (keyboardEntry := true)
     (focusable := focusable)
     (ariaLabel? := ariaLabel?)
     (eyebrow := "Lean code")
@@ -509,9 +522,9 @@ def blockStatusVisual (data : BlockData) : StatusVisual :=
   statusVisual (headingStatusMark? data (data.codeData.getD {}))
 
 /-- Heading status and tooltip cover every association, independent of panel layout.
-The popup ends with the block's mark and what it means. -/
-def renderParts (data : BlockData) (cdata : ComputedData) (hrefOf : Name → Option String) :
-    RenderParts :=
+The popup ends with the block's mark and what it means, and links to the card's open work. -/
+def renderParts (data : BlockData) (cdata : ComputedData) (hrefOf : Name → Option String)
+    (openWork? : Option OpenWorkLink := none) : RenderParts :=
   if data.isProof then {} else
   let source := cdata.source.getD {}
   let renderHealth := externalRenderHealth source.externalDecls
@@ -521,7 +534,7 @@ def renderParts (data : BlockData) (cdata : ComputedData) (hrefOf : Name → Opt
     | none => "No associated Lean declarations"
   { statusMark
     codeEntry := renderCodeEntryWrap cdata.codeHref title
-      (renderSummaryPreview cdata hrefOf statusMark) (statusVisual statusMark) renderHealth }
+      (renderSummaryPreview cdata hrefOf statusMark openWork?) (statusVisual statusMark) renderHealth }
 
 end CodeSummary
 end Informal

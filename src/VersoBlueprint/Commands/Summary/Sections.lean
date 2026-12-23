@@ -9,6 +9,7 @@ import Verso
 import VersoManual
 import VersoBlueprint.Commands.Summary.Html
 import VersoBlueprint.Informal.Block.Common
+import VersoBlueprint.Informal.OpenWork
 import VersoBlueprint.Lib.ExtensionDecode
 import VersoBlueprint.Lib.HoverRender
 import VersoBlueprint.Lib.PreviewSource
@@ -107,6 +108,12 @@ private def summaryOverviewSection (data : Summary) (rows : SummaryRows) : Outpu
           s!"Missing informal coverage ({data.pendingInformalEntries.length})"
           rows.pendingInformalRows}
     } true
+
+/-- Requests no card of this document lists, such as a project-wide review or work on a
+node without a page. The other requests are on the cards of the nodes they concern. -/
+private def summaryOpenWorkSection (items : Array RealizationDisplay.OpenItem) : Output.Html :=
+  if items.isEmpty then .empty else
+    summarySection s!"Open work without a card ({items.size})" (OpenWork.renderRows items (named := true)) true
 
 private def summaryEntryIndexSection (data : Summary) (rows : SummaryRows) : Output.Html :=
   let showDefinitionCard := data.definitions > 0
@@ -441,9 +448,14 @@ private def summaryBlockToHtml
           (allowHtmlCache := true)
           (closeLabel := "Close summary preview")
     let rows ← SummaryRows.render ctx data
+    let frontier : Frontier.Snapshot ←
+      match TraversalIndex.RenderOverviews.required s `frontier with
+      | .ok frontier => pure frontier
+      | .error message => Verso.reportError message; pure default
     pure html%{
       <div {...summaryAttrs}>
         {summaryOverviewSection data rows}
+        {summaryOpenWorkSection (OpenWork.withoutCard s frontier)}
         {summaryEntryIndexSection data rows}
         {summaryDependencyInsightsSection rows}
         {summaryMetadataSection data rows}

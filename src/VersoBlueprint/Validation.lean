@@ -249,6 +249,26 @@ def Evidence.mismatch? (evidence : Evidence) (requirement : Requirement)
     none
   | _, _ => return DiagnosticCode.wrongEvidenceKind
 
+/-- Opens the message of a diagnostic about unsuitable evidence. -/
+def undischargedMessage : String := "Evidence does not discharge requirement."
+
+/-- The diagnostic message for unsuitable evidence. It quotes what a checker reported.
+A review's text is not repeated: it is a person's note, which stays on the evidence, and
+nothing in it may read as a checker's result. -/
+def Evidence.undischarged (evidence : Evidence) : String :=
+  match evidence.observation with
+  | .review _ => undischargedMessage
+  | observation => s!"{undischargedMessage} {observation.explanation}"
+
+/-- What the checker reported, from an `Evidence.undischarged` diagnostic. The code
+decides first: only these say that a checker judged the current content. Evidence for
+other content, or of another kind, says nothing about it. -/
+def checkerReport? (code message : String) : Option String := do
+  guard <| #[DiagnosticCode.checkNotPassed, DiagnosticCode.proofNotComplete, DiagnosticCode.wrongProof,
+    DiagnosticCode.validationUnavailable, DiagnosticCode.insufficientCoverage].contains code
+  let report ← message.dropPrefix? undischargedMessage
+  return report.toString.trimAscii.toString
+
 /-- Whether `evidence` is a current, applicable negative finding for `requirement`
 (as opposed to stale, unrelated-validator, unavailable, or passing partial-coverage
 evidence). -/

@@ -81,6 +81,8 @@ Attributes that let the runtime bind template previews under one root element.
 
 The runtime builds the root's preview panel from the shared shell: `panelClass`
 names its role for sizing and placement, and `eyebrow` says what kind of popup it is.
+`keyboardEntry` lets Down move into the panel. It is for a root with one trigger: with
+several, the panel can belong to the trigger under the pointer, not to the focused one.
 -/
 def templatePreviewDescriptorAttrs
     (panelClass templateSelector triggerSelector : String)
@@ -91,7 +93,8 @@ def templatePreviewDescriptorAttrs
     (mode : PreviewMode := .hover)
     (placement : PreviewPlacement := .anchored)
     (eyebrow : String := "")
-    (closeLabel : String := "Close preview") : Array (String × String) :=
+    (closeLabel : String := "Close preview")
+    (keyboardEntry : Bool := false) : Array (String × String) :=
   let attrs := #[
     ("data-bp-template-preview-root", "true"),
     ("data-bp-template-preview-panel-class", panelClass),
@@ -105,6 +108,7 @@ def templatePreviewDescriptorAttrs
     ("data-bp-template-preview-close-label", closeLabel)
   ]
   let attrs := if eyebrow.isEmpty then attrs else attrs.push ("data-bp-template-preview-eyebrow", eyebrow)
+  let attrs := if keyboardEntry then attrs.push ("data-bp-template-preview-keyboard", "true") else attrs
   if allowHtmlCache then
     attrs.push ("data-bp-template-preview-allow-html-cache", "true")
   else
@@ -119,7 +123,8 @@ def templatePreviewRoot
     (ariaLabel? : Option String := none)
     (eyebrow : String := "")
     (closeLabel : String := "Close preview")
-    (extraTriggerAttrs : Array (String × String) := #[]) :
+    (extraTriggerAttrs : Array (String × String) := #[])
+    (keyboardEntry : Bool := false) :
     Verso.Output.Html :=
   let rootAttrs :=
     #[("class", rootClass)] ++
@@ -131,6 +136,7 @@ def templatePreviewRoot
         titleAttr?
         (eyebrow := eyebrow)
         (closeLabel := closeLabel)
+        (keyboardEntry := keyboardEntry)
   let triggerAttrs := Id.run do
     let mut attrs := #[
       ("class", s!"{triggerClass} {activeTriggerClass}"),

@@ -1057,8 +1057,7 @@ private def Registry.computeLocalResult (r : Registry) (key : RequirementKey) : 
   return {
     status := if providerUnavailable then .blocked else .pending
     diagnostics := candidates.filterMap fun evidence =>
-      (evidence.mismatch? req binding).map fun code => issue code evidence.id
-        s!"Evidence does not discharge requirement. {evidence.observation.explanation}" }
+      (evidence.mismatch? req binding).map fun code => issue code evidence.id evidence.undischarged }
 
 private def RetiredBlocker.result (blocker : RetiredBlocker) : Result :=
   { status := .blocked, blockedBy := #[blocker.retired]

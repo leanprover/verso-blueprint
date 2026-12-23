@@ -43,6 +43,8 @@ def test_heading_status_distinguishes_each_formalization_state(named_site, page:
         "status_axiom": ("A", "axiom"),
         "status_proof_attachment": ("✓", "proved"),
         "status_external_missing": ("!", "missing"),
+        "status_proof_attachment_sorry": ("⚠", "warning"),
+        "status_wrong_expectation": ("⚠", "warning"),
     }
     observed = {label: heading_status(page, label) for label in expected}
     assert observed == expected
@@ -55,6 +57,163 @@ def test_heading_status_distinguishes_each_formalization_state(named_site, page:
     popup = page.locator(".bp_code_summary_preview_panel:visible")
     expect(popup).to_contain_text("Proof: complete")
     expect(popup.locator(".bp_code_hover_none, .bp_code_decl_list")).to_have_count(0)
+    assert_no_runtime_errors(errors)
+
+
+def open_work(page: Page, label: str):
+    return page.locator(f'.bp_wrapper[title="{label}"] .bp_open_work')
+
+
+def test_cards_list_open_work_that_the_mark_summarizes(named_site, page: Page):
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Status-Matrix/")
+    # No request concerns this node any more. A node whose own work is complete can still
+    # have a list, for an open translation or a review it shares with another node.
+    expect(open_work(page, "status_fully_closed")).to_have_count(0)
+    # Each list is one line until the reader opens it. Its count includes every request.
+    lists = page.locator("details.bp_open_work")
+    assert lists.count() > 5 and page.locator("details.bp_open_work[open]").count() == 0
+    # A formalization nobody started is one short row.
+    missing = open_work(page, "status_statement_only").locator(".bp_open_work_item")
+    expect(missing).to_have_count(1)
+    expect(missing).to_have_text(re.compile(r"Formalization \(Lean statement\):\s+Not written yet\."))
+    expect(missing).to_be_hidden()
+    open_work(page, "status_statement_only").locator("summary").click()
+    assert missing.bounding_box()["height"] < 30
+    # The mark reports this sorry, and so does the card, also when only the proof has code.
+    for label in ("status_sorry", "status_proof_attachment_sorry"):
+        expect(open_work(page, label)).to_have_count(1)
+        expect(open_work(page, label)).to_contain_text("Lean found sorry in its proof.")
+        # Two requests are open for one reason, on one line that names both.
+        row = open_work(page, label).locator(".bp_open_work_item")
+        expect(row).to_have_count(1)
+        expect(row).to_contain_text("Lean proof, Formalization (Lean proof):")
+        expect(open_work(page, label).locator(".bp_open_work_title")).to_have_text("Open work (2)")
+    # A definition has a body, not a proof.
+    expect(open_work(page, "status_definition_body_sorry")).to_contain_text("Lean found sorry in its body.")
+    # What a node waits on is the unfinished node, however long the chain to it.
+    expect(open_work(page, "status_local_complete_prerequisite_open")).to_contain_text(
+        "Waits on status_statement_only."
+    )
+    wrong = open_work(page, "status_wrong_expectation")
+    expect(wrong.locator(".bp_open_work_item")).to_have_count(1)
+    expect(wrong).to_contain_text("Requested: statusBase = 2")
+    expect(wrong).to_contain_text("Declared type: statusBase = 1")
+    assert_no_runtime_errors(errors)
+
+
+# A trigger with no code link is a button and takes Enter. One that links to its code
+# keeps Enter for that, and Arrow Down enters its popup.
+@pytest.mark.parametrize(
+    ("label", "key"), [("status_statement_only", "Enter"), ("status_sorry", "ArrowDown")]
+)
+def test_mark_popup_links_to_the_open_work_by_keyboard(named_site, page: Page, label: str, key: str):
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Status-Matrix/")
+    page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+    trigger = page.locator(f'.bp_wrapper[title="{label}"] .bp_code_summary_preview_wrap_active').first
+    control = trigger if key == "Enter" else trigger.locator("a.bp_code_link")
+    control.focus()
+    popup = page.locator(".bp_code_summary_preview_panel:visible")
+    link = popup.locator("a.bp_code_summary_open_work")
+    expect(link).to_be_visible()
+
+    page.keyboard.press(key)
+    assert popup.evaluate("(panel) => panel.contains(document.activeElement)")
+    page.keyboard.press("Escape")
+    expect(control).to_be_focused()
+
+    page.keyboard.press(key)
+    for _ in range(5):
+        if link.evaluate("(el) => el === document.activeElement"):
+            break
+        page.keyboard.press("Tab")
+    expect(link).to_be_focused()
+    page.keyboard.press("Enter")
+    target = open_work(page, label)
+    line = target.locator("summary")
+    expect(target).to_have_js_property("open", True)
+    expect(target).to_be_in_viewport()
+    expect(line).to_be_focused()
+    expect(popup).to_have_count(0)
+    assert page.url.endswith("#" + line.get_attribute("id"))
+    assert "/Status-Matrix/" in page.url
+
+    # The same link opens a list that the reader closed, though the address stays the same.
+    page.keyboard.press("Enter")
+    expect(target).to_have_js_property("open", False)
+    trigger.hover()
+    link.click()
+    expect(target).to_have_js_property("open", True)
+    expect(popup).to_have_count(0)
+    line.press("Enter")
+    expect(target).to_have_js_property("open", False)
+    control.focus()
+    expect(link).to_be_visible()
+    link.press("Enter")
+    expect(target).to_have_js_property("open", True)
+    expect(line).to_be_focused()
+    expect(popup).to_have_count(0)
+    assert_no_runtime_errors(errors)
+
+
+def test_open_work_address_opens_the_list_before_vir_starts(named_site, page: Page):
+    errors = record_runtime_errors(page)
+    requests: list[str] = []
+    page.on("request", lambda request: requests.append(request.url))
+    page.goto(f"{named_site('visual_inspection')}/Status-Matrix/")
+    address = open_work(page, "status_sorry").locator("summary").get_attribute("id")
+    page.goto("about:blank")
+    page.goto(f"{named_site('visual_inspection')}/Status-Matrix/#{address}")
+    expect(open_work(page, "status_sorry")).to_have_js_property("open", True)
+    expect(open_work(page, "status_sorry")).to_be_in_viewport()
+    assert page.locator("details.bp_open_work[open]").count() == 1
+    assert not [url for url in requests if "/vir/" in url]
+    assert_no_runtime_errors(errors)
+
+
+def test_open_work_opens_and_closes_without_javascript(named_site, browser):
+    context = browser.new_context(java_script_enabled=False)
+    try:
+        page = context.new_page()
+        page.goto(f"{named_site('visual_inspection')}/Status-Matrix/")
+        card = page.locator('.bp_wrapper[title="status_sorry"] .bp_open_work')
+        row = card.locator(".bp_open_work_item")
+        expect(row).to_be_hidden()
+        card.locator("summary").click()
+        expect(row).to_be_visible()
+        card.locator("summary").click()
+        expect(row).to_be_hidden()
+        # Only a script opens the list at its address, which still leads to the line.
+        line = card.locator("summary")
+        page.goto(f"{page.url}#{line.get_attribute('id')}")
+        expect(line).to_be_in_viewport()
+        expect(line).to_be_focused()
+        expect(row).to_be_hidden()
+        page.keyboard.press("Enter")
+        expect(row).to_be_visible()
+    finally:
+        context.close()
+
+
+def test_summary_keys_ignore_the_row_under_the_pointer(named_site, page: Page):
+    """The summary's rows share one popup, which can show the hovered row. Keys stay with
+    the focused row, so Down must not follow a link of the other one."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Blueprint-Summary/")
+    page.locator('.bp_summary[data-bp-template-preview-bound="1"]').wait_for()
+    triggers = page.locator(".bp_summary_preview_wrap_active")
+    focused, hovered = triggers.nth(0).locator("a").first, triggers.nth(3)
+    popup = page.locator(".bp_summary_preview_panel:visible")
+    focused.focus()
+    expect(popup).to_have_count(1)
+    before = popup.inner_text()
+    hovered.hover()
+    expect(popup).not_to_have_text(before, use_inner_text=True)
+    page.keyboard.press("ArrowDown")
+    expect(focused).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(focused).to_be_focused()
     assert_no_runtime_errors(errors)
 
 

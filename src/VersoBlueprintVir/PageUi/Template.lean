@@ -175,6 +175,28 @@ def bindTemplatePreviewRoot
   scope.on root "focusin" fun ev => do
     let some trigger ← ctx.resolveTrigger ev | return ()
     ctx.showTrigger trigger
+  -- The panel is at the end of the page, out of Tab's way. In a root with one trigger,
+  -- Arrow Down moves from the trigger to the popup's first link, as does Enter unless the
+  -- trigger is itself a link. Escape returns, and following a link closes the popup, which
+  -- would otherwise cover a target on this page.
+  if (← readTemplateAttr root "keyboard" "") == "true" then
+    scope.on root "keydown" fun ev => do
+      let some trigger ← ctx.resolveTrigger ev | return ()
+      let some kb ← KeyboardEvent.fromEvent ev | return ()
+      let key ← JsValue.toString (← kb.getKey)
+      unless key == "ArrowDown" || (key == "Enter" && (← getAttr trigger "role") == "button") do return ()
+      if ← isHidden panel then ctx.showTrigger trigger
+      let some link ← querySel panel ".bp_preview_panel_body a[href]" | return ()
+      ev.preventDefault
+      focusElement link
+    scope.on panel "keydown" fun ev => do
+      if ← isDismissEscape ev #[panel] then
+        -- The trigger, or the link that it wraps.
+        if let some control ← querySel root "[tabindex], a[href]" then focusElement control
+        ctx.hidePanel
+    scope.on panel "click" fun ev => do
+      let some target ← ev.targetOption | return ()
+      if ← matchesSel target "a[href], a[href] *" then ctx.hidePanel
   scope.on root "mouseout" ctx.handleTriggerLeave
   scope.on root "focusout" ctx.handleTriggerLeave
   scope.on panel "mouseenter" fun _ => ctx.cancelHide

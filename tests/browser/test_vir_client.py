@@ -581,10 +581,12 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
     # groups share the existing body reader and Cast renderer for inline Lean.
     # CodeGroup adds the shared member selector. The ordering helper is inlined.
     # The manifest adapter shares one decoder across popup and resolver consumers.
+    # The document chunk decoder reuses the shared chunk handle. Heading popups add
+    # keyboard entry and close when their link is followed.
     assert info["memberCount"] <= 89, info
-    assert info["totalIrBytes"] <= 1_510_000, info
+    assert info["totalIrBytes"] <= 1_515_000, info
     assert info["totalGzipBytes"] <= 570_000, info
-    assert info["packBytes"] <= 1_540_000, info
+    assert info["packBytes"] <= 1_545_000, info
     assert info["packGzipBytes"] <= 540_000, info
 
 

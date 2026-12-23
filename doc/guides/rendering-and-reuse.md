@@ -94,6 +94,32 @@ and declaration rows:
 Hovering any mark shows its meaning, and the summary page's overview lists them
 all. `Informal.statusKey` is the one source of this wording.
 
+Each statement card ends with the open work that concerns its node, under
+"Open work" and the number of requests. The list is one line until a reader opens
+it, which works without JavaScript. If the document shows only the proof,
+the list is on the proof's card. Requests that are
+open for the same reason share a line, such as "Lean proof, Formalization (Lean
+proof): Lean found sorry in its proof." A declaration of the wrong type shows
+the requested proposition and the declared type, and a blocked request names the
+nodes it waits on.
+
+The mark, the completion count and the list answer different questions. The
+mark reports the Lean status of the node's own code. The count covers the
+requests attributed to the node. The list has every unfinished request that
+concerns the node. A review or translation between two nodes is on both cards
+and counts once. A node can therefore have a ✓ and a full count, and still list
+an open translation. A node has no list when no unfinished request concerns it.
+
+The mark's popup links to the list. That link, or a page address that ends in
+the list's `#…--open-work`, scrolls to the list and opens it. Without JavaScript
+there are no popups, and such an address leads to the closed line, which opens
+with a click or Enter. From the keyboard, focus the mark and press Down to enter
+the popup, then Enter on the link. Escape returns to the mark.
+
+If the document has a `blueprint_summary`, that page lists the work on nodes
+without a card, under "Open work without a card". `vbp query work-queue` and
+`why-not-complete` cover the project with or without a summary.
+
 Blueprint pages support shared previews in generated HTML, including math
 rendering through KaTeX.
 

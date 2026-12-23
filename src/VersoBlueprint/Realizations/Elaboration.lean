@@ -370,7 +370,7 @@ private def connectUses (collected : Candidate) (uses : Array SelectedUse) : Can
         (part.compress, part)
       let bindings := (bindings.qsort fun left right => left.1 < right.1).map (·.2)
       let failures := relevant.filterMap fun edge => match edge.selected with
-        | .error diagnostic => some diagnostic | .ok _ => none
+        | .error diagnostic => some (diagnostic, edge.use.target.node) | .ok _ => none
       additions := additions.insert key (#[selectionKey] ++ relevant.flatMap (·.requirements))
       collected := { collected with input := { collected.input with
         requirements := collected.input.requirements.push (contribution `requirement (BindingEncoding.requirementKey selectionKey) {
@@ -378,11 +378,14 @@ private def connectUses (collected : Candidate) (uses : Array SelectedUse) : Can
         bindingInputs := collected.input.bindingInputs.push (contribution `dependencySelection (BindingEncoding.requirementKey selectionKey) {
           subject, name := selectedUses, requirement := some selectionKey
           content := (Json.arr bindings).compress }) } }
+      -- Readers need the dependency's node. Its address in `subject` is only for display.
+      let report := letI : Ord (Diagnostic × Name) := lexOrd
+        (canonical failures).map fun (diagnostic, node) => (toJson diagnostic).setObjVal! "node" (toJson node)
       collected := recordObservation collected selectionKey (.check {
         validator := dependencySelectionValidator
         outcome := if failures.isEmpty then .passed else .unavailable
         explanation := if failures.isEmpty then "Every dependency selected its exact current native contract"
-          else (toJson (canonical failures)).compress })
+          else (Json.arr report).compress })
   if additions.isEmpty then return collected
   return { collected with input.requirements := collected.input.requirements.map fun record =>
     if !record.provenance.generated then record else

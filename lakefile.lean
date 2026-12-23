@@ -195,6 +195,7 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.FrontierFixture,
     `VersoBlueprintTests.BlueprintCompletion,
     `VersoBlueprintTests.BlueprintFrontierExcerpt,
+    `VersoBlueprintTests.BlueprintOpenWork,
     `VersoBlueprintTests.BlueprintTranslations,
     `VersoBlueprintTests.BlueprintRealizationAdapter,
     `VersoBlueprintTests.BlueprintExternalDocstring,

@@ -10,6 +10,7 @@ import VersoBlueprint.Informal.Block.Model
 import VersoBlueprint.Math
 import VersoBlueprint.Realizations.Snapshot
 import VersoBlueprint.Informal.GroupData
+import VersoBlueprint.Informal.RealizationDisplay
 import VersoBlueprint.Informal.LeanCodePreviewKey
 import VersoBlueprint.Graph
 import VersoBlueprint.PreviewCache
@@ -491,6 +492,26 @@ def saveData [ToJson α] (state : TraverseState) (name : Name) (data : α) : Tra
 
 end RenderOverviews
 
+/- Unfinished requests by node, derived from the captured frontier when traversal starts. -/
+namespace OpenWork
+
+def spec : StoreSpec := {
+  name := `_versoBlueprintOpenWork
+  kind := .internalIndex
+  key := "informal label"
+  value := "Array RealizationDisplay.OpenItem"
+  summary := "Each node's unfinished requests as its card lists them."
+}
+
+def items (state : TraverseState) (label : Name) : Array Informal.RealizationDisplay.OpenItem :=
+  (objectData? state spec.name label.toString).getD #[]
+
+def saveData (state : TraverseState) (label : Name)
+    (items : Array Informal.RealizationDisplay.OpenItem) : TraverseState :=
+  saveObjectData state spec.name label.toString (toJson items)
+
+end OpenWork
+
 namespace InlineCode
 
 def spec : StoreSpec := {
@@ -911,6 +932,7 @@ compare against one source location instead of rediscovering each domain name.
 def allSpecs : Array StoreSpec := #[
   Nodes.spec,
   RenderOverviews.spec,
+  OpenWork.spec,
   InlineCode.spec,
   InlineCode.labelSpec,
   ForeignInlineCode.spec,
