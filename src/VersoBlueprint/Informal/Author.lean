@@ -4,13 +4,17 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoManual
+module
 
-import VersoBlueprint.Informal.DirectiveText
-import VersoBlueprint.Data
-import VersoBlueprint.Environment
-import VersoBlueprint.LabelNameParsing
-import VersoBlueprint.Profiling
+public meta import VersoManual
+
+public meta import VersoBlueprint.Informal.DirectiveText
+public meta import VersoBlueprint.Data
+public meta import VersoBlueprint.Environment
+public meta import VersoBlueprint.LabelNameParsing
+public meta import VersoBlueprint.Profiling
+
+public meta section
 
 open Verso Doc Elab
 open Verso.Genre Manual

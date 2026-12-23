@@ -4,8 +4,14 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.Contributions.Laws
-import VersoBlueprint.NodeAssembly
+module
+
+public import VersoBlueprint.Contributions.Laws
+import all VersoBlueprint.Contributions
+public import VersoBlueprint.NodeAssembly
+import all VersoBlueprint.NodeAssembly
+
+public section
 
 /-! Acceptance and inventory-projection laws for the production node assembler. -/
 

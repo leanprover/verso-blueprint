@@ -4,9 +4,13 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import RosettaProverProfiles
-import VersoBlueprint.LakeWorkspace
-import VersoBlueprint.Rosetta
+module
+
+public import RosettaProverProfiles
+public import VersoBlueprint.LakeWorkspace
+public import VersoBlueprint.Rosetta
+
+public section
 
 open Lean
 open Verso.Doc

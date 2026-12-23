@@ -4,9 +4,13 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoManual
-import VersoBlueprint.PreviewRender
-import VersoBlueprint.RenderModel
+module
+
+public import VersoManual
+public import VersoBlueprint.PreviewRender
+public import VersoBlueprint.RenderModel
+
+public section
 
 open Lean Verso Doc Genre Manual
 

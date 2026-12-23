@@ -1160,7 +1160,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     let colonLabel := Name.mkSimple "thm:Cohn-Elkies-periodic"
     let .ok emptyRegistry := Translations.admit {}
       | throw <| IO.userError "Failed to compile empty registry"
-    let fallbackModel := Graph.buildModel { registry := emptyRegistry, uses := #[] } #[colonLabel]
+    let fallbackModel := Graph.buildModel (.ofRegistry emptyRegistry) #[colonLabel]
     let some fallbackNode := fallbackModel.nodes.find? (·.label == colonLabel)
       | throw <| IO.userError "Expected buildModel to retain root colon label"
     ensure (fallbackNode.displayLabel == "thm:Cohn-Elkies-periodic")

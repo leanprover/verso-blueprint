@@ -4,18 +4,27 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoManual
-import VersoRosetta
-import VersoBlueprint.Environment
-import VersoBlueprint.ForeignCode
-import VersoBlueprint.Informal.Block.Assets
-import VersoBlueprint.Informal.Block.Common
-import VersoBlueprint.Informal.Block.Store
-import VersoBlueprint.LabelNameParsing
-import VersoBlueprint.Lib.ExtensionDecode
-import VersoBlueprint.Profiling
-import VersoBlueprint.TeX
-import VersoBlueprint.TraversalIndex
+module
+
+public import VersoManual
+public import VersoRosetta
+public import VersoBlueprint.ForeignCode
+public import VersoBlueprint.Informal.Block.Assets
+public import VersoBlueprint.Informal.Block.Common
+public import VersoBlueprint.Informal.Block.Store
+public import VersoBlueprint.Lib.ExtensionDecode
+public import VersoBlueprint.TeX
+public import VersoBlueprint.TraversalIndex
+
+public meta import VersoManual
+public meta import VersoRosetta
+public meta import VersoBlueprint.Environment
+public meta import VersoBlueprint.ForeignCode
+public meta import VersoBlueprint.Informal.Block.Common
+public meta import VersoBlueprint.LabelNameParsing
+public meta import VersoBlueprint.Profiling
+
+public section
 
 open Verso Doc Elab
 open Verso.Genre Manual
@@ -80,6 +89,19 @@ block_extension Block.informalForeignCode (data : Informal.ForeignCode.InlineCod
       pure <| mkCodePanel panelHeader s!"{cdata.displayLanguage} code for {cdata.label}"
         .empty panelBody attrs (folded := cdata.foldCodeBlock)
         (partJoin := Informal.TraversalIndex.BlockPartJoins.joinOf s id)
+
+end Informal
+
+end
+
+public meta section
+
+open Verso Doc Elab
+open Verso.Genre Manual
+open Verso.ArgParse
+open Lean Lean.Elab
+
+namespace Informal
 
 structure ForeignCodeConfig where
   label : Data.Label
@@ -203,3 +225,5 @@ def foreign : CodeBlockExpanderOf GenericForeignCodeConfig
     foreignCodeImpl langName display s!"foreign:{langName}" cfg.toForeignCodeConfig contents
 
 end Informal
+
+end

@@ -4,9 +4,13 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean
-import VersoBlueprint.SourceData
-import VersoBlueprint.Validation.Lean
+module
+
+public import Lean
+public import VersoBlueprint.SourceData
+public import VersoBlueprint.Validation.Lean
+
+public section
 
 /-!
 Core automatic dependency inference for Verso Blueprint.

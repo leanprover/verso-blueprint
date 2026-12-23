@@ -4,49 +4,72 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean
-import VersoBlueprint.Informal.RealizationDisplay
-import Vir.Compiler.Interface.Classify.Core
-import VersoBlueprintVir.ExternalMarkup
-import VersoBlueprint.Lib.HtmlId
-import VersoBlueprintRuntime.ManifestDefaults
-import VersoBlueprintVir.Resources
-import Lean.Elab.Command
-import Std.Data.HashMap
-import Std.Data.HashSet
-import VersoManual
-import VersoManual.HighlightedCode
-import VersoBlueprint.Cite
-import VersoBlueprint.Informal.Block
-import VersoBlueprint.Informal.Uses
-import VersoBlueprint.Informal.Block.Store
-import VersoBlueprint.Informal.Group
-import VersoBlueprint.Informal.LeanCodePreview
-import VersoBlueprint.Lib.PreviewSource
-import VersoBlueprint.PreviewCache
-import VersoBlueprint.PreviewManifest.Cli
-import VersoBlueprint.PreviewManifest.ExternalMarkupRender
-import VersoBlueprint.PreviewRender
-import VersoBlueprint.RenderModel
-import VersoBlueprint.RenderingResolution
-import VersoBlueprint.PreviewBody
-import VersoBlueprint.Informal.RealizationDocuments.Store
-import VersoBlueprint.GraphApi
-import VersoBlueprint.Commands.Graph
-import VersoBlueprint.Git
-import VersoBlueprint.Html
-import VersoBlueprint.HtmlDocument
-import VersoBlueprint.OutputTransaction
-import VersoBlueprint.OutputTransaction.Handoff
-import VersoBlueprint.Process
-import VersoBlueprint.Resolve
-import VersoBlueprint.Rosetta
-import VersoBlueprint.Source.Data
-import VersoBlueprint.TeX.Cleanup
-import VersoBlueprint.TeX.Pdf
-import VersoBlueprint.TraversalIndex
-import VersoBlueprint.Stylesheet
-import VersoBlueprint.Util.SHA256
+module
+
+public import Lean
+public import VersoBlueprint.Informal.RealizationDisplay
+public import VersoBlueprintVir.ExternalMarkup
+public import VersoBlueprint.Lib.HtmlId
+public import VersoBlueprintRuntime.ManifestDefaults
+public import VersoBlueprintVir.Resources
+public import Lean.Elab.Command
+public import Std.Data.HashMap
+public import Std.Data.HashSet
+public import VersoManual
+public import VersoManual.HighlightedCode
+public import VersoBlueprint.Cite.Data
+public import VersoBlueprint.Informal.Block
+public import VersoBlueprint.Informal.Uses
+public import VersoBlueprint.Informal.Block.Store
+public import VersoBlueprint.Informal.Group
+public import VersoBlueprint.Informal.LeanCodePreview
+public import VersoBlueprint.Lib.PreviewSource
+public import VersoBlueprint.PreviewCache
+public import VersoBlueprint.PreviewManifest.Cli
+public import VersoBlueprint.PreviewManifest.ExternalMarkupRender
+public import VersoBlueprint.PreviewRender
+public import VersoBlueprint.RenderModel.Data
+public import VersoBlueprint.RenderingResolution
+public import VersoBlueprint.PreviewBody
+public import VersoBlueprint.Informal.RealizationDocuments.Store
+public import VersoBlueprint.GraphApi
+public import VersoBlueprint.Commands.Graph.Data
+public import VersoBlueprint.Git
+public import VersoBlueprint.Html
+public import VersoBlueprint.HtmlDocument
+public import VersoBlueprint.OutputTransaction
+public import VersoBlueprint.OutputTransaction.Handoff
+public import VersoBlueprint.Process
+public import VersoBlueprint.Resolve
+public import VersoBlueprint.Rosetta
+public import VersoBlueprint.Source.Data
+public import VersoBlueprint.TeX.Cleanup
+public import VersoBlueprint.TeX.Pdf
+public import VersoBlueprint.TraversalIndex
+public import VersoBlueprint.Stylesheet
+public import VersoBlueprint.Util.SHA256
+
+public meta import Lean
+public meta import Vir.Compiler.Interface.Classify.Core
+public meta import VersoBlueprint.Data
+public meta import VersoBlueprint.Informal.RealizationDisplay
+public meta import VersoBlueprintVir.ExternalMarkup
+public meta import VersoBlueprintRuntime.CodeGroup
+public meta import VersoBlueprint.Graph
+public meta import VersoBlueprint.Source.Data
+
+-- Load `.olean.server` docstrings for imported structures that contribute
+-- documented fields to the generated `--dump-schema` JSON Schema.
+meta import all VersoBlueprint.ConceptMetadata
+meta import all VersoBlueprint.Informal.Block.Model
+meta import all VersoBlueprint.Informal.RealizationDocuments
+meta import all VersoBlueprint.Realizations
+meta import all VersoBlueprint.Realizations.Records
+meta import all VersoBlueprint.Source.Data
+meta import all VersoBlueprint.SourcePayload
+meta import all VersoBlueprintRuntime.Chunk
+
+public section
 
 namespace Informal.PreviewManifest
 
@@ -1793,6 +1816,16 @@ def readFile (path : System.FilePath) : IO File := do
   | .ok file => return file
   | .error err => throw <| IO.userError s!"could not decode Blueprint manifest {path}: {err}"
 
+end Informal.PreviewManifest
+
+end
+
+public meta section
+
+namespace Informal.PreviewManifest
+
+open _root_.Lean Elab Command Term Meta
+
 private structure SchemaState where
   fieldSources? : Option (Array (Name × String × Name)) := none
   seen : Std.HashSet Name := {}
@@ -2037,10 +2070,32 @@ def schemaFieldSources : MetaM (Array (Name × String × Name)) := do
   let (_, st) ← (schemaForType (mkConst ``File)).run { fieldSources? := some #[] }
   return st.fieldSources?.getD #[]
 
+end Informal.PreviewManifest
+
+end
+
+public section
+
+namespace Informal.PreviewManifest
+
+open _root_.Lean Elab Command Term Meta
+open Verso Doc
+open Verso.Genre Manual
+
 syntax (name := previewManifestSchema) "previewManifestSchema%" : term
 
+end Informal.PreviewManifest
+
+end
+
+public meta section
+
+namespace Informal.PreviewManifest
+
+open _root_.Lean Elab Command Term Meta
+
 @[term_elab previewManifestSchema]
-def elabPreviewManifestSchema : TermElab := fun _ _ => do
+def elabPreviewManifestSchema : TermElab := fun _ _ => withoutExporting do
   let rootTy := Lean.mkConst ``Informal.PreviewManifest.File
   let (_rootRef, st) ← Meta.liftMetaM <| (schemaForType rootTy).run {}
   let defs := st.defs.qsort (fun a b => a.1 < b.1)
@@ -2051,6 +2106,18 @@ def elabPreviewManifestSchema : TermElab := fun _ _ => do
   ]
   let schemaText := schema.render.pretty 80
   return mkStrLit schemaText
+
+end Informal.PreviewManifest
+
+end
+
+public section
+
+namespace Informal.PreviewManifest
+
+open _root_.Lean Elab Command Term Meta
+open Verso Doc
+open Verso.Genre Manual
 
 def schemaString : String :=
   previewManifestSchema%

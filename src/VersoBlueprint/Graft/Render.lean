@@ -4,12 +4,16 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Verso.Output.Html
-import VersoBlueprint.Html
-import VersoBlueprint.Graft.Node
-import VersoBlueprint.PreviewBody
-import VersoBlueprint.PreviewManifest
-import VersoBlueprint.PreviewManifest.BlockRender
+module
+
+public import Verso.Output.Html
+public import VersoBlueprint.Html
+public import VersoBlueprint.Graft.Node
+public import VersoBlueprint.PreviewBody
+public import VersoBlueprint.PreviewManifest
+public import VersoBlueprint.PreviewManifest.BlockRender
+
+public section
 
 namespace Informal.Graft
 
@@ -224,7 +228,7 @@ public def renderNotice (baseClass kind title detail : String) : Html :=
     </div>
   }
 
-private def defaultRenderMissingNode (node : BlueprintNode) (title detail : String) : Html :=
+def defaultRenderMissingNode (node : BlueprintNode) (title detail : String) : Html :=
   .element "div" node.renderedAttrs <|
     renderNotice "bp_graft_node_notice" "error" title detail
 

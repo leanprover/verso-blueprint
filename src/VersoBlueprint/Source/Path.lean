@@ -4,7 +4,11 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.RuntimeCache
+module
+
+public import VersoBlueprint.RuntimeCache
+
+public section
 
 /-! Portable file names for captured source metadata. No Lake configuration lookup. -/
 namespace Informal.SourcePath

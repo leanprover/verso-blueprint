@@ -4,9 +4,13 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean
-import Std.Data.HashMap
-import VersoBlueprint.PreviewManifest
+module
+
+public import Lean
+public import Std.Data.HashMap
+public import VersoBlueprint.PreviewManifest
+
+public section
 
 namespace VersoBlueprint.Vbp
 

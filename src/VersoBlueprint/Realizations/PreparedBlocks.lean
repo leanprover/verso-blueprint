@@ -3,9 +3,13 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoManual
-import VersoBlueprint.Util.SHA256
-import VersoBlueprint.Validation.BindingEncoding
+module
+
+public import VersoManual
+public import VersoBlueprint.Util.SHA256
+public import VersoBlueprint.Validation.BindingEncoding
+
+public section
 
 namespace Informal.Realizations.Capture
 

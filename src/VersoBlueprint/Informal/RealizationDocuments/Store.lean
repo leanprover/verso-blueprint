@@ -3,11 +3,17 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import Vir.Compiler.Interface.JsonSafeWriter
-import Vir.Compiler.Interface.JsonSafeReader
-import VersoBlueprint.ChunkStore
-import VersoBlueprint.Informal.RealizationDocuments
-import VersoBlueprintRuntime.RealizationDocument
+module
+
+public import Vir.Package.JsonSafeWriter
+public import Vir.Package.JsonSafeReader
+meta import Vir.Compiler.Interface.JsonSafeWriter
+meta import Vir.Compiler.Interface.JsonSafeReader
+public import VersoBlueprint.ChunkStore
+public import VersoBlueprint.Informal.RealizationDocuments
+public import VersoBlueprintRuntime.RealizationDocument
+
+public section
 
 /-! The site's realization document texts in `realizationDocumentStore`, one record
 per digest. The manifest keeps only their directory; pages and native readers load the

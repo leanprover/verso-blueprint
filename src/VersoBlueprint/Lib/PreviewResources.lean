@@ -4,9 +4,13 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Verso.Output.Html
-import VersoBlueprint.Lib.PreviewKey
-import VersoBlueprint.Lib.BrowserString
+module
+
+public import Verso.Output.Html
+public import VersoBlueprint.Lib.PreviewKey
+public import VersoBlueprint.Lib.BrowserString
+
+public section
 
 namespace Informal.PreviewResources
 

@@ -3,8 +3,15 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import Lean.Data.NameMap
-import Std.Data.TreeMap.Lemmas
+module
+
+public import Lean.Data.NameMap
+import all Lean.Data.Name
+import all Lean.Data.NameMap.Basic
+import all Std.Data.TreeMap.Basic
+public import Std.Data.TreeMap.Lemmas
+
+public section
 
 /-! Laws for the actual comparator used by Lean's NameMap. Hash equality does
 not identify names: the structural comparison breaks hash ties. -/

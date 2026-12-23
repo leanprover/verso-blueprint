@@ -4,22 +4,32 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoManual
-import Verso.Doc.Elab
-import VersoBlueprint.Informal.Block.Assets
-import VersoBlueprint.Informal.Block.Splice
-import VersoBlueprint.Informal.Block.Traversal
-import VersoBlueprint.Informal.LeanCodePreview
-import VersoBlueprint.Attribute.Placement
-import VersoBlueprint.Graft.Assets
-import VersoBlueprint.Graft.Node
-import VersoBlueprint.Graft.Render
-import VersoBlueprint.PreviewManifest.BlockRender
-import VersoBlueprint.PreviewRender
-import VersoBlueprint.Lib.ExtensionDecode
-import VersoBlueprint.Lib.PreviewResources
-import VersoBlueprint.Slides.Node
-import VersoBlueprint.TeX
+module
+
+public import VersoManual
+public import VersoBlueprint.Informal.Block.Assets
+public import VersoBlueprint.Informal.Block.Splice
+public import VersoBlueprint.Informal.Block.Traversal
+public import VersoBlueprint.Informal.LeanCodePreview
+public import VersoBlueprint.Attribute.Placement.Data
+public import VersoBlueprint.Graft.Assets
+public import VersoBlueprint.Graft.Node
+public import VersoBlueprint.Graft.Render
+public import VersoBlueprint.PreviewManifest.BlockRender
+public import VersoBlueprint.PreviewRender
+public import VersoBlueprint.Lib.ExtensionDecode
+public import VersoBlueprint.Lib.PreviewResources
+public import VersoBlueprint.Slides.Node.Attrs
+public import VersoBlueprint.TeX
+
+public meta import VersoManual
+public meta import Verso.Doc.Elab
+public meta import VersoBlueprint.Attribute.Placement
+public meta import VersoBlueprint.Environment
+public meta import VersoBlueprint.Graft.Node
+public meta import VersoBlueprint.Slides.Node
+
+public section
 
 set_option doc.verso true
 

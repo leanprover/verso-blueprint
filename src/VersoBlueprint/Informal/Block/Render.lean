@@ -4,11 +4,15 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoManual
-import VersoBlueprint.Informal.Block.Common
-import VersoBlueprint.Informal.Block.Model
-import VersoBlueprint.Informal.MetadataView
-import VersoBlueprint.Lib.HoverRender
+module
+
+public import VersoManual
+public import VersoBlueprint.Informal.Block.Common
+public import VersoBlueprint.Informal.Block.Model
+public import VersoBlueprint.Informal.MetadataView
+public import VersoBlueprint.Lib.HoverRender
+
+public section
 
 namespace Informal
 

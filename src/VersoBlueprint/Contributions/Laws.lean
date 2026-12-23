@@ -3,8 +3,14 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Contributions
-import Std.Data.HashMap.Lemmas
+module
+
+public import VersoBlueprint.Contributions
+import all VersoBlueprint.Contributions
+import all VersoBlueprint.Data
+public import Std.Data.HashMap.Lemmas
+
+public section
 
 open Lean Informal.Data
 namespace Informal.Contributions

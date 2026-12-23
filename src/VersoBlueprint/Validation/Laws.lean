@@ -3,8 +3,14 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Validation
-import VersoBlueprint.Realizations.Laws
+module
+
+public import VersoBlueprint.Validation
+import all VersoBlueprint.Validation
+public import VersoBlueprint.Realizations.Laws
+import all VersoBlueprint.Realizations
+
+public section
 
 /-! Exact suitability of observations supplied by providers. -/
 
@@ -124,6 +130,6 @@ prerequisite closure separately. -/
 theorem Evidence.mismatch?_prerequisites (evidence : Evidence) (requirement : Requirement)
     (binding : ContentBinding) (prerequisites : Array RequirementKey) :
     evidence.mismatch? { requirement with prerequisites } binding =
-      evidence.mismatch? requirement binding := rfl
+      evidence.mismatch? requirement binding := by rfl
 
 end Informal.Validation

@@ -446,8 +446,8 @@ run_cmd liftTermElabM do
   let initialStarted ← IO.monoMsNow
   let unreviewedSnapshot ← obtain (← Realizations.Assessment.run)
   let unreviewed := unreviewedSnapshot.registry
-  let reconstructed := ({ registry := unreviewed, uses := #[] } : Assessment.Snapshot).withUses unreviewedSnapshot.uses
-  let direct : Assessment.Snapshot := { registry := unreviewed, uses := unreviewedSnapshot.uses }
+  let reconstructed := (Assessment.Snapshot.ofRegistry unreviewed).withUses unreviewedSnapshot.uses
+  let direct : Assessment.Snapshot := Assessment.Snapshot.ofRegistry unreviewed unreviewedSnapshot.uses
   let assessments := unreviewedSnapshot.assessmentMap
   for node in #[label, customDependentLabel] do
     let expected := unreviewedSnapshot.assessmentFor node

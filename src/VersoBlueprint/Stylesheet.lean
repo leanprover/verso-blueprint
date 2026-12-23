@@ -4,6 +4,10 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+module
+
+public section
+
 /-!
 Blueprint's self-contained stylesheets declare themselves with a leading marker.
 `Informal.PreviewManifest.withBlueprintCascade` moves them to a single ordered

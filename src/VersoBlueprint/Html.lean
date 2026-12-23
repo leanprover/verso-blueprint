@@ -4,8 +4,12 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Std.Data.HashSet
-import Verso.Output.Html
+module
+
+public import Std.Data.HashSet
+public import Verso.Output.Html
+
+public section
 
 namespace VersoBlueprint.Html
 

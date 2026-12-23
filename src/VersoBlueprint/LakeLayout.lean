@@ -4,8 +4,12 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lake.Config.InstallPath
-import VersoBlueprint.Source.Path
+module
+
+public import Lake.Config.InstallPath
+public import VersoBlueprint.Source.Path
+
+public section
 
 /-! Map materialized Lean libraries to their owning packages. Only custom
 layouts require inspecting Lake configurations. -/

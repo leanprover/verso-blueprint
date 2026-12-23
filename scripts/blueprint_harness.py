@@ -98,7 +98,9 @@ PULL_REQUEST_TEMPLATE_BACKPORT_LINE_RE = re.compile(r"^Backport\s+[^\s:]+\s*:\s*
 PULL_REQUEST_TEMPLATE_BACKPORT_MARKER = "<!-- Backport lines are managed by the release harness. -->"
 GENERATED_DATA_FILES = frozenset({
     "src/VersoBlueprint/DeclSnippet.lean",
+    "src/VersoBlueprint/DeclSnippet/Data.lean",
     "src/VersoBlueprint/ExternalRefSnapshot.lean",
+    "src/VersoBlueprint/ExternalRefSnapshot/Data.lean",
     "src/VersoBlueprint/Frontier.lean",
     "src/VersoBlueprint/Graph.lean",
     "src/VersoBlueprint/PreviewBody.lean",

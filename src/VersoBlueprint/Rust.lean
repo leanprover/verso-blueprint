@@ -4,9 +4,13 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean
-import Verso.Output.Html
-import VersoBlueprint.Stylesheet
+module
+
+public import Lean
+public import Verso.Output.Html
+public import VersoBlueprint.Stylesheet
+
+public section
 
 namespace Informal.Rust
 

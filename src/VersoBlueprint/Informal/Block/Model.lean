@@ -4,14 +4,18 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprintRuntime.BlockHeading
-import VersoBlueprint.Realizations.PreparedBlocks
-import Lean
-import VersoBlueprint.Data
-import VersoBlueprint.PreviewCache
-import VersoBlueprint.Source.Data
-import VersoBlueprint.Validation
-import VersoBlueprint.Realizations.Progress
+module
+
+public import VersoBlueprintRuntime.BlockHeading
+public import VersoBlueprint.Realizations.PreparedBlocks
+public import Lean
+public import VersoBlueprint.Data
+public import VersoBlueprint.PreviewCache
+public import VersoBlueprint.Source.Data
+public import VersoBlueprint.Validation
+public import VersoBlueprint.Realizations.Progress
+
+public section
 
 namespace Informal
 

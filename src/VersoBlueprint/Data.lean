@@ -4,8 +4,12 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.SourceData
-import VersoBlueprint.Realizations
+module
+
+public import VersoBlueprint.SourceData
+public import VersoBlueprint.Realizations
+
+public section
 
 namespace Informal.Data
 

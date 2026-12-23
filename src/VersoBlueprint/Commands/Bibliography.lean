@@ -4,17 +4,27 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean
-import Verso
-import VersoManual
-import VersoBlueprint.Cite
-import VersoBlueprint.Commands.Common
-import VersoBlueprint.Lib.ExtensionDecode
-import VersoBlueprint.PreviewCache
-import VersoBlueprint.Resolve
-import VersoBlueprint.TeX
-import VersoBlueprint.TraversalIndex
-import VersoBlueprint.Stylesheet
+module
+
+public import Lean
+public import Verso
+public import VersoManual
+public import VersoBlueprint.Cite.Data
+public import VersoBlueprint.Commands.Common
+public import VersoBlueprint.Lib.ExtensionDecode
+public import VersoBlueprint.PreviewCache
+public import VersoBlueprint.Resolve
+public import VersoBlueprint.TeX
+public import VersoBlueprint.TraversalIndex
+public import VersoBlueprint.Stylesheet
+
+public meta import Lean
+public meta import Verso
+public meta import VersoManual
+public meta import VersoBlueprint.Cite.Data
+public meta import VersoBlueprint.Commands.Common
+
+public section
 
 namespace Informal.Commands
 
@@ -146,6 +156,16 @@ block_extension Block.bibliography (biblio : BibliographyData) where
   extraCss := bibliographyAssetBundle.css
   extraJs := bibliographyAssetBundle.js
 
+end Informal.Commands
+
+end
+
+public meta section
+
+namespace Informal.Commands
+
+open Lean Elab Command
+
 open Verso Doc Elab Syntax in
 def mkBibliographyPart (stx : Syntax) (endPos : String.Pos.Raw) : PartElabM FinishedPart := do
   let titlePreview := "Blueprint Bibliography"
@@ -167,7 +187,7 @@ def mkBibliographyPart (stx : Syntax) (endPos : String.Pos.Raw) : PartElabM Fini
 
 open Verso Doc Elab Syntax PartElabM in
 @[part_command Lean.Doc.Parser.Block.command]
-public meta def blueprintBibliographyCmd : PartCommand
+def blueprintBibliographyCmd : PartCommand
   | .command v => do
     if v.name.getId != `blueprint_bibliography || !v.args.isEmpty then
       Lean.Elab.throwUnsupportedSyntax

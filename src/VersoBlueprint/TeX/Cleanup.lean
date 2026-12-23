@@ -4,10 +4,14 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean
-import VersoManual
-import VersoBlueprint.Macros
-import VersoBlueprint.TeX
+module
+
+public import Lean
+public import VersoManual
+public import VersoBlueprint.Macros
+public import VersoBlueprint.TeX
+
+public section
 
 namespace Informal.TeX.Cleanup
 

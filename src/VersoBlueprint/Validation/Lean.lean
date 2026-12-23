@@ -3,12 +3,16 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import Lean.Elab.Term
-import Lean.OriginalConstKind
-import VersoBlueprint.Validation
-import VersoBlueprint.ProvedStatus
-import VersoBlueprint.Validation.Semantic
-import VersoBlueprint.Validation.BindingEncoding
+module
+
+public import Lean.Elab.Term
+public import Lean.OriginalConstKind
+public import VersoBlueprint.Validation
+public import VersoBlueprint.ProvedStatus
+public import VersoBlueprint.Validation.Semantic
+public import VersoBlueprint.Validation.BindingEncoding
+
+public section
 
 /-! Explicit native provider. Importing this module installs no completion path.
 Independent-goal proof checks require a separately authored expectation; native
