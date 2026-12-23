@@ -187,20 +187,6 @@ private def ownerDisplayName (state : Environment.State) (node : Realizations.No
     | none => some owner.toString
   | none => none
 
-private def metadataEntryItem (state : Environment.State) (label : Name)
-    (node : Realizations.Node) (leanObjects : List Name) : MetadataEntryItem :=
-  {
-    label
-    kind := toString node.kind
-    ownerDisplayName := ownerDisplayName state node
-    effort := node.effort
-    priority := node.priority
-    prUrl := node.prUrl
-    issueUrl := node.issueUrl
-    tags := node.tags.toList
-    leanObjects
-  }
-
 private def mkActionableItem? (state : Environment.State)
     (assessment : Validation.NodeAssessment) (stage? : Option String)
     (usageMap : NameMap UsageCounts) (reverseMap : NameMap (Array Name))
@@ -303,52 +289,6 @@ private def SummaryBuildContext.childEntries (ctx : SummaryBuildContext) (childr
     | some entry => acc.push entry
     | none => acc
 
-private structure MetadataAudit where
-  linkedPrs : Array MetadataEntryItem := #[]
-  missingOwners : Array MetadataEntryItem := #[]
-  missingEffort : Array MetadataEntryItem := #[]
-  untaggedEntries : Array MetadataEntryItem := #[]
-
-private def MetadataAudit.addEntry (audit : MetadataAudit)
-    (state : Environment.State) (label : Name) (node : Realizations.Node)
-    (leanObjects : List Name) : MetadataAudit :=
-  let item := metadataEntryItem state label node leanObjects
-  let audit :=
-    if node.prUrl.isSome then
-      { audit with linkedPrs := audit.linkedPrs.push item }
-    else
-      audit
-  let audit :=
-    if node.owner.isNone then
-      { audit with missingOwners := audit.missingOwners.push item }
-    else
-      audit
-  let audit :=
-    if node.effort.isNone then
-      { audit with missingEffort := audit.missingEffort.push item }
-    else
-      audit
-  if node.tags.isEmpty then
-    { audit with untaggedEntries := audit.untaggedEntries.push item }
-  else
-    audit
-
-private def collectMetadataAudit (ctx : SummaryBuildContext) : MetadataAudit :=
-  ctx.entries.foldl (init := ({} : MetadataAudit)) fun audit (label, node) =>
-    audit.addEntry ctx.state label node (ctx.leanSummaryFor label).leanObjects
-
-private def MetadataAudit.sortedLinkedPrs (audit : MetadataAudit) : List MetadataEntryItem :=
-  (sortMetadataEntryItems audit.linkedPrs).toList
-
-private def MetadataAudit.sortedMissingOwners (audit : MetadataAudit) : List MetadataEntryItem :=
-  (sortMetadataEntryItems audit.missingOwners).toList
-
-private def MetadataAudit.sortedMissingEffort (audit : MetadataAudit) : List MetadataEntryItem :=
-  (sortMetadataEntryItems audit.missingEffort).toList
-
-private def MetadataAudit.sortedUntaggedEntries (audit : MetadataAudit) : List MetadataEntryItem :=
-  (sortMetadataEntryItems audit.untaggedEntries).toList
-
 private def Summary.bumpNodeKindStatus (summary : Summary)
     (kind : Data.NodeKind) (flags : EntryStatusFlags) : Summary :=
   match kind with
@@ -401,24 +341,16 @@ private def collectSummaryOverview (ctx : SummaryBuildContext) : Summary :=
     -- prose can remain unassessed without erasing the fact that it is absent.
     let missingProseCoverage := hasCode &&
       ((node.kind.isTheoremLike && !hasProof) || !hasStatement)
+    let item := mkIndexItem label node.kind leanSummary.leanObjects
     let pendingInformalEntries :=
-      if missingProseCoverage then mkIndexItem label node.kind leanSummary.leanObjects :: acc.pendingInformalEntries
-      else acc.pendingInformalEntries
-    let definitionIndex : List IndexItem :=
-      if node.kind == Data.NodeKind.definition then
-        mkIndexItem label node.kind leanSummary.leanObjects :: acc.definitionIndex
-      else
-        acc.definitionIndex
-    let theoremLikeIndex : List IndexItem :=
+      if missingProseCoverage then item :: acc.pendingInformalEntries else acc.pendingInformalEntries
+    -- The two indexes partition the catalog, including entries without rendered occurrences.
+    let (definitionIndex, theoremLikeIndex) :=
       if node.kind.isTheoremLike then
-        mkIndexItem label node.kind leanSummary.leanObjects :: acc.theoremLikeIndex
+        (acc.definitionIndex, item :: acc.theoremLikeIndex)
       else
-        acc.theoremLikeIndex
-    let axiomIndex : List IndexItem :=
-      if statusFlags.hasAxiomLike then
-        mkIndexItem label node.kind leanSummary.leanObjects :: acc.axiomIndex
-      else
-        acc.axiomIndex
+        (item :: acc.definitionIndex, acc.theoremLikeIndex)
+    let axiomIndex := if statusFlags.hasAxiomLike then item :: acc.axiomIndex else acc.axiomIndex
     let acc := { acc with
       totalEntries := acc.totalEntries + 1
       leanOnlyEntries := acc.leanOnlyEntries + (if hasCode && !hasStatement then 1 else 0)
@@ -678,7 +610,6 @@ def buildSummary (snapshot : Realizations.Assessment.Snapshot)
   let summary := collectSummaryOverview ctx
   let actionableItems := collectActionableItems ctx
   let actionablePriorities := actionableItems.filter (·.downstreamUses > 0)
-  let metadataAudit := collectMetadataAudit ctx
   return {
     summary with
       completion := some completion
@@ -698,10 +629,6 @@ def buildSummary (snapshot : Realizations.Assessment.Snapshot)
       quickWins := actionableItems.filter priorityItemIsQuickWin
       ownerRollups := collectOwnerRollups ctx
       tagRollups := collectTagRollups ctx
-      linkedPrs := metadataAudit.sortedLinkedPrs
-      missingOwners := metadataAudit.sortedMissingOwners
-      missingEffort := metadataAudit.sortedMissingEffort
-      untaggedEntries := metadataAudit.sortedUntaggedEntries
   }
 
 end Informal.Commands

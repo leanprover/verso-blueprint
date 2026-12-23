@@ -80,7 +80,7 @@ private def summaryOverviewSection (data : Summary) (rows : SummaryRows) : Outpu
         {summaryOptionalCard
             showQuickWins
             "Quick wins"
-            (toString data.quickWins.length)
+            (toString rows.quickWinRows.size)
             (Option.some "Actionable entries with `high` priority and `small` effort.")}
       </div>
       {if data.totalEntries == 0 then
@@ -219,7 +219,7 @@ private def summaryDependencyInsightsSection (rows : SummaryRows) : Output.Html 
             "groups"}
       }
 
-private def summaryMetadataSection (data : Summary) (rows : SummaryRows) : Output.Html :=
+private def summaryMetadataSection (rows : SummaryRows) : Output.Html :=
   let showQuickWins := !rows.quickWinRows.isEmpty
   let showOwnerRollups := !rows.ownerRollupRows.isEmpty
   let showTagRollups := !rows.tagRollupRows.isEmpty
@@ -236,43 +236,43 @@ private def summaryMetadataSection (data : Summary) (rows : SummaryRows) : Outpu
               {summaryOptionalCard
                   showQuickWins
                   "Quick wins"
-                  (toString data.quickWins.length)
+                  (toString rows.quickWinRows.size)
                   (Option.some "Actionable entries with `high` priority and `small` effort.")}
               {summaryOptionalCard
                   showOwnerRollups
                   "Owners in use"
-                  (toString data.ownerRollups.length)
+                  (toString rows.ownerRollupRows.size)
                   (Option.some "Distinct owners referenced by the current blueprint entries.")}
               {summaryOptionalCard
                   showTagRollups
                   "Tags in use"
-                  (toString data.tagRollups.length)
+                  (toString rows.tagRollupRows.size)
                   (Option.some "Distinct tags currently attached to blueprint entries.")}
               {summaryOptionalCard
                   showLinkedPrs
                   "Linked PRs"
-                  (toString data.linkedPrs.length)
+                  (toString rows.linkedPrRows.size)
                   (Option.some "Entries already linked to a review URL.")}
             </div>}
           else .empty}
         {summaryOptionalCappedDetailsList
             showQuickWins
-            s!"Quick wins ({data.quickWins.length})"
+            s!"Quick wins ({rows.quickWinRows.size})"
             rows.quickWinRows
             "quick wins"}
         {summaryOptionalCappedDetailsList
             showOwnerRollups
-            s!"Owner rollups ({data.ownerRollups.length})"
+            s!"Owner rollups ({rows.ownerRollupRows.size})"
             rows.ownerRollupRows
             "owners"}
         {summaryOptionalCappedDetailsList
             showTagRollups
-            s!"Tag rollups ({data.tagRollups.length})"
+            s!"Tag rollups ({rows.tagRollupRows.size})"
             rows.tagRollupRows
             "tags"}
         {summaryOptionalCappedDetailsList
             showLinkedPrs
-            s!"Linked PRs ({data.linkedPrs.length})"
+            s!"Linked PRs ({rows.linkedPrRows.size})"
             rows.linkedPrRows
             "linked PR entries"}
         {if showMetadataAudit then
@@ -282,31 +282,31 @@ private def summaryMetadataSection (data : Summary) (rows : SummaryRows) : Outpu
                 {summaryOptionalWarnCard
                     (!rows.missingOwnerRows.isEmpty)
                     "Missing owner"
-                    (toString data.missingOwners.length)}
+                    (toString rows.missingOwnerRows.size)}
                 {summaryOptionalWarnCard
                     (!rows.missingEffortRows.isEmpty)
                     "Missing effort"
-                    (toString data.missingEffort.length)}
+                    (toString rows.missingEffortRows.size)}
                 {summaryOptionalWarnCard
                     (!rows.untaggedRows.isEmpty)
                     "Untagged"
-                    (toString data.untaggedEntries.length)}
+                    (toString rows.untaggedRows.size)}
               </div>
               {summaryOptionalCappedDetailsList
                   (!rows.missingOwnerRows.isEmpty)
-                  s!"Missing owner ({data.missingOwners.length})"
+                  s!"Missing owner ({rows.missingOwnerRows.size})"
                   rows.missingOwnerRows
                   "entries missing owner"
                   "bp_summary_nested"}
               {summaryOptionalCappedDetailsList
                   (!rows.missingEffortRows.isEmpty)
-                  s!"Missing effort ({data.missingEffort.length})"
+                  s!"Missing effort ({rows.missingEffortRows.size})"
                   rows.missingEffortRows
                   "entries missing effort"
                   "bp_summary_nested"}
               {summaryOptionalCappedDetailsList
                   (!rows.untaggedRows.isEmpty)
-                  s!"Untagged ({data.untaggedEntries.length})"
+                  s!"Untagged ({rows.untaggedRows.size})"
                   rows.untaggedRows
                   "untagged entries"
                   "bp_summary_nested"}
@@ -458,7 +458,7 @@ private def summaryBlockToHtml
         {summaryOpenWorkSection (OpenWork.withoutCard s frontier)}
         {summaryEntryIndexSection data rows}
         {summaryDependencyInsightsSection rows}
-        {summaryMetadataSection data rows}
+        {summaryMetadataSection rows}
         {summaryDiagnosticsSection data rows}
         {summaryStructureSection data rows}
       </div>

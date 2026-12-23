@@ -262,14 +262,22 @@ def object? (state : TraverseState) (label : Name) : Option Verso.Multi.Object :
 def node? (state : TraverseState) (label : Name) : Option Informal.RenderNode :=
   objectData? state domainName label.toString
 
-/-- Required semantic lookups distinguish absent captures, unknown labels, and corrupt entries. -/
-def required (state : TraverseState) (label : Name) : Except String Informal.RenderNode := do
+private def requiredAs [FromJson α] (state : TraverseState) (label : Name) : Except String α := do
   let some object := object? state label
     | if (state.getDomainObject? `Informal.renderOverviews "graph").isNone then
         throw s!"Missing rendering node '{label}'; initialize traversal with the document's RenderModel"
       else
         throw s!"Unknown Blueprint label '{label}' in the document's RenderModel"
   fromJson? object.data |>.mapError (fun error => s!"Malformed rendering node '{label}': {error}")
+
+/-- Required semantic lookups distinguish absent captures, unknown labels, and corrupt entries. -/
+def required (state : TraverseState) (label : Name) : Except String Informal.RenderNode :=
+  requiredAs state label
+
+/-- Read the metadata inherited by a captured node without decoding assessments,
+declarations or occurrence data for a whole-catalog audit. -/
+def requiredMetadata (state : TraverseState) (label : Name) : Except String Informal.BlockMetadata :=
+  requiredAs state label
 
 /-- Resolve canonical source metadata from the selected facet while preserving node numbering. -/
 def resolveCanonical (state : TraverseState) (node : Informal.RenderNode) : Informal.BlockData :=

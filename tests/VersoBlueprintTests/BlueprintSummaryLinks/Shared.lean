@@ -16,7 +16,7 @@ set_option doc.verso true
 
 def manualImpls : ExtensionImpls := extension_impls%
 
-private def syntheticSummaryDoc (summary : Informal.Commands.Summary) : Doc.VersoDoc Genre.Manual :=
+def syntheticSummaryDoc (summary : Informal.Commands.Summary) : Doc.VersoDoc Genre.Manual :=
   .mk
     (fun _ =>
       Doc.Part.mk
