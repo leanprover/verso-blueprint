@@ -97,14 +97,33 @@ private def lookupDocstringBlocks? (env : Environment) (decl : Name)
 private def exportHighlighted (hl : Highlighted) (st : Exporting) : Export.Key × Exporting :=
   (Highlighted.export hl).run st
 
+/-- Extract a declaration's `Verso.Genre.Manual.Block.Docstring.DeclType` without
+emitting Verso's missing-docstring warnings or recording `verso.docstring.missing`
+code-quality entries.
+
+`DeclType.ofName` inspects structure parents, fields, and inductive constructors
+through `Verso.Genre.Manual.getDocString?`, which under
+`verso.docstring.allowMissing := true` still logs warnings to `Core.State.messages`
+and mutates `Lean.Linter.codeQualityLogExt` in the `Environment`. Declaration
+snippets treat missing docstrings as ordinary, so isolate both the `Environment`
+and `MessageLog` around this read-only inspection while preserving prior messages
+and lint entries. -/
+private def extractDeclTypeQuietly (decl : Name) :
+    MetaM Verso.Genre.Manual.Block.Docstring.DeclType := do
+  let savedMessages ← Core.getMessageLog
+  try
+    withoutModifyingEnv <|
+      withOptions (verso.docstring.allowMissing.set · true) <|
+        Verso.Genre.Manual.Block.Docstring.DeclType.ofName decl (hideStructureConstructor := true)
+  finally
+    Core.setMessageLog savedMessages
+
 private def captureDeclSnippetInContext
     (decl : Name) (cinfo : ConstantInfo) (st : Exporting) :
     MetaM (ManualDeclSnippet × Exporting) := do
   let env ← getEnv
   let decl := decl.eraseMacroScopes
-  let declType ←
-    withOptions (verso.docstring.allowMissing.set · true) <|
-      Verso.Genre.Manual.Block.Docstring.DeclType.ofName decl (hideStructureConstructor := true)
+  let declType ← extractDeclTypeQuietly decl
   let sig ← Verso.Genre.Manual.Signature.forName decl
   let docstring? ← lookupDocstringBlocks? env decl none
 

@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+import Lean.Linter.PersistentLintLog
 import VersoBlueprint
 import VersoBlueprint.DeclSnippet
 import VersoBlueprintTests.Blueprint.Support
@@ -50,6 +51,19 @@ inductive Stage where
   | start
   /-- Step stage. -/
   | step (n : Nat)
+
+structure UndocumentedParent where
+  baseVal : Nat
+
+structure UndocumentedChild extends UndocumentedParent where
+  extraVal : Nat
+
+class UndocumentedClass (α : Type) where
+  measure : α → Nat
+
+inductive UndocumentedChoice where
+  | left (n : Nat)
+  | right
 
 /--
 # Theorem with $x \le y$ and `code`
@@ -311,7 +325,79 @@ private def declSnippetProducerTests : MetaM Unit := do
   unless (conflicted.groups.getD ``Fixtures.sampleDef #[]).size == 2 do
     throwError "conflicting payloads across modules should create a second bucket"
 
+  -- 13. Undocumented structures (with parents/fields), classes, and inductives emit
+  -- neither `Core.State.messages` warnings nor `verso.docstring.missing` code-quality
+  -- entries, while preserving prior messages and prior lint entries and intact sections.
+  let savedMessages ← Core.getMessageLog
+  try
+    withoutModifyingEnv do
+      logWarning m!"sentinel prior warning"
+      Lean.Linter.logCodeQualityEntry {
+        name := "test.declSnippet.sentinel"
+        source := .module (← getEnv).mainModule
+        value := .dict {("sentinel", 1)}
+      }
+      let messagesBefore ← (← Core.getMessageLog).toList.mapM fun m => do
+        pure (m.severity, ← m.toString)
+      let lintBefore :=
+        (Lean.Linter.codeQualityLogExt.getState (← getEnv)).map (toJson ·.entry |>.compress)
+
+      let (_, undocParentSnip) ← captureOne ``Fixtures.UndocumentedParent
+      let (_, undocChildSnip) ← captureOne ``Fixtures.UndocumentedChild
+      let (_, undocClassSnip) ← captureOne ``Fixtures.UndocumentedClass
+      let (_, undocChoiceSnip) ← captureOne ``Fixtures.UndocumentedChoice
+
+      let messagesAfter ← (← Core.getMessageLog).toList.mapM fun m => do
+        pure (m.severity, ← m.toString)
+      let lintAfter :=
+        (Lean.Linter.codeQualityLogExt.getState (← getEnv)).map (toJson ·.entry |>.compress)
+      unless messagesAfter == messagesBefore do
+        throwError "undocumented snippet capture altered Core message log: before={repr messagesBefore}, after={repr messagesAfter}"
+      unless lintAfter == lintBefore do
+        throwError "undocumented snippet capture altered codeQualityLogExt: before={repr lintBefore}, after={repr lintAfter}"
+
+      unless undocParentSnip.declKind == .«structure» &&
+          undocParentSnip.sections.any (fun s => s.kind == .fields && s.members.any (·.name.endsWith ".baseVal")) do
+        throwError "UndocumentedParent missing expected field section"
+      unless undocChildSnip.declKind == .«structure» &&
+          undocChildSnip.sections.any (fun s => s.kind == .parents && !s.parents.isEmpty) do
+        throwError "UndocumentedChild missing expected parents section"
+      let some undocFields := undocChildSnip.sections.find? (·.kind == .fields)
+        | throwError "UndocumentedChild missing fields section"
+      unless undocFields.members.any (fun m => m.name.endsWith ".baseVal" && !m.inheritedFrom.isEmpty && m.docstring?.isNone) &&
+          undocFields.members.any (fun m => m.name.endsWith ".extraVal" && m.docstring?.isNone) do
+        throwError "UndocumentedChild missing expected inherited/direct undocumented fields"
+      unless undocClassSnip.declKind == .«class» &&
+          undocClassSnip.sections.any (fun s => s.kind == .methods && s.members.any (fun m => m.name.endsWith ".measure" && m.docstring?.isNone)) do
+        throwError "UndocumentedClass missing expected methods section"
+      let some undocCtors := undocChoiceSnip.sections.find? (·.kind == .constructors)
+        | throwError "UndocumentedChoice missing constructors section"
+      unless undocCtors.members.any (fun m => m.name.endsWith ".left" && m.docstring?.isNone) &&
+          undocCtors.members.any (fun m => m.name.endsWith ".right" && m.docstring?.isNone) do
+        throwError "UndocumentedChoice missing expected undocumented constructors"
+  finally
+    Core.setMessageLog savedMessages
+
 #eval declSnippetProducerTests
+
+-- Elaborating `@[blueprint]` on undocumented structures and inductives logs no messages
+-- and records no `verso.docstring.missing` code-quality entries.
+#guard_msgs in
+@[blueprint "decl_snippet_undocumented_struct"]
+structure UndocumentedAnnotated extends Fixtures.UndocumentedParent where
+  tag : Nat
+
+#guard_msgs in
+@[blueprint "decl_snippet_undocumented_inductive"]
+inductive UndocumentedAnnotatedChoice where
+  | first (n : Nat)
+  | second
+
+#eval show MetaM Unit from do
+  let missing := (Lean.Linter.codeQualityLogExt.getState (← getEnv)).filter fun e =>
+    e.entry.name == "verso.docstring.missing"
+  unless missing.isEmpty do
+    throwError "unexpected verso.docstring.missing code-quality entries: {missing.map (toJson ·.entry |>.compress)}"
 
 -- Optional fields in persisted popup rows use the same tagged objects as VIR.
 #eval show IO Unit from do
