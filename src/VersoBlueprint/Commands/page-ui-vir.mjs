@@ -182,40 +182,16 @@ export async function ensurePageUiMounted(preview) {
   return mountPromise;
 }
 
-function collectTemplatePreviewRoots(root) {
-  const scope = root instanceof Element || root instanceof Document ? root : document;
-  const roots = [];
-  if (scope instanceof Element && scope.matches("[data-bp-template-preview-root]")) {
-    roots.push(scope);
-  }
-  if (scope && typeof scope.querySelectorAll === "function") {
-    scope.querySelectorAll("[data-bp-template-preview-root]").forEach(el => roots.push(el));
-  }
-  return roots;
-}
-
+// The controller scans the document on mount. Only later insertions need
+// an explicit refresh. Lean owns descriptor validation and binding lifetime.
 export function bindTemplatePreviewDescriptorsViaVir(root) {
-  if (mountedController) {
-    mountedController.refreshTemplates(root instanceof Element ? root : null);
-    return [];
-  }
-  // Static page loads must issue no `/vir/` requests.
-  // Mark bindable template roots so tests waiting for readiness see them immediately;
-  // Lean `PageUi` binds them on first interaction inside any `[data-bp-template-preview-root]`.
-  for (const el of collectTemplatePreviewRoots(root)) {
-    const triggerSel = (el.getAttribute("data-bp-template-preview-trigger-selector") || "").trim();
-    if (triggerSel && el.querySelector(triggerSel)) {
-      el.setAttribute("data-bp-template-preview-bound", "1");
-    }
-  }
-  return [];
+  mountedController?.refreshTemplates(root instanceof Element ? root : null);
 }
 
 setTemplatePreviewDescriptorBinder(bindTemplatePreviewDescriptorsViaVir);
 
 function installLazyBootstrap(preview) {
   if (typeof document === "undefined" || !(document.body instanceof Element)) return;
-  bindTemplatePreviewDescriptorsViaVir(document);
   document.body.setAttribute("data-bp-inline-preview-bound", "1");
   openHashDetails();
   if (bootstrapBound || mountedController) return;

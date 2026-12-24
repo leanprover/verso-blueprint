@@ -201,7 +201,7 @@ def test_summary_keys_ignore_the_row_under_the_pointer(named_site, page: Page):
     the focused row, so Down must not follow a link of the other one."""
     errors = record_runtime_errors(page)
     page.goto(f"{named_site('visual_inspection')}/Blueprint-Summary/")
-    page.locator('.bp_summary[data-bp-template-preview-bound="1"]').wait_for()
+    page.locator('body[data-bp-inline-preview-bound="1"]').wait_for()
     triggers = page.locator(".bp_summary_preview_wrap_active")
     focused, hovered = triggers.nth(0).locator("a").first, triggers.nth(3)
     popup = page.locator(".bp_summary_preview_panel:visible")

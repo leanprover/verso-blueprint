@@ -99,6 +99,14 @@ def wait_for_blueprint_render_api(page: Page) -> None:
     page.evaluate(blueprint_render_api_script("return true;"))
 
 
+def reveal_summary_trigger(trigger: Locator) -> Locator:
+    """Open just this row. Expanding the full summary stalls Firefox during accessibility snapshots."""
+    trigger.locator("xpath=ancestor::details").evaluate_all(
+        "panels => panels.forEach(panel => { panel.open = true; })"
+    )
+    return trigger
+
+
 def route_rich_code_group(page: Page, key: str, failure: str | None = None) -> None:
     """Give one mixed group a rich fragment and an occurrence-specific diagnostic."""
     inline = None

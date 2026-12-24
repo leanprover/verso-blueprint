@@ -20,7 +20,7 @@ from conftest import (
     resolve_prebuilt_showcase_dir,
     serve_site,
 )
-from support import PACKAGE_ROOT, lake_build_lock, route_rich_code_group
+from support import PACKAGE_ROOT, lake_build_lock, reveal_summary_trigger, route_rich_code_group
 
 
 @pytest.fixture(scope="session")
@@ -594,11 +594,7 @@ def summary_declaration_link(page, full_name):
     trigger = page.locator(
         f'.bp_inline_preview_ref[data-bp-preview-key="Informal.LeanCodePreview.{full_name}"]'
     ).first
-    # Expanding the entire summary makes Firefox build large snapshots on every retry.
-    trigger.locator("xpath=ancestor::details").evaluate_all(
-        "panels => panels.forEach(panel => { panel.open = true; })"
-    )
-    return trigger
+    return reveal_summary_trigger(trigger)
 
 
 def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page, external_markup_manifest):
@@ -1026,6 +1022,8 @@ def test_page_ui_claims_one_site_until_disposed(page, vir_client_site):
         const root = document.createElement('div');
         root.dataset.bpTemplatePreviewRoot = '';
         root.dataset.bpTemplatePreviewTriggerSelector = 'button';
+        root.dataset.bpTemplatePreviewAllowHtmlCache = 'true';
+        root.dataset.bpTemplatePreviewPanelClass = 'binding-probe';
         root.appendChild(document.createElement('button'));
         document.body.appendChild(root);
         const first = createPagePreview();
@@ -1035,24 +1033,38 @@ def test_page_ui_claims_one_site_until_disposed(page, vir_client_site):
             try { await action(); return false; }
             catch (error) { return error.message.includes('another preview context'); }
         };
-        const before = bound();
+        // Only Lean can declare the descriptor bound. Startup installs the
+        // lazy event listeners without scanning or marking template roots.
+        const states = [bound()];
         startPageUi(first);
-        const after = bound();
+        states.push(bound());
         const lazy = await refused(second.mountPageUi);
         const mounting = first.mountPageUi();
         const pending = await refused(second.mountPageUi);
         const controller = await mounting;
+        states.push(bound());
+        first.hydrate(root);
+        first.hydrate(root);
+        const panels = () => document.querySelectorAll('.binding-probe').length;
+        const counts = [panels()];
         const shared = controller === await first.mountPageUi();
         const mounted = await refused(second.mountPageUi);
         const surface = await refused(() => second.createPreviewPanel({}));
         disposePageUi();
+        states.push(bound());
+        counts.push(panels());
         const replacement = await second.mountPageUi();
+        states.push(bound());
+        counts.push(panels());
         const stale = await refused(() => first.hidePreviewSurfaces(document));
         disposePageUi();
-        return {before, after, lazy, pending, shared, mounted, surface, stale,
+        states.push(bound());
+        counts.push(panels());
+        return {states, counts, lazy, pending, shared, mounted, surface, stale,
                 replaced: !!replacement && replacement !== controller};
     }""")
     assert result == {
-        "before": False, "after": True, "lazy": True, "pending": True, "shared": True,
+        "states": [False, False, True, False, True, False], "counts": [1, 0, 1, 0],
+        "lazy": True, "pending": True, "shared": True,
         "mounted": True, "surface": True, "stale": True, "replaced": True,
     }
