@@ -7,6 +7,7 @@ import pytest
 from playwright.sync_api import Page, expect
 
 from support import (
+    PACKAGE_ROOT,
     assert_no_runtime_errors,
     blueprint_render_api_script,
     record_runtime_errors,
@@ -201,7 +202,7 @@ def test_summary_keys_ignore_the_row_under_the_pointer(named_site, page: Page):
     the focused row, so Down must not follow a link of the other one."""
     errors = record_runtime_errors(page)
     page.goto(f"{named_site('visual_inspection')}/Blueprint-Summary/")
-    page.locator('body[data-bp-inline-preview-bound="1"]').wait_for()
+    page.locator('.bp_summary[data-bp-template-preview-bound="1"]').wait_for()
     triggers = page.locator(".bp_summary_preview_wrap_active")
     focused, hovered = triggers.nth(0).locator("a").first, triggers.nth(3)
     popup = page.locator(".bp_summary_preview_panel:visible")
@@ -298,11 +299,149 @@ def test_large_graph_keeps_the_readers_pan_across_a_resize(named_site, page: Pag
 
 
 def test_graph_explains_when_its_libraries_fail_to_load(named_site, page: Page):
-    page.route("**/cdn.jsdelivr.net/**", lambda route: route.abort())
+    page.route("**/blueprint-graphviz-bundle.mjs", lambda route: route.abort())
     page.goto(f"{named_site('visual_inspection')}/Dependency-Graph/")
     message = page.locator(".bp_graph_canvas .bp_graph_load_error")
     expect(message).to_be_visible()
     expect(message).to_contain_text("could not be drawn")
+
+
+def test_graph_renders_offline_without_cdn(named_site, page: Page):
+    errors = record_runtime_errors(page)
+    page.route("**/cdn.jsdelivr.net/**", lambda route: route.abort())
+    page.goto(f"{named_site('visual_inspection')}/Dependency-Graph/")
+    canvas = page.locator(".bp_graph_canvas").first
+    expect(canvas.locator("svg g.node").first).to_be_visible(timeout=20000)
+    expect(canvas.locator(".bp_graph_load_error")).to_have_count(0)
+    assert_no_runtime_errors(errors)
+
+
+def test_offline_graphviz_preserves_preexisting_d3_and_partial_custom_urls(named_site, page: Page):
+    errors = record_runtime_errors(page)
+    site_url = named_site("visual_inspection")
+    d3_umd = (PACKAGE_ROOT / "node_modules" / "d3" / "dist" / "d3.min.js").read_text(encoding="utf-8")
+
+    # 1. Pre-existing independent window.d3 without graphviz keeps its identity,
+    # binds graphviz to the selected element (not the options object), and supports repeat renders.
+    page.route(
+        "**/preexisting-d3.js",
+        lambda route: route.fulfill(body=d3_umd, content_type="application/javascript"),
+    )
+    page.goto(f"{site_url}/")
+    page.add_script_tag(url="/preexisting-d3.js")
+    preexisting_result = page.evaluate(
+        """async () => {
+            const origD3 = window.d3;
+            const hadGraphvizBefore = typeof origD3.select(document.createElement("div")).graphviz === "function";
+            const graphModule = await import(new URL("-verso-data/Commands/graph.mjs", document.baseURI));
+            await graphModule.ensureGraphRuntimeLibraries();
+            const host = document.createElement("div");
+            document.body.appendChild(host);
+            const opts1 = { useWorker: false };
+            const gv1 = window.d3.select(host).graphviz(opts1);
+            await new Promise((resolve, reject) => {
+                try {
+                    gv1.onerror(reject).renderDot("digraph { alpha -> beta; }", resolve);
+                } catch (err) {
+                    reject(err);
+                }
+            });
+            const firstNodes = Array.from(host.querySelectorAll("svg g.node title")).map((el) => el.textContent);
+            const selectionNodeMatches = gv1._selection && gv1._selection.node() === host;
+            const hostHasGraphviz = !!host.__graphviz__;
+            const optsHasGraphviz = "__graphviz__" in opts1;
+
+            const opts2 = { useWorker: false };
+            const gv2 = window.d3.select(host).graphviz(opts2);
+            await new Promise((resolve, reject) => {
+                try {
+                    gv2.onerror(reject).renderDot("digraph { gamma -> delta; }", resolve);
+                } catch (err) {
+                    reject(err);
+                }
+            });
+            const secondNodes = Array.from(host.querySelectorAll("svg g.node title")).map((el) => el.textContent);
+            host.remove();
+            return {
+                sameD3: window.d3 === origD3,
+                hadGraphvizBefore,
+                selectionNodeMatches,
+                hostHasGraphviz,
+                optsHasGraphviz,
+                firstNodes,
+                secondNodes,
+            };
+        }"""
+    )
+    assert preexisting_result["hadGraphvizBefore"] is False
+    assert preexisting_result["sameD3"] is True
+    assert preexisting_result["selectionNodeMatches"] is True
+    assert preexisting_result["hostHasGraphviz"] is True
+    assert preexisting_result["optsHasGraphviz"] is False
+    assert set(preexisting_result["firstNodes"]) == {"alpha", "beta"}
+    assert set(preexisting_result["secondNodes"]) == {"gamma", "delta"}
+
+    # 2. Custom URL override supplying only `libraries.d3` loads custom D3 and falls back
+    # to the bundled graphviz wrapper without replacing the custom D3 instance.
+    page.route(
+        "**/custom-d3.js",
+        lambda route: route.fulfill(
+            body=d3_umd + "\nwindow.d3.__customD3Marker = true;\n",
+            content_type="application/javascript",
+        ),
+    )
+    page.goto(f"{site_url}/")
+    d3_only_result = page.evaluate(
+        """async () => {
+            delete window.d3;
+            const graphModule = await import(new URL("-verso-data/Commands/graph.mjs", document.baseURI));
+            await graphModule.ensureGraphRuntimeLibraries({ libraries: { d3: "/custom-d3.js" } });
+            const host = document.createElement("div");
+            document.body.appendChild(host);
+            await new Promise((resolve, reject) => {
+                try {
+                    window.d3.select(host).graphviz({ useWorker: false })
+                        .onerror(reject)
+                        .renderDot("digraph { only_d3_a -> only_d3_b; }", resolve);
+                } catch (err) {
+                    reject(err);
+                }
+            });
+            const nodes = Array.from(host.querySelectorAll("svg g.node title")).map((el) => el.textContent);
+            host.remove();
+            return {
+                hasMarker: !!(window.d3 && window.d3.__customD3Marker),
+                nodes,
+            };
+        }"""
+    )
+    assert d3_only_result["hasMarker"] is True
+    assert set(d3_only_result["nodes"]) == {"only_d3_a", "only_d3_b"}
+
+    # 3. Custom URL override supplying only `libraries.graphviz` loads bundled D3 first
+    # and still executes the custom graphviz URL.
+    page.route(
+        "**/custom-graphviz.js",
+        lambda route: route.fulfill(
+            body="window.__customGraphvizSawD3 = !!(window.d3 && typeof window.d3.select === 'function');\n",
+            content_type="application/javascript",
+        ),
+    )
+    page.goto(f"{site_url}/")
+    gv_only_result = page.evaluate(
+        """async () => {
+            delete window.d3;
+            const graphModule = await import(new URL("-verso-data/Commands/graph.mjs", document.baseURI));
+            await graphModule.ensureGraphRuntimeLibraries({ libraries: { graphviz: "/custom-graphviz.js" } });
+            return {
+                sawD3: !!window.__customGraphvizSawD3,
+                hasGraphviz: typeof window.d3.select(document.createElement("div")).graphviz === "function",
+            };
+        }"""
+    )
+    assert gv_only_result["sawD3"] is True
+    assert gv_only_result["hasGraphviz"] is True
+    assert_no_runtime_errors(errors)
 
 
 VISIBLE_PANEL_RECT = """(selector) => {

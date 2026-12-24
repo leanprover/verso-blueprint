@@ -121,8 +121,10 @@ directory map of what lives under `scripts/`.
 
 ### Browser / VIR Host Bundling & Inspection Tools
 
-- `build-react-host.mjs` / `react-host-entry.mjs` / `math-entry.mjs` — bundle
-  `src/VersoBlueprint/Commands/blueprint-react-host.mjs` and
+- `build-react-host.mjs` / `react-host-entry.mjs` / `graphviz-entry.mjs` /
+  `math-entry.mjs` — bundle
+  `src/VersoBlueprint/Commands/blueprint-react-host.mjs`,
+  `src/VersoBlueprint/Commands/blueprint-graphviz-bundle.mjs`, and
   `static-web/math.js` (`npm run build:react-host`, `npm run check:react-host`)
 - `build-widget-host.mjs` / `widget-host-entry.mjs` / `widget-runtime.mjs` —
   bundle `src/VersoBlueprint/blueprint-widget-host.mjs`

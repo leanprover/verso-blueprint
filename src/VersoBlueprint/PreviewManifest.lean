@@ -34,6 +34,7 @@ public import VersoBlueprint.PreviewBody
 public import VersoBlueprint.Informal.RealizationDocuments.Store
 public import VersoBlueprint.GraphApi
 public import VersoBlueprint.Commands.Graph.Data
+import VersoBlueprint.Commands.GraphvizBundle
 public import VersoBlueprint.Git
 public import VersoBlueprint.Html
 public import VersoBlueprint.HtmlDocument
@@ -175,20 +176,10 @@ def pageRuntimeModuleFilename : String := "blueprint-page-runtime.mjs"
 private def blueprintPageRuntimeHead : Verso.Output.Html :=
   html%{<script type="module" src={"-verso-data/" ++ pageRuntimeModuleFilename}></script>}
 
-private def blueprintCspExtraScriptSources :
-    Array Verso.Output.Html.ContentSecurityPolicy.Source :=
-  match Verso.Output.Html.ContentSecurityPolicy.Host.ofString "cdn.jsdelivr.net" with
-  | .ok host => #[{ scheme := some .https, host }]
-  | .error _ => #[]
-
 private def withBlueprintContentSecurityPolicy
     (csp : Verso.Output.Html.ContentSecurityPolicy.Config) :
     Verso.Output.Html.ContentSecurityPolicy.Config :=
-  let extra := blueprintCspExtraScriptSources.foldl (init := csp.extraScriptSources) fun acc src =>
-    if acc.contains src then acc else acc.push src
-  { csp with
-    allowWebAssemblyCompilation := true
-    extraScriptSources := extra }
+  { csp with allowWebAssemblyCompilation := true }
 
 def withBuildMetadataAssets (config : RenderConfig := {}) : RenderConfig :=
   let htmlConfig := config.toHtmlConfig
@@ -711,7 +702,8 @@ private def pageRuntimeModules : Array (String × String) := #[
   (pageRuntimeModuleFilename, pageRuntimeModuleMjs),
   ("Commands/graph-runtime-core.mjs", graphRuntimeCoreModuleMjs),
   ("Commands/graph.mjs", graphRuntimeModuleMjs),
-  ("Commands/graph-runtime-id.mjs", graphRuntimeIdModuleMjs)
+  ("Commands/graph-runtime-id.mjs", graphRuntimeIdModuleMjs),
+  ("Commands/blueprint-graphviz-bundle.mjs", Informal.Commands.graphvizBundleMjs)
 ]
 
 private def writeDataFile (dataDir : System.FilePath) (relativePath contents : String) : IO Unit := do
