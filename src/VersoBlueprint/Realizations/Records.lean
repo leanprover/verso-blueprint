@@ -149,6 +149,12 @@ structure RequirementRow where
   evidence : Array EvidenceRow := #[]
   /-- Present exactly when this judgment counts as unfinished work. -/
   openCodes? : Option (Array String) := none
+  /-- Expected content binding for a review contract, derived from
+  `Registry.bindingFor` so offline queries can report the literal binding a
+  `ReviewJudgment` must quote. Present only for `.review` contracts whose
+  selected inputs are available (`requirementAvailabilityFor` present and
+  empty); never read back by capture. -/
+  binding? : Option ContentBinding := none
   ordinaryNative : Bool := false
   deriving Inhabited, Repr, ToJson, FromJson
 
@@ -214,6 +220,10 @@ def delivery? (row : RelationIncidence) : Option Delivery :=
   match row.spec with
   | .authored _ _ _ _ _ delivery => delivery
   | .policy o _ => some ⟨o.target, o.slot⟩
+
+/-- All requirements attached directly to the relation or to any of its claims. -/
+def allRequirements (row : RelationIncidence) : Array RequirementKey :=
+  row.required ++ row.claims.flatMap (·.required)
 
 end RelationIncidence
 
@@ -339,10 +349,16 @@ def records (r : Registry) (specifications : Std.HashMap RealizationKey (Array N
   let requirements := r.requirements.map fun req =>
     let result := r.resultForRequirement req.key
     let localResult := r.localResult req.key
+    let binding? := match req.expected with
+      | .review .. =>
+        if (r.requirementAvailabilityFor req.key).any Array.isEmpty then
+          r.bindingFor req.key
+        else none
+      | _ => none
     { key := req.key, prerequisites := req.prerequisites, contract := contractOf req.expected
       status := result.status, localStatus := localResult.status, blockedBy := result.blockedBy
       issues := if localResult.complete then #[] else issues localResult.diagnostics
-      evidence := evidence.getD req.key #[] : RequirementRow }
+      evidence := evidence.getD req.key #[], binding? : RequirementRow }
   let relations := r.translations.map fun tr =>
     let claims := (r.claimsForTranslation tr.key).map fun c =>
       { name := c.key.name, interpretation := c.interpretation

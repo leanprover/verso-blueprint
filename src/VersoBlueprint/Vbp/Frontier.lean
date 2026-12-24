@@ -342,15 +342,19 @@ private def pathJson (steps : Array PathStep) (full : Bool)
   if full then toJson steps else compactPathJson steps isSettled
 
 private def actionJson (route : ActionPath) (full : Bool := false)
-    (isSettled : Vertex → Bool := fun _ => false) : Json :=
+    (isSettled : Vertex → Bool := fun _ => false)
+    (requirements : Std.HashMap RequirementKey RequirementRow := {}) : Json :=
   let { action, path } := route
-  let (kind, label) := match action with
-    | .createTarget target => ("create-target", some target.node)
-    | .finishNative req => ("finish-native", req.subject.realization?.map RealizationKey.node)
-    | .reviewCorrespondence .. =>
-      ("review-correspondence", route.reviewAnchor?.map RealizationKey.node)
-  Json.mkObj [("kind", toJson kind), ("label", label.map nameJson |>.getD .null),
-    ("action", toJson action), ("path", pathJson path full isSettled)]
+  let (kind, label, bindingFields) := match action with
+    | .createTarget target => ("create-target", some target.node, [])
+    | .finishNative req => ("finish-native", req.subject.realization?.map RealizationKey.node, [])
+    | .reviewCorrespondence req =>
+      let bindingFields := match requirements[req]?.bind (·.binding?) with
+        | some binding => [("binding", Json.str binding)]
+        | none => []
+      ("review-correspondence", route.reviewAnchor?.map RealizationKey.node, bindingFields)
+  Json.mkObj ([("kind", toJson kind), ("label", label.map nameJson |>.getD .null),
+    ("action", toJson action)] ++ bindingFields ++ [("path", pathJson path full isSettled)])
 
 private def offSiteComplete (index : FrontierIndex) (edge : UseEdge) : Bool :=
   edge.edgePurpose == .citation ||
@@ -463,8 +467,29 @@ structure SiteCensus where
   failedSelectionsByCode : Std.HashMap String Nat
   sourceDiagnosticCount : Nat
 
+private def openReviewBindings (requirements : Std.HashMap RequirementKey RequirementRow)
+    (reqKeys : Array RequirementKey) : Array Json := Id.run do
+  let mut seen : Std.HashSet RequirementKey := {}
+  let mut out := #[]
+  for reqKey in reqKeys do
+    if seen.contains reqKey then continue
+    seen := seen.insert reqKey
+    let some row := requirements[reqKey]? | continue
+    unless row.localStatus != .complete do continue
+    let .review criterion reviewer := row.contract | continue
+    let some binding := row.binding? | continue
+    let codes := row.issues.map (·.code)
+    let codeFields := if codes.isEmpty then [] else [("codes", toJson codes)]
+    out := out.push <| Json.mkObj ([
+      ("requirement", toJson row.key),
+      ("criterion", Json.str criterion),
+      ("reviewer", Json.str reviewer),
+      ("binding", Json.str binding)
+    ] ++ codeFields)
+  return out
+
 open Informal.Realizations.Assessment.Completion in
-private def outstandingJson (item : Outstanding) : Json := Id.run do
+private def outstandingJson (lookup : Lookup) (item : Outstanding) : Json := Id.run do
   let (kind, key) := match item.request with
     | .subject (.realization k) => ("realization", toJson k)
     | .subject (.translation k) => ("translation", toJson k)
@@ -479,6 +504,15 @@ private def outstandingJson (item : Outstanding) : Json := Id.run do
   if let some relation := item.relation? then
     fields := [("relationKind", toJson relation.kind), ("standing", toJson relation.standing),
       ("sources", toJson (semanticKeys relation.source)), ("targets", toJson (semanticKeys relation.target))] ++ fields
+    match item.request with
+    | .correspondence _ | .subject (.translation _) =>
+      let bindings := openReviewBindings lookup.requirements relation.allRequirements
+      unless bindings.isEmpty do fields := ("reviewBindings", Json.arr bindings) :: fields
+    | _ => pure ()
+  if let .subject (.realization k) := item.request then
+    if let some row := lookup.models[k]? then
+      let bindings := openReviewBindings lookup.requirements row.required
+      unless bindings.isEmpty do fields := ("reviewBindings", Json.arr bindings) :: fields
   unless item.result.codes.isEmpty do fields := ("codes", toJson item.result.codes) :: fields
   unless item.result.blockedBy.isEmpty do fields := ("blockedBy", toJson item.result.blockedBy) :: fields
   return Json.mkObj fields
@@ -487,11 +521,12 @@ private def outstandingJson (item : Outstanding) : Json := Id.run do
 not necessarily the node at which its judgment counts. -/
 def outstandingPage (manifest : ManifestFile) (node? : Option Name) (offset limit : Nat) :
     Array Json := Id.run do
+  let lookup := manifest.frontier.lookup
   let (_, entries) ← Assessment.Completion.foldOutstandingM manifest.frontier (0, #[]) fun
       (index, entries) item => do
     if entries.size >= limit || (node?.isSome && item.node? != node?) then return (index, entries)
     if index < offset then return (index + 1, entries)
-    return (index + 1, entries.push (outstandingJson item))
+    return (index + 1, entries.push (outstandingJson lookup item))
   return entries
 
 private structure FormalizationWork where
@@ -763,7 +798,8 @@ def frontierJson (site : ManifestIndex) (rootRow : NodeRow)
         if distance (.realization key) < distance (.realization best) then key else best
       Json.mkObj [("requirements", Json.arr #[]), ("realizations", toJson members),
         ("path", pathJson (walk.path (.realization entry)) full isSettledVertex)]
-  let nextActions := routes.map (actionJson · (full := full) (isSettled := isSettledVertex))
+  let nextActions := routes.map (actionJson · (full := full) (isSettled := isSettledVertex)
+    (requirements := index.requirements))
   let mut dependencies := #[]
   let mut omittedCompletedAncestors : Nat := 0
   for (key, vertex) in candidateDeps do

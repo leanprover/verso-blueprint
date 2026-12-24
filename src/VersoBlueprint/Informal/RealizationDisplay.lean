@@ -548,8 +548,8 @@ def Index.node (index : Index) (label : Name) : Node :=
   let own := index.realizationsByNode.getD label #[]
   let incident := index.linkedByNode.getD label #[]
   let targets := index.proofTargets.getD label #[]
-  let ownKeys := targets.map (·.key) ++ own.flatMap (·.required) ++ incident.flatMap (·.required) ++
-    incident.flatMap fun link => link.claims.flatMap (·.required)
+  let ownKeys := targets.map (·.key) ++ own.flatMap (·.required) ++
+    incident.flatMap (·.allRequirements)
   { realizations := own.map index.realization, links := incident.map index.link
     proofTargets := targets.map fun request =>
       { toRequirement := index.requirement request.key, specifications := request.specifications }
@@ -763,7 +763,7 @@ def Index.openItem (index : Index) (item : Realizations.Assessment.Completion.Ou
     | none => make judgment #[] #[]
     | some row =>
       let own := reasons (row.issues.filter fun issue => item.result.codes.contains issue.code)
-      let keys := if required then row.required ++ row.claims.flatMap (·.required) else #[]
+      let keys := if required then row.allRequirements else #[]
       -- A relation can have two open judgments, so name the second one.
       let both := row.coverageResult.any (·.openReasons?.isSome) && row.correspondenceResult.any (·.openReasons?.isSome)
       let title := relationTitle row
