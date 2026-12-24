@@ -89,8 +89,6 @@ def createPreviewPanel
 
 /-- Render a loading or diagnostic message for a preview panel. -/
 def previewMessageHtml (kind title detail : String) : String :=
-  let kind := if kind.isEmpty then "info" else kind
-  let title := if title.isEmpty then "Preview unavailable" else title
   let head :=
     s!"<div class=\"bp_preview_message\" data-bp-preview-message=\"{escapeHtml kind}\">" ++
     s!"<div class=\"bp_preview_message_title\">{escapeHtml title}</div>"

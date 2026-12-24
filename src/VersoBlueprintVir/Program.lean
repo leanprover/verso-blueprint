@@ -57,12 +57,6 @@ public def VersoBlueprint.PageUi.createPreviewPanel
   let parent? ← Lean.Vir.Browser.Element.fromAny parent
   VersoBlueprint.Vir.PageUi.createPreviewPanel id roleClass eyebrowText closeLabel mode placement parent? append
 
-/-- Pure diagnostic/loading preview message HTML (zero DOM needed). -/
-@[vir_export]
-public def VersoBlueprint.PageUi.previewMessageHtml
-    (kind title detail : String) : String :=
-  VersoBlueprint.Vir.PageUi.previewMessageHtml kind title detail
-
 /-- Compute and apply anchored panel placement directly in `DomM`. -/
 @[vir_export]
 public def VersoBlueprint.PageUi.computeAndApplyPlacement

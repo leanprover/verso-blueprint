@@ -2231,17 +2231,8 @@ class TestPreviewRuntimeRegressions:
                 const stillAlive = Boolean(cur && cur.controller && cur.program);
                 let canCallVir = false;
                 if (stillAlive) {
-                    const probe = document.createElement('div');
-                    probe.innerHTML = pageUi.previewMessageHtmlViaVir({});
-                    const defaults = probe.querySelector('[data-bp-preview-message="info"]');
-                    const detail = '<em>details</em>';
-                    const kind = 'error" hidden="yes';
-                    probe.innerHTML = pageUi.previewMessageHtmlViaVir({kind, title: 'A & B', detail});
-                    canCallVir = defaults?.textContent === 'Preview unavailable'
-                        && defaults.childElementCount === 1
-                        && probe.firstElementChild.dataset.bpPreviewMessage === kind
-                        && probe.querySelector('.bp_preview_message_title').textContent === 'A & B'
-                        && probe.querySelector('.bp_preview_message_detail').textContent === detail;
+                    const panel = pageUi.createPreviewPanelViaVir({append: false});
+                    canCallVir = panel.matches('.bp_preview_panel') && !panel.isConnected;
                 }
                 events.push({ step: 'inner-hook', stillAlive, canCallVir });
             });
@@ -2260,18 +2251,18 @@ class TestPreviewRuntimeRegressions:
             } catch (_err) {
                 postDisposeRejected = true;
             }
-            let messageRejected = false;
+            let panelRejected = false;
             try {
-                pageUi.previewMessageHtmlViaVir({});
+                pageUi.createPreviewPanelViaVir({append: false});
             } catch (err) {
-                messageRejected = err.message.includes('requires VersoBlueprint PageUi');
+                panelRejected = err.message.includes('requires VersoBlueprint PageUi');
             }
-            return { events, aliveAfterPersisted, aliveAfterDispose, postDisposeRejected, messageRejected };
+            return { events, aliveAfterPersisted, aliveAfterDispose, postDisposeRejected, panelRejected };
         }""")
         assert result["aliveAfterPersisted"] is True
         assert result["aliveAfterDispose"] is False
         assert result["postDisposeRejected"] is True
-        assert result["messageRejected"] is True
+        assert result["panelRejected"] is True
         assert result["events"] == [{"step": "inner-hook", "stillAlive": True, "canCallVir": True}]
         expect(page.locator(".bp_preview_panel.bp_relation_panel")).to_have_count(0)
         expect(chip).to_have_attribute("aria-expanded", "false")

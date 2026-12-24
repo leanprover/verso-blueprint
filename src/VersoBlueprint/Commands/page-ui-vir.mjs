@@ -325,13 +325,6 @@ export function disposePageUi() {
   mountedCreateMathComponent = null;
 }
 
-export function previewMessageHtmlViaVir(options) {
-  const { program } = requireMountedPageUi("previewMessageHtml");
-  const { kind, title, detail } = options ?? {};
-  const text = value => typeof value === "string" ? value : "";
-  return program.call("VersoBlueprint.PageUi.previewMessageHtml", text(kind), text(title), text(detail));
-}
-
 function requireMountedPageUi(name) {
   if (!mountedController || !mountedProgram) {
     throw new Error(`${name} requires VersoBlueprint PageUi to be mounted (await preview.mountPageUi())`);
@@ -390,7 +383,6 @@ export default {
   currentPageUi,
   disposePageUi,
   bindTemplatePreviewDescriptorsViaVir,
-  previewMessageHtmlViaVir,
   createPreviewPanelViaVir,
   createPreviewSurfaceViaVir,
   bindAnchoredPopoverViaVir,
