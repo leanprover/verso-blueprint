@@ -99,30 +99,37 @@ def test_vir_client_matches_native_and_disposes(page, vir_client_site):
 
 
 @pytest.mark.parametrize("outcome", ["fulfill", "reject"])
-def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page, vir_client_site, outcome):
+@pytest.mark.parametrize("stage", ["manifest", "fragment"])
+def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page, vir_client_site, outcome, stage):
     page.goto(f"{vir_client_site}/client.json")
-    result = page.evaluate("""async outcome => {
+    result = page.evaluate("""async ([outcome, stage]) => {
         const client = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
         const {program} = await client.getBlueprintProgram();
         const panel = document.createElement('div');
         panel.innerHTML = '<div class="bp_preview_panel_title"></div><div class="bp_preview_panel_body"></div>';
         document.body.append(panel);
 
-        function request() {
+        async function request() {
             let settle, chain;
             let reads = 0, renders = 0;
             const promise = new Promise((resolve, reject) => {
                 settle = () => outcome === 'reject' ? reject(Error('load failed')) :
-                    resolve({get ok() { reads++; return true; }, html: 'ok'});
+                    resolve(stage === 'manifest' ? null : {get html() { reads++; return 'ok'; }});
             });
             // Observe the actual chain returned by the native Promise binding.
             promise.then = (...args) => chain = Promise.prototype.then.call(promise, ...args);
             const controller = program.call('VersoBlueprint.PageUi.mountPage', {
-                resolvePreview: () => promise,
+                loadManifestEntry: () => stage === 'manifest' ? promise : Promise.resolve({title: 'Example'}),
+                manifestDiagnosticHtml() { reads++; return 'missing'; },
+                loadFragment: () => promise,
+                manifestEntry() { throw Error('unexpected group lookup'); },
+                ensureReactHost() { throw Error('unexpected React host load'); },
+                loadChunk() { throw Error('unexpected chunk load'); },
                 renderHtmlInto() { renders++; throw Error('live render failure'); },
                 hydrate() {}
             });
             controller.createSurface({panel}).showPreview({previewKey: 'example'});
+            if (stage === 'fragment') await Promise.resolve();
             if (!chain) throw Error('No preview callback was installed');
             return {controller, async finish() {
                 settle();
@@ -131,19 +138,20 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
             }};
         }
 
-        const previous = request();
+        const previous = await request();
         previous.controller.dispose();
         const disposedPage = await previous.finish();
-        const pending = request();
-        const current = request();
+        const pending = await request();
+        const current = await request();
         window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}));
         window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
         const live = await current.finish();
         client.disposeBlueprintProgram();
         const retired = await pending.finish();
         return {disposedPage, live, retired};
-    }""", outcome)
+    }""", [outcome, stage])
     assert result["disposedPage"] == result["retired"] == {"reads": 0, "renders": 0}
+    assert result["live"]["reads"] == (1 if outcome == "fulfill" else 0)
     assert result["live"]["renders"] == 1
     assert "live render failure" in result["live"]["error"]
 
@@ -157,7 +165,7 @@ def test_vir_selector_is_lazy_shared_and_disposed(page, vir_client_site):
         const { resolveBlueprintPreview } = await import('./-verso-data/Commands/preview-runtime-render.mjs');
         const native = {key: 'native--statement', label: 'native', targetKind: 'block', defaultPreview: true};
         window.renderNative = () => resolveBlueprintPreview(native.key, {
-            loadManifestEntry: async () => native,
+            loadManifestEntry() { throw Error('fragment transport repeated the manifest lookup'); },
             loadHtmlCacheEntry: async () => ({html: '<p>Native body</p>'}),
         });
         return (await window.renderNative()).html;
@@ -993,6 +1001,44 @@ def test_page_startup_is_private_and_lazy(page, vir_client_site, vir_client_outp
     expect(page.locator("body")).to_have_attribute("data-bp-inline-preview-bound", "1")
     assert not [url for url in requests if "/api/" in url or "/vir/" in url or
                 url.endswith(("blueprint-preview-api.mjs", "blueprint-manifest.json"))]
+
+
+def test_surface_retries_manifest_only_on_new_demand(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const { createPagePreview } = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const key = 'native--statement';
+        const calls = [];
+        const preview = createPagePreview({
+            fetchJson(url) {
+                if (url.endsWith('blueprint-manifest.json')) {
+                    calls.push('manifest');
+                    if (calls.length === 1) throw Error('unavailable <b>temporarily</b>');
+                    return {previews: [{key, title: 'Native', targetKind: 'block', sourceLocation: {ok: false}}]};
+                }
+                calls.push('fragment');
+                return {entries: [{key, html: '<p>Native body</p>'}]};
+            }
+        });
+        await preview.mountPageUi();
+        const panel = preview.createPreviewPanel({roleClass: 'bp_probe_panel', parent: document.body});
+        const surface = preview.createPreviewSurface({panel});
+        const show = previewKey => new Promise(onShown => surface.showPreview({previewKey, onShown}));
+        const text = () => panel.querySelector('.bp_preview_panel_body').textContent;
+        await show(key);
+        const failed = text();
+        await show('absent');
+        const missing = text();
+        const beforeHit = [...calls];
+        await show(key);
+        return {failed, missing, beforeHit, calls, body: text()};
+    }""")
+    assert "Preview manifest unavailable" in result["failed"]
+    assert "unavailable <b>temporarily</b>" in result["failed"]
+    assert "Preview entry missing from manifest" in result["missing"]
+    assert result["beforeHit"] == ["manifest", "manifest"]
+    assert result["calls"] == ["manifest", "manifest", "fragment"]
+    assert result["body"] == "Native body"
 
 
 def test_html_surface_uses_its_site_prelude(page, vir_client_site):

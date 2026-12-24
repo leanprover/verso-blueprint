@@ -67,7 +67,6 @@ private def readRows (entry : Js.Any) : DomM (Option (Array Panel)) := do
 /-- Read group members from the same ready manifest, applying only the occurrence
 differences. A malformed member fails the whole preview. -/
 private def groupPanels? (bridge : HostBridge) (entry : Js.Any) : DomM (Option (Array Panel)) := do
-  let some lookup := bridge.manifestEntry? | return none
   let some rawKeys ← jsFieldOpt entry "leanCodePreviewKeys" | return none
   let some keys ← jsAsArray? rawKeys | return none
   let mut overrides := #[]
@@ -80,7 +79,7 @@ private def groupPanels? (bridge : HostBridge) (entry : Js.Any) : DomM (Option (
       overrides := overrides.push (← jsAsString key, row)
   let keys ← liftM ((← keys.toLeanArray).mapM jsAsString)
   let member? (key : String) : DomM (Option (EntryKind × Js.Any)) := do
-    let member ← lookup.call (← jsStr key)
+    let member ← bridge.manifestEntry.call (← jsStr key)
     let some kind ← Manifest.readEntryKind? member | return none
     return some (kind, member)
   let panel (key : String) (kind : EntryKind) (member : Js.Any) : DomM (Except String Panel) := do
@@ -141,8 +140,9 @@ private def loadedRows? (items : Array Panel) (results : Array Js.Any) :
   for item in items do
     let .inl item := item | do
       let some result := results[next]? | return none
-      unless ← jsBoolField result "ok" do return none
-      rows := rows.push (.inlineCode (.inr (← jsStringField result "html")))
+      let html ← jsStringField result "html"
+      if html.isEmpty then return none
+      rows := rows.push (.inlineCode (.inr html))
       next := next + 1
       continue
     match item with
@@ -163,7 +163,6 @@ private def loadedRows? (items : Array Panel) (results : Array Js.Any) :
   return if next == results.size then some rows else none
 
 private def loadDeclRows (bridge : HostBridge)
-    (loadChunk : Js.Function3 Js.String Js.String Js.Any (Js.Promise Js.Any))
     (isCurrent : DomM Bool)
     (items : Array Panel)
     (onDone : Option (Array LoadedDeclRow) → DomM Unit) : DomM Unit := do
@@ -171,11 +170,11 @@ private def loadDeclRows (bridge : HostBridge)
   let mut promises : Array (Js.Promise Js.Any) := #[]
   for item in items do
     match item with
-    | .inr key => promises := promises.push (← bridge.resolvePreview.call (← jsStr key))
+    | .inr key => promises := promises.push (← bridge.loadFragment.call (← jsStr key))
     | .inl (.snippet loc _ _) =>
-      promises := promises.push (← requestChunk loadChunk VersoBlueprint.declSnippetStore loc)
+      promises := promises.push (← requestChunk bridge.loadChunk VersoBlueprint.declSnippetStore loc)
     | .inl (.inlineCode loc) =>
-      promises := promises.push (← requestChunk loadChunk VersoBlueprint.previewBodyStore loc)
+      promises := promises.push (← requestChunk bridge.loadChunk VersoBlueprint.previewBodyStore loc)
     | .inl (.missing ..) | .inl (.renderError ..) => pure ()
   if promises.isEmpty then
     return ← onDone (← loadedRows? items #[])
@@ -187,11 +186,10 @@ private def loadDeclRows (bridge : HostBridge)
       if ← isCurrent then onDone none)
 
 private def loadBody (bridge : HostBridge)
-    (loadChunk : Js.Function3 Js.String Js.String Js.Any (Js.Promise Js.Any))
     (isCurrent : DomM Bool)
     (loc : ChunkLocator)
     (onDone : Option (Array ManualBlock) → DomM Unit) : DomM Unit := do
-  let prom ← requestChunk loadChunk VersoBlueprint.previewBodyStore loc
+  let prom ← requestChunk bridge.loadChunk VersoBlueprint.previewBodyStore loc
   discard <| bridge.onSettled prom
     (onFulfilled := fun result => do
       if ← isCurrent then onDone (← loadedBody? result loc))
@@ -200,9 +198,9 @@ private def loadBody (bridge : HostBridge)
 
 /-- Run `onReady` once the page's React host is ready, `onFail` if it cannot load. -/
 private def whenReactHostReady (bridge : HostBridge)
-    (ensureHost : Js.Function0 (Js.Promise Js.Any)) (isCurrent : DomM Bool)
+    (isCurrent : DomM Bool)
     (onReady onFail : DomM Unit) : DomM Unit := do
-  discard <| bridge.onSettled (← ensureHost.call)
+  discard <| bridge.onSettled (← bridge.ensureReactHost.call)
     (onFulfilled := fun _ => do if ← isCurrent then onReady)
     (onRejected := fun _ => do if ← isCurrent then onFail)
 
@@ -245,8 +243,8 @@ def TypedPreviews.create (bridge : HostBridge) (portalTarget? : Option Element :
 entry's title (empty when unknown). Every preview surface uses this one choice:
 - an entry with declaration rows shows only those rows in `VersoCast`, or a diagnostic if they cannot load;
 - an entry with a typed body shows only that body, or a diagnostic if it cannot load;
-- any other entry shows its rendered fragment, or the host's diagnostic for it. With
-  `showBodyless := false`, an entry without a preview body shows nothing.
+- other entries use the fragment cache. With `showBodyless := false`, an external
+  markup entry absent from a ready cache shows nothing. Store failures still surface.
 
 Content is shown only while `isCurrent` holds, and `onCommitted` runs once it is in the
 page, for layout that measures it. -/
@@ -263,49 +261,44 @@ def TypedPreviews.resolve
     if ← isCurrent then
       display (.inr (if html.isEmpty then unavailablePreviewHtml lookupKey else html)) title
       onCommitted
-  let fallback : DomM Unit := do
-    discard <| bridge.onSettled (← bridge.resolvePreview.call (← jsStr lookupKey))
-      (fun result => do
-        let title ← match ← jsFieldOpt result "manifestEntry" with
-          | some entry => pure (Informal.BrowserString.trim (← jsStringField entry "title"))
-          | none => pure ""
-        if ← jsBoolField result "ok" then
-          showHtml (← jsStringField result "html") title
-        else if showBodyless || (← jsStringField result "reason") != "semantic-preview-body-missing" then
-          showHtml (← jsStringField result "diagnosticHtml") title)
-      (fun _ => showHtml "" "")
-  match bridge.loadManifestEntry?, bridge.loadChunk?, bridge.ensureReactHost? with
-  | some loadManifest, some loadChunk, some ensureHost =>
-    let entryProm ← loadManifest.call (← jsStr lookupKey)
-    discard <| bridge.onSettled entryProm
-      (onFulfilled := fun entry => do
+  let key ← jsStr lookupKey
+  discard <| bridge.onSettled (← bridge.loadManifestEntry.call key)
+    (onFulfilled := fun entry => do
+      if !(← isCurrent) then return ()
+      if !(← jsIsPresent entry) then
+        return ← showHtml (← JsValue.toString (← bridge.manifestDiagnosticHtml.call key)) ""
+      let title := Informal.BrowserString.trim (← jsStringField entry "title")
+      let render (view : CastRenderState → Lean.Vir.React.ReactM Lean.Vir.React.Node) : DomM Unit := do
         if !(← isCurrent) then return ()
-        if !(← jsIsPresent entry) then
-          return ← fallback
-        let title := Informal.BrowserString.trim (← jsStringField entry "title")
-        let render (view : CastRenderState → Lean.Vir.React.ReactM Lean.Vir.React.Node) : DomM Unit := do
+        let mathFn ← resolveMathComponent bridge
+        let node := do
+          let cast ← CastRenderState.getOrCreate castStateRef mathFn portalTarget?
+          view cast
+        display (.inl (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge isCurrent node onCommitted))) title
+      let group ← jsBoolField entry "codeOnlyPreview"
+      let some items ← (if group then groupPanels? bridge entry else readRows entry)
+        | return ← showHtml "" title
+      if !items.isEmpty then
+        return ← whenReactHostReady bridge isCurrent (onFail := showHtml "" title) do
+          loadDeclRows bridge isCurrent items fun
+            | some rows => render fun cast => renderDeclList cast rows panelKey
+            | none => showHtml "" title
+      if let some loc ← decodeTypedBody? entry then
+        return ← whenReactHostReady bridge isCurrent (onFail := showHtml "" title) do
+          loadBody bridge isCurrent loc fun
+            | some blocks => render fun cast => cast.renderBlocks blocks
+            | none => showHtml "" title
+      discard <| bridge.onSettled (← bridge.loadFragment.call key)
+        (onFulfilled := fun result => do
           if !(← isCurrent) then return ()
-          let mathFn ← resolveMathComponent bridge
-          let node := do
-            let cast ← CastRenderState.getOrCreate castStateRef mathFn portalTarget?
-            view cast
-          display (.inl (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge isCurrent node onCommitted))) title
-        let group ← jsBoolField entry "codeOnlyPreview"
-        let some items ← (if group then groupPanels? bridge entry else readRows entry)
-          | return ← showHtml "" title
-        if !items.isEmpty then
-          return ← whenReactHostReady bridge ensureHost isCurrent (onFail := showHtml "" title) do
-            loadDeclRows bridge loadChunk isCurrent items fun
-              | some rows => render fun cast => renderDeclList cast rows panelKey
-              | none => showHtml "" title
-        if let some loc ← decodeTypedBody? entry then
-          return ← whenReactHostReady bridge ensureHost isCurrent (onFail := showHtml "" title) do
-            loadBody bridge loadChunk isCurrent loc fun
-              | some blocks => render fun cast => cast.renderBlocks blocks
-              | none => showHtml "" title
-        fallback)
-      (onRejected := fun _ => do
-        if ← isCurrent then fallback)
-  | _, _, _ => fallback
+          let html ← jsStringField result "html"
+          if !html.isEmpty then return ← showHtml html title
+          if (← jsBoolField result "missing") && (← Manifest.readEntryKind? entry) == some .externalMarkup then
+            if !showBodyless then return ()
+            return ← showHtml (previewMessageHtml "info" "Preview body unavailable."
+              s!"No preview body was generated for {lookupKey}.") title
+          showHtml (← jsStringField result "diagnosticHtml") title)
+        (onRejected := fun _ => showHtml "" title))
+    (onRejected := fun _ => showHtml "" "")
 
 end VersoBlueprint.Vir.PageUi

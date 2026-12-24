@@ -31,23 +31,24 @@ open VersoBlueprint.Runtime.PopupPlacement
 structure HostBridge where
   /-- Page lifetime, independent of individual surface requests. -/
   lifetime : AbortController
-  /-- `resolvePreview(key)` -> `Promise<BlueprintPreviewResult>` -/
-  resolvePreview : Js.Function1 Js.String (Js.Promise Js.Any)
+  manifestDiagnosticHtml : Js.Function1 Js.String Js.String
+  /-- Fetch a fragment for an entry already selected from this page's manifest. -/
+  loadFragment : Js.Function1 Js.String (Js.Promise Js.Any)
   /-- `renderHtmlInto(target, html, opts)` -/
   renderHtmlInto : Js.Function3 Element Js.String Js.Any Unit
   /-- `hydrate(root, opts)` -/
   hydrate : Js.Function2 Element Js.Any Unit
-  /-- Optional `ensureReactHost()` -> `Promise`, settled once the React host can render typed popups -/
-  ensureReactHost? : Option (Js.Function0 (Js.Promise Js.Any)) := none
-  /-- Optional `loadManifestEntry(key)` -> `Promise<ManifestEntry | null>` -/
-  loadManifestEntry? : Option (Js.Function1 Js.String (Js.Promise Js.Any)) := none
+  /-- `ensureReactHost()` -> `Promise`, settled once the React host can render typed popups -/
+  ensureReactHost : Js.Function0 (Js.Promise Js.Any)
+  /-- `loadManifestEntry(key)` -> `Promise<ManifestEntry | null>` -/
+  loadManifestEntry : Js.Function1 Js.String (Js.Promise Js.Any)
   /-- Synchronous member lookup in the already loaded manifest. -/
-  manifestEntry? : Option (Js.Function1 Js.String Js.Any) := none
+  manifestEntry : Js.Function1 Js.String Js.Any
   /-- Optional `resolveLabel(label, opts)` -> `Promise<BlueprintResolveLabelResult>` -/
   resolveLabel? : Option (Js.Function2 Js.String Js.Any (Js.Promise Js.Any)) := none
-  /-- Optional `loadChunk(directory, decoder, locator)` -> `Promise<{ ok, value }>`, with one
+  /-- `loadChunk(directory, decoder, locator)` -> `Promise<{ ok, value }>`, with one
   bounded cache per store directory; Lean names both (`VersoBlueprint.ChunkStore`) -/
-  loadChunk? : Option (Js.Function3 Js.String Js.String Js.Any (Js.Promise Js.Any)) := none
+  loadChunk : Js.Function3 Js.String Js.String Js.Any (Js.Promise Js.Any)
   /-- Optional `resolveMathComponent(explicitPrelude?)` -> React `MathFormula` component or `null` -/
   resolveMathComponent? : Option (Js.Function1 Js.Any Js.Any) := none
 
@@ -190,14 +191,15 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
       return none
   return {
     lifetime := ← AbortController.create
-    resolvePreview := ← getFn "resolvePreview"
+    manifestDiagnosticHtml := ← getFn "manifestDiagnosticHtml"
+    loadFragment := ← getFn "loadFragment"
     renderHtmlInto := ← getFn "renderHtmlInto"
     hydrate := ← getFn "hydrate"
-    ensureReactHost? := ← getFnOpt "ensureReactHost"
-    loadManifestEntry? := ← getFnOpt "loadManifestEntry"
-    manifestEntry? := ← getFnOpt "manifestEntry"
+    ensureReactHost := ← getFn "ensureReactHost"
+    loadManifestEntry := ← getFn "loadManifestEntry"
+    manifestEntry := ← getFn "manifestEntry"
     resolveLabel? := ← getFnOpt "resolveLabel"
-    loadChunk? := ← getFnOpt "loadChunk"
+    loadChunk := ← getFn "loadChunk"
     resolveMathComponent? := ← getFnOpt "resolveMathComponent"
   }
 
