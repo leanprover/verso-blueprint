@@ -21,6 +21,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -41,6 +42,10 @@ GIT_URL_NORMALIZE_RE = re.compile(
 
 class MathlibManifestNotFoundError(RuntimeError):
     """Raised when no `lake-manifest.json` exists for the requested Mathlib ref."""
+
+
+class MathlibManifestFetchError(RuntimeError):
+    """Raised when fetching the remote Mathlib manifest fails transiently."""
 
 
 @dataclass(frozen=True)
@@ -164,21 +169,39 @@ def fetch_mathlib_manifest(
     repo: str = DEFAULT_MATHLIB_REPO,
     raw_base_url: str = DEFAULT_RAW_BASE_URL,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    attempts: int = 2,
+    retry_delay: float = 1.0,
 ) -> tuple[str, list[ManifestPackage]]:
     url = f"{raw_base_url.rstrip('/')}/{repo}/{mathlib_ref}/lake-manifest.json"
     request = Request(url, headers={"User-Agent": "verso-blueprint-mathlib-pin-check/1"})
-    try:
-        with urlopen(request, timeout=timeout) as response:
-            payload = response.read().decode("utf-8")
-    except HTTPError as exc:
-        if exc.code == 404:
-            raise MathlibManifestNotFoundError(
-                f"No mathlib4 lake-manifest.json found at `{url}` (HTTP 404)."
-            ) from exc
-        raise RuntimeError(f"Failed to fetch `{url}`: HTTP {exc.code} {exc.reason}") from exc
-    except URLError as exc:
-        raise RuntimeError(f"Failed to fetch `{url}`: {exc.reason}") from exc
+    payload: str | None = None
+    last_error: MathlibManifestFetchError | None = None
+    for attempt in range(max(1, attempts)):
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                payload = response.read().decode("utf-8")
+            break
+        except HTTPError as exc:
+            if exc.code == 404:
+                raise MathlibManifestNotFoundError(
+                    f"No mathlib4 lake-manifest.json found at `{url}` (HTTP 404)."
+                ) from exc
+            last_error = MathlibManifestFetchError(
+                f"Failed to fetch `{url}`: HTTP {exc.code} {exc.reason}"
+            )
+            if attempt + 1 < max(1, attempts) and exc.code >= 500:
+                time.sleep(retry_delay)
+                continue
+            raise last_error from exc
+        except (URLError, TimeoutError, OSError) as exc:
+            reason = getattr(exc, "reason", exc)
+            last_error = MathlibManifestFetchError(f"Failed to fetch `{url}`: {reason}")
+            if attempt + 1 < max(1, attempts):
+                time.sleep(retry_delay)
+                continue
+            raise last_error from exc
 
+    assert payload is not None
     data = json.loads(payload)
     if not isinstance(data, dict):
         raise ValueError(f"Expected JSON object from `{url}`")
@@ -371,6 +394,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Exit 0 with a notice when mathlib4 has not yet published a manifest for the toolchain ref (for example brand-new RCs).",
     )
     parser.add_argument(
+        "--allow-network-error",
+        action="store_true",
+        help="Exit 0 with a notice when fetching the remote mathlib4 manifest fails due to a transient network/HTTP error.",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Emit the comparison report as JSON.",
@@ -392,6 +420,16 @@ def main(argv: list[str] | None = None) -> int:
         )
     except MathlibManifestNotFoundError as exc:
         if args.allow_missing_mathlib_ref:
+            message = f"[mathlib-pins] SKIP: {exc}"
+            if args.json:
+                print(json.dumps({"skipped": True, "reason": str(exc)}, indent=2))
+            else:
+                print(message)
+            return 0
+        print(f"[mathlib-pins] ERROR: {exc}", file=sys.stderr)
+        return 1
+    except MathlibManifestFetchError as exc:
+        if args.allow_network_error:
             message = f"[mathlib-pins] SKIP: {exc}"
             if args.json:
                 print(json.dumps({"skipped": True, "reason": str(exc)}, indent=2))

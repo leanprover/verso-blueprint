@@ -14,8 +14,10 @@ if str(PACKAGE_ROOT) not in sys.path:
 
 from scripts.blueprint_harness import suggest_release_tag, validate_release_tag
 from scripts.check_mathlib_pin_alignment import (
+    MathlibManifestFetchError,
     MathlibManifestNotFoundError,
     check_pin_alignment,
+    fetch_mathlib_manifest,
     format_report,
     main as check_main,
 )
@@ -203,6 +205,36 @@ class MathlibPinAlignmentTests(unittest.TestCase):
         ):
             self.assertEqual(check_main(["--allow-missing-mathlib-ref"]), 0)
             self.assertEqual(check_main([]), 1)
+
+    def test_network_error_skip_flag(self) -> None:
+        with patch(
+            "scripts.check_mathlib_pin_alignment.check_pin_alignment",
+            side_effect=MathlibManifestFetchError("transient network failure"),
+        ):
+            self.assertEqual(check_main(["--allow-network-error"]), 0)
+            self.assertEqual(check_main([]), 1)
+
+    def test_fetch_mathlib_manifest_retries_transient_error(self) -> None:
+        from urllib.error import URLError
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self) -> bytes:
+                return json.dumps({"version": "1.1.0", "packages": []}).encode("utf-8")
+
+        with patch(
+            "scripts.check_mathlib_pin_alignment.urlopen",
+            side_effect=[URLError("temporary dns error"), FakeResponse()],
+        ) as mock_urlopen:
+            url, packages = fetch_mathlib_manifest("v4.37.1", attempts=2, retry_delay=0.0)
+            self.assertIn("v4.37.1/lake-manifest.json", url)
+            self.assertEqual(packages, [])
+            self.assertEqual(mock_urlopen.call_count, 2)
 
     def test_cli_json_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
