@@ -37,7 +37,7 @@ function unavailableSourceLocation(message) {
 }
 
 async function resolveRequest(data, request, manifest = fixture.manifest) {
-  const value = typeof request.value === "string" ? request.value.trim() : "";
+  const value = request.value.trim();
   switch (request.kind) {
     case "preview": {
       const manifestEntry = value ? await data.loadManifestEntry(value) : null;
@@ -55,40 +55,12 @@ async function resolveRequest(data, request, manifest = fixture.manifest) {
       // These policies now have one Lean authority. Static fixture expectations
       // guard semantics; Chromium compares the actual browser API to this oracle.
       return nativeLookup(manifest, request);
-    case "sourceDocument": {
-      const document = value ? await data.loadSourceDocument(value) : null;
-      return {
-        ok: !!document,
-        key: value,
-        reason: value
-          ? (document ? "" : "source-document-missing")
-          : "missing-source-document",
-        value: document,
-        href: ""
-      };
-    }
-    case "sourceMetadata":
-      return nativeLookup(manifest, request);
     default:
       throw new Error(`unsupported fixture request kind: ${request.kind}`);
   }
 }
 
-function valueIdentity(kind, result) {
-  switch (kind) {
-    case "preview":
-    case "label":
-    case "sourceMetadata":
-      return result.manifestEntry?.key || "";
-    case "sourceDocument":
-      return result.value?.id || "";
-    default:
-      return "";
-  }
-}
-
 function snapshot(request, result) {
-  const hasSourceLocation = request.kind !== "sourceDocument";
   const sourceLocation = result.sourceLocation || result.manifestEntry?.sourceLocation || null;
   return {
     id: request.id,
@@ -98,12 +70,9 @@ function snapshot(request, result) {
     reason: result.reason || "",
     label: Object.hasOwn(result, "label") ? result.label : null,
     facet: Object.hasOwn(result, "facet") ? result.facet : null,
-    valueIdentity: valueIdentity(request.kind, result),
+    valueIdentity: result.manifestEntry?.key || "",
     href: result.href || "",
-    sourceLocationOk: hasSourceLocation ? !!sourceLocation?.ok : null,
-    sourceDocumentIds: Array.isArray(result.sources)
-      ? result.sources.map(source => source.documentId)
-      : []
+    sourceLocationOk: !!sourceLocation?.ok
   };
 }
 
@@ -164,85 +133,16 @@ for (const testCase of fixture.parityCases) {
   nativeCases.push({ ...testCase, expected, domain });
 }
 
-// Source lookup also accepts entries and render results, not just preview keys.
-// Use detached entries to prove that direct input wins over a manifest lookup.
-const sourceRef = { document: " paper ", spans: [{ page: "42" }], extra: { keep: true } };
-const detachedEntry = { key: " detached--statement ", facet: "statement", sources: [sourceRef] };
-const sourceCases = [
-  ["direct-entry", detachedEntry, { ok: true, key: "detached--statement", sourceDocumentIds: ["paper"] }],
-  ["nested-entry", { key: "unsourced--statement", manifestEntry: detachedEntry },
-    { ok: true, key: "detached--statement" }],
-  ["same-key-nested-entry", { key: "same", facet: "statement", sources: [],
-    manifestEntry: { key: "same", facet: "proof", sources: [sourceRef] } },
-    { ok: true, key: "same", sourceDocumentIds: ["paper"] }],
-  ["explicit-non-entry-manifest-entry", { ...detachedEntry, manifestEntry: { key: "ignored" } },
-    { ok: false, key: "detached--statement", reason: "manifest-entry-missing" }],
-  ["explicit-null-manifest-entry-render-result", { key: "alpha--statement", facet: "statement", manifestEntry: null },
-    { ok: true, key: "alpha--statement", sourceDocumentIds: ["paper"] }],
-  ["render-result", { ok: false, key: " alpha--statement " }, { ok: true, key: "alpha--statement" }],
-  ["invalid-nested-entry", { key: "alpha--statement", manifestEntry: [] }, { ok: true }],
-  ["key-only", { key: "alpha--statement" }, { ok: true }],
-  ["key-only-missing", { key: "unknown" }, { ok: false, reason: "manifest-entry-missing" }],
-  ["string", " alpha--statement ", { ok: true, key: "alpha--statement" }],
-  ...[null, false, 17, [], {}, "", { key: "\u00a0" }].map((source, i) =>
-    [`missing-key-${i}`, source, { ok: false, key: "", reason: "missing-key" }]),
-  ...["authoredLabel", "targetKind", "facet"].map(field =>
-    [`entry-marker-${field}`, { key: "detached", [field]: "" },
-      { ok: false, key: "detached", reason: "source-missing" }]),
-  ...["sources", "externalMarkup", "leanCodePreviewKeys"].map(field =>
-    [`entry-marker-${field}`, { key: "detached", [field]: [] },
-      { ok: false, key: "detached", reason: "source-missing" }]),
-  ["wrong-marker-types", { key: "alpha--statement", authoredLabel: 1, targetKind: false,
-    facet: [], sources: {}, externalMarkup: {}, leanCodePreviewKeys: "wrong" }, { ok: true }],
-  ["non-array-sources", { key: "detached", facet: "statement", sources: {} },
-    { ok: false, reason: "source-missing" }],
-  ["mixed-source-refs", { key: "detached", sources: [sourceRef,
-    { document: "unknown", spans: null }, { document: 17, spans: ["opaque"] },
-    null, [], "invalid", { document: "paper", spans: [] }] },
-    { ok: true, sourceDocumentIds: ["paper", "unknown", "", "", "", "", "paper"] }],
-];
-for (const [id, source, fields] of sourceCases) {
-  const caseData = createData(fixture.manifest);
-  const request = { id, kind: "sourceMetadata", value: source };
-  const before = JSON.stringify(source);
-  const result = await resolveRequest(caseData, request);
-  const expected = snapshot(request, result);
-  for (const [field, value] of Object.entries(fields)) {
-    assert.deepEqual(expected[field], value, `${id}: ${field}`);
-  }
-  assert.equal(JSON.stringify(source), before, `${id}: input mutation`);
-  // Native values must retain their complete content. Browser gates check identity.
-  if (source?.manifestEntry === detachedEntry || source === detachedEntry) {
-    const direct = source?.manifestEntry === detachedEntry ? detachedEntry : source;
-    assert.deepEqual(result.manifestEntry, direct, `${id}: entry content`);
-    assert.deepEqual(result.sources[0].sourceRef, direct.sources[0], `${id}: source-ref content`);
-    assert.deepEqual(result.sources[0].spans, direct.sources[0].spans, `${id}: spans content`);
-    assert.deepEqual(result.sources[0].document, await caseData.loadSourceDocument("paper"),
-      `${id}: document content`);
-  }
-  nativeCases.push({ id, manifest: fixture.manifest, requests: [request], expected: [expected], domain: [result] });
-}
-
-// An indexed entry's arbitrary nested metadata must not be selected again as input.
-const nestedMetadataManifest = structuredClone(fixture.manifest);
-nestedMetadataManifest.previews[0].manifestEntry = { key: "nested", sources: [] };
-const nestedRequest = { id: "indexed-nested-metadata", kind: "sourceMetadata", value: "alpha--statement" };
-const nestedResult = nativeLookup(nestedMetadataManifest, nestedRequest);
-assert.equal(nestedResult.ok, true);
-assert.equal(nestedResult.inputEntryIsNested, null);
-assert.deepEqual(nestedResult.manifestEntry, nestedMetadataManifest.previews[0]);
-nativeCases.push({ id: nestedRequest.id, manifest: nestedMetadataManifest, requests: [nestedRequest],
-  expected: [snapshot(nestedRequest, nestedResult)], domain: [nestedResult] });
-
 // Cover the complete ECMAScript trim set, plus characters trim must preserve.
 const whitespace = [9, 10, 11, 12, 13, 32, 160, 5760,
   ...Array.from({ length: 11 }, (_, i) => 8192 + i), 8232, 8233, 8239, 8287, 12288, 65279];
 for (const code of [...whitespace, 0, 133, 6158, 8203, 128512]) {
   const edge = String.fromCodePoint(code);
   const requests = [{ id: "label", kind: "label", value: edge + "alpha" + edge }];
-  const expected = [snapshot(requests[0], await resolveRequest(data, requests[0]))];
+  const domain = [await resolveRequest(data, requests[0])];
+  const expected = [snapshot(requests[0], domain[0])];
   assert.equal(expected[0].ok, whitespace.includes(code), `trim U+${code.toString(16)}`);
-  nativeCases.push({ id: `trim-${code}`, manifest: fixture.manifest, requests, expected });
+  nativeCases.push({ id: `trim-${code}`, manifest: fixture.manifest, requests, expected, domain });
 }
 
 let campaign;
@@ -272,13 +172,9 @@ if (nativeBinary) {
       assert.equal(output.error, "", testCase.id);
       assert.deepEqual(output.results.map((result, j) => snapshot(testCase.requests[j], result)),
         testCase.expected, testCase.id);
-      for (let j = 0; j < (testCase.domain || []).length; j++) {
-        for (const field of ["manifestEntry", "value", "sources"]) {
-          if (Object.hasOwn(testCase.domain[j], field)) {
-            assert.deepEqual(output.results[j][field], testCase.domain[j][field],
-              `${testCase.id}: raw ${field}`);
-          }
-        }
+      for (let j = 0; j < testCase.domain.length; j++) {
+        assert.deepEqual(output.results[j].manifestEntry, testCase.domain[j].manifestEntry,
+          `${testCase.id}: raw manifest entry`);
       }
     }
   }

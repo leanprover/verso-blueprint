@@ -675,8 +675,6 @@ private def previewRuntimeDataModuleFilename : String := "preview-runtime-data.m
 
 private def previewRuntimeRenderModuleFilename : String := "preview-runtime-render.mjs"
 
-private def previewRuntimeSourceMetadataModuleFilename : String := "preview-runtime-source-metadata.mjs"
-
 private def previewRuntimeHydrationModuleFilename : String := "preview-runtime-hydration.mjs"
 
 private def previewRuntimeApiModuleFilename : String := "preview-runtime-api.mjs"
@@ -686,8 +684,6 @@ private def previewRuntimeBaseModuleMjs : String := include_str "Commands/previe
 private def previewRuntimeDataModuleMjs : String := include_str "Commands/preview-runtime-data.mjs"
 
 private def previewRuntimeRenderModuleMjs : String := include_str "Commands/preview-runtime-render.mjs"
-
-private def previewRuntimeSourceMetadataModuleMjs : String := include_str "Commands/preview-runtime-source-metadata.mjs"
 
 private def previewRuntimeHydrationModuleMjs : String := include_str "Commands/preview-runtime-hydration.mjs"
 
@@ -703,7 +699,6 @@ private def previewRuntimeModules : Array (String × String) := #[
   (previewRuntimeBaseModuleFilename, previewRuntimeBaseModuleMjs),
   (previewRuntimeDataModuleFilename, previewRuntimeDataModuleMjs),
   (previewRuntimeRenderModuleFilename, previewRuntimeRenderModuleMjs),
-  (previewRuntimeSourceMetadataModuleFilename, previewRuntimeSourceMetadataModuleMjs),
   (previewRuntimeHydrationModuleFilename, previewRuntimeHydrationModuleMjs),
   (previewRuntimeApiModuleFilename, previewRuntimeApiModuleMjs),
   ("preview-runtime-chunks.mjs", previewRuntimeChunksModuleMjs),
@@ -757,8 +752,7 @@ public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit :=
       ("externalMarkup", toJson (`VersoBlueprint.ExternalMarkup.selectMarkup).toString),
       ("htmlId", toJson (`VersoBlueprint.HtmlId.encode).toString),
       -- Browser-only bindings must not enter the native generator's imports.
-      ("manifestResolveLabel", toJson "VersoBlueprint.Manifest.resolveLabel"),
-      ("manifestInspectSource", toJson "VersoBlueprint.Manifest.inspectSource")])]
+      ("manifestResolveLabel", toJson "VersoBlueprint.Manifest.resolveLabel")])]
   writeDataFile dataDir "Commands/blueprint-vir.mjs" ("export default " ++ config.compress ++ ";\n")
 
 /--

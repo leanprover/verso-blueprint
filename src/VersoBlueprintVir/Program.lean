@@ -41,12 +41,6 @@ public def VersoBlueprint.Manifest.resolveLabel
     (rawLabel rawFacet : String) (explicitFacet : Bool) : RuntimeM LookupResult :=
   resolveLabelM (readByKey? entry) (readCandidates file) rawLabel rawFacet explicitFacet
 
-/-- Source selection/reference policy via typed VIR call (zero JSON). -/
-@[vir_export]
-public def VersoBlueprint.Manifest.inspectSource
-    (input : SourceInspectInput) : SourceInspectResult :=
-  inspectSourceMeta input
-
 /-- Build the shared preview panel DOM shell directly in `DomM`. -/
 @[vir_export]
 public def VersoBlueprint.PageUi.createPreviewPanel

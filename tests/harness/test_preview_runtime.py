@@ -88,9 +88,6 @@ class PreviewRuntimeTests(unittest.TestCase):
         render = (BLUEPRINT_SRC / "Commands" / "preview-runtime-render.mjs").read_text(
             encoding="utf-8"
         )
-        source_metadata = (
-            BLUEPRINT_SRC / "Commands" / "preview-runtime-source-metadata.mjs"
-        ).read_text(encoding="utf-8")
         hydration = (
             BLUEPRINT_SRC / "Commands" / "preview-runtime-hydration.mjs"
         ).read_text(encoding="utf-8")
@@ -105,7 +102,6 @@ class PreviewRuntimeTests(unittest.TestCase):
             "preview-runtime-base.mjs",
             "preview-runtime-data.mjs",
             "preview-runtime-render.mjs",
-            "preview-runtime-source-metadata.mjs",
             "preview-runtime-hydration.mjs",
             "preview-runtime-lifecycle.mjs",
             "preview-runtime-surface.mjs",
@@ -130,11 +126,6 @@ class PreviewRuntimeTests(unittest.TestCase):
         self.assertNotIn("function callRuntimeGraphCore(name, args, fallback)", common)
         self.assertIn("async function resolveBlueprintPreview(previewKey, dataApi)", render)
         self.assertIn("function renderHtmlInto(target, html, options)", render)
-        self.assertIn("async function resolveSourceMetadata(source, dataApi)", source_metadata)
-        self.assertNotIn("function renderSourceMetadataInto", source_metadata)
-        self.assertNotIn("function sourceMetadataHtml", source_metadata)
-        self.assertNotIn("function sourceMetadataHtml(result, options)", render)
-        self.assertNotIn('from "./preview-runtime-source-metadata.mjs";', api)
         self.assertIn("function hydrateRenderedPreview(root, options)", hydration)
         self.assertIn("function renderBlueprintMath(root, options)", hydration)
         self.assertIn("function registerPreviewHydrator(name, fn)", hydration)
@@ -149,6 +140,7 @@ class PreviewRuntimeTests(unittest.TestCase):
             page_ui_vir,
         )
         for deleted_js in (
+            BLUEPRINT_SRC / "Commands" / "preview-runtime-source-metadata.mjs",
             BLUEPRINT_SRC / "Commands" / "block-parts.mjs",
             BLUEPRINT_SRC / "Commands" / "open-target-details.mjs",
             BLUEPRINT_SRC / "Commands" / "inline-preview.mjs",

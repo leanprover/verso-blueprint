@@ -87,21 +87,6 @@
           "error": null
         },
         "sources": []
-      },
-      {
-        "key": "unsourced--statement",
-        "targetKind": "block",
-        "label": "unsourced",
-        "authoredLabel": "unsourced",
-        "facet": "statement",
-        "title": "Unsourced",
-        "href": "Chapter/#unsourced--statement",
-        "sourceLocation": {
-          "ok": false,
-          "location": null,
-          "error": "source location unavailable"
-        },
-        "sources": []
       }
     ],
     "groups": [
@@ -121,8 +106,7 @@
       }
     ],
     "nodes": [
-      { "label": "alpha" },
-      { "label": "unsourced" }
+      { "label": "alpha" }
     ],
     "sourceDocuments": [
       {
@@ -140,22 +124,14 @@
     { "id": "declaration-key", "kind": "preview", "value": " Informal.LeanCodePreview.Nat.add " },
     { "id": "label-default", "kind": "label", "value": " alpha " },
     { "id": "label-proof", "kind": "label", "value": "alpha", "facet": " proof " },
-    { "id": "label-missing", "kind": "label", "value": "missing" },
-    { "id": "source-document", "kind": "sourceDocument", "value": " paper " },
-    { "id": "source-metadata", "kind": "sourceMetadata", "value": "alpha--statement" },
-    { "id": "source-missing", "kind": "sourceMetadata", "value": "unsourced--statement" },
-    { "id": "entry-missing", "kind": "sourceMetadata", "value": "missing--statement" }
+    { "id": "label-missing", "kind": "label", "value": "missing" }
   ],
   "expected": [
-    { "id": "preview", "kind": "preview", "ok": true, "key": "alpha--statement", "reason": "", "label": null, "facet": null, "valueIdentity": "alpha--statement", "href": "Chapter/#alpha--statement", "sourceLocationOk": true, "sourceDocumentIds": [] },
-    { "id": "declaration-key", "kind": "preview", "ok": true, "key": "Informal.LeanCodePreview.Nat.add", "reason": "", "label": null, "facet": null, "valueIdentity": "Informal.LeanCodePreview.Nat.add", "href": "Code/#Nat.add", "sourceLocationOk": true, "sourceDocumentIds": [] },
-    { "id": "label-default", "kind": "label", "ok": true, "key": "alpha--statement", "reason": "", "label": "alpha", "facet": "statement", "valueIdentity": "alpha--statement", "href": "Chapter/#alpha--statement", "sourceLocationOk": true, "sourceDocumentIds": [] },
-    { "id": "label-proof", "kind": "label", "ok": true, "key": "alpha--proof", "reason": "", "label": "alpha", "facet": "proof", "valueIdentity": "alpha--proof", "href": "Chapter/#alpha--proof", "sourceLocationOk": true, "sourceDocumentIds": [] },
-    { "id": "label-missing", "kind": "label", "ok": false, "key": "missing--statement", "reason": "label-entry-missing", "label": "missing", "facet": "statement", "valueIdentity": "", "href": "", "sourceLocationOk": false, "sourceDocumentIds": [] },
-    { "id": "source-document", "kind": "sourceDocument", "ok": true, "key": "paper", "reason": "", "label": null, "facet": null, "valueIdentity": "paper", "href": "", "sourceLocationOk": null, "sourceDocumentIds": [] },
-    { "id": "source-metadata", "kind": "sourceMetadata", "ok": true, "key": "alpha--statement", "reason": "", "label": null, "facet": null, "valueIdentity": "alpha--statement", "href": "", "sourceLocationOk": true, "sourceDocumentIds": ["paper"] },
-    { "id": "source-missing", "kind": "sourceMetadata", "ok": false, "key": "unsourced--statement", "reason": "source-missing", "label": null, "facet": null, "valueIdentity": "unsourced--statement", "href": "", "sourceLocationOk": false, "sourceDocumentIds": [] },
-    { "id": "entry-missing", "kind": "sourceMetadata", "ok": false, "key": "missing--statement", "reason": "manifest-entry-missing", "label": null, "facet": null, "valueIdentity": "", "href": "", "sourceLocationOk": false, "sourceDocumentIds": [] }
+    { "id": "preview", "kind": "preview", "ok": true, "key": "alpha--statement", "reason": "", "label": null, "facet": null, "valueIdentity": "alpha--statement", "href": "Chapter/#alpha--statement", "sourceLocationOk": true },
+    { "id": "declaration-key", "kind": "preview", "ok": true, "key": "Informal.LeanCodePreview.Nat.add", "reason": "", "label": null, "facet": null, "valueIdentity": "Informal.LeanCodePreview.Nat.add", "href": "Code/#Nat.add", "sourceLocationOk": true },
+    { "id": "label-default", "kind": "label", "ok": true, "key": "alpha--statement", "reason": "", "label": "alpha", "facet": "statement", "valueIdentity": "alpha--statement", "href": "Chapter/#alpha--statement", "sourceLocationOk": true },
+    { "id": "label-proof", "kind": "label", "ok": true, "key": "alpha--proof", "reason": "", "label": "alpha", "facet": "proof", "valueIdentity": "alpha--proof", "href": "Chapter/#alpha--proof", "sourceLocationOk": true },
+    { "id": "label-missing", "kind": "label", "ok": false, "key": "missing--statement", "reason": "label-entry-missing", "label": "missing", "facet": "statement", "valueIdentity": "", "href": "", "sourceLocationOk": false }
   ],
   "invalidCases": [
     {
@@ -186,19 +162,6 @@
         "groups": []
       },
       "errorIncludes": "duplicate key duplicate--statement"
-    },
-    {
-      "id": "duplicate-source-document",
-      "manifest": {
-        "previews": [],
-        "groups": [],
-        "nodes": [],
-        "sourceDocuments": [
-          { "id": "paper" },
-          { "id": "paper" }
-        ]
-      },
-      "errorIncludes": "duplicate source document paper"
     }
   ],
   "invalidDefaults": [
@@ -316,8 +279,8 @@
     {
       "id": "padded-preview-key",
       "manifest": { "previews": [{ "key": " a--statement ", "targetKind": "block", "label": "a", "authoredLabel": "Ch:a", "href": "#a", "facet": "statement", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [{ "label": "a" }] },
-      "requests": [{ "id": "label", "kind": "label", "value": "a" }, { "id": "alias", "kind": "label", "value": "Ch:a" }, { "id": "preview", "kind": "preview", "value": "a--statement" }, { "id": "source", "kind": "sourceMetadata", "value": "a--statement" }],
-      "expected": [{ "ok": true, "key": " a--statement " }, { "ok": true, "key": " a--statement ", "href": "#a" }, { "ok": true, "key": "a--statement" }, { "ok": false, "key": "a--statement", "reason": "source-missing" }]
+      "requests": [{ "id": "label", "kind": "label", "value": "a" }, { "id": "alias", "kind": "label", "value": "Ch:a" }, { "id": "preview", "kind": "preview", "value": "a--statement" }],
+      "expected": [{ "ok": true, "key": " a--statement " }, { "ok": true, "key": " a--statement ", "href": "#a" }, { "ok": true, "key": "a--statement" }]
     },
     {
       "id": "missing-facet-and-label-fields",

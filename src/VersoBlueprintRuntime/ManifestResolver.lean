@@ -40,15 +40,12 @@ def abiVersion : Nat := 1
 inductive RequestKind where
   | preview
   | label
-  | sourceDocument
-  | sourceMetadata
 deriving Inhabited, Repr, BEq, ToJson, FromJson
 
 structure Request where
   id : String
   kind : RequestKind
-  /-- A string key, or (for source metadata) a direct entry/render result. -/
-  value : Json
+  value : String
   facet : Option String := none
 deriving Inhabited, ToJson, FromJson
 
@@ -73,13 +70,6 @@ structure RequestBatchInput where
   includeEntry : Option Bool := none
 deriving Inhabited, ToJson, FromJson
 
-structure ResolvedSource where
-  sourceRef : Json
-  documentId : String
-  document : Option Json := none
-  spans : Array Json := #[]
-deriving Inhabited, ToJson, FromJson
-
 structure Result where
   requestId : String
   kind : RequestKind
@@ -89,12 +79,8 @@ structure Result where
   label : Option String := none
   facet : Option String := none
   manifestEntry : Option Json := none
-  /-- `some true`: source.manifestEntry; `some false`: source; `none`: indexed entry. -/
-  inputEntryIsNested : Option Bool := none
-  value : Option Json := none
   href : String := ""
   sourceLocation : Json
-  sources : Array ResolvedSource := #[]
 deriving Inhabited, ToJson, FromJson
 
 structure BatchOutput where
@@ -107,11 +93,6 @@ deriving Inhabited, ToJson, FromJson
 private def trim (value : String) : String :=
   ManifestPolicy.trim value
 
-private def requestString (request : Request) : String :=
-  match request.value with
-  | .str value => trim value
-  | _ => ""
-
 private def isObject : Json → Bool
   | .obj _ => true
   | _ => false
@@ -122,18 +103,10 @@ private def field? (json : Json) (name : String) : Option Json :=
 private def stringField? (json : Json) (name : String) : Option String :=
   (field? json name).bind (·.getStr?.toOption)
 
-private def stringField (json : Json) (name : String) : String :=
-  (stringField? json name).getD ""
-
 private def boolField (json : Json) (name : String) : Bool :=
   match field? json name with
   | some (.bool value) => value
   | _ => false
-
-private def arrayField (json : Json) (name : String) : Array Json :=
-  match field? json name with
-  | some (.arr values) => values
-  | _ => #[]
 
 private def requiredArrayField
     (json : Json) (name objectMessage missingMessage : String) : Except String (Array Json) := do
@@ -159,7 +132,6 @@ deriving Inhabited
 private structure Index where
   entriesByLabel : Std.HashMap String (Array ManifestPolicy.EntryMeta) := {}
   entriesByKey : Std.HashMap String Entry := {}
-  sourceDocumentsById : Std.HashMap String Json := {}
 deriving Inhabited
 
 /--
@@ -207,29 +179,8 @@ private def decodeEntries (manifest : Json) :
     entriesByKey := entriesByKey.insert key entry
   pure (entries, entriesByKey)
 
-private def decodeSourceDocuments (manifest : Json) :
-    Except String (Std.HashMap String Json) := do
-  let rawDocuments ←
-    match field? manifest "sourceDocuments" with
-    | none | some .null => pure #[]
-    | some (.arr values) => pure values
-    | _ => throw "Blueprint manifest sourceDocuments must be an array"
-  let mut sourceDocumentsById : Std.HashMap String Json := {}
-  for index in [:rawDocuments.size] do
-    let raw := rawDocuments[index]!
-    if !isObject raw then
-      throw s!"Blueprint source document {index} must be an object"
-    let id := trim (stringField raw "id")
-    if id.isEmpty then
-      throw s!"Blueprint source document {index} is missing id"
-    if sourceDocumentsById.contains id then
-      throw s!"Blueprint manifest contains duplicate source document {id}"
-    sourceDocumentsById := sourceDocumentsById.insert id raw
-  pure sourceDocumentsById
-
 private def Index.decode (manifest : Json) : Except String Index := do
   let (entries, entriesByKey) ← decodeEntries manifest
-  let sourceDocumentsById ← decodeSourceDocuments manifest
   let mut defaults := {}
   for entry in entries do
     if entry.defaultPreview then
@@ -238,7 +189,7 @@ private def Index.decode (manifest : Json) : Except String Index := do
     ManifestPolicy.indexLabelsM (m := Id) entries {} "" (· == ·)
       (fun e => (e.label.getD "", e.authoredLabel))
       (fun index label e => index.alter label fun es => some ((es.getD #[]).push e))
-  pure { entriesByLabel, entriesByKey, sourceDocumentsById }
+  pure { entriesByLabel, entriesByKey }
 
 private def Index.byKey (index : Index) (key : String) : Option ManifestPolicy.EntryMeta :=
   index.entriesByKey[key]?.map (·.metadata)
@@ -255,8 +206,7 @@ private def missingResult
   sourceLocation := unavailableSourceLocation message
 }
 
-/-- Reattach the original entry to the shared lookup result. Only the
-request envelope and source metadata belong to the native adapter. -/
+/-- Reattach the original entry and source location to the shared lookup result. -/
 private def lookupResult (index : Index) (request : Request)
     (result : ManifestPolicy.LookupResult) : Result :=
   let entry := if result.ok then index.entriesByKey[trim result.key]? else none
@@ -276,7 +226,7 @@ private def lookupResult (index : Index) (request : Request)
   }
 
 private def resolvePreview (index : Index) (request : Request) : Result :=
-  let key := requestString request
+  let key := trim request.value
   if key.isEmpty then
     missingResult request "" "missing-key" "preview key missing"
   else
@@ -287,104 +237,12 @@ private def resolvePreview (index : Index) (request : Request) : Result :=
         manifestEntry := some entry.raw, href := entry.metadata.href
         sourceLocation := entry.sourceLocation }
 
-private def resolveSourceDocument (index : Index) (request : Request) : Result :=
-  let id := requestString request
-  if id.isEmpty then
-    missingResult request "" "missing-source-document" "source document id missing"
-  else
-    match index.sourceDocumentsById.get? id with
-    | none =>
-        missingResult request id "source-document-missing" "source document missing"
-    | some document => {
-        requestId := request.id
-        kind := request.kind
-        ok := true
-        key := id
-        value := some document
-        sourceLocation := unavailableSourceLocation "source location unavailable"
-      }
-
-private def resolvedSource (index : Index) (rawRef : Json) : ResolvedSource :=
-  let sourceRef := if isObject rawRef then rawRef else Json.mkObj []
-  let documentId := trim (stringField sourceRef "document")
-  let document :=
-    if documentId.isEmpty then none
-    else index.sourceDocumentsById.get? documentId
-  {
-    sourceRef
-    documentId
-    document
-    spans := arrayField sourceRef "spans"
-  }
-
-private def probeSourceJson (raw : Json) : ManifestPolicy.SourceEntryProbe :=
-  let stringMarker := #["authoredLabel", "targetKind", "facet"].any fun name =>
-    (field? raw name).any fun value => match value with
-      | .str _ => true
-      | _ => false
-  let arrayMarker := #["sources", "externalMarkup", "leanCodePreviewKeys"].any fun name =>
-    (field? raw name).any fun value => match value with
-      | .arr _ => true
-      | _ => false
-  let sourceDocIds := (arrayField raw "sources").map fun ref =>
-    if isObject ref then stringField ref "document" else ""
-  {
-    isObject := isObject raw
-    key := stringField raw "key"
-    hasMarker := stringMarker || arrayMarker
-    sourceDocIds
-  }
-
-private def isSourceMetadataEntry (raw : Json) : Bool :=
-  ManifestPolicy.isSourceMetadataProbe (probeSourceJson raw)
-
-private def sourceMetadataEntry? (source : Json) : Option (Json × Bool) :=
-  match field? source "manifestEntry" with
-  | some nested =>
-      if isSourceMetadataEntry nested then some (nested, true) else none
-  | none =>
-      if isSourceMetadataEntry source then some (source, false) else none
-
-private def sourceMetadataResult (index : Index) (request : Request) (key : String)
-    (entry : Json) (inputEntryIsNested : Option Bool) : Result :=
-  let sources := arrayField entry "sources"
-  {
-    requestId := request.id
-    kind := request.kind
-    key
-    ok := !sources.isEmpty
-    reason := if sources.isEmpty then "source-missing" else ""
-    manifestEntry := some entry
-    inputEntryIsNested
-    sourceLocation := (field? entry "sourceLocation").getD
-      (unavailableSourceLocation "source location unavailable")
-    sources := sources.map (resolvedSource index)
-  }
-
-private def resolveSourceMetadata (index : Index) (request : Request) : Result :=
-  let source := request.value
-  let directEntry? := sourceMetadataEntry? source
-  let key := trim <| match directEntry? with
-    | some (entry, _) => stringField entry "key"
-    | none => match source with
-        | .str value => value
-        | _ => stringField source "key"
-  if key.isEmpty then
-    missingResult request "" "missing-key" "source metadata key missing"
-  else
-    match (directEntry?.map (·.1)) <|> (index.entriesByKey.get? key |>.map (·.raw)) with
-    | none => missingResult request key "manifest-entry-missing" "manifest entry missing"
-    | some entry =>
-        sourceMetadataResult index request key entry (directEntry?.map (·.2))
-
 private def Index.resolve (index : Index) (request : Request) : Result :=
   match request.kind with
   | .preview => resolvePreview index request
   | .label => lookupResult index request <|
       ManifestPolicy.resolveLabelM (m := Id) index.byKey index.candidates
-        (requestString request) (request.facet.getD "") request.facet.isSome
-  | .sourceDocument => resolveSourceDocument index request
-  | .sourceMetadata => resolveSourceMetadata index request
+        (trim request.value) (request.facet.getD "") request.facet.isSome
 
 private def ensureAbiVersion (actual : Nat) : Except String Unit :=
   if actual == ManifestResolver.abiVersion then
@@ -416,25 +274,6 @@ private def batchOutputJson (output : Except String BatchOutput) : String :=
     | .error error => { ok := false, error }
     | .ok output => output
   toJson output |>.compress
-
-/--
-Inspect one source input without parsing the complete manifest. The host may
-supply the entry fetched by the returned key; source-document fetching remains
-host-owned. Both stages use the same selection/reference policy as indexed lookup.
--/
-def inspectSourceMetadataJson (sourceJson resolvedEntryJson : String) : String :=
-  batchOutputJson do
-    let source ← Json.parse sourceJson
-    let resolvedEntry ← Json.parse resolvedEntryJson
-    let request : Request := { id := "source", kind := .sourceMetadata, value := source }
-    let initial := resolveSourceMetadata {} request
-    let result ←
-      if initial.reason == "manifest-entry-missing" && resolvedEntry != .null then do
-        if !isObject resolvedEntry then throw "resolved source entry must be an object"
-        pure (sourceMetadataResult {} request initial.key resolvedEntry none)
-      else
-        pure initial
-    pure { results := #[result] }
 
 /-- Decode and resolve a request-only JSON batch against a prepared manifest. -/
 def resolvePreparedJson (prepared : PreparedManifest) (inputJson : String) : String :=
