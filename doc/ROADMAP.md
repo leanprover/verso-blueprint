@@ -65,10 +65,11 @@ Open work:
   through the manifest in the current document (valid destination link,
   keyboard-accessible preview-only control, or text), test Tab/Escape/focus
   restoration, and align Markdown token hovers and links.
-- [ ] **Extend shared SSR + hydration test to a full site block:** verify
-  readable no-JS HTML, stable links/IDs, math, declaration hovers, and
-  hydration; compare build time, bytes, and interaction latency before moving
-  full pages and Slides.
+- [ ] **Move beyond the [single-block SSR fixture](./DESIGN_RATIONALE.md#shared-rendering-plan):**
+  decide where to render site blocks during the build and how to share
+  relationship controls, source links and nested previews. Compare build
+  time, bytes and interaction latency once the rendering architecture
+  stabilizes, before moving full pages and Slides.
 - [ ] **Retire the remaining rendered-fragment HTML cache:** give remaining
   Manual extensions (`tech`, remote refs, project blocks, citations, external
   markup) typed lowerings/renderers, then remove the HTML store, fetches, deck

@@ -5,7 +5,9 @@ import katex from "../../.lake/packages/verso/vendored-js/katex/katex.min.js";
 import { createMathComponent } from "../../scripts/react-host-entry.mjs";
 import { acquireWidget } from "../../scripts/widget-runtime.mjs";
 
-export async function previewElements({ previewBundle, panels }, signal, onReveal) {
+export async function previewElements(input, signal, {site = false, onReveal} = {}) {
+  const { previewBundle, statement, theorem, proof } = input;
+  const panels = site ? [theorem] : [statement, theorem, proof];
   const session = {
     async call(method) {
       if (method.endsWith(".virManifest")) {

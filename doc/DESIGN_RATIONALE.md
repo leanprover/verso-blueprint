@@ -758,10 +758,10 @@ browser helper:
 
 ### Shared rendering plan
 
-The current HTML file is a transport for content absent from the manifest.
-Deleting it today would leave a statement's identity, title and links but
-lose its paragraphs, mathematics and code. Rendering a static page at build
-time alone does not supply that content to another page or slide.
+The HTML cache carries the fragments that still lack a typed renderer.
+A static page alone cannot supply every preview to another page or slide.
+Keep each fallback until its last consumer can read the corresponding
+typed content.
 
 The goal is one typed input per renderable occurrence. Reuse Verso Manual
 blocks and the existing Cast declaration data. Keep selection, ordering
@@ -769,21 +769,22 @@ and source facts in Lean. Share declaration content where possible, and
 apply the owning occurrence's badges and links when rendering. Represent
 an absent body explicitly so a link can remain useful without a popup.
 
-The [Lean fixture](../tests/WidgetGraphFixture.lean) traverses a Manual,
-selects a theorem and its proof by key, and passes their blocks and heading
-metadata to the existing widget component. This projection lives in the test.
-The [browser test](../tests/integration/test_widget_graph.py) renders both
-facets alongside an interactive editor preview in Node and hydrates them
-with React. Each environment shares one VIR program across the three panels.
-The theorem has math and a declaration badge. The proof keeps its reference
-to a definition. None of these panels reads a cached HTML fragment.
+The [Lean fixture](../tests/WidgetGraphFixture.lean) generates a single-page
+Blueprint, reads the published manifest and typed body chunks, and projects
+one theorem and its proof into the widget statement input. The
+[browser tests](../tests/integration/test_widget_graph.py) exercise the
+existing Lean/VIR and Cast component in two settings. One renders both facets
+beside an editor preview. The other places the server-rendered theorem at
+its original anchor in the generated page. The fixture preserves the native
+relationship controls, code panel and proof outside the React root.
 
-With JavaScript disabled, the test checks the region names, theorem, math,
-accessible declaration status, proof and reference text. React shares one
-statement stylesheet across panels and preserves the reference on hydration. Following internal
-links, opening nested previews and preserving code token hovers and source
-references still need site-level coverage. Check accessibility with JavaScript
-disabled before using this renderer for complete pages.
+With JavaScript disabled, the link navigates and the math and declaration
+badge are present. Hydration keeps the focused link. The page runtime opens
+the definition preview and the neighboring native Lean token hover still
+works. The test serves the assembled HTML to both readers and rejects an
+HTML cache request. This remains a test-only projection. Production needs
+a build-time insertion point, ownership of the surrounding controls and
+coverage for source links and nested interactions before a page migration.
 
 Prose previews read typed bodies everywhere: `Entry.typedBody` locates the
 blocks in `-verso-data/bodies/`, with references, citations and section
