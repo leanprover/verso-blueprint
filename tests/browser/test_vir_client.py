@@ -129,8 +129,11 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
                 manifestEntry() { throw Error('unexpected group lookup'); },
                 ensureReactHost() { throw Error('unexpected React host load'); },
                 loadChunk() { throw Error('unexpected chunk load'); },
-                renderHtmlInto() { renders++; throw thrown; },
-                hydrate() {}
+                hydrate(body) {
+                    if (!body.textContent) throw Error('hydration ran before fragment insertion');
+                    renders++;
+                    throw thrown;
+                }
             });
             controller.createSurface({panel}).showPreview({previewKey: 'example'});
             if (stage === 'fragment') await Promise.resolve();
@@ -989,6 +992,7 @@ def test_docstring_ref_inside_decl_popup_resolves_canonically_into_child_panel(
 def test_page_startup_is_private_and_lazy(page, vir_client_site, vir_client_output_dir):
     data_dir = vir_client_output_dir / "-verso-data"
     assert not (data_dir / "api").exists()
+    assert not (data_dir / "Commands" / "preview-runtime-render.mjs").exists()
     for retired in ("graph-api", "preview-api", "api-common", "data-api"):
         assert not (data_dir / f"blueprint-{retired}.mjs").exists()
     requests = []

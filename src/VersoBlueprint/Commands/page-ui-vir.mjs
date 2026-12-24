@@ -1,7 +1,6 @@
 import { ensureBlueprintReactHost, getBlueprintProgram, registerBeforeProgramDispose } from "./blueprint-vir-client.mjs";
 import { failureMessage, previewDebug } from "./preview-runtime-base.mjs";
 import { hydrateRenderedPreview, pageTexPrelude, projectTexPrelude, setTemplatePreviewDescriptorBinder } from "./preview-runtime-hydration.mjs";
-import { renderHtmlInto } from "./preview-runtime-render.mjs";
 import { createChunkCache } from "./preview-runtime-chunks.mjs";
 
 // Lazy bootstrap for the Lean VIR Page UI engine (`VersoBlueprintVir.PageUi`).
@@ -129,9 +128,6 @@ function buildHostBridge(preview, expectedGen) {
     },
     resolveMathComponent(explicitPrelude) {
       return resolveMathComponentForPrelude(preview, explicitPrelude);
-    },
-    renderHtmlInto(target, html, opts) {
-      renderHtmlInto(target, html, { ...opts, dataApi });
     },
     hydrate(root, opts) {
       hydrateRenderedPreview(root, { ...opts, dataApi });

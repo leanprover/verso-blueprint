@@ -97,7 +97,7 @@ Command modules are split by concern:
   `blueprint-api-types.mjs`, `blueprint-page-runtime.mjs`, and
   `blueprint-widget-host.mjs`
 - private runtime and VIR host modules under `VersoBlueprint/Commands/`
-  (`preview-runtime-{api,base,chunks,data,hydration,render}.mjs`,
+  (`preview-runtime-{api,base,chunks,data,hydration}.mjs`,
   `page-ui-vir.mjs`, `blueprint-{react-host,vir-client}.mjs`,
   `graph.mjs`, `graph-runtime-{core,id}.mjs`)
 
@@ -735,7 +735,7 @@ owners in [Workflow Sources Of Truth](#workflow-sources-of-truth).
 | Browser graph data | `blueprint-graph-core.mjs` | Page and slide graph runtime | Shared graph projection |
 | Code panel order and presentation | `Entry.leanCodePreviewKeys` orders canonical panels. `ExternalCode.resolveDeclRow` projects occurrence evidence. | Cast popups and native grafts | Each canonical row owns its locator. Only code-only facets with different presentation emit sparse `panelOverrides` for the browser. Native rendering reads the facet evidence, including docstring adoption. |
 | Highlighted inline Lean | `LeanCodePreview.supportsCast` selects leaf Lean blocks for `PreviewBody.pack` | Cast code rows and the native code panel renderer | the body store keeps these blocks separate from prose. Both consumers read the same records. `LeanCodePreview.leanBlockImpls` registers the block types used by admission and native replay |
-| Browser preview bodies | `VersoBlueprintVir.PageUi.TypedPopup` (`TypedPreviews.resolve`) for code rows, typed prose bodies, fragment selection and store diagnostics | inline, relation, template and graph previews (`surface.showPreview`), on pages and slides | one selection rule gives priority to code rows, then typed prose, then rendered fragments. A typed body has no HTML recovery path; preview hydrators run on every popup |
+| Browser preview bodies | `VersoBlueprintVir.PageUi.TypedPopup` (`TypedPreviews.resolve`) for code rows, typed prose bodies, fragment selection and store diagnostics, with `PageUi.Surface` owning insertion and hydration order | inline, relation, template and graph previews (`surface.showPreview`), on pages and slides | one selection rule gives priority to code rows, then typed prose, then rendered fragments. A typed body has no HTML recovery path; preview hydrators run on every popup |
 | Native typed body rendering | `Informal.PreviewBody.readChunk` (the `json-safe-v1` decoder for `encodeChunk`) and `Informal.PreviewBody.renderHtml`, behind `Graft.RenderContext.bodyHtml?` | grafts, Slides and tests | renders the same blocks as the browser with the native reference and math renderers; the HTML cache holds no copy |
 | Typed prose eligibility | `VersoBlueprint.PreviewBody.typedInlineExtensions` (module `VersoBlueprintRuntime.PreviewBody`), applied by `Informal.PreviewBody.resolveBlocks` | the generator; the VIR renderers dispatch on the same names | a body with any other extension keeps its rendered fragment |
 | Browser data chunks | `createChunkCache` in `Commands/preview-runtime-chunks.mjs`, one bounded cache per store behind the bridge's `loadChunk(directory, decoder, locator)` | declaration snippets, highlighted inline Lean and typed prose | each store's directory and decoder are written once in `VersoBlueprint.ChunkStore` and sent with every request; `Program.lean` checks the decoders against the exports |

@@ -82,9 +82,6 @@ class PreviewRuntimeTests(unittest.TestCase):
         data = (BLUEPRINT_SRC / "Commands" / "preview-runtime-data.mjs").read_text(
             encoding="utf-8"
         )
-        render = (BLUEPRINT_SRC / "Commands" / "preview-runtime-render.mjs").read_text(
-            encoding="utf-8"
-        )
         hydration = (
             BLUEPRINT_SRC / "Commands" / "preview-runtime-hydration.mjs"
         ).read_text(encoding="utf-8")
@@ -119,7 +116,6 @@ class PreviewRuntimeTests(unittest.TestCase):
         self.assertNotIn("function blueprintGraphApi()", data)
         self.assertNotIn("function callBlueprintGraphCore(name, args, fallback)", data)
         self.assertNotIn("function callRuntimeGraphCore(name, args, fallback)", common)
-        self.assertIn("function renderHtmlInto(target, html, options)", render)
         self.assertIn("function hydrateRenderedPreview(root, options)", hydration)
         self.assertIn("function renderBlueprintMath(root, options)", hydration)
         self.assertIn("function registerPreviewHydrator(name, fn)", hydration)
@@ -133,6 +129,7 @@ class PreviewRuntimeTests(unittest.TestCase):
             page_ui_vir,
         )
         for deleted_js in (
+            BLUEPRINT_SRC / "Commands" / "preview-runtime-render.mjs",
             BLUEPRINT_SRC / "Commands" / "preview-runtime-source-metadata.mjs",
             BLUEPRINT_SRC / "Commands" / "block-parts.mjs",
             BLUEPRINT_SRC / "Commands" / "open-target-details.mjs",
