@@ -386,8 +386,6 @@ def test_large_graph_keeps_the_readers_pan_across_a_resize(named_site, page: Pag
 
 
 def test_graph_explains_when_the_page_runtime_fails_to_load(named_site, page: Page):
-    # Isolate the page engine failure from the graph library failure below.
-    page.add_init_script("window.d3 = { select: () => ({ graphviz() {} }) };")
     page.route("**/vir/**", lambda route: route.abort())
     url = f"{named_site('visual_inspection')}/Dependency-Graph/"
     with page.expect_request("**/vir/**"):
@@ -399,11 +397,55 @@ def test_graph_explains_when_the_page_runtime_fails_to_load(named_site, page: Pa
 
 
 def test_graph_explains_when_its_libraries_fail_to_load(named_site, page: Page):
-    page.route("**/cdn.jsdelivr.net/**", lambda route: route.abort())
+    page.route("**/blueprint-graphviz-bundle.mjs", lambda route: route.abort())
     page.goto(f"{named_site('visual_inspection')}/Dependency-Graph/")
     message = page.locator(".bp_graph_canvas .bp_graph_load_error")
     expect(message).to_be_visible()
     expect(message).to_contain_text("could not be drawn")
+
+
+def test_graph_renders_offline_without_cdn(named_site, page: Page):
+    errors = record_runtime_errors(page)
+    site_url = named_site("visual_inspection")
+    external_requests = []
+
+    def block_external(route):
+        url = route.request.url
+        if url.startswith(site_url) or url.startswith(("data:", "blob:")):
+            route.continue_()
+        else:
+            external_requests.append(url)
+            route.abort()
+
+    # Pre-seed a page-owned window.d3 sentinel to verify the module-local bundle
+    # never mutates or overwrites global window.d3.
+    page.add_init_script("window.__pageD3 = { sentinel: true }; window.d3 = window.__pageD3;")
+    page.route("**/*", block_external)
+    page.goto(f"{site_url}/Dependency-Graph/")
+    canvas = page.locator(".bp_graph_canvas").first
+    expect(canvas.locator("svg g.node").first).to_be_visible(timeout=20000)
+    expect(canvas.locator(".bp_graph_load_error")).to_have_count(0)
+    assert page.evaluate("() => window.d3 === window.__pageD3 && !('select' in window.d3)")
+    csp_values = page.evaluate(
+        """() => Array.from(
+            document.querySelectorAll('meta[http-equiv="Content-Security-Policy"]'),
+            (el) => el.getAttribute("content") || ""
+        )"""
+    )
+    assert csp_values, "expected Content-Security-Policy meta tag on generated page"
+    assert all("cdn.jsdelivr.net" not in csp for csp in csp_values), csp_values
+    notices = page.evaluate(
+        """async () => {
+            const resp = await fetch(new URL("../-verso-data/Commands/blueprint-graphviz-bundle.LICENSES.txt", location.href));
+            return { ok: resp.ok, text: await resp.text() };
+        }"""
+    )
+    assert notices["ok"]
+    assert "Eclipse Public License - v 2.0" in notices["text"]
+    assert "d3-graphviz@" in notices["text"]
+    assert "@hpcc-js/wasm@" in notices["text"]
+    assert external_requests == [], external_requests
+    assert_no_runtime_errors(errors)
 
 
 VISIBLE_PANEL_RECT = """(selector) => {

@@ -12,7 +12,7 @@ from scripts.blueprint_harness_utils import run_with_heartbeat
 
 
 INCLUDE_STR_RE = re.compile(r'include_str\s+"([^"]+)"')
-EMBEDDED_TEXT_ASSET_SUFFIXES = {".css", ".js", ".mjs"}
+EMBEDDED_TEXT_ASSET_SUFFIXES = {".css", ".js", ".mjs", ".txt"}
 
 
 def _embedded_text_assets(source_root: Path) -> set[Path]:
@@ -55,7 +55,7 @@ class TestBlueprintHarnessUtils(unittest.TestCase):
         normalized = _normalized_whitespace(lakefile)
         self.assertIn(
             'input_dir embeddedBlueprintAssets where path := "src/VersoBlueprint" '
-            'text := true filter := .extension <| .mem #["css", "js", "mjs"]',
+            'text := true filter := .extension <| .mem #["css", "js", "mjs", "txt"]',
             normalized,
         )
         self.assertIn(

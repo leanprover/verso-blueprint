@@ -19,7 +19,6 @@ GRAPH_RUNTIME_CORE_HELPERS = {
     "graphLayoutMode",
     "readPreviewBehaviorDefaults",
     "layoutGraphCanvas",
-    "load",
     "graphNodeLabel",
     "graphNodeId",
     "ensureGraphBlockState",

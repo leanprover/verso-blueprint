@@ -5,7 +5,6 @@ import {
   graphOptionsKey,
   readPreviewBehaviorDefaults,
   layoutGraphCanvas,
-  load,
   graphNodeLabel,
   graphNodeId,
   ensureGraphBlockState,
@@ -443,7 +442,7 @@ function initGraphBlock(previewUtils, graphBlock, refresh, signal) {
           const height = Math.max(220, body.clientHeight || 0);
           const container = d3.select(body);
           if (!groupHoverGraphviz) {
-            groupHoverGraphviz = container.graphviz().fit(true);
+            groupHoverGraphviz = container.graphviz({ useWorker: false }).fit(true);
           }
           groupHoverGraphviz.width(width).height(height);
           const renderToken = graphState.renderToken;
@@ -595,7 +594,7 @@ function initGraphBlock(previewUtils, graphBlock, refresh, signal) {
         ) {
           resetGraphvizForVariant(graphRoot, graphState);
         }
-        const gv = graphState.graphviz || graphContainer.graphviz();
+        const gv = graphState.graphviz || graphContainer.graphviz({ useWorker: false });
         graphState.graphviz = gv;
         graphState.renderedVariantKey = activeVariant.key;
         graphState.renderedOptionsKey = optionsKey;
@@ -802,49 +801,26 @@ function showGraphLoadError(graphBlock) {
   message.setAttribute("role", "alert");
   message.textContent =
     "The dependency graph could not be drawn because the page runtime or graph libraries " +
-    "failed to load. Check the network connection and reload the page.";
+    "failed to load. Reload the page or verify that site assets are available.";
   canvas.prepend(message);
 }
 
-const defaultGraphRuntimeLibraryUrls = {
-  d3: "https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js",
-  graphviz: "https://cdn.jsdelivr.net/npm/d3-graphviz@5.6.0/build/d3-graphviz.min.js"
-};
-
-let graphRuntimeLibrariesPromise = null;
-
-function hasD3Library() {
-  return !!(window.d3 && typeof window.d3.select === "function");
-}
-
-function hasGraphvizLibrary() {
-  if (!hasD3Library()) return false;
-  try {
-    const probe = document.createElement("div");
-    return typeof window.d3.select(probe).graphviz === "function";
-  } catch (_err) {
-    return false;
-  }
-}
+let d3 = null;
+let graphLibrary = null;
 
 function ensureGraphRuntimeLibraries() {
-  if (hasGraphvizLibrary()) return Promise.resolve();
-  if (!graphRuntimeLibrariesPromise) {
-    graphRuntimeLibrariesPromise = Promise.resolve()
-      .then(function () {
-        if (hasD3Library()) return null;
-        return load(defaultGraphRuntimeLibraryUrls.d3);
-      })
-      .then(function () {
-        if (hasGraphvizLibrary()) return null;
-        return load(defaultGraphRuntimeLibraryUrls.graphviz);
-      })
-      .catch(function (err) {
-        graphRuntimeLibrariesPromise = null;
-        throw err;
-      });
-  }
-  return graphRuntimeLibrariesPromise;
+  graphLibrary ??= import("./blueprint-graphviz-bundle.mjs")
+    .then(function (bundle) {
+      if (!bundle || !bundle.d3 || typeof bundle.d3.select !== "function") {
+        throw new Error("Bundled d3-graphviz runtime did not initialize");
+      }
+      d3 = bundle.d3;
+    })
+    .catch(function (err) {
+      graphLibrary = null;
+      throw err;
+    });
+  return graphLibrary;
 }
 
 // Generated pages and slides share the same controls, state and page lifetime.
