@@ -4,11 +4,36 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+import Verso
+import VersoManual
 import VersoBlueprint
 
 namespace Verso.VersoBlueprintTests.BlueprintMathLint
 
+open Verso.Genre
+open Verso.Genre.Manual
 open Informal
+
+-- Issue #500: inline math (including TeX commands and Unicode combining marks)
+-- in section headings must produce readable plain-text title strings without `<missing>`.
+#docs (Manual) inlineMathTitleDoc "Inline math titles" :=
+:::::::
+# Study of $`\widetilde{G}` and $`G̃`
+
+Body prose.
+:::::::
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  show Bool from
+    match inlineMathTitleDoc.toPart.subParts[0]? with
+    | some part =>
+      let title := part.titleString
+      !title.contains "<missing>" &&
+        title.contains "\\widetilde{G}" &&
+        title.contains "G̃"
+    | none => false
 
 /--
 Extract the source text that a math span maps to. `lines` gives each code line's text and the
