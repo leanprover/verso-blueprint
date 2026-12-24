@@ -2476,6 +2476,239 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
     (addresses compact == addresses full && addresses compact == actual.map (some <| Informal.RealizationDisplay.linkAddress ·) &&
       (addresses compact)[0]? != (addresses compact)[1]?)
 
+-- Compile-check the literal-binding staging example shown in `doc/reference/cli-query.md`.
+section CliQueryDocExample
+open Informal.Realizations Informal.Validation Informal.Translations in
+private def docExampleAliceReviewReq : RequirementKey :=
+  .policyReview
+    (.policy {
+      kind := .formalization
+      source := ⟨`my_theorem, `Book, `verso, `statement⟩
+      target := ⟨`my_theorem, `Book, `lean⟩
+      slot := .statement
+    })
+    `faithful `Alice
+
+private def docExampleStage : Lean.CoreM Unit :=
+  Informal.Realizations.Authoring.stage `alice_reviews {
+    reviews := #[{
+      id := `alice_review_my_theorem
+      requirement := docExampleAliceReviewReq
+      binding := "vbp-binding-sha256-v6:..."
+      observation := { criterion := `faithful, reviewer := `Alice, outcome := .passed }
+    }]
+    reviewSelections := #[{
+      requirement := docExampleAliceReviewReq
+      judgment := some `alice_review_my_theorem
+    }]
+  }
+end CliQueryDocExample
+
+-- Offline expected review bindings: exported on `RequirementRow.binding?` for
+-- review contracts with available content only, projected on `outstanding`,
+-- `why-not-complete`, and `frontier` `review-correspondence` actions, and
+-- usable literally in `ReviewJudgment` + `ReviewSelection`.
+#eval show IO Unit from do
+  let node := `review_binding_demo
+  let prose : RealizationKey := ⟨node, `Book, `verso, `statement⟩
+  let native : RealizationKey := ⟨node, `Book, `lean, `statement⟩
+  let checkReq : RequirementKey := .named (.realization native) `nativeCheck
+  let buildSite (proseText : String) (judgment? : Option (String × Validation.Outcome))
+      (nativePassed : Bool := true) : IO (ManifestFile × RequirementKey) := do
+    let docKey : DocumentKey := ⟨Context.prose `Book, "demo/prose.verso"⟩
+    let proseDoc := contribution `prose_doc { key := docKey, format := `verso, text := proseText : Document }
+    let proseModel := contribution `prose_model {
+      key := prose, context := Context.prose `Book, body := .materialized #[] #[docKey] : Realization }
+    let (nativeDoc, nativeModel) := capturedDocument native (some `lean)
+    let baseInput : Input := {
+      nodes := #[contribution node { label := node, title := "Binding Demo", kind := .definition }]
+      documents := #[proseDoc, nativeDoc]
+      realizations := #[proseModel, { nativeModel with value.required := #[checkReq] }]
+      requirements := #[contribution `native_req { key := checkReq, expected := .check `fixture }] }
+    let withNative ← if nativePassed then
+        withMockEvidence baseInput `native_obs checkReq
+          (.check { validator := `fixture, outcome := .passed })
+      else pure baseInput
+    let policy : TranslationPolicy := {
+      kind := .formalization, sourceOrigin := `Book, sourceFormat := `verso
+      targetOrigin := `Book, targetFormat := `lean
+      requireReview := some (`faithful, `Alice) }
+    let expanded ← IO.ofExcept ((Policies.expand withNative #[policy] {}).mapError reprStr)
+    let some reviewReq := expanded.input.requirements.findSome? fun c =>
+      match c.value.expected with | .review .. => some c.value.key | _ => none
+      | throw <| IO.userError "Expected generated policy review requirement"
+    let finalInput := match judgment? with
+      | none => expanded.input
+      | some (literalBinding, outcome) =>
+        let judgment : Validation.ReviewJudgment := {
+          id := `alice_review, requirement := reviewReq, binding := literalBinding
+          observation := { criterion := `faithful, reviewer := `Alice, outcome } }
+        let evidence : Validation.Evidence := {
+          id := judgment.id, requirement := judgment.requirement, binding := judgment.binding
+          observation := .review judgment.observation }
+        { expanded.input with
+          evidence := expanded.input.evidence.push (contribution `alice_ev evidence)
+          reviewSelections := expanded.input.reviewSelections.push
+            (contribution `alice_sel { requirement := reviewReq, judgment := some judgment.id }) }
+    let r ← registry finalInput
+    let snap := Assessment.Snapshot.ofAssessment {} r #[] expanded {}
+    let (counts, frontier, _) := snap.completionWithFrontier
+    let manifest : ManifestFile := {
+      completion := some counts.progress
+      nodes := #[{
+        frontierNode node (some (snap.assessmentFor node)) with
+        completion := counts.byNode[node]? }]
+      frontier }
+    let roundTrip ← IO.ofExcept (fromJson? (α := ManifestFile) (toJson manifest))
+    return (roundTrip, reviewReq)
+
+  let (openSite, reviewReq) ← buildSite "Initial statement prose" none
+  let some reviewRow := openSite.frontier.requirements.find? (·.key == reviewReq)
+    | throw <| IO.userError "Missing review requirement row in frontier"
+  let some checkRow := openSite.frontier.requirements.find? (·.key == checkReq)
+    | throw <| IO.userError "Missing native check requirement row in frontier"
+  let some literalBinding := reviewRow.binding?
+    | throw <| IO.userError "Review requirement row must carry expected binding?"
+  expect "non-review requirements must not serialize binding?" checkRow.binding?.isNone
+  expect "exported binding uses the active binding prefix" (literalBinding.startsWith "vbp-binding-sha256-")
+
+  let checkOutstanding (site : ManifestFile) (query : List String)
+      (expectedBinding : String) (expectedCode : String) : IO Unit := do
+    let reply ← IO.ofExcept (executeQuery site query)
+    let items ← IO.ofExcept (reply.getObjValAs? (Array Json) "outstanding")
+    let some corr := items.find? (fun item => jsonStringField? item "kind" == some "correspondence")
+      | throw <| IO.userError s!"Expected correspondence item in {query}: {reply.compress}"
+    let bindings ← IO.ofExcept (corr.getObjValAs? (Array Json) "reviewBindings")
+    let codes ← IO.ofExcept ((bindings[0]?).getD Json.null |>.getObjValAs? (Array String) "codes")
+    expect s!"{query} must expose exact literal review binding and local code" <|
+      bindings.size == 1 &&
+      (bindings[0]?.bind (jsonField? · "requirement")) == some (toJson reviewReq) &&
+      (bindings[0]?.bind (jsonStringField? · "criterion")) == some "faithful" &&
+      (bindings[0]?.bind (jsonStringField? · "reviewer")) == some "Alice" &&
+      (bindings[0]?.bind (jsonStringField? · "binding")) == some expectedBinding &&
+      codes.contains expectedCode
+  checkOutstanding openSite ["outstanding"] literalBinding DiagnosticCode.noCurrentReview
+  checkOutstanding openSite ["why-not-complete", node.toString] literalBinding DiagnosticCode.noCurrentReview
+
+  let frontierReply ← IO.ofExcept (executeQuery openSite ["frontier", node.toString])
+  let actions ← IO.ofExcept (frontierReply.getObjValAs? (Array Json) "nextActions")
+  let some revAction := actions.find? (fun a => jsonStringField? a "kind" == some "review-correspondence")
+    | throw <| IO.userError s!"Expected review-correspondence action: {frontierReply.compress}"
+  expect "frontier review-correspondence action must expose literal binding"
+    (jsonStringField? revAction "binding" == some literalBinding)
+
+  -- Unavailable content (empty prose document on a review requirement) must not export a review binding.
+  let emptyRelKey : TranslationKey := .authored `Book `empty_prose_review
+  let emptyReviewReq : RequirementKey := .named (.translation emptyRelKey) `faithfulReview
+  let emptyDocKey : DocumentKey := ⟨Context.prose `Book, "demo/empty.verso"⟩
+  let emptyProseDoc := contribution `empty_prose_doc { key := emptyDocKey, format := `verso, text := "" : Document }
+  let emptyProseModel := contribution `empty_prose_model {
+    key := prose, context := Context.prose `Book, body := .materialized #[] #[emptyDocKey] : Realization }
+  let (emptyNativeDoc, emptyNativeModel) := capturedDocument native (some `lean)
+  let emptyInput : Input := {
+    nodes := #[contribution node { label := node, title := "Empty Binding Demo", kind := .definition }]
+    documents := #[emptyProseDoc, emptyNativeDoc]
+    realizations := #[emptyProseModel, emptyNativeModel]
+    translations := #[contribution `empty_rel {
+      key := emptyRelKey, kind := .correspondence, source := #[prose], target := #[native]
+      required := #[emptyReviewReq] }]
+    requirements := #[contribution `empty_rev_req {
+      key := emptyReviewReq, expected := .review `faithful `Alice }] }
+  let emptyReg ← registry emptyInput
+  let emptySnap := Assessment.Snapshot.ofRegistry emptyReg
+  let (emptyCounts, emptyFrontier, _) := emptySnap.completionWithFrontier
+  let emptySite : ManifestFile := {
+    completion := some emptyCounts.progress
+    nodes := #[{ frontierNode node (some (emptySnap.assessmentFor node)) with completion := emptyCounts.byNode[node]? }]
+    frontier := emptyFrontier }
+  let some emptyRow := emptySite.frontier.requirements.find? (·.key == emptyReviewReq)
+    | throw <| IO.userError "Missing empty-content review requirement row"
+  expect "unavailable review content must not export binding?" emptyRow.binding?.isNone
+  let emptyOut ← IO.ofExcept (executeQuery emptySite ["outstanding"])
+  let emptyItems ← IO.ofExcept (emptyOut.getObjValAs? (Array Json) "outstanding")
+  let some emptyCorr := emptyItems.find? (fun item => jsonStringField? item "kind" == some "correspondence")
+    | throw <| IO.userError "Expected correspondence item for unavailable content"
+  expect "unavailable review content omits reviewBindings"
+    (jsonField? emptyCorr "reviewBindings").isNone
+
+  -- A rejected review preserves its local rejection code on reviewBindings.
+  let (rejectedSite, _) ← buildSite "Initial statement prose" (some (literalBinding, .failed))
+  checkOutstanding rejectedSite ["outstanding"] literalBinding DiagnosticCode.reviewNotAccepted
+
+  -- Pasting the queried literal binding into a passed, selected ReviewJudgment discharges the review.
+  let (approvedSite, _) ← buildSite "Initial statement prose" (some (literalBinding, .passed))
+  let approvedOut ← IO.ofExcept (executeQuery approvedSite ["outstanding"])
+  expect "pasted literal binding discharges outstanding review"
+    (jsonNatField? approvedOut "outstandingCount" == some 0)
+
+  -- Editing the reviewed prose stales the pasted literal binding and yields a fresh binding.
+  let (staleSite, _) ← buildSite "Edited statement prose" (some (literalBinding, .passed))
+  let staleOut ← IO.ofExcept (executeQuery staleSite ["outstanding"])
+  let staleItems ← IO.ofExcept (staleOut.getObjValAs? (Array Json) "outstanding")
+  let some staleCorr := staleItems.find? (fun item => jsonStringField? item "kind" == some "correspondence")
+    | throw <| IO.userError s!"Expected stale correspondence item: {staleOut.compress}"
+  let staleBindings ← IO.ofExcept (staleCorr.getObjValAs? (Array Json) "reviewBindings")
+  let some newBinding := staleBindings[0]?.bind (jsonStringField? · "binding")
+    | throw <| IO.userError "Expected refreshed literal binding after prose edit"
+  expect "editing reviewed content changes the exported literal binding and reopens the review"
+    (jsonNatField? staleOut "outstandingCount" == some 1 && newBinding != literalBinding)
+
+  -- Locally complete review blocked by an unfinished prerequisite is omitted from reviewBindings,
+  -- while an open review on a claim of the same relation is still reported.
+  let relKey : TranslationKey := .authored `Book `claim_demo
+  let claimKey : ClaimKey := ⟨relKey, `statement_claim⟩
+  let prereqReq : RequirementKey := .named (.realization native) `pendingPrereq
+  let directRevReq : RequirementKey := .named (.translation relKey) `directReview
+  let claimRevReq : RequirementKey := .named (.claim claimKey) `claimReview
+  let docKey : DocumentKey := ⟨Context.prose `Book, "demo/claim.verso"⟩
+  let proseDoc := contribution `claim_prose_doc { key := docKey, format := `verso, text := "Claim prose" : Document }
+  let proseModel := contribution `claim_prose_model {
+    key := prose, context := Context.prose `Book, body := .materialized #[] #[docKey] : Realization }
+  let (nativeDoc, nativeModel) := capturedDocument native (some `lean)
+  let claimBase : Input := {
+    nodes := #[contribution node { label := node, title := "Claim Binding Demo", kind := .definition }]
+    documents := #[proseDoc, nativeDoc]
+    realizations := #[proseModel, { nativeModel with value.required := #[prereqReq] }]
+    translations := #[contribution `claim_rel {
+      key := relKey, kind := .correspondence, source := #[prose], target := #[native]
+      required := #[directRevReq] }]
+    claims := #[contribution `claim_row {
+      key := claimKey, interpretation := "Direct claim", required := #[claimRevReq] }]
+    requirements := #[
+      contribution `prereq_req { key := prereqReq, expected := .check `fixture },
+      contribution `direct_rev_req {
+        key := directRevReq, expected := .review `faithful `Alice, prerequisites := #[prereqReq] },
+      contribution `claim_rev_req {
+        key := claimRevReq, expected := .review `sound `Bob }] }
+  let r0 ← registry claimBase
+  let some directBinding := r0.bindingFor directRevReq
+    | throw <| IO.userError "Expected binding for direct review"
+  let some claimBinding := r0.bindingFor claimRevReq
+    | throw <| IO.userError "Expected binding for claim review"
+  let directEv : Validation.Evidence := {
+    id := `alice_direct, requirement := directRevReq, binding := directBinding
+    observation := .review { criterion := `faithful, reviewer := `Alice, outcome := .passed } }
+  let claimWithApprovedDirect : Input := { claimBase with
+    evidence := #[contribution `alice_direct_ev directEv]
+    reviewSelections := #[contribution `alice_direct_sel {
+      requirement := directRevReq, judgment := some `alice_direct }] }
+  let r1 ← registry claimWithApprovedDirect
+  let snap1 := Assessment.Snapshot.ofRegistry r1
+  let (counts1, frontier1, _) := snap1.completionWithFrontier
+  let claimManifest : ManifestFile := {
+    completion := some counts1.progress
+    nodes := #[{ frontierNode node (some (snap1.assessmentFor node)) with completion := counts1.byNode[node]? }]
+    frontier := frontier1 }
+  let claimOut ← IO.ofExcept (executeQuery claimManifest ["outstanding"])
+  let claimItems ← IO.ofExcept (claimOut.getObjValAs? (Array Json) "outstanding")
+  let some claimCorr := claimItems.find? (fun item => jsonStringField? item "kind" == some "correspondence")
+    | throw <| IO.userError s!"Expected correspondence item for claim fixture: {claimOut.compress}"
+  let claimBindings ← IO.ofExcept (claimCorr.getObjValAs? (Array Json) "reviewBindings")
+  expect "locally complete blocked review is omitted while open claim review is exported" <|
+    claimBindings.size == 1 &&
+    (claimBindings[0]?.bind (jsonField? · "requirement")) == some (toJson claimRevReq) &&
+    (claimBindings[0]?.bind (jsonStringField? · "binding")) == some claimBinding
+
 #eval show IO Unit from do
   let root := `root
   let helper := `offsiteHelper

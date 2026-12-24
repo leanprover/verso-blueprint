@@ -641,7 +641,7 @@ def manifestFilename : String := "blueprint-manifest.json"
 def htmlCacheFilename : String := "blueprint-html-cache.json"
 
 /-- Internal format marker for generated manifests. -/
-def manifestInternalSchemaVersion : Nat := 44
+def manifestInternalSchemaVersion : Nat := 45
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 

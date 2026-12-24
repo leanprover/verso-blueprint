@@ -273,6 +273,7 @@
  * @property {BlueprintIssue[]} issues
  * @property {BlueprintRequirementEvidence[]} evidence
  * @property {string[]} [openCodes] Present when this check counts as unfinished work.
+ * @property {string} [binding] Expected content binding for a materialized review contract.
  * @property {boolean} ordinaryNative
  */
 
@@ -462,7 +463,7 @@
  *
  * @typedef {Object} BlueprintManifestFile
  * @property {BlueprintProgress | null} completion Progress across the entire blueprint.
- * @property {44} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {45} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.

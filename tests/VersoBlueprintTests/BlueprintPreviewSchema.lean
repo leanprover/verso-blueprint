@@ -164,7 +164,7 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 44 &&
+        manifestInternalSchemaVersion == 45 &&
         fileProps.contains "nodes" && fileProps.contains "completion" &&
         nodeRowProps?.any (·.contains "completion") &&
         fileProps.contains "frontier" && fileRequired.contains "frontier" &&
@@ -298,8 +298,9 @@ private def standingSchema (schema : Json) : Bool :=
 
 #guard_msgs in
 #eval checkObjectSchema "Informal.Frontier.RequirementRow" #[
-  ("key", refSchema "#/$defs/Informal.Realizations.RequirementKey")
-]
+  ("key", refSchema "#/$defs/Informal.Realizations.RequirementKey"),
+  ("binding", fun schema => (schema.getObjValAs? String "type").toOption == some "string")
+] (optional := #["binding"])
 
 #guard_msgs in
 #eval checkObjectSchema "Informal.Frontier.RelationIncidence" #[

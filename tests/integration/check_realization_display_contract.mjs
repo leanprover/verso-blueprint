@@ -16,7 +16,7 @@ const check = {
 };
 const missing = { status: "pending", codes: ["witness-unavailable"], blockedBy: [] };
 const manifest = {
-  vbpInternalSchemaVersion: 44, offsiteOrder: [],
+  vbpInternalSchemaVersion: 45, offsiteOrder: [],
   completion: { blueprint: { satisfied: 1, total: 3 }, nodes: { satisfied: 0, total: 1 }, unassessedNodes: 0 },
   groups: [], previews: [], realizationDocuments: [], sourceDocuments: [], texPrelude: "",
   frontier: {
@@ -251,6 +251,24 @@ try {
   assert.equal(review.policySlot, undefined);
   assert.equal(review.node, undefined);
 
+  // Expected review bindings exported on RequirementRow flow into outstanding
+  // correspondence and realization items, preserving local issue codes.
+  const withBinding = structuredClone(manifest);
+  withBinding.frontier.requirements[1].binding = "vbp-binding-sha256-v6:fixture";
+  withBinding.frontier.requirements[1].issues = [{ code: "review-not-accepted", message: "Mismatch" }];
+  withBinding.frontier.relations[0].required = [refKey];
+  withBinding.frontier.openRealizations = [{ ...missing, key: prose }];
+  withBinding.completion.blueprint.total++;
+  withBinding.nodes[0].completion.total++;
+  const boundOut = response(withBinding, "outstanding").outstanding;
+  const expectedReviewBindings = [{
+    requirement: refKey, criterion: "alignment", reviewer: "reviewer",
+    binding: "vbp-binding-sha256-v6:fixture",
+    codes: ["review-not-accepted"],
+  }];
+  assert.deepEqual(boundOut.find(row => row.kind === "correspondence").reviewBindings, expectedReviewBindings);
+  assert.deepEqual(boundOut.find(row => row.kind === "realization").reviewBindings, expectedReviewBindings);
+
   const unassessed = structuredClone(emptyCandidate);
   unassessed.frontier.relations = unassessed.frontier.requirements = [];
   unassessed.completion = { blueprint: { satisfied: 0, total: 0 }, nodes: { satisfied: 0, total: 0 }, unassessedNodes: 1 };
@@ -310,6 +328,7 @@ try {
     ["invalid contract", rows => { rows.requirements[0].contract = "bogus"; }],
     ["invalid blocker key", rows => { rows.requirements[0].blockedBy = [{}]; }],
     ["invalid local status", rows => { rows.requirements[0].localStatus = "waiting"; }],
+    ["invalid review binding", rows => { rows.requirements[1].binding = 42; }],
     ["missing source role", rows => { delete rows.relations[0].spec.authored.source[0].role; }],
     ["missing endpoint", rows => { delete rows.relations[0].spec.authored.target[0].realization; }],
     ["invalid claim standing", rows => { rows.relations[0].claims[0].standing = "pending"; }],

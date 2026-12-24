@@ -314,6 +314,54 @@ and `policyTarget`. Relation items add `relationKind`, `standing`, `sources`
 and `targets`. Only `node` indicates attribution. A missing `node` means that
 the request counts solely toward the blueprint, even if a target names a node.
 
+When an open `correspondence`, `translation`, or `realization` item has
+locally unfinished review requirements whose reviewed content is available,
+`outstanding` (and `why-not-complete`) includes `reviewBindings`: an array of
+`{ requirement, criterion, reviewer, binding, codes? }` entries carrying the
+exact `RequirementKey`, literal `ContentBinding` digest exported on
+`Frontier.RequirementRow.binding?`, and the requirement's local issue codes
+(such as `no-current-review`, `stale-content`, or `review-not-accepted`, so an
+agent can distinguish an unreviewed item from a rejected review). Reviews that
+are already locally complete (merely waiting on prerequisites) or whose content
+is unavailable are omitted. `frontier <label>` exposes the same `binding`
+directly on `review-correspondence` actions.
+
+To record and select a review, stage both `reviews` and `reviewSelections`
+using the `RequirementKey` Lean term and the literal `binding` string copied
+from `vbp query outstanding`:
+
+```lean
+open Informal.Realizations Informal.Validation Informal.Translations in
+def aliceReviewReq : RequirementKey :=
+  .policyReview
+    (.policy {
+      kind := .formalization
+      source := ⟨`my_theorem, `Book, `verso, `statement⟩
+      target := ⟨`my_theorem, `Book, `lean⟩
+      slot := .statement
+    })
+    `faithful `Alice
+
+run_cmd Lean.Elab.Command.liftCoreM <|
+  Informal.Realizations.Authoring.stage `alice_reviews {
+    reviews := #[{
+      id := `alice_review_my_theorem
+      requirement := aliceReviewReq
+      binding := "vbp-binding-sha256-v6:..." -- literal string copied from `vbp query outstanding`
+      observation := { criterion := `faithful, reviewer := `Alice, outcome := .passed }
+    }]
+    reviewSelections := #[{
+      requirement := aliceReviewReq
+      judgment := some `alice_review_my_theorem
+    }]
+  }
+```
+
+Never compute `binding` dynamically inside the Lean file from the current
+environment or registry: a dynamically computed binding silently approves
+itself after statement or prose edits, defeating freshness checks and binding
+version reassessments.
+
 For example, one missing proof may leave an explicit proof request and a
 formalization delivery outstanding. Both count. A single creation action
 may address both. Use `frontier <label>` to inspect available actions. In
