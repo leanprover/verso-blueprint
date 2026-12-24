@@ -561,10 +561,14 @@ A relation to such a node has no preview key unless the node has another
 facet that resolves, such as a proof. Every other relation, graph, and Lean
 code preview reference must resolve or generation fails (see
 [Traversal, Prepared Renderers, and Preview Publication](#traversal-prepared-renderers-and-preview-publication)).
-Plain/direct renderers without prepared resource data may still start from
-traversal preview candidates; browser
-preview APIs report semantic-only missing bodies as
-`semantic-preview-body-missing` rather than as stale cache data.
+Direct renderers without prepared resource data may still start from
+traversal preview candidates.
+
+When an external-markup entry has no fragment in a successfully loaded cache,
+the page displays “Preview body unavailable.” A graph preview leaves the
+current panel unchanged. If the cache itself fails to load, both surfaces
+report the failure and retry on the next request.
+
 Set `showSourceNotice := false` when an embedding context should omit the
 visible source-backed notice from generated fragments.
 
