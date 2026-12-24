@@ -294,11 +294,10 @@ def TypedPreviews.resolve
           let html ← jsStringField result "html"
           if !html.isEmpty then return ← showHtml html title
           if (← jsBoolField result "missing") && (← Manifest.readEntryKind? entry) == some .externalMarkup then
-            if showBodyless then
-              showHtml (previewMessageHtml "info" "Preview body unavailable."
-                s!"No preview body was generated for {lookupKey}.") title
-          else
-            showHtml (← jsStringField result "diagnosticHtml") title)
+            if !showBodyless then return ()
+            return ← showHtml (previewMessageHtml "info" "Preview body unavailable."
+              s!"No preview body was generated for {lookupKey}.") title
+          showHtml (← jsStringField result "diagnosticHtml") title)
         (onRejected := fun _ => showHtml "" title))
     (onRejected := fun _ => showHtml "" "")
 

@@ -122,6 +122,9 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
                 loadManifestEntry: () => stage === 'manifest' ? promise : Promise.resolve({title: 'Example'}),
                 manifestDiagnosticHtml() { reads++; return 'missing'; },
                 loadFragment: () => promise,
+                manifestEntry() { throw Error('unexpected group lookup'); },
+                ensureReactHost() { throw Error('unexpected React host load'); },
+                loadChunk() { throw Error('unexpected chunk load'); },
                 renderHtmlInto() { renders++; throw Error('live render failure'); },
                 hydrate() {}
             });
