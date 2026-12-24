@@ -375,7 +375,11 @@ viewers and crop overlays remain Blueprint/Verso interface work.
 ## Citations and Bibliography
 
 Tag `Verso.Genre.Manual.Bibliography.Citable` declarations with `@[bib "key"]`
-and cite them inline. Because `Verso.Genre.Manual` also exports `citep`,
+and cite them inline. When a macro generates a tagged declaration, pass its
+Lean name to the macro explicitly. The bibliography key alone cannot identify
+a hidden, macro-generated declaration.
+
+Because `Verso.Genre.Manual` also exports `citep`,
 `citet`, and `citehere`, qualify Blueprint citation roles with `Informal.` when
 `Verso.Genre.Manual` is open:
 

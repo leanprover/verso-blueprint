@@ -19,20 +19,17 @@ environment extension.
 
 namespace Informal
 
-open Lean Realizations
+open Lean
 
 namespace DependencyAnalysis
 
 def infer (decl : Name) (info : ConstantInfo) : CoreM DeclarationReferences := do
   let env ← getEnv
   let state := Environment.informalExt.getState env
-  let attachmentsFor (name : Name) : Array RealizationBase :=
-    state.leanNameLabels.getD name.eraseMacroScopes #[]
   let expandHelpers := verso.blueprint.autoDeps.expandUntagged.get (← getOptions)
-  inferWith env attachmentsFor expandHelpers decl info
+  inferWith env state.attachmentsForLeanDecl expandHelpers decl info
 
 def inferDecl? (decl : Name) : CoreM DeclarationReferences := do
-  let decl := decl.eraseMacroScopes
   let env := (← getEnv).setExporting false
   match env.find? decl with
   | some info => infer decl info

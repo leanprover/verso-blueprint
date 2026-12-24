@@ -8,6 +8,7 @@ import VersoBlueprintTests.BlueprintAutoDeps.Consumer
 import VersoBlueprintTests.BlueprintAutoDeps.Controls
 import VersoBlueprintTests.BlueprintAutoDeps.Preview
 import VersoBlueprintTests.BlueprintAutoDeps.HelperFrontier
+import VersoBlueprintTests.BlueprintAutoDeps.MacroIdentityImported
 import VersoBlueprintTests.BlueprintAutoDeps.ExpansionPolicy
 import VersoBlueprintTests.BlueprintAutoDeps.OrderImportedOnly
 import VersoBlueprintTests.BlueprintAutoDeps.OrderReversed

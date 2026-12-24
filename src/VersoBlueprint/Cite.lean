@@ -8,6 +8,7 @@ module
 
 public import VersoBlueprint.Cite.Data
 public meta import Lean
+meta import VersoBlueprint.Attribute.Target
 public meta import VersoManual.Bibliography
 public meta import VersoBlueprint.Cite.Data
 
@@ -44,12 +45,8 @@ initialize
     ref := by exact decl_name%
     applicationTime := .afterCompilation
     add := fun decl stx kind => do
-      unless kind == AttributeKind.global do
-        throwError "invalid attribute '[bib]', must be global"
-      unless ((← getEnv).getModuleIdxFor? decl).isNone do
-        throwError "invalid attribute '[bib]', declaration is in an imported module"
+      checkAttributeTarget "bib" decl stx kind
       let label ← labelFromAttr stx
-      let decl := decl.eraseMacroScopes
       let prev? := (bibExt.getState (← getEnv)).find? label
       if let some prev := prev? then
         unless prev == decl do

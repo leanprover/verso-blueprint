@@ -28,6 +28,20 @@ def hover.cite : Verso.Genre.Manual.Bibliography.Citable := .arXiv
   , id := "hover.cite"
   }
 
+macro "hiddenBibliographyEntry" : command =>
+  `(@[bib "hover.hidden"] def paper := hover.cite)
+
+def paper := hover.cite
+
+/-- error: Cannot apply '[bib]' to a hidden macro-generated declaration. Pass an explicit declaration name to the macro. -/
+#guard_msgs in
+hiddenBibliographyEntry
+
+run_cmd Lean.Elab.Command.liftCoreM do
+  let entries := Informal.Cite.bibExt.getState (← getEnv)
+  if (entries.find? (Informal.Cite.parseBibLabel "hover.hidden")).isSome then
+    throwError "A hidden bibliography entry registered its public namesake"
+
 private def hoverCiteItem : Informal.Cite.CiteItem :=
   { label := "hover.cite", citation := hover.cite }
 
