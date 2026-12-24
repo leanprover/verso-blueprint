@@ -300,13 +300,3 @@ import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
       }
     }).map;
   }
-
-  export function missingPreviewKeyDiagnosticHtml() {
-    return (
-      "<div class=\"bp_html_cache_preview_notice\">" +
-      "<p><strong>Preview key missing.</strong></p>" +
-      "<p>Provide a manifest/cache preview key such as " +
-      "<code>some_label--statement</code> or <code>some_label--proof</code>.</p>" +
-      "</div>"
-    );
-  }

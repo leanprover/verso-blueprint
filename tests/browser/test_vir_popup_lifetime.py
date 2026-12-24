@@ -434,6 +434,28 @@ def external_surface(page, server):
     return page.locator("#surface-test")
 
 
+def test_surface_ignores_only_bodyless_external_markup(page, external_surface):
+    page.route("**/-verso-data/blueprint-html-cache.json", lambda route: route.fulfill(json={"entries": []}))
+    shown = page.evaluate(blueprint_render_api_script("""
+        const key = 'externalMarkup:custom_client_external_markdown';
+        // Both stores are warm, so both promise callbacks run before the next frame.
+        const [entry] = await Promise.all([
+            api.dataApi.loadManifestEntry(key), api.dataApi.loadHtmlCacheEntry(key)
+        ]);
+        if (entry?.targetKind !== 'externalMarkup') throw Error('Missing external entry');
+        surface.show('Existing', '<p>Keep this panel</p>');
+        let shown = false;
+        surface.showPreview({previewKey: key, onShown: () => shown = true});
+        await new Promise(requestAnimationFrame);
+        return shown;
+    """))
+    assert not shown
+    body = external_surface.locator(".bp_preview_panel_body")
+    expect(body).to_have_text("Keep this panel")
+    page.evaluate("surface.showPreview({previewKey: 'typed_native_only--statement'})")
+    expect(body).to_contain_text("Preview entry missing from HTML cache")
+
+
 @pytest.mark.parametrize(("key", "pending"), [
     ("group_peer_one--statement", "/bodies/"),
     ("panel_ordered_mixed--statement", "/bodies/"),

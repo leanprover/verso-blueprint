@@ -96,7 +96,8 @@ function buildHostBridge(preview, expectedGen) {
     loadManifestEntry: dataApi.loadManifestEntry,
     manifestEntry: dataApi.manifestEntry,
     resolveLabel: dataApi.resolveLabel,
-    resolvePreview(key) {
+    manifestDiagnosticHtml: dataApi.manifestDiagnosticHtml,
+    loadFragment(key) {
       return resolveBlueprintPreview(key, dataApi);
     },
     async loadChunk(directory, decoder, locator) {

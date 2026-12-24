@@ -21,9 +21,6 @@ def preview_store_script(body: str) -> str:
         const { createBlueprintDataApi } = await import(
             new URL("-verso-data/Commands/preview-runtime-data.mjs", document.baseURI).href
         );
-        const { resolveBlueprintPreview } = await import(
-            new URL("-verso-data/Commands/preview-runtime-render.mjs", document.baseURI).href
-        );
     """ + body)
 
 
@@ -1412,52 +1409,32 @@ class TestPreviewRuntimeRegressions:
         page.goto(f"{server}/Blueprint-Summary/")
         wait_for_blueprint_render_api(page)
 
-        cache = page.evaluate(
-            preview_store_script(
-                """
-                // This native extension needs a fragment. Code groups also lack
-                // typedBody, but read their members from chunks.
-                const trigger = document.querySelector(
-                    '.bp_summary_preview_wrap_active[data-bp-preview-key="typed_native_only--statement"]'
-                );
-                const previewKey = trigger.dataset.bpPreviewKey;
-                const first = await resolveBlueprintPreview(previewKey, api.dataApi);
-                const statusAfterFirst = api.dataApi.readHtmlCacheStatus();
-                const firstHtml = first.diagnosticHtml;
-                const second = await resolveBlueprintPreview(previewKey, api.dataApi);
-                const statusAfterSecond = api.dataApi.readHtmlCacheStatus();
-                return {
-                    previewKey: previewKey,
-                    firstOk: first.ok,
-                    firstReason: first.reason,
-                    firstHtml: firstHtml,
-                    secondOk: second.ok,
-                    secondReason: second.reason,
-                    secondHtml: second.html,
-                    statusAfterFirst: statusAfterFirst,
-                    statusAfterSecond: statusAfterSecond
-                };
-                """
-            )
-        )
-
-        assert cache["previewKey"]
-        assert not cache["firstOk"]
-        assert cache["firstReason"] == "html-cache-entry-missing"
-        assert "Preview HTML cache unavailable" in cache["firstHtml"]
-        assert cache["statusAfterFirst"]["state"] == "error"
-        assert "503" in cache["statusAfterFirst"]["lastError"]
-        assert cache["secondOk"]
-        assert cache["secondReason"] == ""
-        assert cache["secondHtml"].strip()
-        assert cache["statusAfterSecond"]["state"] == "ready"
-        assert cache["statusAfterSecond"]["attempts"] >= 2
-        assert attempts["count"] > 1
+        key = "typed_native_only--statement"
+        panel = hover_summary_preview(page, key)
+        body = panel.locator(".bp_preview_panel_body")
+        expect(body).to_contain_text("Preview HTML cache unavailable")
+        expect(body).to_contain_text("503")
+        expect(body).to_contain_text(key)
+        assert attempts["count"] == 1
+        page.mouse.move(1, 1)
+        expect(panel).to_be_hidden()
+        panel = hover_summary_preview(page, key)
+        expect(panel.locator(".bp_preview_panel_body")).to_contain_text("keeps its rendered body")
+        assert attempts["count"] == 2
         assert_no_runtime_errors(errors)
 
-    def test_semantic_only_external_markup_preview_has_explicit_reason(
-        self, server: str, page: Page
-    ):
+    def test_missing_external_body_is_distinct_from_a_failed_cache(self, server: str, page: Page):
+        errors = record_runtime_errors(page)
+        page.route("**/-verso-data/blueprint-html-cache.json", lambda route: route.fulfill(json={"entries": []}))
+        page.goto(f"{server}/Blueprint-Summary/")
+        key = "externalMarkup:custom_client_external_markdown"
+        panel = hover_summary_preview(page, key)
+        expect(panel.locator(".bp_preview_panel_title")).to_have_text("custom_client_external_markdown")
+        expect(panel.locator(".bp_preview_panel_body")).to_contain_text("Preview body unavailable")
+        expect(panel.locator(".bp_preview_panel_body")).to_contain_text(key)
+        assert_no_runtime_errors(errors)
+
+    def test_semantic_only_entries_resolve_authored_labels_and_facets(self, server: str, page: Page):
         errors = record_runtime_errors(page)
         page.goto(f"{server}/Source-Metadata/")
 
@@ -1514,52 +1491,29 @@ class TestPreviewRuntimeRegressions:
                     nodes: [],
                     groups: [],
                 };
-                const htmlCachePayload = {
-                    entries: []
-                };
-                const preview = createBlueprintDataApi({
-                    fetchJson(url) {
-                        return String(url).includes("blueprint-html-cache.json")
-                            ? htmlCachePayload
-                            : manifestPayload;
-                    }
-                });
-                const key = "externalMarkup:semantic_only_external";
-                const resolved = await resolveBlueprintPreview(key, preview);
-                const emptyCodeGroup = await resolveBlueprintPreview("«E8-Lattice»--statement", preview);
+                const preview = createBlueprintDataApi({fetchJson: () => manifestPayload});
                 const byAuthoredDefault = await preview.resolveLabel("E8-Lattice");
                 const byAuthoredStatement = await preview.resolveLabel("E8-Lattice", { facet: "statement" });
                 const externalStatement = await preview.resolveLabel("semantic_only_external", { facet: "statement" });
                 const externalProof = await preview.resolveLabel("semantic_only_external", { facet: "proof" });
                 return {
-                    resolvedOk: resolved.ok,
-                    resolvedReason: resolved.reason,
-                    emptyCodeGroupOk: emptyCodeGroup.ok,
-                    emptyCodeGroupReason: emptyCodeGroup.reason,
                     byAuthoredDefaultKey: byAuthoredDefault.ok ? byAuthoredDefault.key : null,
                     byAuthoredStatementKey: byAuthoredStatement.ok ? byAuthoredStatement.key : null,
                     externalStatementKey: externalStatement.ok ? externalStatement.key : null,
                     externalProofOk: externalProof.ok,
                     manifestStatus: preview.readManifestStatus(),
-                    htmlCacheStatus: preview.readHtmlCacheStatus(),
-                    html: resolved.diagnosticHtml
+                    htmlCacheStatus: preview.readHtmlCacheStatus()
                 };
                 """
             )
         )
 
-        assert result["resolvedOk"] is False
-        assert result["resolvedReason"] == "semantic-preview-body-missing"
-        assert result["emptyCodeGroupOk"] is False
-        assert result["emptyCodeGroupReason"] == "semantic-preview-body-missing"
         assert result["byAuthoredDefaultKey"] == "«E8-Lattice»--statement"
         assert result["byAuthoredStatementKey"] == "«E8-Lattice»--statement"
         assert result["externalStatementKey"] == "externalMarkup:semantic_only_external"
         assert result["externalProofOk"] is False
         assert result["manifestStatus"]["state"] == "ready"
-        assert result["htmlCacheStatus"]["state"] == "ready"
-        assert "Preview body unavailable" in result["html"]
-        assert "Preview HTML cache unavailable" not in result["html"]
+        assert result["htmlCacheStatus"]["state"] == "idle"
         assert_no_runtime_errors(errors)
 
     def test_relation_panel_fits_after_keyboard_open(self, server: str, page: Page):
