@@ -31,8 +31,8 @@ private def readEntryMeta? (obj : Js.Any) :
   EntryMeta.read? (jsStringField? obj)
     (jsBoolField obj) (readEntryKind? obj)
 
-/-- Look directly into the host's keyed store. The host retains the complete
-entry, including source documents and rendered bodies. -/
+/-- Read only the fields needed for label selection. The host retains the
+original preview entry, including its source references. -/
 def readByKey? (get : Js.Function1 Js.String Js.Any) (key : String) : RuntimeM (Option EntryMeta) := do
   readEntryMeta? (← get.call (← jsStr key))
 

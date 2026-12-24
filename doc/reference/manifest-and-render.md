@@ -431,16 +431,16 @@ sourced Blueprint nodes that share the same rendered Lean preview.
 
 The preview store validates the requested node's assessment and realization
 display on demand. A malformed unrelated node leaves other previews usable.
-The source panel joins each selected facet's source references (`entry.sources`)
-with the declared documents without fetching PDF, image, or text assets.
 
-Nonempty `entry.sources` (or `ok: true` on the internal source-panel lookup
-result) means the entry has recorded provenance, not that an original excerpt is
-available. A source may have `document: null` when its document id cannot be
-joined, and an anchor-only span may have no displayable location. Clients should
-preserve the citation and anchor in those cases and distinguish metadata-only,
-unresolved-document, and unavailable-asset states in their own source UI. Do not
-substitute informal Markdown/TeX and present it as the original source.
+During generation, Lean matches each facet's source references to the declared
+documents and reports an error for an unknown document ID. The source chip
+opens a panel from a generated template without fetching the manifest, the HTML
+cache, or any PDF, image, or text assets.
+
+A nonempty `entry.sources` records provenance. An original excerpt may still be
+unavailable. For example, an anchor-only span may have no displayable location.
+Preserve the citation and anchor in that case. Never present informal Markdown
+or TeX as the original source.
 
 Source anchors are scoped by document id; use `(documentId, anchor)` for
 source-native identity within a site, never the human-readable citation. Neither
