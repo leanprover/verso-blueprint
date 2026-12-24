@@ -12,7 +12,7 @@ public section
 
 /-!
 Manifest lookup policy shared by the
-native JSON oracle (`VersoBlueprintRuntime.ManifestResolver`) and the browser
+native JSON oracle (`tests/ManifestResolverOracle.lean`) and the browser
 VIR runtime (`VersoBlueprintVir.Program`).
 
 Intentionally has zero `Lean.Json` or `Std.HashMap` dependencies so the browser

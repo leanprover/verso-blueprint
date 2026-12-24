@@ -105,10 +105,8 @@ generator or a replacement for `lake exe vbp build`.
 ## Manifest resolver
 
 `VersoBlueprint.Runtime.ManifestPolicy` (module `VersoBlueprintRuntime.ManifestPolicy`)
-owns the label selection policy shared by
-both `VersoBlueprint.Runtime.ManifestResolver` (module
-`VersoBlueprintRuntime.ManifestResolver`, the native JSON oracle) and the
-browser VIR program (`VersoBlueprintVir.Program`).
+owns label selection for the native test oracle (`tests/ManifestResolverOracle.lean`)
+and the browser VIR program (`VersoBlueprintVir.Program`).
 Keeping `Lean.Json` and `Std.HashMap` out of `VersoBlueprintVir.Program` reduces
 the published `.irpkg` package set substantially and avoids JSON parsing inside
 the Wasm interpreter.

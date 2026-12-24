@@ -141,7 +141,6 @@ lean_lib VersoBlueprintRuntime where
     `VersoBlueprintRuntime.PreviewBody,
     `VersoBlueprintRuntime.ManifestDefaults,
     `VersoBlueprintRuntime.ManifestPolicy,
-    `VersoBlueprintRuntime.ManifestResolver,
     `VersoBlueprintRuntime.PopupPlacement,
     `VersoBlueprintRuntime.PopupState,
     `VersoBlueprintRuntime.RealizationDocument,

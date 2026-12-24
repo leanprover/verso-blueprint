@@ -566,7 +566,7 @@ def test_data_api_full_manifest_costs(page, browser, vir_client_site, vir_client
                         "src/VersoBlueprintVir/Manifest.lean",
                         "src/VersoBlueprintVir/Program.lean",
                         "src/VersoBlueprintRuntime/ManifestPolicy.lean",
-                        "src/VersoBlueprintRuntime/ManifestResolver.lean",
+                        "tests/ManifestResolverOracle.lean",
                         "tests/browser/test_vir_manifest_resolver.py"]
     metadata = {
         "inputPath": input_path, "inputBytes": len(raw), "inputSha256": hashlib.sha256(raw).hexdigest(),
