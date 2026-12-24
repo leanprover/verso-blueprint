@@ -143,7 +143,6 @@ class PreviewRuntimeTests(unittest.TestCase):
         self.assertIn("export function startPageUi(preview)", page_ui_vir)
         self.assertIn("export function createPreviewSurfaceViaVir(options)", page_ui_vir)
         self.assertIn("export function bindAnchoredPopoverViaVir(options)", page_ui_vir)
-        self.assertIn("export function previewMessageHtmlViaVir(options)", page_ui_vir)
         self.assertIn("VersoBlueprint.PageUi.mountPage", page_ui_vir)
         self.assertIn(
             "setTemplatePreviewDescriptorBinder(bindTemplatePreviewDescriptorsViaVir);",

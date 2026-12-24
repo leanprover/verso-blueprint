@@ -2231,8 +2231,8 @@ class TestPreviewRuntimeRegressions:
                 const stillAlive = Boolean(cur && cur.controller && cur.program);
                 let canCallVir = false;
                 if (stillAlive) {
-                    const html = pageUi.previewMessageHtmlViaVir({ title: 'ok' });
-                    canCallVir = typeof html === 'string' && html.includes('ok');
+                    const panel = pageUi.createPreviewPanelViaVir({append: false});
+                    canCallVir = panel.matches('.bp_preview_panel') && !panel.isConnected;
                 }
                 events.push({ step: 'inner-hook', stillAlive, canCallVir });
             });
@@ -2251,11 +2251,18 @@ class TestPreviewRuntimeRegressions:
             } catch (_err) {
                 postDisposeRejected = true;
             }
-            return { events, aliveAfterPersisted, aliveAfterDispose, postDisposeRejected };
+            let panelRejected = false;
+            try {
+                pageUi.createPreviewPanelViaVir({append: false});
+            } catch (err) {
+                panelRejected = err.message.includes('requires VersoBlueprint PageUi');
+            }
+            return { events, aliveAfterPersisted, aliveAfterDispose, postDisposeRejected, panelRejected };
         }""")
         assert result["aliveAfterPersisted"] is True
         assert result["aliveAfterDispose"] is False
         assert result["postDisposeRejected"] is True
+        assert result["panelRejected"] is True
         assert result["events"] == [{"step": "inner-hook", "stillAlive": True, "canCallVir": True}]
         expect(page.locator(".bp_preview_panel.bp_relation_panel")).to_have_count(0)
         expect(chip).to_have_attribute("aria-expanded", "false")

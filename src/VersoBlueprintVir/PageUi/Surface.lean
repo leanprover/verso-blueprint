@@ -87,20 +87,14 @@ def createPreviewPanel
         let _ ← bodyEl.appendChild panel
   return panel
 
-/-- Render diagnostic/loading message HTML matching `previewMessageHtml`. -/
-def previewMessageHtml (kind title detail : String)
-    (rootClass : String := "bp_preview_message")
-    (titleClass : String := "bp_preview_message_title")
-    (detailClass : String := "bp_preview_message_detail")
-    (kindAttr : String := "data-bp-preview-message") : String :=
-  let kind := if kind.isEmpty then "info" else kind
-  let title := if title.isEmpty then "Preview unavailable" else title
+/-- Render a loading or diagnostic message for a preview panel. -/
+def previewMessageHtml (kind title detail : String) : String :=
   let head :=
-    s!"<div class=\"{escapeHtml rootClass}\" {escapeHtml kindAttr}=\"{escapeHtml kind}\">" ++
-    s!"<div class=\"{escapeHtml titleClass}\">{escapeHtml title}</div>"
+    s!"<div class=\"bp_preview_message\" data-bp-preview-message=\"{escapeHtml kind}\">" ++
+    s!"<div class=\"bp_preview_message_title\">{escapeHtml title}</div>"
   let body :=
     if detail.isEmpty then ""
-    else s!"<div class=\"{escapeHtml detailClass}\">{escapeHtml detail}</div>"
+    else s!"<div class=\"bp_preview_message_detail\">{escapeHtml detail}</div>"
   head ++ body ++ "</div>"
 
 def setPreviewEyebrow (eyebrow? : Option Element)
