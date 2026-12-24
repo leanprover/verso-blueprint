@@ -56,6 +56,10 @@ from scripts.check_mathlib_pin_alignment import (
     check_pin_alignment,
     format_report as format_mathlib_alignment_report,
 )
+from scripts.blueprint_harness_changelog import (
+    assemble_changelog,
+    validate_all_changelog_fragments,
+)
 from scripts.blueprint_harness_cli import add_optional_worktree_name_argument
 from scripts.blueprint_harness_manifest import load_json_object
 from scripts.blueprint_harness_paths import (
@@ -2193,6 +2197,38 @@ def command_worktree_release(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_assemble_changelog(args: argparse.Namespace) -> int:
+    layout = detect_harness_layout(Path.cwd())
+    if args.check:
+        fragments, errors = validate_all_changelog_fragments(layout.package_root)
+        if errors:
+            for err in errors:
+                print(f"[blueprint-harness] {err}", file=sys.stderr)
+            return 1
+        print(f"changelog fragments ok ({len(fragments)} staged file(s))")
+        return 0
+    if not args.version:
+        raise SystemExit("[blueprint-harness] provide a release version (e.g. `v4.37.1`) or pass `--check`")
+    try:
+        section, fragments = assemble_changelog(
+            layout.package_root,
+            args.version,
+            dry_run=args.dry_run,
+            keep_fragments=args.keep_fragments,
+        )
+    except ValueError as err:
+        raise SystemExit(f"[blueprint-harness] {err}") from err
+    if args.dry_run:
+        print(section, end="")
+    else:
+        action = "kept" if args.keep_fragments else "removed"
+        print(
+            f"[blueprint-harness] assembled {len(fragments)} fragment(s) into CHANGES.md "
+            f"for {args.version} ({action} staged files)"
+        )
+    return 0
+
+
 def add_release_management_commands(subparsers) -> None:
     sync_root_lake = subparsers.add_parser(
         "sync-root-lake",
@@ -2386,6 +2422,33 @@ def add_release_management_commands(subparsers) -> None:
         help="With `--check-mathlib-pins`, skip cleanly if mathlib4 has no manifest for this Lean ref yet.",
     )
     release_tag.set_defaults(func=command_release_tag)
+
+    assemble_changelog_cmd = subparsers.add_parser(
+        "assemble-changelog",
+        help="Validate staged `doc/changelog/` fragments or join them into `CHANGES.md` for a release.",
+    )
+    assemble_changelog_cmd.add_argument(
+        "version",
+        nargs="?",
+        default=None,
+        help="Release heading to prepend to `CHANGES.md` (for example `v4.37.1` or `v4.37.1-bp.1`).",
+    )
+    assemble_changelog_cmd.add_argument(
+        "--check",
+        action="store_true",
+        help="Validate staged fragments under `doc/changelog/` without modifying files.",
+    )
+    assemble_changelog_cmd.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print the assembled release section without modifying `CHANGES.md` or removing fragments.",
+    )
+    assemble_changelog_cmd.add_argument(
+        "--keep-fragments",
+        action="store_true",
+        help="Keep staged fragment files under `doc/changelog/` after updating `CHANGES.md`.",
+    )
+    assemble_changelog_cmd.set_defaults(func=command_assemble_changelog)
 
 
 def add_pr_preparation_commands(subparsers) -> None:

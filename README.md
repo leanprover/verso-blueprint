@@ -31,7 +31,8 @@ New to Verso Blueprint? Follow this order:
    reference
 6. [doc/MIGRATION_v437.md](./doc/MIGRATION_v437.md): upgrading an existing
    project from `v4.36` to `v4.37`
-7. [doc/API.md](./doc/API.md): Lean integration APIs and site data contracts
+7. [CHANGES.md](./CHANGES.md): summary of user-visible changes by release line
+8. [doc/API.md](./doc/API.md): Lean integration APIs and site data contracts
 
 ### Quick start from the template
 

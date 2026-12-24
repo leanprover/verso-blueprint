@@ -71,6 +71,8 @@ directory map of what lives under `scripts/`.
   logic shared between `blueprint_harness` and `check_backport_pr`
 - `blueprint_harness_branches.py` — branch-policy loading, checkout role
   checks, and release-ref resolution
+- `blueprint_harness_changelog.py` — staged `doc/changelog/` fragment
+  validation and `assemble-changelog` release assembly for `CHANGES.md`
 - `blueprint_harness_cli.py` — shared `argparse` helpers
 - `blueprint_harness_composition.py` — `compose` local override, toolchain
   validation, and Mathlib cache retrieval

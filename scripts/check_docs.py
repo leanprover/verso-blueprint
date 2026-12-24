@@ -6,11 +6,12 @@ Verifies:
    reference-style) resolve inside the repository without escaping the repo root.
 2. Markdown `#anchor` targets match GFM heading slugs or explicit HTML
    `id`/`name` anchors (skipping `#L12` / `#L12-L34` line ranges).
-3. Every tracked `doc/**/*.md` file (excluding `doc/roadmap/cards/`) is linked
-   from `doc/README.md`.
+3. Every tracked `doc/**/*.md` file (excluding `doc/roadmap/cards/` and staged
+   fragments under `doc/changelog/`) is linked from `doc/README.md`.
 4. Every `doc/roadmap/cards/{UPC,BPC}-*/README.md` card is linked from
    `doc/roadmap/README.md`.
-5. Documented `npm run <script>` and `(./)scripts/<file>` invocations exist.
+5. Staged changelog fragments under `doc/changelog/` follow `- [<area>] ...`.
+6. Documented `npm run <script>` and `(./)scripts/<file>` invocations exist.
 """
 
 from __future__ import annotations
@@ -25,6 +26,15 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
+
+REPO_SCRIPTS_PARENT = Path(__file__).resolve().parents[1]
+if str(REPO_SCRIPTS_PARENT) not in sys.path:
+    sys.path.insert(0, str(REPO_SCRIPTS_PARENT))
+
+from scripts.blueprint_harness_changelog import (
+    CHANGELOG_README_NAME,
+    validate_changelog_fragment,
+)
 
 
 EXTERNAL_SCHEME_RE = re.compile(r"^(?:https?:|mailto:|file:|data:)", re.IGNORECASE)
@@ -333,20 +343,31 @@ def check_repo(repo_root: Path) -> tuple[list[str], int]:
                         f"[missing-script] {rel}:{line_no} -> scripts/{script_name}"
                     )
 
-    # Check doc/README.md index coverage (excluding roadmap cards).
+    # Check doc/README.md index coverage (excluding roadmap cards and staged changelog fragments).
     docs_index = file_index.get("doc/README.md")
     if docs_index is None:
         errors.append("[missing-index] doc/README.md not found")
     else:
         indexed = set(docs_index.outgoing)
         for rel in md_files:
+            is_changelog_fragment = (
+                rel.startswith("doc/changelog/")
+                and rel != f"doc/changelog/{CHANGELOG_README_NAME}"
+            )
             if (
                 rel.startswith("doc/")
                 and rel != "doc/README.md"
                 and not rel.startswith("doc/roadmap/cards/")
+                and not is_changelog_fragment
                 and rel not in indexed
             ):
                 errors.append(f"[unindexed-doc] {rel} is not linked from doc/README.md")
+
+    # Validate staged changelog fragments under doc/changelog/.
+    for rel in md_files:
+        if rel.startswith("doc/changelog/") and rel != f"doc/changelog/{CHANGELOG_README_NAME}":
+            for frag_err in validate_changelog_fragment(repo_root / rel):
+                errors.append(f"[invalid-changelog-fragment] {frag_err}")
 
     # Check doc/roadmap/README.md UPC-* and BPC-* card index coverage.
     roadmap_cards = [

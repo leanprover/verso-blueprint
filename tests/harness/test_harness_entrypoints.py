@@ -51,6 +51,7 @@ class HarnessEntrypointSmokeTests(unittest.TestCase):
         self.assertIn("start-release-line", result.stdout)
         self.assertIn("set-default-dev-branch", result.stdout)
         self.assertIn("release-tag", result.stdout)
+        self.assertIn("assemble-changelog", result.stdout)
         self.assertIn("land-release", result.stdout)
 
     def test_blueprint_reference_harness_help(self) -> None:
