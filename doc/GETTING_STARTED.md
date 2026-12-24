@@ -56,13 +56,14 @@ lake exe vbp query work-queue
 
 Open [project_template/lakefile.lean](../project_template/lakefile.lean). It
 defines `package ProjectTemplate` and `lean_lib ProjectTemplate` (no separate
-generator `lean_exe` target is needed) and sets two Blueprint options in
+generator `lean_exe` target is needed) and sets three Blueprint options in
 `leanOptions` (shown below renamed to `MyProject`):
 
 ```lean
 leanOptions := #[
   ⟨`experimental.module, true⟩,
   ⟨`weak.verso.blueprint.project, "MyProject"⟩,
+  ⟨`weak.verso.blueprint.externalCode.strictResolve, true⟩,
   ⟨`weak.verso.blueprint.policies,
     "[{\"kind\":\"formalization\",\"sourceOrigin\":\"MyProject\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"MyProject\",\"targetFormat\":\"lean\"}]"⟩
 ]
@@ -70,9 +71,19 @@ leanOptions := #[
 
 - `weak.verso.blueprint.project` sets the canonical logical project name shared
   across all chapters and the generator.
+- `weak.verso.blueprint.externalCode.strictResolve` turns unresolved or
+  ambiguous `(lean := "...")` references into elaboration errors instead of
+  warnings, catching renamed declarations early in CI.
 - `weak.verso.blueprint.policies` declares the default correspondence policy
   between your Verso prose and Lean formalization. Update both options together
   when renaming `ProjectTemplate` so the origin names stay aligned.
+
+> [!TIP]
+> Adding a Blueprint to an existing Mathlib repository instead of starting from
+> a blank template? Follow
+> [Adding a Blueprint to an Existing Mathlib Project](guides/existing-mathlib-project.md)
+> for `require mathlib` ordering, Mathlib linter suppression, nested-subpackage
+> setup, and GitHub Pages cache warming.
 
 ## 3. Recognize the four Verso forms
 
@@ -162,6 +173,8 @@ via `lake lean ProjectTemplateMain.lean -- --run ProjectTemplateMain.lean --outp
 
 ## Next Steps
 
+- [Adding a Blueprint to an Existing Mathlib Project](guides/existing-mathlib-project.md):
+  single-workspace and nested-subpackage recipes for Mathlib repositories
 - [Documentation Index](README.md): full map of guides, APIs, and architecture
   docs
 - [Blueprint Manual](MANUAL.md): complete authoring, rendering, option, and

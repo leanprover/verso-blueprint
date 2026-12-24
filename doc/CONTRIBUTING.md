@@ -24,6 +24,12 @@ This repository keeps local parallel work simple:
 - For paired backport branches, reuse the prefix and slug with a release marker:
   `<type>/backport-<release-marker>-<slug>` (for example
   `fix/backport-v4-36-0-backport-discipline`).
+- **Immutable release tags:** tag release cuts on release branches with
+  annotated Git tags matching `lean-toolchain` (`v4.37.1` for the first cut on
+  a Lean toolchain, and `v4.37.1-bp.1`, `v4.37.1-bp.2`, … for follow-up cuts on
+  the same toolchain) so downstream consumers can pin immutable tags instead of
+  raw commit SHAs. Plan and verify tags with
+  `python3 -m scripts.blueprint_harness release-tag --check-mathlib-pins`.
 
 ## Commit Conventions
 

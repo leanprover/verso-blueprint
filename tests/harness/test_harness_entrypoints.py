@@ -50,6 +50,7 @@ class HarnessEntrypointSmokeTests(unittest.TestCase):
         self.assertIn("bump-toolchain", result.stdout)
         self.assertIn("start-release-line", result.stdout)
         self.assertIn("set-default-dev-branch", result.stdout)
+        self.assertIn("release-tag", result.stdout)
         self.assertIn("land-release", result.stdout)
 
     def test_blueprint_reference_harness_help(self) -> None:
@@ -276,6 +277,12 @@ class HarnessEntrypointSmokeTests(unittest.TestCase):
         result = self.run_command([sys.executable, "scripts/check_backport_pr.py", "--help"])
         self.assertEqual(result.returncode, 0, msg=result.stderr)
         self.assertIn("paired backport", result.stdout)
+
+    def test_mathlib_pin_alignment_help(self) -> None:
+        result = self.run_command([sys.executable, "scripts/check_mathlib_pin_alignment.py", "--help"])
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("--mathlib-manifest", result.stdout)
+        self.assertIn("--allow-missing-mathlib-ref", result.stdout)
 
     def test_check_widget_vscode_wrapper_help(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

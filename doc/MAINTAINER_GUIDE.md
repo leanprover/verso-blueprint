@@ -481,6 +481,39 @@ python3 -m scripts.blueprint_harness prepare-pr --release-line-retirement <oldes
 `--keep-release-target` removes the branch from `required_backport_branches`
 while keeping its release target entry for Pages deployment.
 
+### Cutting Immutable Release Tags and Checking Mathlib Pin Alignment
+
+Downstream Mathlib workspaces rely on two release-hygiene invariants:
+
+1. **Direct dependency pin alignment with `mathlib4`:** every direct dependency
+   that overlaps with `leanprover-community/mathlib4` (for example
+   `proofwidgets`) must match the commit pinned by `mathlib4` for the same
+   `lean-toolchain`, so `lake update` and `lake exe cache get` work without
+   manual overrides. Run:
+
+```bash
+python3 scripts/check_mathlib_pin_alignment.py
+```
+
+Direct overlaps fail on commit or URL mismatch; inherited overlaps pulled
+through upstream dependencies (for example `plausible` or `Cli` via `verso`)
+are reported as advisory warnings (pass `--strict-inherited` to fail on them).
+The `Harness Tests` job in `.github/workflows/ci.yml` runs this check with
+`--allow-missing-mathlib-ref` on every PR and `v*` push.
+
+2. **Immutable annotated release tags:** after landing a release-ready commit
+   on a release branch, plan or create an annotated tag matching
+   `lean-toolchain` (`v4.37.1`, then `v4.37.1-bp.1`, `v4.37.1-bp.2`, … for
+   additional cuts on the same Lean version):
+
+```bash
+python3 -m scripts.blueprint_harness release-tag --check-mathlib-pins
+python3 -m scripts.blueprint_harness release-tag --check-mathlib-pins --create
+```
+
+`release-tag` never pushes automatically; push explicitly with
+`git push origin <tag>` once verified.
+
 ## CI and Pages
 
 ### Workflows
@@ -502,7 +535,7 @@ while keeping its release target entry for Pages deployment.
 | `Blueprint Tests` | PR & `v*` push | Contribution/assembly law oleans, `run-lean-tests.sh` (Lean tests + axiom policy), assessment & semantic-binding freshness, `rosetta-docs` plan + `tests/lsp/check_vbp_replay.py`, `check_math_lint_fresh_repo.py` |
 | `VIR Client` | PR & `v*` push | VIR vs native browser comparison, `VersoBlueprintVirWidgetResources`, `check:react-host`, `check:widget-host`, `widget_graph.test.mjs`, Playwright widget tests, `WidgetDocumentRpc.lean` |
 | `Browser Regressions` | PR & `v*` push | Generates and validates all curated + standalone test blueprints and Playwright regressions |
-| `Harness Tests` | PR & `v*` push | Python-only (no Lean/Lake): `unittest discover -s tests/harness`, `compileall -q scripts`, `python3 scripts/check_docs.py` |
+| `Harness Tests` | PR & `v*` push | Python-only (no Lean/Lake): `unittest discover -s tests/harness`, `compileall -q scripts`, `python3 scripts/check_docs.py`, `python3 scripts/check_mathlib_pin_alignment.py --allow-missing-mathlib-ref` |
 | `Browser Runtime Checks` | PR & `v*` push | `npm run typecheck`, `node --test tests/preview_runtime_chunks.test.mjs` |
 | `Project Template Fresh Repo` | PR only | `actionlint` across all workflows, `cmp` on `blueprint-pages.yml` copy, `check_project_template_fresh_repo.py` |
 

@@ -46,9 +46,15 @@ from scripts.blueprint_harness_branches import (
     write_branch_policy,
 )
 from scripts.blueprint_harness_releases import (
+    clean_lean_ref,
     normalize_lean_release_ref,
     release_branch_from_lean_ref,
     release_candidate_name_or_none,
+)
+from scripts.check_mathlib_pin_alignment import (
+    MathlibManifestNotFoundError,
+    check_pin_alignment,
+    format_report as format_mathlib_alignment_report,
 )
 from scripts.blueprint_harness_cli import add_optional_worktree_name_argument
 from scripts.blueprint_harness_manifest import load_json_object
@@ -87,6 +93,7 @@ from scripts.blueprint_harness_worktrees import (
 )
 
 PUBLIC_REPOSITORY = "leanprover/verso-blueprint"
+RELEASE_TAG_RE = re.compile(r"^v\d+\.\d+\.\d+(?:-rc\d+)?(?:-bp\.\d+)?$")
 PUBLIC_PR_TITLE_TYPES = ("feat", "fix", "doc", "style", "refactor", "test", "chore", "perf")
 PUBLIC_PR_TITLE_RE = re.compile(
     r"^(" + "|".join(re.escape(title_type) for title_type in PUBLIC_PR_TITLE_TYPES) + r"): \S.*$"
@@ -1222,6 +1229,114 @@ def command_set_default_dev_branch(args: argparse.Namespace) -> int:
     return 0
 
 
+def existing_git_tags(repo_root: Path) -> tuple[str, ...]:
+    proc = subprocess.run(
+        ["git", "tag", "--list"],
+        cwd=repo_root,
+        check=True,
+        text=True,
+        capture_output=True,
+    )
+    return tuple(sorted(line.strip() for line in proc.stdout.splitlines() if line.strip()))
+
+
+def suggest_release_tag(toolchain_ref: str, existing_tags: tuple[str, ...] | list[str]) -> str:
+    base_tag = clean_lean_ref(toolchain_ref)
+    if not RELEASE_TAG_RE.fullmatch(base_tag):
+        raise SystemExit(
+            f"[blueprint-harness] toolchain ref `{base_tag}` does not match release tag syntax (`vX.Y.Z` or `vX.Y.Z-rcN`)"
+        )
+    existing = set(existing_tags)
+    if base_tag not in existing:
+        return base_tag
+    prefix = f"{base_tag}-bp."
+    highest = 0
+    for tag in existing:
+        if tag.startswith(prefix):
+            suffix = tag[len(prefix) :]
+            if suffix.isdigit():
+                highest = max(highest, int(suffix))
+    return f"{prefix}{highest + 1}"
+
+
+def validate_release_tag(tag: str, *, toolchain_ref: str) -> str:
+    cleaned = tag.strip()
+    base_tag = clean_lean_ref(toolchain_ref)
+    if not RELEASE_TAG_RE.fullmatch(cleaned):
+        raise SystemExit(
+            f"[blueprint-harness] invalid release tag `{cleaned}`; expected `{base_tag}` or `{base_tag}-bp.<N>`"
+        )
+    if cleaned != base_tag and not cleaned.startswith(f"{base_tag}-bp."):
+        raise SystemExit(
+            f"[blueprint-harness] release tag `{cleaned}` does not match lean-toolchain `{base_tag}` "
+            f"(expected `{base_tag}` or `{base_tag}-bp.<N>`)"
+        )
+    return cleaned
+
+
+def command_release_tag(args: argparse.Namespace) -> int:
+    layout = detect_harness_layout(Path(__file__))
+    toolchain_ref = clean_lean_ref((layout.package_root / "lean-toolchain").read_text(encoding="utf-8"))
+    release_branch = active_release_branch(layout.package_root)
+    tags = existing_git_tags(layout.package_root)
+    matching_tags = tuple(
+        tag for tag in tags if tag == toolchain_ref or tag.startswith(f"{toolchain_ref}-bp.")
+    )
+    tag = (
+        validate_release_tag(args.tag, toolchain_ref=toolchain_ref)
+        if args.tag is not None
+        else suggest_release_tag(toolchain_ref, tags)
+    )
+    if tag in set(tags):
+        raise SystemExit(f"[blueprint-harness] release tag `{tag}` already exists")
+
+    target_ref = args.ref or "HEAD"
+    target_oid = ref_oid(layout.package_root, target_ref)
+    if target_oid is None:
+        raise SystemExit(f"[blueprint-harness] could not resolve target ref `{target_ref}`")
+
+    if args.check_mathlib_pins:
+        try:
+            report = check_pin_alignment(
+                package_root=layout.package_root,
+                mathlib_manifest_path=args.mathlib_manifest,
+            )
+        except MathlibManifestNotFoundError as exc:
+            if not args.allow_missing_mathlib_ref:
+                raise SystemExit(f"[blueprint-harness] {exc}") from exc
+            print(f"[blueprint-harness] mathlib pin check skipped: {exc}")
+        except (OSError, RuntimeError, ValueError, json.JSONDecodeError) as exc:
+            raise SystemExit(f"[blueprint-harness] mathlib pin check failed: {exc}") from exc
+        else:
+            print(format_mathlib_alignment_report(report, strict_inherited=args.strict_inherited))
+            if not report.ok(strict_inherited=args.strict_inherited):
+                raise SystemExit("[blueprint-harness] refusing to tag while direct Mathlib pins are skewed")
+
+    message = args.message or f"Verso Blueprint release {tag} (Lean {toolchain_ref})"
+    created = False
+    if args.create:
+        if not args.allow_dirty and not worktree_is_clean(layout.package_root):
+            raise SystemExit(
+                "[blueprint-harness] refusing to create a release tag from a dirty checkout; "
+                "commit or stash changes first (or pass `--allow-dirty`)"
+            )
+        run(["git", "tag", "-a", tag, "-m", message, target_oid], cwd=layout.package_root)
+        created = True
+
+    print(f"toolchain_ref={toolchain_ref}")
+    print(f"release_branch={release_branch}")
+    print(f"target_ref={target_ref}")
+    print(f"target_oid={target_oid}")
+    print(f"existing_toolchain_tags={','.join(matching_tags)}")
+    print(f"tag={tag}")
+    print(f"message={message}")
+    print(f"created={str(created).lower()}")
+    if not created:
+        print(f'create_command=git tag -a {tag} -m "{message}" {target_oid}')
+    print(f"push_command=git push origin {tag}")
+    return 0
+
+
 def print_branch_policy_status(layout) -> RefSyncStatus:
     release_branch = active_release_branch(layout.package_root)
     status = release_sync_status(layout.package_root)
@@ -2219,6 +2334,58 @@ def add_release_management_commands(subparsers) -> None:
         help="Exit nonzero when the active local release branch is not in sync with its preferred upstream ref.",
     )
     release_status.set_defaults(func=command_release_status)
+
+    release_tag = subparsers.add_parser(
+        "release-tag",
+        help="Plan or create an immutable annotated release tag aligned with `lean-toolchain` (never pushes).",
+    )
+    release_tag.add_argument(
+        "--tag",
+        default=None,
+        help="Explicit release tag (`vX.Y.Z`, `vX.Y.Z-rcN`, or `<toolchain>-bp.<N>`). Defaults to the next unused tag for `lean-toolchain`.",
+    )
+    release_tag.add_argument(
+        "--ref",
+        default="HEAD",
+        help="Git ref to tag (defaults to `HEAD`).",
+    )
+    release_tag.add_argument(
+        "--message",
+        default=None,
+        help="Annotated tag message override.",
+    )
+    release_tag.add_argument(
+        "--create",
+        action="store_true",
+        help="Create the local annotated tag after running precondition checks (never pushes to origin).",
+    )
+    release_tag.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="Allow `--create` from a checkout with uncommitted changes.",
+    )
+    release_tag.add_argument(
+        "--check-mathlib-pins",
+        action="store_true",
+        help="Run `check_mathlib_pin_alignment` before planning or creating the tag.",
+    )
+    release_tag.add_argument(
+        "--mathlib-manifest",
+        type=Path,
+        default=None,
+        help="Optional local mathlib4 `lake-manifest.json` path when `--check-mathlib-pins` is set.",
+    )
+    release_tag.add_argument(
+        "--strict-inherited",
+        action="store_true",
+        help="With `--check-mathlib-pins`, also fail on inherited dependency skew.",
+    )
+    release_tag.add_argument(
+        "--allow-missing-mathlib-ref",
+        action="store_true",
+        help="With `--check-mathlib-pins`, skip cleanly if mathlib4 has no manifest for this Lean ref yet.",
+    )
+    release_tag.set_defaults(func=command_release_tag)
 
 
 def add_pr_preparation_commands(subparsers) -> None:

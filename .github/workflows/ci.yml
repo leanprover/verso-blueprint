@@ -205,6 +205,8 @@ jobs:
         run: python3 -m compileall -q scripts
       - name: Check documentation links and index
         run: python3 scripts/check_docs.py
+      - name: Check Mathlib dependency pin alignment
+        run: python3 scripts/check_mathlib_pin_alignment.py --allow-missing-mathlib-ref --allow-network-error
 
   js-api-tooling:
     name: Browser Runtime Checks

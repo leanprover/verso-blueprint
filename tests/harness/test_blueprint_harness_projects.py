@@ -776,6 +776,20 @@ class BlueprintHarnessProjectsTests(unittest.TestCase):
         self.assertIn("id-token: write", deploy)
         self.assertIn("uses: actions/deploy-pages@", deploy)
 
+    def test_blueprint_pages_auto_warms_mathlib_cache_and_template_enables_strict_resolve(self) -> None:
+        root_workflow = (PACKAGE_ROOT / ".github" / "workflows" / "blueprint-pages.yml").read_text(encoding="utf-8")
+        template_workflow = (
+            PACKAGE_ROOT / "project_template" / ".github" / "workflows" / "blueprint-pages.yml"
+        ).read_text(encoding="utf-8")
+        self.assertEqual(root_workflow, template_workflow)
+        self.assertRegex(
+            root_workflow,
+            r"warm_dependency_cache:\s+required:\s+false\s+type:\s+boolean\s+default:\s+true",
+        )
+        self.assertIn("has_mathlib()", root_workflow)
+        template_lakefile = (PACKAGE_ROOT / "project_template" / "lakefile.lean").read_text(encoding="utf-8")
+        self.assertIn("weak.verso.blueprint.externalCode.strictResolve, true", template_lakefile)
+
     def test_push_to_a_catalog_release_with_pages_disabled_emits_no_deployment(self) -> None:
         published = "v4.33.0"
         maintenance = "v4.32.0"

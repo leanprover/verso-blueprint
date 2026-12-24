@@ -99,6 +99,9 @@ directory map of what lives under `scripts/`.
 - `check_docs.py` — zero-dependency Markdown link, anchor, index, and script
   checker
 - `check_backport_pr.py` — GitHub Actions `Paired Backport` policy validator
+- `check_mathlib_pin_alignment.py` — verifies direct Lake dependency pins match
+  `leanprover-community/mathlib4` for the active `lean-toolchain` and reports
+  inherited overlap skew
 - `check_math_lint_fresh_repo.py` — fresh-repo consumer smoke test for KaTeX
   linting
 - `check_project_template_fresh_repo.py` — fresh-repo standalone smoke test for

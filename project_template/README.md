@@ -43,7 +43,8 @@ project_template/
 Key files:
 
 - `lakefile.lean`: package definition (`package ProjectTemplate`,
-  `lean_lib ProjectTemplate`) plus `weak.verso.blueprint.project` and
+  `lean_lib ProjectTemplate`) plus `weak.verso.blueprint.project`,
+  `weak.verso.blueprint.externalCode.strictResolve`, and
   `weak.verso.blueprint.policies`.
 - `lake-manifest.json`: checked-in lockfile using a local `..` path pin for
   in-repo CI; run `lake update` once after copying this folder into a
@@ -118,6 +119,10 @@ The template includes `.github/workflows/pages.yml` calling the reusable
   matches the default-branch head
 - manual runs on other branches or tags upload a preview artifact in their own
   concurrency group
+- `warm_dependency_cache` defaults to `true` and automatically runs
+  `lake exe cache get` whenever `mathlib` is present in `lake-manifest.json` or
+  `lakefile.*` (skipped on non-Mathlib repos; pass `warm_dependency_cache: false`
+  to opt out)
 
 Before the first deployment, open **Settings → Pages**, select
 **GitHub Actions** as the publishing source, and allow the default branch in
@@ -128,4 +133,5 @@ the `github-pages` environment's deployment rules.
 Continue with the
 [Getting Started guide](https://github.com/leanprover/verso-blueprint/blob/v4.37.0/doc/GETTING_STARTED.md)
 (or `doc/GETTING_STARTED.md` if viewing this folder inside the `verso-blueprint`
-repository).
+repository). For adding a Blueprint to an existing Mathlib repository, see
+[Adding a Blueprint to an Existing Mathlib Project](../doc/guides/existing-mathlib-project.md).
