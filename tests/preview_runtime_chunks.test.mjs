@@ -314,7 +314,7 @@ test("every cache record requires a nonempty rendered fragment", () => {
     "Blueprint HTML cache entry 0 (typed) has empty html");
 });
 
-test("a direct preview lookup skips defaults and the node and group catalogs", async () => {
+test("a direct preview lookup skips defaults and unrelated catalogs", async () => {
   const entry = {
     key: "alpha--statement", label: "alpha", targetKind: "block", sourceLocation: { ok: false },
     get defaultPreview() { assert.fail("unexpected default validation"); },
@@ -324,6 +324,7 @@ test("a direct preview lookup skips defaults and the node and group catalogs", a
       previews: [entry],
       get groups() { assert.fail("unexpected group catalog read"); },
       get nodes() { assert.fail("unexpected node catalog read"); },
+      get sourceDocuments() { assert.fail("unexpected source document catalog read"); },
     }),
   });
   assert.equal(await dataApi.loadManifestEntry(entry.key), entry);

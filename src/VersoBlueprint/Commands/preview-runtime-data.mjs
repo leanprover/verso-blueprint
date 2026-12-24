@@ -1,6 +1,5 @@
 import { dataUrl as coreDataUrl, htmlCacheUrl as coreHtmlCacheUrl, manifestUrl as coreManifestUrl } from "../blueprint-preview-core.mjs";
 import { escapeHtml, previewDebug } from "./preview-runtime-base.mjs";
-import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
 import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
 
   function createBlueprintStore(fields) {
@@ -139,13 +138,6 @@ import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
       return store.promise;
     }
 
-    async function loadSourceDocument(id) {
-      const key = typeof id === "string" ? id.trim() : "";
-      if (!key) return null;
-      await loadStore(manifestStore);
-      return manifestStore.decodedFile?.sourceDocumentsById.get(key) ?? null;
-    }
-
     async function loadEntry(store, key) {
       const entries = await loadStore(store);
       return entries.get(key) ?? null;
@@ -193,11 +185,9 @@ import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
       manifestDiagnosticHtml,
       htmlCacheDiagnosticHtml,
       loadManifest: () => loadStore(manifestStore),
-      loadSourceDocument,
       resolveLabel,
       loadManifestEntry: key => loadEntry(manifestStore, key),
-      loadHtmlCacheEntry: key => loadEntry(htmlStore, key),
-      resolveSourceMetadata: source => resolveSourceMetadata(source, dataApi)
+      loadHtmlCacheEntry: key => loadEntry(htmlStore, key)
     });
     return dataApi;
   }
@@ -230,37 +220,6 @@ import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
     return {map, entries};
   }
 
-  function decodeBlueprintSourceDocuments(data) {
-    if (!data || typeof data !== "object" || Array.isArray(data)) {
-      throw new Error("Blueprint manifest must be an object with a sourceDocuments array");
-    }
-    const documents = data.sourceDocuments;
-    if (typeof documents === "undefined" || documents === null) {
-      return { sourceDocuments: [], sourceDocumentsById: new Map() };
-    }
-    if (!Array.isArray(documents)) {
-      throw new Error("Blueprint manifest sourceDocuments must be an array");
-    }
-    const sourceDocumentsById = new Map();
-    documents.forEach(function (document, index) {
-      if (!document || typeof document !== "object" || Array.isArray(document)) {
-        throw new Error("Blueprint source document " + index + " must be an object");
-      }
-      const id = typeof document.id === "string" ? document.id.trim() : "";
-      if (!id) {
-        throw new Error("Blueprint source document " + index + " is missing id");
-      }
-      if (sourceDocumentsById.has(id)) {
-        throw new Error("Blueprint manifest contains duplicate source document " + id);
-      }
-      sourceDocumentsById.set(id, document);
-    });
-    return {
-      sourceDocuments: documents,
-      sourceDocumentsById: sourceDocumentsById
-    };
-  }
-
   export function decodeBlueprintManifestFile(data) {
     const {map: previews, entries} = decodeBlueprintKeyedEntries(data, {
       arrayField: "previews",
@@ -270,14 +229,11 @@ import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
       duplicateMessage: "Blueprint manifest contains duplicate key ",
       validateEntry: validateManifestEntrySourceLocation
     });
-    const sourceData = decodeBlueprintSourceDocuments(data);
     return {
       previews,
       // VIR replaces the ordered rows with completed buckets the first time
       // a key alone cannot decide a lookup (including a non-default hit).
       labelIndex: entries,
-      sourceDocuments: sourceData.sourceDocuments,
-      sourceDocumentsById: sourceData.sourceDocumentsById,
       texPrelude:
         typeof data.texPrelude === "string"
           ? data.texPrelude

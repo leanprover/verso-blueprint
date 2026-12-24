@@ -11,7 +11,7 @@ public import VersoBlueprintRuntime.CodeGroup
 public section
 
 /-!
-Pure manifest lookup and source-provenance selection policy shared by both the
+Manifest lookup policy shared by the
 native JSON oracle (`VersoBlueprintRuntime.ManifestResolver`) and the browser
 VIR runtime (`VersoBlueprintVir.Program`).
 
@@ -170,61 +170,5 @@ def resolveLabelM {m : Type → Type} [Monad m]
         href := entry.href
         sourceLocationError := ""
       }
-
-structure SourceEntryProbe where
-  isObject : Bool
-  key : String
-  hasMarker : Bool
-  sourceDocIds : Array String
-deriving Inhabited, BEq
-
-structure SourceInspectInput where
-  stringKey : String
-  hasOwnManifestEntry : Bool
-  nested : SourceEntryProbe
-  outer : SourceEntryProbe
-  resolved : SourceEntryProbe
-deriving Inhabited, BEq
-
-structure SourceInspectResult where
-  ok : Bool
-  key : String
-  reason : String
-  /-- `"nested"`, `"outer"`, `"resolved"`, or `""`. -/
-  target : String
-  documentIds : Array String
-deriving Inhabited, BEq
-
-def isSourceMetadataProbe (probe : SourceEntryProbe) : Bool :=
-  probe.isObject && !(trim probe.key).isEmpty && probe.hasMarker
-
-def inspectSourceMeta (input : SourceInspectInput) : SourceInspectResult :=
-  let direct? : Option (SourceEntryProbe × String) :=
-    if input.hasOwnManifestEntry then
-      if isSourceMetadataProbe input.nested then some (input.nested, "nested") else none
-    else
-      if isSourceMetadataProbe input.outer then some (input.outer, "outer") else none
-  let key := trim <| match direct? with
-    | some (probe, _) => probe.key
-    | none =>
-        if !(trim input.stringKey).isEmpty then input.stringKey
-        else input.outer.key
-  if key.isEmpty then
-    { ok := false, key := "", reason := "missing-key", target := "", documentIds := #[] }
-  else
-    let chosen? : Option (SourceEntryProbe × String) :=
-      direct? <|> (if input.resolved.isObject then some (input.resolved, "resolved") else none)
-    match chosen? with
-    | none =>
-        { ok := false, key, reason := "manifest-entry-missing", target := "", documentIds := #[] }
-    | some (probe, target) =>
-        let docIds := probe.sourceDocIds.map trim
-        {
-          ok := !docIds.isEmpty
-          key
-          reason := if docIds.isEmpty then "source-missing" else ""
-          target
-          documentIds := docIds
-        }
 
 end VersoBlueprint.Runtime.ManifestPolicy

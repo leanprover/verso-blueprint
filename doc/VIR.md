@@ -95,7 +95,7 @@ generator or a replacement for `lake exe vbp build`.
 ## Manifest resolver
 
 `VersoBlueprint.Runtime.ManifestPolicy` (module `VersoBlueprintRuntime.ManifestPolicy`)
-owns the pure, dependency-free selection and source-provenance policy shared by
+owns the label selection policy shared by
 both `VersoBlueprint.Runtime.ManifestResolver` (module
 `VersoBlueprintRuntime.ManifestResolver`, the native JSON oracle) and the
 browser VIR program (`VersoBlueprintVir.Program`).
@@ -128,28 +128,19 @@ Awaiting `VersoBlueprint.slides.hydrate(root)` waits for graph initialization.
 A failed mount rejects that promise. Startup and Reveal callbacks report
 failures to the console because the event dispatcher does not await them.
 
-The browser indexes previews and source documents. Lean builds the node
-and group catalogs during generation. Preview lookup skips both catalogs.
-Lean also owns assessment and realization decoding.
+The browser indexes preview entries by key. It skips the node, group and
+source document catalogs. Lean builds source chips and their panel templates
+during generation. The page controller displays the template directly, so
+opening a source chip needs no manifest or fragment request. Native consumers
+can still follow an entry's `sources` through `PreviewManifest.File.sourceDocument?`.
+The entry's `sourceLocation` stays available for navigation.
 
 `TypedPopup` looks up a group's ordered keys in the loaded manifest, applies
 sparse occurrence changes and requests the required chunks concurrently.
 A rich inline member can request its own fragment. The group fails as a unit
-if a required member is unavailable. Direct single-fragment reads and rendering can
-still skip VIR. Code-only composition, label lookup, and source-metadata
-resolution require the matching generated-site
-runtime served over HTTP. Direct Node file loading does not provide that browser
-resource environment. The JSON campaign covers generated-data values, not
-arbitrary cyclic objects or callbacks supplied by a JavaScript application.
-
-Source-provenance policy also runs in Lean via a typed `program.call` boundary
-(no JSON serialization). The browser probes own-property `manifestEntry` presence
-explicitly and passes only structural markers and document IDs; Lean classifies
-the direct/nested/resolved entry and normalizes document IDs, then the host
-fetches each distinct document once while preserving original entry, reference,
-and span object identities. Direct entries without document IDs require no
-manifest fetch. Source-document loading remains ordinary host-map access, not a
-second runtime or transport layer.
+if a required member is unavailable. The host can fetch a fragment directly.
+The page controller and label lookup require the matching generated-site VIR
+resources served over HTTP.
 
 The fixture expectations, native reference campaign and real-browser consumer
 and lifetime gates are:
@@ -162,10 +153,10 @@ uv run --project tests/browser --extra test python -m pytest tests/browser/test_
 
 The browser gate replays the full native oracle campaign through the
 private preview stores used by generated pages and the published VIR resources.
-It checks native/browser parity, original host object identity, source
-provenance and deferred-fetch / mutation snapshotting, document fetch retries,
-isolation between sites during shared startup, idle prewarm failure recovery,
-disposal, and large-manifest responsiveness. There is no JavaScript selection
+It checks label selection against native results, original entry and source
+location identity, retries after failed loads, isolation between sites during
+shared startup, idle prewarm failure recovery, disposal and large-manifest
+responsiveness. There is no JavaScript selection
 fallback, private codec, alternate loader or renderer.
 
 ## Program lifetime and external-markup selection

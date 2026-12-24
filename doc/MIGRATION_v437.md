@@ -189,6 +189,7 @@ reviews under `vbp-binding-sha256-v6`. Realization keys are 4-tuples
 | `Informal.Graph.GroupMetadata` | `Informal.Relation.GroupMetadata` |
 | `PreviewManifest.readFileWithoutGraphs` / `manifest.graphs` | `PreviewManifest.readFile` + `File.toGraphModel` (`Files.graphs` during generation) |
 | `Vbp.readManifestForQuery` | `Vbp.readManifestForSite` |
+| Browser `resolveSourceMetadata` and `loadSourceDocument`, VIR `Manifest.inspectSource` | Use the generated source chip for display. For native queries, follow the entry's `sources` with `PreviewManifest.File.sourceDocument?`. |
 | `PreviewManifest.collectNodeRows` | `File.nodes` + `File.findPrimaryQueryableEntry?` |
 | `row.realizations` / `entry.uses` / `entry.usedBy` / `file.groupForEntry?` / `plan.run file` | Bind `let index := file.index` and `file.realizationIndex`: `file.realizationIndex.node row.label`, `index.panels entry.label`, `(index.panels entry.label).siblings? entry.label`, `index.findGroup?`, `index.ownerValues`, `index.tagValues`, `plan.run index loadDocuments` (or `plan.runOnSite site`) |
 | `file.realizationDocumentIndex` / `realizationDocuments[*].text` | `Informal.RealizationDocuments.readTexts dataDir entries`; `realizationDocuments` is now the directory of `-verso-data/documents/` (locator and `byteCount` per digest). Copy `documents/` with the rest of `-verso-data/`. |
