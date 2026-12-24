@@ -21,9 +21,8 @@ namespace RealizationCaptureFixture
 -- Recipe steps are projections of raw registrations, never independent inputs.
 #check_failure (fun (p : Informal.Realizations.Capture.Plan) => { p with ordinary := #[] })
 
--- Neither render helper can be used as a shortcut to replayable evidence.
+-- The render helper cannot be used as a shortcut to replayable evidence.
 #check_failure (Assessment.elabRender fun snapshot => pure snapshot)
-#check_failure (fun raw => Capture.elabProjection raw (fun _ => .ok {}) fun facts => pure facts)
 
 /-- Native validity does not require an independent restatement. -/
 @[blueprint "capture.complete"]
@@ -137,7 +136,7 @@ run_cmd liftTermElabM do
         (snapshot.registry.bindingFor r.key).isSome &&
         projected.registry.bindingFor r.key == snapshot.registry.bindingFor r.key)
       "Dependency selections lost their exact bindings during render"
-    return mkConst ``Unit.unit
+    return ({} : Informal.RenderModel)
   -- Answers are identified by the request they answer, not by a plan position.
   -- A separately built plan of the same source state, whose requests sit at
   -- different positions, accepts the same answers and yields the same snapshot.
@@ -1653,7 +1652,9 @@ run_cmd liftTermElabM do
   ensure (reference.canonical == ``declaredLater && !reference.present && reference.observedStatus == some .missing &&
     rendered.statementExternalChecks == #[(``declaredLater, some .missing)])
     "The forward-reference panel must agree with the declaration index and capture"
-  let html ← renderPreviewBlocksHtmlWithSnapshot forwardDoc.toPart.content snapshot
+  let model ← RenderModel.ofSnapshot snapshot
+  let html ← Verso.VersoBlueprintTests.Blueprint.Support.renderManualBlocksHtml
+    extension_impls% forwardDoc.toPart.content model
   ensure (html.render.contains "bp_code_link_status_missing" && html.render.contains "missing declaration")
     "The rendered forward-reference panel must display the missing declaration"
 

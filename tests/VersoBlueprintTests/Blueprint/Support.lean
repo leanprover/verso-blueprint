@@ -168,6 +168,31 @@ elab "default_formalization_model%" : term =>
   Lean.withOptions (·.erase `verso.blueprint.policies) do
     Lean.Elab.Term.elabTerm (← `(blueprint_render_model%)) none
 
+def renderManualBlocksHtml (impls : ExtensionImpls)
+    (blocks : Array (Doc.Block Genre.Manual))
+    (model : Informal.RenderModel) : IO Output.Html := do
+  if blocks.isEmpty then return .empty
+  let impls := model.withExtensions impls
+  let (rendered, traversal) ← Informal.traverseManualBlocks blocks impls Informal.discardRenderError
+  Informal.renderManualBlocksHtmlWithState rendered impls traversal
+
+def renderManualSelectionHtml (impls : ExtensionImpls)
+    (selection? : Option Informal.PreviewSource.Selection)
+    (model : Informal.RenderModel) : IO Output.Html :=
+  match selection? with
+  | none => pure .empty
+  | some selection => renderManualBlocksHtml impls selection.blocks model
+
+/-- Minimal unassessed `RenderModel` from the resolved environment alone, for tests
+verifying fallback rendering when realization capture fails. -/
+def unassessedRenderModel : Lean.Elab.Term.TermElabM Informal.RenderModel := do
+  let env ← Lean.getEnv
+  let state ← liftM Informal.Environment.resolvedState
+  return {
+    nodes := Informal.TraversalIndex.Nodes.capture state none
+    projectTexPreludeChunks := Informal.Macros.texPreludeChunksOfEnv env
+  }
+
 /-- A preview's body as readers see it: its typed body rendered natively, else its
 rendered fragment. -/
 def previewBodyHtml? (files : Informal.PreviewManifest.Files) (key : String) : IO (Option String) := do

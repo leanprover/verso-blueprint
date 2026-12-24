@@ -99,10 +99,10 @@ private def ensureAdoptedBody (state : Environment.State) (snapshot : Assessment
 private def ensurePreviewSelection (label : Name) (capture : Except (Array Realizations.Diagnostic) Assessment.Snapshot)
     (expected : Option (PreviewCache.Facet × String)) : TermElabM Unit := do
   let env ← getEnv
-  let (selection?, snapshot?) := match capture with
-    | .ok snapshot => (PreviewSource.capturedSelection? env label snapshot, some snapshot)
-    | .error _ => (PreviewSource.environmentSelection? env label, none)
-  let html := (← PreviewSource.renderSelectionHtml selection? snapshot?).render
+  let (selection?, model) ← match capture with
+    | .ok snapshot => pure (PreviewSource.capturedSelection? env label snapshot, ← RenderModel.ofSnapshot snapshot)
+    | .error _ => pure (PreviewSource.environmentSelection? env label, ← unassessedRenderModel)
+  let html := (← renderManualSelectionHtml extension_impls% selection? model).render
   let key := expected.map fun (facet, _) => PreviewCache.key label facet
   ensure (selection?.map (·.key) == key)
     s!"Unexpected preview selection for {label}: expected {key}, got {selection?.map (·.key)}"
@@ -121,7 +121,10 @@ private def ensureNestedPreviewRender (capture : Except (Array Realizations.Diag
   -- preview, so each must resolve its own presentation facts in traversal.
   let blocks := #[Verso.Doc.Block.blockquote ExternalDocstringFixture.chapter.toPart.content]
   let selection := PreviewSource.Selection.ofBlocks one .statement blocks
-  let rendered ← PreviewSource.renderSelectionHtml (some selection) capture.toOption
+  let model ← match capture with
+    | .ok snapshot => RenderModel.ofSnapshot snapshot
+    | .error _ => unassessedRenderModel
+  let rendered ← renderManualSelectionHtml extension_impls% (some selection) model
   -- Native declaration panels can independently display compiled docstrings.
   -- Check the adopted statement and authored proof in their prose bodies.
   let collectProse := rendered.visitM (m := StateM (Array String)) (tag := fun _ attrs contents => do

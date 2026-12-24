@@ -258,7 +258,8 @@ run_cmd liftTermElabM do
           owner == label && issue.code == Informal.Realizations.DiagnosticCode.docstringUsesChanged) do
       throwError "Capture did not reject the drifted docstring while retaining the registered dependencies"
     let fallbackSelection? := Informal.PreviewSource.environmentSelection? (← getEnv) label
-    let html := (← Informal.PreviewSource.renderSelectionHtml fallbackSelection? none).render
+    let fallbackModel ← unassessedRenderModel
+    let html := (← renderManualSelectionHtml manualImpls fallbackSelection? fallbackModel).render
     unless hasSubstr html "New drift marker" &&
         fallbackSelection?.any (·.unverifiedDocstring) do
       throwError "Failed-capture preview selection did not mark the updated own docstring as unverified"
@@ -374,7 +375,8 @@ run_cmd liftTermElabM do
         uses.any (fun use => use.reference.label == docstringTarget) do
       throwError "The composed authored statement {label} must keep only the explicit dependency"
     let selection? := Informal.PreviewSource.capturedSelection? (← getEnv) label snapshot
-    let html := (← Informal.PreviewSource.renderSelectionHtml selection? (some snapshot)).render
+    let model ← Informal.captureRenderModel
+    let html := (← renderManualSelectionHtml manualImpls selection? model).render
     unless hasSubstr html "The authored override is the visible statement." &&
         !hasSubstr html "Untagged documentation" do
       throwError "Preview selection did not choose the authored statement for {label}"

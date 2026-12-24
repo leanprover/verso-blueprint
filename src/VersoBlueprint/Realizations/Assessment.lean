@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprint.Realizations.Elaboration
+public import VersoBlueprint.RenderModel.Data
 
 public section
 
@@ -51,18 +52,18 @@ def run : TermElabM (Except (Array Diagnostic) Snapshot) := do
     assess started (← ExceptT.mk (collect raw)) policies
   action.run
 
-/-- Plan and assess under the same policies. The trusted render callback
-must not retain the snapshot or quote its temporary bindings in the returned
-term. Use `run` for reusable evidence. -/
-def elabRender (render : Snapshot → TermElabM Expr) : TermElabM Expr := do
-  let action : CaptureM Expr := do
+/-- Plan and assess under the same policies, returning only a projected
+`RenderModel` so partial snapshot evidence stays contained. Use `run` for
+reusable evidence. -/
+def elabRender (render : Snapshot → TermElabM RenderModel) : TermElabM RenderModel := do
+  let action : CaptureM RenderModel := do
     let (raw, policies) ← configured
     let started ← IO.monoMsNow
     elabProjection raw (Elaboration.renderDemand · policies) fun facts => do
       let snapshot ← assess started facts policies
       liftM (render snapshot)
   match ← action.run with
-  | .ok term => return term
+  | .ok model => return model
   | .error issues => throwError m!"Cannot capture Blueprint realization state: {repr issues}"
 
 end Informal.Realizations.Assessment

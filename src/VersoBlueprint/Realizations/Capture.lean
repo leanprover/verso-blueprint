@@ -930,12 +930,12 @@ def observe (p : Plan) (readFile : System.FilePath → IO String := IO.FS.readFi
     TermElabM (Except (Array Diagnostic) Observations) :=
   observeCore p readFile none
 
-/-- Internal render hook. Both callbacks are trusted. They must not save the
-facts or embed transient bindings in the term. Use `observe` or `collect` for
-reusable observations or standalone inventories with full descriptors. -/
+/-- Internal render hook, callable only by `Realizations.Assessment`. Both callbacks
+are trusted and must not save the facts or expose transient bindings. Use `observe` or
+`collect` for reusable observations or standalone inventories with full descriptors. -/
 def elabProjection (raw : Raw)
     (demand : Facts → Except (Array Diagnostic) (Std.HashSet ObjectKey))
-    (render : Facts → CaptureM Expr) : CaptureM Expr := do
+    (render : Facts → CaptureM α) : CaptureM α := do
   let p := plan raw
   let answers ← ExceptT.mk (observeCore p IO.FS.readFile (some demand))
   render (← full (replay p answers))

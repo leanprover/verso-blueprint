@@ -24,10 +24,13 @@ open Verso.Genre.Manual
 
 namespace Informal
 
-private def elabRenderModel (externalDeclSnippets : DeclSnippet.RenderExternalDeclSnippets)
-    (snapshot : Realizations.Assessment.Snapshot) : Lean.Elab.Term.TermElabM Expr := do
+/-- Project an assessed realization snapshot and the current environment into a
+typed `RenderModel`. -/
+def RenderModel.ofSnapshot (snapshot : Realizations.Assessment.Snapshot) :
+    Lean.Elab.Term.TermElabM RenderModel := do
   let env ← getEnv
   let state := Environment.informalExt.getState env
+  let externalDeclSnippets ← checkedExternalDeclSnippetStore (state.inventory.toArray.map (·.2))
   let (completion, frontier, realizationDocuments) := snapshot.completionWithFrontier
   let actionableStages := frontier.actionableStageMap
   let assessments := snapshot.assessmentMap
@@ -67,24 +70,27 @@ private def elabRenderModel (externalDeclSnippets : DeclSnippet.RenderExternalDe
   let summary ← Commands.buildSummary snapshot (assessmentFor := assessmentFor)
     (actionableStages := actionableStages) (completion := completion.progress)
   let projectTexPreludeChunks := Macros.texPreludeChunksOfEnv env
-  let model : RenderModel := {
+  return {
     nodes, graph, summary
     frontier
     realizationDocuments
     docstringBlocks := snapshot.renderDocstringBlocks
     externalDeclSnippets
     projectTexPreludeChunks }
-  let serialized := (toJson model).compress
-  Lean.Elab.Term.elabTerm (← `(RenderModel.fromJsonString! $(quote serialized))) none
+
+/-- Capture the project's typed `RenderModel` through the single configured
+realization projection (`Realizations.Assessment.elabRender`). -/
+def captureRenderModel : Lean.Elab.Term.TermElabM RenderModel := do
+  if (← getEnv).header.isModule then
+    throwError "Blueprint capture cannot run from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Keep the Blueprint generator entry point (e.g. `*Main.lean`) non-module (omit `module`); see `doc/GETTING_STARTED.md`."
+  Environment.reportImportedConflicts
+  Realizations.Assessment.elabRender RenderModel.ofSnapshot
 
 /-- Capture runtime data without carrying a Lean environment into the generator. -/
 elab "blueprint_render_model%" : term => do
-  if (← getEnv).header.isModule then
-    throwError "`blueprint_render_model%` cannot capture from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Keep the Blueprint generator entry point (e.g. `*Main.lean`) non-module (omit `module`); see `doc/GETTING_STARTED.md`."
-  Environment.reportImportedConflicts
-  let state := Environment.informalExt.getState (← getEnv)
-  let externalDeclSnippets ← checkedExternalDeclSnippetStore (state.inventory.toArray.map (·.2))
-  Realizations.Assessment.elabRender (elabRenderModel externalDeclSnippets)
+  let model ← captureRenderModel
+  let serialized := (toJson model).compress
+  Lean.Elab.Term.elabTerm (← `(RenderModel.fromJsonString! $(quote serialized))) none
 
 end Informal
 
