@@ -60,12 +60,8 @@ public def VersoBlueprint.PageUi.createPreviewPanel
 /-- Pure diagnostic/loading preview message HTML (zero DOM needed). -/
 @[vir_export]
 public def VersoBlueprint.PageUi.previewMessageHtml
-    (kind title detail rootClass titleClass detailClass kindAttr : String) : String :=
+    (kind title detail : String) : String :=
   VersoBlueprint.Vir.PageUi.previewMessageHtml kind title detail
-    (if rootClass.isEmpty then "bp_preview_message" else rootClass)
-    (if titleClass.isEmpty then "bp_preview_message_title" else titleClass)
-    (if detailClass.isEmpty then "bp_preview_message_detail" else detailClass)
-    (if kindAttr.isEmpty then "data-bp-preview-message" else kindAttr)
 
 /-- Compute and apply anchored panel placement directly in `DomM`. -/
 @[vir_export]

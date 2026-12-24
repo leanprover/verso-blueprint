@@ -1,5 +1,5 @@
 import { ensureBlueprintReactHost, getBlueprintProgram, registerBeforeProgramDispose } from "./blueprint-vir-client.mjs";
-import { escapeHtml, previewDebug } from "./preview-runtime-base.mjs";
+import { previewDebug } from "./preview-runtime-base.mjs";
 import { hydrateRenderedPreview, pageTexPrelude, projectTexPrelude, setTemplatePreviewDescriptorBinder } from "./preview-runtime-hydration.mjs";
 import { renderHtmlInto, resolveBlueprintPreview } from "./preview-runtime-render.mjs";
 import { createChunkCache } from "./preview-runtime-chunks.mjs";
@@ -326,30 +326,10 @@ export function disposePageUi() {
 }
 
 export function previewMessageHtmlViaVir(options) {
-  const opts = options && typeof options === "object" ? options : {};
-  const kind = typeof opts.kind === "string" && opts.kind ? opts.kind : "info";
-  const title = typeof opts.title === "string" && opts.title ? opts.title : "Preview unavailable";
-  const detail = typeof opts.detail === "string" ? opts.detail : "";
-  const rootClass = typeof opts.rootClass === "string" ? opts.rootClass : "";
-  const titleClass = typeof opts.titleClass === "string" ? opts.titleClass : "";
-  const detailClass = typeof opts.detailClass === "string" ? opts.detailClass : "";
-  const kindAttr = typeof opts.kindAttr === "string" ? opts.kindAttr : "";
-  if (mountedProgram) {
-    return mountedProgram.call(
-      "VersoBlueprint.PageUi.previewMessageHtml",
-      kind, title, detail, rootClass, titleClass, detailClass, kindAttr
-    );
-  }
-  const rc = rootClass || "bp_preview_message";
-  const tc = titleClass || "bp_preview_message_title";
-  const dc = detailClass || "bp_preview_message_detail";
-  const ka = kindAttr || "data-bp-preview-message";
-  return (
-    `<div class="${escapeHtml(rc)}" ${escapeHtml(ka)}="${escapeHtml(kind)}">` +
-    `<div class="${escapeHtml(tc)}">${escapeHtml(title)}</div>` +
-    (detail ? `<div class="${escapeHtml(dc)}">${escapeHtml(detail)}</div>` : "") +
-    "</div>"
-  );
+  const { program } = requireMountedPageUi("previewMessageHtml");
+  const { kind, title, detail } = options ?? {};
+  const text = value => typeof value === "string" ? value : "";
+  return program.call("VersoBlueprint.PageUi.previewMessageHtml", text(kind), text(title), text(detail));
 }
 
 function requireMountedPageUi(name) {
