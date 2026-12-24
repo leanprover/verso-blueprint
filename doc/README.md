@@ -12,6 +12,9 @@ to work on `verso-blueprint` itself.
   file layout, and GitHub Pages workflow.
 - [Getting Started](GETTING_STARTED.md): shortest path from copying the starter
   template to building, serving, and querying your first Blueprint site.
+- [Adding a Blueprint to an Existing Mathlib Project](guides/existing-mathlib-project.md):
+  single-workspace and nested-subpackage recipes, `require mathlib` ordering,
+  Mathlib linter suppression, `strictResolve`, and GitHub Pages cache warming.
 - [Blueprint Manual](MANUAL.md): core authoring (labels, merge rules,
   `uses`/`bpref`, block forms, groups/authors/metadata, current limits) and
   topic guide hub:

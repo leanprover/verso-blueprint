@@ -24,12 +24,14 @@ New to Verso Blueprint? Follow this order:
 1. [project_template/README.md](./project_template/README.md): copyable starter
    project and file layout
 2. [doc/GETTING_STARTED.md](./doc/GETTING_STARTED.md): first-site walkthrough
-3. [doc/README.md](./doc/README.md): full audience-tiered documentation index
-4. [doc/MANUAL.md](./doc/MANUAL.md): authoring, rendering, options, and editor
+3. [doc/guides/existing-mathlib-project.md](./doc/guides/existing-mathlib-project.md):
+   adding a Blueprint to an existing Mathlib repository
+4. [doc/README.md](./doc/README.md): full audience-tiered documentation index
+5. [doc/MANUAL.md](./doc/MANUAL.md): authoring, rendering, options, and editor
    reference
-5. [doc/MIGRATION_v437.md](./doc/MIGRATION_v437.md): upgrading an existing
+6. [doc/MIGRATION_v437.md](./doc/MIGRATION_v437.md): upgrading an existing
    project from `v4.36` to `v4.37`
-6. [doc/API.md](./doc/API.md): Lean integration APIs and site data contracts
+7. [doc/API.md](./doc/API.md): Lean integration APIs and site data contracts
 
 ### Quick start from the template
 

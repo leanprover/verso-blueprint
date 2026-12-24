@@ -14,7 +14,7 @@ on:
       warm_dependency_cache:
         required: false
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -84,12 +84,29 @@ jobs:
       - if: ${{ inputs.warm_dependency_cache }}
         name: Warm Lean dependency cache
         run: |
-          lake exe cache get || true
+          has_mathlib() {
+            dir="$1"
+            if [ -f "$dir/lake-manifest.json" ] && grep -Eq '"name"[[:space:]]*:[[:space:]]*"mathlib"' "$dir/lake-manifest.json"; then
+              return 0
+            fi
+            if [ -f "$dir/lakefile.lean" ] && grep -Eq '^[[:space:]]*require[[:space:]]+mathlib\b' "$dir/lakefile.lean"; then
+              return 0
+            fi
+            if [ -f "$dir/lakefile.toml" ] && grep -Eq 'name[[:space:]]*=[[:space:]]*"mathlib"' "$dir/lakefile.toml"; then
+              return 0
+            fi
+            return 1
+          }
+          if has_mathlib "."; then
+            lake exe cache get || true
+          fi
           if [ "${{ inputs.harness_enabled }}" = "true" ] && [ -f "${{ steps.harness.outputs.formalization_path }}/lakefile.lean" ]; then
-            (
-              cd "${{ steps.harness.outputs.formalization_path }}"
-              lake exe cache get || true
-            )
+            if has_mathlib "${{ steps.harness.outputs.formalization_path }}"; then
+              (
+                cd "${{ steps.harness.outputs.formalization_path }}"
+                lake exe cache get || true
+              )
+            fi
           fi
       - if: ${{ inputs.harness_enabled }}
         name: Select harness Lean toolchain
