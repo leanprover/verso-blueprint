@@ -1347,14 +1347,22 @@ private def File.traversalRanks (file : File) : Std.HashMap Name Nat := Id.run d
   for (label, _) in outside do ranks := ranks.insert label ranks.size
   return ranks
 
+/-- Canonical relative page URL for this node row, respecting any
+ordinary-reference override (`row.reference?`). -/
+def Index.canonicalHref? (index : Index) (row : NodeRow) : Option String :=
+  match row.reference? with
+  | none => (index.nodeMetadata? row).bind (·.href)
+  | some (.anchor _ href) => href
+  | some (.facet facet) =>
+    (index.findEntry? (PreviewCache.key row.label facet)).bind (·.href)
+
 private def Index.destination (index : Index) (row : NodeRow)
     (occurrence : NodeOccurrenceMetadata) (popup? : Option Entry) : RelatedEntry :=
-  let (title, href) := match row.reference? with
-    | none => (occurrence.title, occurrence.href)
-    | some (.anchor title href) => (title, href)
-    | some (.facet facet) =>
-      (occurrence.title, (index.findEntry? (PreviewCache.key row.label facet)).bind (·.href))
-  { label := row.label, title, href, previewKey := popup?.bind (PreviewKey.ofString? ·.key) }
+  let title := match row.reference? with
+    | some (.anchor title _) => title
+    | _ => occurrence.title
+  { label := row.label, title, href := index.canonicalHref? row,
+    previewKey := popup?.bind (PreviewKey.ofString? ·.key) }
 
 /-- Join the exact site edges to ordinary occurrences once, on first panel
 access. The reverse and group views follow source order, independently of
