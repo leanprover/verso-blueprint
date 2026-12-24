@@ -10,8 +10,8 @@ open Lean Verso Informal
 open Verso.Genre
 open Verso.VersoBlueprintTests.Blueprint.Support
 
-def facetBlueprint : BlueprintDocument := .capture
-  (%doc VersoBlueprintTests.BlueprintImportedContributions.FacetDoc)
+private def facetBlueprintText : Doc.Part Genre.Manual := (%doc VersoBlueprintTests.BlueprintImportedContributions.FacetDoc)
+#test_blueprint "imported-filled-facets" facetBlueprintText
 
 open Lean Elab Command in
 run_cmd liftTermElabM do
@@ -29,8 +29,8 @@ run_cmd liftTermElabM do
 
 -- Each chapter order must select the same bodies and facet provenance, including
 -- across the traversal fixed point and the state codec used to reserve IDs.
-#eval show IO Unit from do
-  let part := facetBlueprint.text
+#eval withCapturedModel fun model => do
+  let part := facetBlueprintText
   let chapters := part.subParts.extract 0 3
   let overviews := part.subParts.extract 3 part.subParts.size
   for order in #[#[0, 1, 2], #[0, 2, 1], #[1, 0, 2], #[1, 2, 0], #[2, 0, 1], #[2, 1, 0]] do
@@ -38,7 +38,7 @@ run_cmd liftTermElabM do
     let doc : Doc.VersoDoc Manual := .mk (fun _ => text) "{}"
     let errors ← IO.mkRef (#[] : Array String)
     let (blocks, state) ← traverseManualDocBlocksAndState extension_impls% doc
-      (fun error => errors.modify (·.push error)) (model := facetBlueprint.model)
+      (fun error => errors.modify (·.push error)) (model := model)
     let .ok restored := fromJson? (α := Verso.Genre.Manual.TraverseState) (toJson state)
       | throw <| IO.userError "Could not restore selected facet state"
     for state in #[state, restored] do
@@ -162,8 +162,8 @@ run_cmd liftTermElabM do
 
 -- Captured chapters do not imply rendered bodies. Inline references must follow
 -- the selected preview even when the completed statement chapter is omitted.
-#eval show IO Unit from do
-  let part := facetBlueprint.text
+#eval withCapturedModel fun model => do
+  let part := facetBlueprintText
   for (order, expected) in #[
       (#[], none),
       (#[0], some PreviewCache.Facet.statement),
@@ -175,7 +175,7 @@ run_cmd liftTermElabM do
     let doc : Doc.VersoDoc Manual := .mk (fun _ => text) "{}"
     let errors ← IO.mkRef (#[] : Array String)
     let (blocks, state) ← traverseManualDocBlocksAndState extension_impls% doc
-      (fun error => errors.modify (·.push error)) (model := facetBlueprint.model)
+      (fun error => errors.modify (·.push error)) (model := model)
     -- Source declarations belong to the omitted placeholder chapter. Supply
     -- those resources explicitly when exercising the proof chapter alone.
     let state := if order == #[2] then
@@ -263,15 +263,15 @@ run_cmd liftTermElabM do
       throw <| IO.userError s!"Partial chapter rendering errors: {← errors.get}"
 
 -- For each layout, export the body and provenance selected during traversal.
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let cfg : Verso.Genre.Manual.RenderConfig := { features := {} }
-  let impls := facetBlueprint.model.withExtensions extension_impls%
+  let impls := model.withExtensions extension_impls%
   let errors ← IO.mkRef (#[] : Array String)
   let logger : Verso.Logger IO := { (default : Verso.Logger IO) with
     log := fun severity message _ =>
       if severity == .error then errors.modify (·.push message) else pure () }
   for mode in #[Verso.Genre.Manual.Mode.single, .multi] do
-    let some document ← (HtmlDocument.traverse mode cfg facetBlueprint.text).run impls |>.run logger
+    let some document ← (HtmlDocument.traverse mode cfg facetBlueprintText).run impls |>.run logger
       | throw <| IO.userError s!"Mixed-facet traversal rejected: {← errors.get}"
     let files ← PreviewManifest.buildPreviewDataFiles impls (fun message => errors.modify (·.push message))
       (PreviewManifest.PreparedRendererState.prepare document).previewState

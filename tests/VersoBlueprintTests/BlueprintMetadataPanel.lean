@@ -52,8 +52,8 @@ Query text is escaped in the rendered link.
 :::
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def metadataPanelDocBlueprint : Informal.BlueprintDocument := .capture metadataPanelDoc.toPart
+#test_blueprint "metadata-panel"
+  metadataPanelDoc.toPart
 
 /-- info: true -/
 #guard_msgs in

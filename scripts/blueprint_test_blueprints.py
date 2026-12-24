@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 
 from scripts.blueprint_harness_manifest import (
     load_json_object,
@@ -178,15 +180,20 @@ def validate_curated_test_doc_meta(
     categories: tuple[str, ...],
 ) -> list[dict[str, object]]:
     if not entries:
-        raise ValueError("expected `blueprint-test-docs --list-json` to emit at least one entry")
+        raise ValueError("empty curated test blueprint catalog")
 
     seen_slugs: set[str] = set()
     for index, entry in enumerate(entries, start=1):
-        context = f"blueprint-test-docs entry {index}"
+        context = f"curated test blueprint {index}"
         slug = _require_string(entry, "slug", context=context)
         if slug in seen_slugs:
             raise ValueError(f"{context}: duplicate slug `{slug}`")
+        if not TAG_PATTERN.fullmatch(slug):
+            raise ValueError(f"{context}: invalid curated slug `{slug}`")
         seen_slugs.add(slug)
+        module = _require_string(entry, "moduleName", context=context)
+        if not re.fullmatch(r"VersoBlueprintTests(?:\.\w+)+", module):
+            raise ValueError(f"{context}: invalid fixture module `{module}`")
 
         _require_string(entry, "title", context=context)
         category = _require_string(entry, "category", context=context)
@@ -206,20 +213,21 @@ def list_curated_test_doc_meta(
     package_root: Path,
     categories: tuple[str, ...],
 ) -> list[dict[str, object]]:
-    result = subprocess.run(
-        lean_low_priority_command(package_root, "lake", "exe", "blueprint-test-docs", "--list-json"),
-        cwd=package_root,
-        check=True,
-        text=True,
-        capture_output=True,
-    )
-    data = json.loads(result.stdout)
-    if not isinstance(data, list):
-        raise ValueError("expected `blueprint-test-docs --list-json` to emit a JSON list")
-    if not all(isinstance(entry, dict) for entry in data):
-        raise ValueError("expected every `blueprint-test-docs --list-json` entry to be an object")
-    entries: list[dict[str, object]] = data
-    return validate_curated_test_doc_meta(entries, categories)
+    # The coverage command checks the real markers on ordinary builds too.
+    # Keep its machine output separate from Lean's diagnostics.
+    with tempfile.TemporaryDirectory() as temp:
+        catalog = Path(temp) / "catalog.json"
+        run(
+            lean_low_priority_command(
+                package_root, "lake", "lean", "tests/VersoBlueprintTests/TestBlueprintRegistryCoverage.lean",
+                "--", f"-Dblueprint.testCatalog={catalog}",
+            ),
+            cwd=package_root,
+        )
+        data = json.loads(catalog.read_text(encoding="utf-8"))
+    if not isinstance(data, list) or not all(isinstance(entry, dict) for entry in data):
+        raise ValueError("expected a list of curated test blueprints")
+    return validate_curated_test_doc_meta(data, categories)
 
 
 def blueprint_meta_by_slug(
@@ -360,7 +368,7 @@ def split_generation_targets(
     fixture_by_slug = {fixture.slug: fixture for fixture in fixtures}
     selected_doc_slugs: list[str] = []
     standalone_fixtures: list[StandaloneTestBlueprint] = []
-    for target in requested_slugs:
+    for target in dict.fromkeys(requested_slugs):
         fixture = fixture_by_slug.get(target)
         if fixture is not None:
             standalone_fixtures.append(fixture)
@@ -380,19 +388,44 @@ def prune_stale_test_blueprint_outputs(output_root: Path, expected_slugs: set[st
             shutil.rmtree(child)
 
 
-def generate_curated_test_doc(package_root: Path, slug: str, output_dir: Path) -> None:
-    run(
-        lean_low_priority_command(
-            package_root,
-            "lake",
-            "exe",
-            "blueprint-test-docs",
-            slug,
-            "--output",
-            str(output_dir),
-        ),
-        cwd=package_root,
-    )
+def generate_curated_test_docs(
+    package_root: Path, entries: list[dict[str, object]], output_root: Path,
+) -> None:
+    """Elaborate each owner once and publish only after all requested markers succeeded."""
+    if not entries:
+        return
+    by_module: dict[str, list[str]] = {}
+    for entry in entries:
+        by_module.setdefault(str(entry["moduleName"]), []).append(str(entry["slug"]))
+
+    output_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output_root) as temp:
+        stage = Path(temp)
+        for module, slugs in by_module.items():
+            source = Path("tests", *module.split(".")).with_suffix(".lean")
+            request = json.dumps((str(stage), slugs))
+            run(
+                lean_low_priority_command(
+                    package_root, "lake", "lean", str(source), "--", f"-Dblueprint.testSites={request}",
+                ),
+                cwd=package_root,
+            )
+            for slug in slugs:
+                if not (stage / slug / "html-multi" / "index.html").is_file():
+                    raise ValueError(f"{module} did not render test blueprint `{slug}`")
+
+        # A later command in a fixture can fail after the marker has rendered.
+        # Keep the previous sites until every source and every rename succeeds.
+        with ExitStack() as rollback:
+            for entry in entries:
+                slug = str(entry["slug"])
+                final = output_root / slug
+                if final.exists():
+                    previous = final.rename(stage / f".old-{slug}")
+                    rollback.callback(previous.rename, final)
+                (stage / slug).rename(final)
+                rollback.callback(final.rename, stage / slug)
+            rollback.pop_all()
 
 
 def generate_test_blueprint_outputs(
@@ -407,16 +440,14 @@ def generate_test_blueprint_outputs(
     doc_slugs, standalone_fixtures = split_generation_targets(curated_entries, fixtures, requested_slugs)
     standalone_slugs = [fixture.slug for fixture in standalone_fixtures]
 
-    if not requested_slugs:
-        prune_stale_test_blueprint_outputs(output_root, {*doc_slugs, *standalone_slugs})
-
-    for slug in doc_slugs:
-        generate_curated_test_doc(package_root, slug, output_root / slug)
+    generate_curated_test_docs(package_root, [meta_by_slug[slug] for slug in doc_slugs], output_root)
 
     for fixture in standalone_fixtures:
         generate_standalone_test_blueprint(package_root, fixture, output_root / fixture.slug)
 
     selected_slugs = [*doc_slugs, *standalone_slugs]
+    if not requested_slugs:
+        prune_stale_test_blueprint_outputs(output_root, set(selected_slugs))
     write_test_blueprint_index(
         output_root,
         category_order,

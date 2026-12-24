@@ -103,14 +103,13 @@ Statement with an intentionally unresolved graph dependency, `def:showcase.ghost
 {blueprint_summary}
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def stateShowcaseDocBlueprint : Informal.BlueprintDocument := .capture stateShowcaseDoc.toPart
+#test_blueprint "state-showcase"
+  stateShowcaseDoc.toPart
 
 /-- info: #[] -/
 #guard_msgs in
 #eval
-  show IO (Array String) from do
-    let model := stateShowcaseDocBlueprint.model
+  withCapturedModel fun model => do
     let out ← renderManualDocHtmlString manualImpls stateShowcaseDoc (model := model)
     let assessmentFor? (label : String) :=
       (model.nodes.find? (·.label == Lean.Name.mkSimple label)).bind (·.assessment)

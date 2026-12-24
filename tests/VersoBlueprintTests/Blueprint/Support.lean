@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprint
 import VersoBlueprint.Realizations.Authoring
 import VersoManual
+import VersoBlueprintTests.TestBlueprintRegistry
 
 namespace Verso.VersoBlueprintTests.Blueprint.Support
 

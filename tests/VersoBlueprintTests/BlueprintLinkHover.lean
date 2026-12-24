@@ -104,8 +104,8 @@ Using {uses "lem:hover.link"}[], see {Informal.citet hover.cite (kind := lemma) 
 {blueprint_bibliography}
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def hoverLinkDocBlueprint : Informal.BlueprintDocument := .capture hoverLinkDoc.toPart
+#test_blueprint "hover-link"
+  hoverLinkDoc.toPart
 
 #docs (Genre.Manual) hoverUsesDedupDoc "Hover Uses Dedup Doc" :=
 :::::::
@@ -118,8 +118,8 @@ Using {uses "lem:hover.base"}[] and again {uses "lem:hover.base"}[].
 :::
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def hoverUsesDedupDocBlueprint : Informal.BlueprintDocument := .capture hoverUsesDedupDoc.toPart
+#test_blueprint "hover-uses-dedup"
+  hoverUsesDedupDoc.toPart
 
 #docs (Genre.Manual) hoverBprefDoc "Hover Bpref Doc" :=
 :::::::
@@ -156,8 +156,8 @@ Cite once {Informal.citet hover.cite (kind := lemma) (index := 3)}[] and cite tw
 {blueprint_bibliography}
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def hoverCiteOnlyDocBlueprint : Informal.BlueprintDocument := .capture hoverCiteOnlyDoc.toPart
+#test_blueprint "hover-cite-only"
+  hoverCiteOnlyDoc.toPart
 
 -- Exercise the role expanders with both automatic titles and authored link text.
 @[blueprint "hover:unrendered"] theorem hoverUnrendered : True := trivial

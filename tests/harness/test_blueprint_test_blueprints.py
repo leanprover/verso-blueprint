@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts.blueprint_test_blueprints import (
     StandaloneTestBlueprint,
@@ -186,6 +187,7 @@ class StandaloneTestBlueprintTests(unittest.TestCase):
         entries = [
             {
                 "slug": "demo",
+                "moduleName": "VersoBlueprintTests.Example",
                 "title": "Demo",
                 "category": "Runtime",
                 "summary": "Demo entry",
@@ -200,6 +202,7 @@ class StandaloneTestBlueprintTests(unittest.TestCase):
         categories = ("Runtime",)
         valid = {
             "slug": "demo",
+            "moduleName": "VersoBlueprintTests.Example",
             "title": "Demo",
             "category": "Runtime",
             "summary": "Demo entry",
@@ -207,6 +210,8 @@ class StandaloneTestBlueprintTests(unittest.TestCase):
             "kind": "curated_doc",
         }
         invalid_entries = (
+            ({**valid, "slug": "../other"}, "invalid curated slug"),
+            ({**valid, "moduleName": "Wrong.Example"}, "invalid fixture module"),
             ({**valid, "title": ""}, "expected non-empty string field `title`"),
             ({**valid, "category": "Unknown"}, "unknown category"),
             ({**valid, "summary": None}, "expected non-empty string field `summary`"),
@@ -375,6 +380,73 @@ class StandaloneTestBlueprintTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "declared by both"):
             blueprint_meta_by_slug(curated, [fixture])
 
+    def test_curated_selection_groups_by_owner_and_keeps_unrequested_sites(self) -> None:
+        catalog = [
+            {"slug": slug, "moduleName": f"VersoBlueprintTests.{module}",
+             "title": slug, "summary": slug, "category": "Runtime", "tags": []}
+            for slug, module in [("a", "Shared"), ("b", "Other"), ("c", "Shared"), ("d", "Shared")]
+        ]
+        calls = []
+
+        def render(command, *, cwd):
+            stage, slugs = json.loads(command[-1].removeprefix("-Dblueprint.testSites="))
+            calls.append((Path(command[-3]).name, slugs))
+            for slug in slugs:
+                site = Path(stage) / slug / "html-multi"
+                site.mkdir(parents=True)
+                (site / "index.html").write_text(slug)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "site with spaces"
+            (root / "d").mkdir(parents=True)
+            (root / "d" / "keep").touch()
+            with patch.object(test_blueprints_mod, "list_curated_test_doc_meta", return_value=catalog), \
+                    patch.object(test_blueprints_mod, "run", side_effect=render):
+                generate_test_blueprint_outputs(PACKAGE_ROOT, ("Runtime",), [], root, ["c", "b", "a", "c"])
+            self.assertEqual(calls, [("Shared.lean", ["c", "a"]), ("Other.lean", ["b"])])
+            self.assertTrue((root / "d" / "keep").exists())
+            for slug in ("a", "b", "c"):
+                self.assertEqual((root / slug / "html-multi" / "index.html").read_text(), slug)
+
+    def test_curated_failure_preserves_the_previous_sites(self) -> None:
+        entries = [
+            {"slug": "first", "moduleName": "VersoBlueprintTests.First"},
+            {"slug": "next", "moduleName": "VersoBlueprintTests.Next"},
+        ]
+        rename = Path.rename
+        for failure, error in [
+            ("missing", ValueError),
+            ("late", subprocess.CalledProcessError),
+            ("publish", OSError),
+        ]:
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for slug in ("first", "next"):
+                    (root / slug).mkdir()
+                    (root / slug / "previous").touch()
+
+                def render(command, *, cwd):
+                    stage, [slug] = json.loads(command[-1].removeprefix("-Dblueprint.testSites="))
+                    if slug == "next" and failure == "missing":
+                        return
+                    site = Path(stage) / slug / "html-multi"
+                    site.mkdir(parents=True)
+                    (site / "index.html").touch()
+                    if slug == "next" and failure == "late":
+                        raise subprocess.CalledProcessError(1, command)
+
+                def publish(source, target):
+                    if failure == "publish" and source.name == "next" and target == root / "next":
+                        raise OSError("second rename failed")
+                    return rename(source, target)
+
+                with patch.object(test_blueprints_mod, "run", side_effect=render), \
+                        patch.object(Path, "rename", publish), self.assertRaises(error):
+                    test_blueprints_mod.generate_curated_test_docs(PACKAGE_ROOT, entries, root)
+                self.assertEqual({p.name for p in root.iterdir()}, {"first", "next"})
+                for slug in ("first", "next"):
+                    self.assertEqual(list((root / slug).iterdir()), [root / slug / "previous"])
+
     def test_generate_test_blueprint_outputs_prunes_only_full_generation(self) -> None:
         fixture = StandaloneTestBlueprint(
             slug="runtime-showcase",
@@ -390,7 +462,7 @@ class StandaloneTestBlueprintTests(unittest.TestCase):
         )
         originals = {
             "list_curated_test_doc_meta": test_blueprints_mod.list_curated_test_doc_meta,
-            "generate_curated_test_doc": test_blueprints_mod.generate_curated_test_doc,
+            "generate_curated_test_docs": test_blueprints_mod.generate_curated_test_docs,
             "generate_standalone_test_blueprint": test_blueprints_mod.generate_standalone_test_blueprint,
         }
         generated: list[tuple[str, str]] = []
@@ -410,8 +482,8 @@ class StandaloneTestBlueprintTests(unittest.TestCase):
                 ]
 
             test_blueprints_mod.list_curated_test_doc_meta = fake_curated_meta
-            test_blueprints_mod.generate_curated_test_doc = (
-                lambda _package_root, slug, _output_dir: generated.append(("doc", slug))
+            test_blueprints_mod.generate_curated_test_docs = (
+                lambda _package_root, entries, _output_dir: generated.extend(("doc", e["slug"]) for e in entries)
             )
             test_blueprints_mod.generate_standalone_test_blueprint = (
                 lambda _package_root, standalone, _output_dir: generated.append(("standalone", standalone.slug))

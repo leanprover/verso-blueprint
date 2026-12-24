@@ -566,16 +566,16 @@ external markup.
 {blueprint_summary}
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture externalMarkupShowcaseDoc.toPart
+#test_blueprint "external-markup-source"
+  externalMarkupShowcaseDoc.toPart
 
 /-- info: #[] -/
 #guard_msgs in
 #eval
-  show IO (Array String) from do
+  withCapturedModel fun model => do
     let (showcaseHtml, showcaseState) ←
       renderManualDocHtmlStringAndState extension_impls% externalMarkupShowcaseDoc
-        (model := externalMarkupShowcaseDocBlueprint.model)
+        (model := model)
     let showcaseFiles ←
       Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ())
         (preparePreviewState showcaseState)
@@ -747,10 +747,10 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
 /-- info: #[] -/
 #guard_msgs in
 #eval
-  show IO (Array String) from do
+  withCapturedModel fun model => do
     let (_showcaseHtml, showcaseState) ←
       renderManualDocHtmlStringAndState extension_impls% externalMarkupShowcaseDoc
-        (model := externalMarkupShowcaseDocBlueprint.model)
+        (model := model)
     let showcaseFiles ←
       Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ())
         (preparePreviewState showcaseState)
@@ -845,8 +845,7 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let model := externalMarkupShowcaseDocBlueprint.model
+  withCapturedModel fun model => do
     let (externalOut, externalState) ← renderManualDocHtmlStringAndState extension_impls% externalMarkupDoc (model := model)
     let unlabeledOut ← renderManualDocHtmlString extension_impls% unlabeledExternalMarkupDoc (model := model)
     let witnessOut ← renderManualDocHtmlString extension_impls% externalMarkupWitnessDoc (model := model)
@@ -1004,9 +1003,9 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
       hasSubstr sourceOut "&lt;raw &amp; source&gt;"
 
 -- A rejected stored facet must not become an absent-facet markup fallback.
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let (_, state) ← renderManualDocHtmlStringAndState extension_impls% externalMarkupWitnessDoc
-    (model := externalMarkupShowcaseDocBlueprint.model)
+    (model := model)
   let label := Name.mkSimple "external.witness"
   let key := PreviewCache.statementKey label
   let errors ← IO.mkRef (#[] : Array String)
@@ -1020,9 +1019,9 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
 
 -- End-to-end manifest privacy check: captured `sourceLocation` and `externalDecls`
 -- provenance must never emit absolute host filesystem paths or `file:` URIs.
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let (_, state) ← renderManualDocHtmlStringAndState extension_impls% externalMarkupShowcaseDoc
-    (model := externalMarkupShowcaseDocBlueprint.model)
+    (model := model)
   let files ← PreviewManifest.buildPreviewDataFiles extension_impls%
     (fun _ => pure ()) (preparePreviewState state)
   let wsDir ← IO.currentDir

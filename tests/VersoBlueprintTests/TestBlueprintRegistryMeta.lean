@@ -14,7 +14,7 @@ structure CuratedTestBlueprintMeta where
   category : String
   summary : String
   tags : Array String
-  kind : String
+  kind : String := "curated_doc"
 deriving Lean.ToJson
 
 def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
@@ -24,7 +24,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Imports"
     summary := "Filled placeholders retain their body targets and separate statement/proof source provenance."
     tags := #["imports", "preview", "sources"]
-    kind := "curated_doc"
   },
   {
     slug := "imported-late-attachments"
@@ -32,7 +31,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Imports"
     summary := "Compiled chapters resolve later dependencies, metadata, and Lean associations."
     tags := #["imports", "render-model", "preview"]
-    kind := "curated_doc"
   },
   {
     slug := "imported-literate-attachments"
@@ -40,7 +38,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Imports"
     summary := "Distinct code panels and previews attached to a shared informal label."
     tags := #["imports", "literate", "preview"]
-    kind := "curated_doc"
   },
   {
     slug := "hover-link"
@@ -48,7 +45,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Preview"
     summary := "Inline reference and bibliography hover coverage."
     tags := #["hover", "inline", "citation"]
-    kind := "curated_doc"
   },
   {
     slug := "hover-uses-dedup"
@@ -56,7 +52,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Preview"
     summary := "Repeated uses-links against the same target without duplicate templates."
     tags := #["hover", "inline", "uses"]
-    kind := "curated_doc"
   },
   {
     slug := "hover-cite-only"
@@ -64,7 +59,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Preview"
     summary := "Bibliography-only inline hover coverage."
     tags := #["hover", "inline", "citation"]
-    kind := "curated_doc"
   },
   {
     slug := "widget-preview"
@@ -72,7 +66,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Preview"
     summary := "Preview-side TeX prelude and math rendering checks."
     tags := #["preview", "tex"]
-    kind := "curated_doc"
   },
   {
     slug := "rust-inline-preview"
@@ -80,7 +73,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Code"
     summary := "Inline Rust attachment rendering with simple syntax coloring."
     tags := #["rust", "inline", "code"]
-    kind := "curated_doc"
   },
   {
     slug := "external-markup-source"
@@ -88,7 +80,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Preview"
     summary := "Guided Markdown and TeX source-migration examples for native and bodyless nodes."
     tags := #["external", "markup", "source", "markdown", "tex", "lean", "bodyless"]
-    kind := "curated_doc"
   },
   {
     slug := "metadata-panel"
@@ -96,7 +87,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Metadata"
     summary := "Owner, tags, effort, priority, and PR metadata rendering."
     tags := #["metadata", "summary"]
-    kind := "curated_doc"
   },
   -- Conflicting imported batches are rejection tests, not renderable projects.
   {
@@ -105,7 +95,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Imports"
     summary := "Imported preview bodies and cross-module preview source coverage."
     tags := #["imports", "preview", "providers"]
-    kind := "curated_doc"
   },
   {
     slug := "lean-auto-deps"
@@ -113,7 +102,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Relationships"
     summary := "Lean declaration dependency inference with generated graph and summary output."
     tags := #["lean", "relationships", "automatic"]
-    kind := "curated_doc"
   },
   {
     slug := "blueprint-grafts"
@@ -121,7 +109,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Preview"
     summary := "Manual Blueprint node grafts and side-by-side presentation."
     tags := #["preview", "graft", "manual"]
-    kind := "curated_doc"
   },
   {
     slug := "state-showcase"
@@ -129,7 +116,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Graph"
     summary := "Complete graph-state matrix with graph and summary pages."
     tags := #["graph", "summary", "state"]
-    kind := "curated_doc"
   },
   {
     slug := "external-summary-links"
@@ -137,7 +123,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Summary"
     summary := "Summary links for external Lean declarations."
     tags := #["summary", "external", "lean"]
-    kind := "curated_doc"
   },
   {
     slug := "summary-blockers"
@@ -145,7 +130,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Summary"
     summary := "Missing declarations and incomplete Lean declarations in summary views."
     tags := #["summary", "lean", "blockers"]
-    kind := "curated_doc"
   },
   {
     slug := "summary-triage"
@@ -153,7 +137,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Summary"
     summary := "Summary rollups by owner, tags, parent, and triage metadata."
     tags := #["summary", "metadata", "triage"]
-    kind := "curated_doc"
   },
   {
     slug := "preview-wiring"
@@ -161,7 +144,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Runtime"
     summary := "Core graph and summary preview runtime wiring."
     tags := #["preview", "runtime", "graph", "summary"]
-    kind := "curated_doc"
   },
   {
     slug := "used-by-preview"
@@ -169,7 +151,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Relationships"
     summary := "Used-by chips and preview panel behavior."
     tags := #["relationships", "used-by", "preview"]
-    kind := "curated_doc"
   },
   {
     slug := "used-by-single-preview"
@@ -177,7 +158,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Relationships"
     summary := "Single reverse-dependency used-by rendering."
     tags := #["relationships", "used-by"]
-    kind := "curated_doc"
   },
   {
     slug := "lean-status-chip"
@@ -185,7 +165,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Summary"
     summary := "Lean status chip rendering for proved, sorry, axiom, and absent code."
     tags := #["summary", "status", "lean"]
-    kind := "curated_doc"
   },
   {
     slug := "lean-code-link-preview"
@@ -193,7 +172,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Preview"
     summary := "Inline Lean code preview links inside the summary."
     tags := #["preview", "inline", "lean"]
-    kind := "curated_doc"
   },
   {
     slug := "group-preview"
@@ -201,7 +179,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Relationships"
     summary := "Declared group chips and group preview panel interactions."
     tags := #["relationships", "group", "preview"]
-    kind := "curated_doc"
   },
   {
     slug := "missing-group-preview"
@@ -209,7 +186,6 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Relationships"
     summary := "Fallback behavior for undeclared groups."
     tags := #["relationships", "group", "fallback"]
-    kind := "curated_doc"
   },
   {
     slug := "single-declared-group"
@@ -217,11 +193,7 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
     category := "Relationships"
     summary := "Declared group with only one member."
     tags := #["relationships", "group"]
-    kind := "curated_doc"
   }
 ]
-
-def findCuratedTestBlueprintMeta? (slug : String) : Option CuratedTestBlueprintMeta :=
-  curatedTestBlueprintMetas.find? (·.slug == slug)
 
 end Verso.VersoBlueprintTests.TestBlueprintRegistryMeta

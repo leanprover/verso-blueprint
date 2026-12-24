@@ -237,8 +237,8 @@ Keep the two artifact families distinct:
   ids, branches, baseline Lean/`verso` refs, backport policy, `deploy_pages`)
   and `tests/harness/projects.json` (project ids, git refs, `publish_reference`,
   and exact `reference_toolchain` overrides).
-- **Test blueprints:** local rendering/browser fixtures declared in
-  `tests/VersoBlueprintTests/TestBlueprintRegistry.lean` (curated docs) and
+- **Test blueprints:** local rendering/browser fixtures declared by
+  `#test_blueprint` in individual Lean tests (curated docs) and
   `tests/harness/test_blueprints.json` (standalone packages:
   `preview_runtime_showcase`, `visual_inspection`).
 
@@ -322,8 +322,26 @@ python3 -m scripts.blueprint_reference_harness prune
 python3 -m scripts.blueprint_test_blueprints list-json   # standalone fixtures only (no Lean)
 ```
 
-Full generation validates the Lean `TestBlueprintRegistry` once before
-rendering curated and standalone fixtures under `_out/.../test-blueprints/index.html`.
+For a curated site, add its catalog entry in
+[`TestBlueprintRegistryMeta.lean`](../tests/VersoBlueprintTests/TestBlueprintRegistryMeta.lean).
+Mark the point in its test source where the document has all its declarations
+and associations. Later declarations can change dependencies and completion.
+
+```lean
+#test_blueprint "hover-link" hoverLinkDoc.toPart
+```
+
+Import the owner in
+[`TestBlueprintRegistryCoverage.lean`](../tests/VersoBlueprintTests/TestBlueprintRegistryCoverage.lean).
+`lake test` checks that every slug has exactly one marker and one catalog
+entry. Ordinary elaboration records the marker without generating its site.
+
+`generate-test-blueprints.sh` replaces the former `blueprint-test-docs`
+executable for rendering. It checks the catalog, groups the selected slugs
+by owner and runs `lake lean` once per selected source. A selected marker
+passes a fresh typed model directly to the site renderer. The harness stages
+all requested curated sites until their files finish elaborating successfully.
+The combined index is under `_out/.../test-blueprints/index.html`.
 
 ## Output Layout
 

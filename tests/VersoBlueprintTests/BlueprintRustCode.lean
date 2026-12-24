@@ -57,8 +57,8 @@ pub const RETRIES: u32 = 3;
 ```
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def rustCatalogDocBlueprint : Informal.BlueprintDocument := .capture rustCatalogDoc.toPart
+#test_blueprint "rust-inline-preview"
+  rustCatalogDoc.toPart
 
 #docs (Genre.Manual) rustInvalidDoc "Rust Invalid Doc" :=
 :::::::
@@ -124,8 +124,6 @@ def step(n: int) -> int:
     return n + 1
 ```
 :::::::
-
-def multiLanguageForeignDocBlueprint : Informal.BlueprintDocument := .capture multiLanguageForeignDoc.toPart
 
 /--
 error: Foreign code block '(key := ...)' requires '(context := ...)'
