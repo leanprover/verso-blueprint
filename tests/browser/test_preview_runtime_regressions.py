@@ -11,6 +11,7 @@ from support import (
     open_source_popup,
     preview_body_texts,
     record_runtime_errors,
+    reveal_summary_trigger,
     wait_for_blueprint_render_api,
 )
 
@@ -24,6 +25,15 @@ def preview_store_script(body: str) -> str:
             new URL("-verso-data/Commands/preview-runtime-render.mjs", document.baseURI).href
         );
     """ + body)
+
+
+def hover_summary_preview(page: Page, key: str) -> Locator:
+    page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+    trigger = page.locator(f'.bp_summary_preview_wrap_active[data-bp-preview-key="{key}"]').first
+    reveal_summary_trigger(trigger).hover()
+    # Only first interaction mounts the VIR controller and binds the descriptor.
+    page.locator(".bp_summary[data-bp-template-preview-bound='1']").wait_for(timeout=5000)
+    return page.locator(".bp_summary_preview_panel:not([hidden])").first
 
 
 def require_box(locator: Locator):
@@ -607,14 +617,12 @@ class TestPreviewRuntimeRegressions:
         page.goto(f"{server}/Blueprint-Summary/")
 
         page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
-        page.locator("details").evaluate_all("els => els.forEach(el => { el.open = true; })")
 
         trigger = page.locator(
             '.bp_summary_decl_list .bp_inline_preview_ref[data-bp-preview-key^="Informal.LeanCodePreview"]'
         ).first
         expect(trigger).to_have_count(1)
-        trigger.scroll_into_view_if_needed()
-        trigger.hover()
+        reveal_summary_trigger(trigger).hover()
 
         panel = page.locator("#bp-inline-preview-panel")
         body = panel.locator(".bp_preview_panel_body")
@@ -645,21 +653,7 @@ class TestPreviewRuntimeRegressions:
     ):
         errors = record_runtime_errors(page)
         page.goto(f"{server}/Blueprint-Summary/")
-        wait_for_blueprint_render_api(page)
-        page.locator(".bp_summary[data-bp-template-preview-bound='1']").wait_for()
-
-        page.locator("details").evaluate_all("els => els.forEach(el => { el.open = true; })")
-
-        trigger = page.locator(
-            '.bp_summary_item_head '
-            '.bp_summary_preview_wrap_active'
-            '[data-bp-preview-key="externalMarkup:custom_client_external_markdown"]'
-        ).first
-        expect(trigger).to_have_count(1)
-        trigger.scroll_into_view_if_needed()
-        trigger.hover()
-
-        panel = page.locator(".bp_summary_preview_panel:not([hidden])").first
+        panel = hover_summary_preview(page, "externalMarkup:custom_client_external_markdown")
         expect(panel).to_be_visible()
         expect(panel.locator(".bp_preview_panel_title")).to_have_text(
             "custom_client_external_markdown"
@@ -676,21 +670,7 @@ class TestPreviewRuntimeRegressions:
     ):
         errors = record_runtime_errors(page)
         page.goto(f"{server}/Blueprint-Summary/")
-        wait_for_blueprint_render_api(page)
-        page.locator(".bp_summary[data-bp-template-preview-bound='1']").wait_for()
-
-        page.locator("details").evaluate_all("els => els.forEach(el => { el.open = true; })")
-
-        trigger = page.locator(
-            '.bp_summary_item_head '
-            '.bp_summary_preview_wrap_active'
-            '[data-bp-preview-key="preview_base--statement"]'
-        ).first
-        expect(trigger).to_have_count(1)
-        trigger.scroll_into_view_if_needed()
-        trigger.hover()
-
-        panel = page.locator(".bp_summary_preview_panel:not([hidden])").first
+        panel = hover_summary_preview(page, "preview_base--statement")
         expect(panel).to_be_visible()
         expect(panel.locator(".bp_preview_panel_title")).to_have_text("Definition 1.1")
 
@@ -1958,17 +1938,7 @@ class TestPreviewRuntimeRegressions:
         held = []
         page.route("**/-verso-data/blueprint-html-cache.json", lambda route: held.append(route))
         page.goto(f"{server}/Blueprint-Summary/")
-        wait_for_blueprint_render_api(page)
-        page.locator(".bp_summary[data-bp-template-preview-bound='1']").wait_for()
-        page.locator("details").evaluate_all("els => els.forEach(el => { el.open = true; })")
-
-        trigger = page.locator(
-            '.bp_summary_item_head '
-            '.bp_summary_preview_wrap_active'
-            '[data-bp-preview-key="externalMarkup:custom_client_external_markdown"]'
-        ).first
-        trigger.scroll_into_view_if_needed()
-        trigger.hover()
+        hover_summary_preview(page, "externalMarkup:custom_client_external_markdown")
         for _ in range(50):
             if held:
                 break
@@ -2080,14 +2050,7 @@ class TestPreviewRuntimeRegressions:
         page.keyboard.press("Escape")
 
         page.goto(f"{server}/Blueprint-Summary/")
-        page.locator(".bp_summary[data-bp-template-preview-bound='1']").wait_for()
-        page.locator("details").evaluate_all("els => els.forEach(el => { el.open = true; })")
-        trigger = page.locator(
-            '.bp_summary_preview_wrap_active[data-bp-preview-key="nested_inner--statement"]'
-        ).first
-        trigger.scroll_into_view_if_needed()
-        trigger.hover()
-        template_panel = page.locator(".bp_summary_preview_panel:not([hidden])").first
+        template_panel = hover_summary_preview(page, "nested_inner--statement")
         expect(template_panel.locator(".bp_preview_panel_body")).to_contain_text(
             "Nested inner preview definition."
         )

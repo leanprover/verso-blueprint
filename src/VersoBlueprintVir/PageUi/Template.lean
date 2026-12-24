@@ -134,7 +134,7 @@ def bindTemplatePreviewRoot
     (typed : TypedPreviews) (tracker : PlacementTracker) (registry : DismissRegistry)
     (scope : DomScope) (root : Element) : DomM Bool := do
   let bridge := typed.bridge
-  if (← getAttr root "data-bp-template-preview-vir-bound") == "1" then
+  if (← getAttr root "data-bp-template-preview-bound") == "1" then
     return false
   let templateSelector ← readTemplateAttr root "template-selector" ""
   let triggerSelector ← readTemplateAttr root "trigger-selector" ""
@@ -209,10 +209,8 @@ def bindTemplatePreviewRoot
       ctx.hidePanel
     finally
       panel.remove
-      removeAttr root "data-bp-template-preview-vir-bound"
       removeAttr root "data-bp-template-preview-bound"
 
-  setAttr root "data-bp-template-preview-vir-bound" "1"
   setAttr root "data-bp-template-preview-bound" "1"
   return true
 
