@@ -187,6 +187,7 @@ private def renderManualGraftNode
           body
           codeBodies
           codeData := withFacetExternalChecks codeData resolved.data.codeData
+          links := .of state id preview.label preview.facet
           openWork := .of state path id preview.label preview.facet
         }
         pure <| Informal.Graft.renderNodeWithContent

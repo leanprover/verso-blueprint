@@ -9,6 +9,7 @@ module
 public import VersoBlueprint.Commands.Graph.Data
 public import VersoBlueprint.Commands.Summary.Sections
 public import VersoBlueprint.ExternalRefSnapshot.Data
+public import VersoBlueprint.Informal.CardLinks
 public import VersoBlueprint.Informal.OpenWork
 public import VersoBlueprint.Math.Data
 public import VersoBlueprint.Realizations.Assessment
@@ -57,7 +58,9 @@ def RenderModel.install (model : RenderModel) (state : TraverseState) : Traverse
   let state := TraversalIndex.RenderOverviews.saveData state `summary model.summary
   let state := TraversalIndex.RenderOverviews.saveData state `completion model.summary.completion
   let state := TraversalIndex.RenderOverviews.saveData state `frontier model.frontier
-  let state := OpenWork.install state model.frontier
+  let index := RealizationDisplay.Index.ofRecords model.frontier.toRecords
+  let state := OpenWork.install state index model.frontier
+  let state := CardLinks.install state index
   TraversalIndex.RenderOverviews.saveData state `realizationDocuments model.realizationDocuments
 
 /-- Use Verso's initialization boundary for HTML, TeX and previews. -/

@@ -29,8 +29,8 @@ open Realizations.Assessment.Completion
 namespace OpenWork
 
 /-- Store each node's rows once, so that no card decodes the project's frontier. -/
-def install (state : TraverseState) (frontier : Frontier.Snapshot) : TraverseState :=
-  let index := RealizationDisplay.Index.ofRecords frontier.toRecords
+def install (state : TraverseState) (index : RealizationDisplay.Index)
+    (frontier : Frontier.Snapshot) : TraverseState :=
   (outstandingByNode frontier).fold (init := state) fun state label items =>
     TraversalIndex.OpenWork.saveData state label (index.openItems items)
 
@@ -59,13 +59,15 @@ structure CardList where
   /-- Relative to the site root, as pages have a `<base>`. -/
   href : String := ""
 
-/-- The list's address follows its card's, so it is as stable as the card's own link. -/
+/-- The start of every address on a card, as stable as the card's own link. -/
+def cardAddress (state : TraverseState) (id : Verso.Multi.InternalId) : String :=
+  match state.externalTags[id]? with
+  | some link => link.htmlId.toString
+  | none => s!"bp-card-{(toJson id).compress}"
+
 def CardList.of (state : TraverseState) (path : Verso.Multi.Path) (id : Verso.Multi.InternalId)
     (label : Name) (facet : PreviewCache.Facet) : CardList :=
-  let card := match state.externalTags[id]? with
-    | some link => link.htmlId.toString
-    | none => s!"bp-card-{(toJson id).compress}"
-  let htmlId := s!"{card}--open-work"
+  let htmlId := s!"{cardAddress state id}--open-work"
   { items := forCard state label facet, htmlId, href := path.relativeLink (htmlId := some htmlId) }
 
 def CardList.link? (list : CardList) : Option CodeSummary.OpenWorkLink :=

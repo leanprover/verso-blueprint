@@ -233,15 +233,18 @@ run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
   unless route.action == .createTarget proof && route.path.isEmpty do
     throw <| IO.userError "The requested proof must be reachable at its own key before a witness exists"
 
-  -- Each card lists the shared review and links to it. The context shows no list, and
-  -- nothing is left for the summary.
+  -- Both cards show the link and list its review under the same name, and the mark links
+  -- to that list. The context shows neither, and nothing is left for the summary.
   let html ← IO.FS.readFile (output / "html-multi" / "index.html")
   let occurrences (text : String) := (html.splitOn text).length - 1
-  let reviewRow := "Correspondence port: A → B"
-  unless occurrences "class=\"bp_open_work\"" == 2 && occurrences reviewRow == 2 &&
+  let title := "Correspondence port: A → B"
+  let linkLine := s!"<span class=\"bp_card_link_title\">{title}</span>"
+  let workRow := s!"<span class=\"bp_open_work_name\">{title}: </span>"
+  unless occurrences "class=\"bp_card_links\"" == 2 && occurrences linkLine == 2 &&
+      occurrences "class=\"bp_open_work\"" == 2 && occurrences workRow == 2 && occurrences title == 4 &&
       occurrences "Review of fidelity by Alice" == 0 &&
       occurrences "--open-work\"" == 4 && occurrences "Requested proof:" == 1 do
-    throw <| IO.userError s!"Wrong open work on the port's cards: {occurrences "class=\"bp_open_work\""} lists, {occurrences reviewRow} reviews, {occurrences "--open-work\""} addresses"
+    throw <| IO.userError s!"Wrong open work on the port's cards: {occurrences "class=\"bp_open_work\""} lists, {occurrences linkLine} links, {occurrences workRow} reviews, {occurrences "--open-work\""} addresses"
 
   let summaryPage (site : System.FilePath) := IO.FS.readFile (site / "html-multi" / "Blueprint-Summary" / "index.html")
   if (← summaryPage output).contains "Open work without a card" then
@@ -258,7 +261,7 @@ run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
   let some rest := ((← summaryPage cfg.destination).splitOn "Open work without a card (2)")[1]?
     | throw <| IO.userError "The summary must list the two requests that no card shows"
   unless !html.contains "class=\"bp_open_work\"" && rest.contains "A, B</code>" &&
-      rest.contains reviewRow && rest.contains "A</code>" && rest.contains "Requested proof:" do
+      rest.contains title && rest.contains "A</code>" && rest.contains "Requested proof:" do
     throw <| IO.userError "The summary must name the nodes of the work it lists"
 
   -- Publish the source page alone. Neither the context nor the target has

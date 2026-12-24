@@ -10,6 +10,7 @@ public import Verso.Output.Html
 public import VersoBlueprint.Informal.Block.RelatedPanel
 public import VersoBlueprint.Informal.Block.Render
 public import VersoBlueprint.Informal.CodeSummary
+public import VersoBlueprint.Informal.CardLinks
 public import VersoBlueprint.Informal.OpenWork
 public import VersoBlueprint.PreviewManifest
 public import VersoBlueprint.PreviewManifest.RelatedPanel
@@ -87,7 +88,8 @@ structure RenderedContent where
   codeBodies : Array Html := #[]
   /-- Facts about the included code bodies; heading facts come from the project entry. -/
   codeData : Informal.BlockCodeData := {}
-  /-- The card's open work. Slides leave it empty: a slide shows the mark only. -/
+  /-- The card's links. Slides leave them and the open work empty: a slide shows the mark only. -/
+  links : Informal.CardLinks.CardList := {}
   openWork : Informal.OpenWork.CardList := {}
 
 private def renderRelatedPanel
@@ -223,7 +225,7 @@ def renderWithRenderedContent
         (sourceRefs := entry.sources)
         (sourceDocuments := cfg.sourceDocuments)
         (folded := blockData.foldInformalShell)
-      content := #[content.body, content.openWork.render]
+      content := #[content.body, content.links.render, content.openWork.render]
       companionPanels := #[codePanel]
       wrapperClass? := some cfg.wrapperClass
       showHeader := opts.showHeader
