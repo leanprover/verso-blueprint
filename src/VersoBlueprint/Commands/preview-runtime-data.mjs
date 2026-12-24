@@ -1,5 +1,5 @@
 import { dataUrl as coreDataUrl, htmlCacheUrl as coreHtmlCacheUrl, manifestUrl as coreManifestUrl } from "../blueprint-preview-core.mjs";
-import { escapeHtml, failureMessage, previewDebug } from "./preview-runtime-base.mjs";
+import { failureMessage, previewDebug } from "./preview-runtime-base.mjs";
 import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
 
   function createBlueprintStore(fields) {
@@ -45,28 +45,20 @@ import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
       return response.json();
     }
 
-    // Manifest/cache status, loading, and diagnostics.
+    // Manifest and fragment transport.
 
     const manifestStore = createBlueprintStore({
       url: coreManifestUrl(dataBaseUrl),
       decode: decodeBlueprintManifestFile,
       debugLabel: "manifest.loadFailed",
-      consoleLabel: "Blueprint manifest",
-      unavailableTitle: "Preview manifest unavailable.",
-      requiredFilename: "blueprint-manifest.json",
-      missingTitle: "Preview entry missing from manifest.",
-      missingReadyText: "The site emitted a Blueprint manifest, but this preview key was not present."
+      consoleLabel: "Blueprint manifest"
     });
 
     const htmlStore = createBlueprintStore({
       url: coreHtmlCacheUrl(dataBaseUrl),
       decode: data => ({previews: decodeBlueprintHtmlCache(data)}),
       debugLabel: "htmlCache.loadFailed",
-      consoleLabel: "Blueprint HTML cache",
-      unavailableTitle: "Preview HTML cache unavailable.",
-      requiredFilename: "blueprint-html-cache.json",
-      missingTitle: "Preview entry missing from HTML cache.",
-      missingReadyText: "The site emitted a rendered-fragment cache, but this preview key was not present."
+      consoleLabel: "Blueprint HTML cache"
     });
 
     function readStatus(store) {
@@ -75,44 +67,6 @@ import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
 
     function readManifestTexPrelude() {
       return manifestStore.decodedFile?.texPrelude ?? null;
-    }
-
-    function diagnosticHtml(store, previewKey) {
-      const status = readStatus(store);
-      const trimmedKey = typeof previewKey === "string" ? previewKey.trim() : "";
-      const keyHtml = trimmedKey ? "<code>" + escapeHtml(trimmedKey) + "</code>" : "this preview";
-      if (status.state === "error") {
-        const errorHtml = status.lastError
-          ? "<p>Last load error: <code>" + escapeHtml(status.lastError) + "</code></p>"
-          : "";
-        return (
-          "<div class=\"bp_html_cache_preview_notice\">" +
-          "<p><strong>" + store.unavailableTitle + "</strong></p>" +
-          "<p>Blueprint previews require <code>-verso-data/" + store.requiredFilename + "</code>. " +
-          "Rebuild the site or retry after the current build finishes.</p>" +
-          "<p>Requested preview: " + keyHtml + "</p>" +
-          errorHtml +
-          "</div>"
-        );
-      }
-      if (status.state === "ready" && trimmedKey) {
-        return (
-          "<div class=\"bp_html_cache_preview_notice\">" +
-          "<p><strong>" + store.missingTitle + "</strong></p>" +
-          "<p>Requested preview: " + keyHtml + "</p>" +
-          "<p>" + store.missingReadyText + "</p>" +
-          "</div>"
-        );
-      }
-      return "";
-    }
-
-    function manifestDiagnosticHtml(previewKey) {
-      return diagnosticHtml(manifestStore, previewKey);
-    }
-
-    function htmlCacheDiagnosticHtml(previewKey) {
-      return diagnosticHtml(htmlStore, previewKey);
     }
 
     // Share an in-flight request. Publish only a fully decoded file and
@@ -182,8 +136,6 @@ import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
       readManifestStatus: () => ({ ...readStatus(manifestStore) }),
       readHtmlCacheStatus: () => ({ ...readStatus(htmlStore) }),
       readManifestTexPrelude,
-      manifestDiagnosticHtml,
-      htmlCacheDiagnosticHtml,
       loadManifest: () => loadStore(manifestStore),
       resolveLabel,
       loadManifestEntry: key => loadEntry(manifestStore, key),

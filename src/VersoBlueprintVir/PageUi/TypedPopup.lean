@@ -140,7 +140,7 @@ private def loadedRows? (items : Array Panel) (results : Array Js.Any) :
   for item in items do
     let .inl item := item | do
       let some result := results[next]? | return none
-      let html ← jsStringField result "html"
+      let html ← jsStringFieldD result "html" ""
       if html.isEmpty then return none
       rows := rows.push (.inlineCode (.inr html))
       next := next + 1
@@ -228,6 +228,20 @@ private def unavailablePreviewHtml (lookupKey : String) : String :=
   previewMessageHtml "error" "Preview unavailable"
     s!"The preview of {lookupKey} could not be loaded. Refresh the page, or rebuild the site if this persists."
 
+/-- The host supplies transport state. Show missing entries separately from
+load failures, keeping all provider text inside the escaped message renderer. -/
+private def storeDiagnostic (store key : String) (status : Js.Any) : DomM String := do
+  match ← jsStringField status "state" with
+  | "ready" =>
+    return previewMessageHtml "error" s!"Preview entry missing from {store}."
+      s!"The site has no entry for {key}."
+  | "error" =>
+    let error ← jsStringField status "lastError"
+    let detail := s!"Could not load {key}. Retry or rebuild the site."
+    return previewMessageHtml "error" s!"Preview {store} unavailable."
+      (if error.isEmpty then detail else s!"{detail} {error}")
+  | _ => return unavailablePreviewHtml key
+
 /-- Share the page bridge and cache Cast renderers for one fixed portal target.
 Surfaces without a portal share the page's default renderers. -/
 structure TypedPreviews where
@@ -266,7 +280,7 @@ def TypedPreviews.resolve
     (onFulfilled := fun entry => do
       if !(← isCurrent) then return ()
       if !(← jsIsPresent entry) then
-        return ← showHtml (← JsValue.toString (← bridge.manifestDiagnosticHtml.call key)) ""
+        return ← showHtml (← storeDiagnostic "manifest" lookupKey (← bridge.readManifestStatus.call)) ""
       let title := Informal.BrowserString.trim (← jsStringField entry "title")
       let render (view : CastRenderState → Lean.Vir.React.ReactM Lean.Vir.React.Node) : DomM Unit := do
         if !(← isCurrent) then return ()
@@ -291,13 +305,14 @@ def TypedPreviews.resolve
       discard <| bridge.onSettled (← bridge.loadFragment.call key)
         (onFulfilled := fun result => do
           if !(← isCurrent) then return ()
-          let html ← jsStringField result "html"
+          let html ← jsStringFieldD result "html" ""
           if !html.isEmpty then return ← showHtml html title
-          if (← jsBoolField result "missing") && (← Manifest.readEntryKind? entry) == some .externalMarkup then
+          let status ← bridge.readHtmlCacheStatus.call
+          if (← jsStringField status "state") == "ready" && (← Manifest.readEntryKind? entry) == some .externalMarkup then
             if !showBodyless then return ()
             return ← showHtml (previewMessageHtml "info" "Preview body unavailable."
               s!"No preview body was generated for {lookupKey}.") title
-          showHtml (← jsStringField result "diagnosticHtml") title)
+          showHtml (← storeDiagnostic "HTML cache" lookupKey status) title)
         (onRejected := fun _ => showHtml "" title))
     (onRejected := fun _ => showHtml "" "")
 

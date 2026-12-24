@@ -1,4 +1,4 @@
-  // Runtime-local diagnostics and fragment helpers.
+  // Runtime-local diagnostics.
 
   // VIR can rethrow any JavaScript value. Reading a message or coercing a
   // foreign object can itself throw. Failure views always need nonempty text.
@@ -30,23 +30,4 @@
     try {
       console.log("[bp-preview]", eventName, payload || {});
     } catch (_err) {}
-  }
-
-  export function readHtml(entry) {
-    if (typeof entry === "string") {
-      return entry;
-    }
-    if (entry && typeof entry === "object" && typeof entry.html === "string") {
-      return entry.html;
-    }
-    return "";
-  }
-
-  export function escapeHtml(text) {
-    return String(text || "")
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;")
-      .replaceAll('"', "&quot;")
-      .replaceAll("'", "&#39;");
   }

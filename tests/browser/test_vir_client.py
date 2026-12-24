@@ -123,7 +123,8 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
             promise.then = (...args) => chain = Promise.prototype.then.call(promise, ...args);
             const controller = program.call('VersoBlueprint.PageUi.mountPage', {
                 loadManifestEntry: () => stage === 'manifest' ? promise : Promise.resolve({title: 'Example'}),
-                manifestDiagnosticHtml() { reads++; return 'missing'; },
+                readManifestStatus() { reads++; return {state: 'ready'}; },
+                readHtmlCacheStatus() { throw Error('unexpected fragment miss'); },
                 loadFragment: () => promise,
                 manifestEntry() { throw Error('unexpected group lookup'); },
                 ensureReactHost() { throw Error('unexpected React host load'); },
@@ -165,12 +166,13 @@ def test_vir_selector_is_lazy_shared_and_disposed(page, vir_client_site):
     # No example script: exercise the normal renderer without eager startup.
     page.goto(f"{vir_client_site}/client.json")
     native = page.evaluate("""async () => {
-        const { resolveBlueprintPreview } = await import('./-verso-data/Commands/preview-runtime-render.mjs');
-        const native = {key: 'native--statement', label: 'native', targetKind: 'block', defaultPreview: true};
-        window.renderNative = () => resolveBlueprintPreview(native.key, {
-            loadManifestEntry() { throw Error('fragment transport repeated the manifest lookup'); },
-            loadHtmlCacheEntry: async () => ({html: '<p>Native body</p>'}),
-        });
+        const { createBlueprintDataApi } = await import('./-verso-data/Commands/preview-runtime-data.mjs');
+        const key = 'native--statement';
+        const api = createBlueprintDataApi({fetchJson(url) {
+            if (!url.endsWith('blueprint-html-cache.json')) throw Error('unexpected manifest lookup');
+            return {entries: [{key, html: '<p>Native body</p>'}]};
+        }});
+        window.renderNative = () => api.loadHtmlCacheEntry(key);
         return (await window.renderNative()).html;
     }""")
     assert native == "<p>Native body</p>"
@@ -1024,8 +1026,9 @@ def test_surface_retries_manifest_only_on_new_demand(page, vir_client_site):
         const text = () => panel.querySelector('.bp_preview_panel_body').textContent;
         await show(key);
         const failed = text();
-        await show('absent');
+        await show('absent<b>key</b>');
         const missing = text();
+        if (!panel.querySelector('[data-bp-preview-message="error"]')) throw Error('missing error notice');
         const beforeHit = [...calls];
         await show(key);
         return {failed, missing, beforeHit, calls, body: text()};
@@ -1033,6 +1036,7 @@ def test_surface_retries_manifest_only_on_new_demand(page, vir_client_site):
     assert "Preview manifest unavailable" in result["failed"]
     assert "unavailable <b>temporarily</b>" in result["failed"]
     assert "Preview entry missing from manifest" in result["missing"]
+    assert "absent<b>key</b>" in result["missing"]
     assert result["beforeHit"] == ["manifest", "manifest"]
     assert result["calls"] == ["manifest", "manifest", "fragment"]
     assert result["body"] == "Native body"

@@ -7,7 +7,6 @@ import {
 } from "../src/VersoBlueprint/Commands/preview-runtime-chunks.mjs";
 import { createPagePreview } from "../src/VersoBlueprint/Commands/preview-runtime-api.mjs";
 import { decodeBlueprintHtmlCache } from "../src/VersoBlueprint/Commands/preview-runtime-data.mjs";
-import { resolveBlueprintPreview } from "../src/VersoBlueprint/Commands/preview-runtime-render.mjs";
 
 test("normalizeChunkLocator rejects invalid and path-traversal locators", () => {
   assert.equal(normalizeChunkLocator(null), null);
@@ -285,11 +284,11 @@ test("an in-flight preview keeps its site's manifest and body together", async (
   };
   const page = createPagePreview(options);
   await page.dataApi.loadManifest();
-  const pending = resolveBlueprintPreview(key, page.dataApi);
+  const pending = page.dataApi.loadHtmlCacheEntry(key);
   options.fetchJson = url => url.endsWith("manifest.json") ? second.manifest : second.cache;
   const other = createPagePreview(options);
-  const sameRequest = resolveBlueprintPreview(key, page.dataApi);
-  assert.equal((await resolveBlueprintPreview(key, other.dataApi)).html, "<p>second</p>");
+  const sameRequest = page.dataApi.loadHtmlCacheEntry(key);
+  assert.equal((await other.dataApi.loadHtmlCacheEntry(key)).html, "<p>second</p>");
   finishBody(first.cache);
   assert.equal((await pending).html, "<p>first</p>");
   assert.equal((await sameRequest).html, "<p>first</p>");
