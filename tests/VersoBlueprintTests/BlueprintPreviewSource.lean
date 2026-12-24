@@ -59,9 +59,11 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
     let (_out, st) ← renderManualDocHtmlStringAndState extension_impls%
       Verso.VersoBlueprintTests.BlueprintPreviewSource.Provider.proofFallbackPreviewSourceDoc
+      (model := model)
     let label := Name.mkSimple "preview.proof_fallback"
     let entry? := Informal.PreviewSource.traversalEntry? st label
     let lookupKey? := Informal.PreviewSource.traversalLookupKey? st label
@@ -76,9 +78,11 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
     let (_out, st) ← renderManualDocHtmlStringAndState extension_impls%
       Verso.VersoBlueprintTests.BlueprintPreviewSource.Provider.proofFallbackPreviewSourceDoc
+      (model := model)
     let label := Name.mkSimple "preview.proof_fallback"
     let proofKey := PreviewCache.proofKey label
     let decoded := Informal.TraversalIndex.TraversalPreviews.entries st
@@ -98,9 +102,11 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
     let (_out, st) ← renderManualDocHtmlStringAndState extension_impls%
       Verso.VersoBlueprintTests.BlueprintPreviewSource.Provider.proofFallbackPreviewSourceDoc
+      (model := model)
     let label := Name.mkSimple "preview.proof_fallback"
     let statementKey := PreviewCache.statementKey label
     let proofKey := PreviewCache.proofKey label
@@ -125,9 +131,11 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
     let (_out, st) ← renderManualDocHtmlStringAndState extension_impls%
       Verso.VersoBlueprintTests.BlueprintPreviewSource.Provider.proofFallbackPreviewSourceDoc
+      (model := model)
     let label := Name.mkSimple "preview.missing"
     let statementKey := PreviewCache.statementKey label
     let semantic : Informal.Graph.GraphModel := {
@@ -151,9 +159,11 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
     let (_out, st) ← renderManualDocHtmlStringAndState extension_impls%
       Verso.VersoBlueprintTests.BlueprintPreviewSource.Provider.proofFallbackPreviewSourceDoc
+      (model := model)
     let label := Name.mkSimple "preview.unknown"
     let semantic : Informal.Graph.GraphModel := {
       nodes := #[{
@@ -178,9 +188,11 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
     let (_out, st) ← renderManualDocHtmlStringAndState extension_impls%
       Verso.VersoBlueprintTests.BlueprintPreviewSource.Provider.externalMarkupPreviewSourceDoc
+      (model := model)
     let label := Name.mkSimple "preview.external_bodyless"
     let statementKey := PreviewCache.statementKey label
     let semantic : Informal.Graph.GraphModel := {
@@ -203,9 +215,11 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
     let (_out, st) ← renderManualDocHtmlStringAndState extension_impls%
       Verso.VersoBlueprintTests.BlueprintPreviewSource.Provider.externalMarkupGraphPreviewSourceDoc
+      (model := model)
     let label := Name.mkSimple "preview.external_graph_bodyless"
     let externalKey := Informal.PreviewSource.externalMarkupKey label
     let files ← Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ())

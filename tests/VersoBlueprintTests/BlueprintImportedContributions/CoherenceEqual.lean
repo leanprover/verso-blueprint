@@ -28,20 +28,20 @@ open Lean Informal Verso.Genre
 {blueprint_graph}
 :::::::
 
-def coherenceEqualBlueprint : BlueprintDocument := .capture coherenceEqualDoc.toPart
-
-#eval show IO Unit from do
-  let model := coherenceEqualBlueprint.model
-  let some rendered := model.nodes.find? (·.label == `coherent_equal)
-    | throw <| IO.userError "Capture omitted the selected node"
-  let some graphNode := model.graph.nodes.find? (·.label == `coherent_equal)
-    | throw <| IO.userError "Graph omitted the selected node"
-  let some summaryItem := model.summary.pendingInformalEntries.find? (·.label == `coherent_equal)
-    | throw <| IO.userError "Summary omitted the selected formalization"
-  unless model.summary.totalEntries == 1 && graphNode.kind == some .definition &&
-      rendered.priority == some "high" &&
-      rendered.externalRefs.any (·.canonical == `CoherenceEqualA.declaration) &&
-      rendered.externalRefs.any (·.canonical == `CoherenceEqualB.declaration) &&
-      summaryItem.leanObjects.contains `CoherenceEqualA.declaration &&
-      summaryItem.leanObjects.contains `CoherenceEqualB.declaration do
-    throw <| IO.userError "Capture, graph, and summary lost accepted selected associations"
+#eval show Lean.Elab.Term.TermElabM Unit from do
+  let model ← Informal.captureRenderModel
+  liftM (m := IO) <| (do
+    let some rendered := model.nodes.find? (·.label == `coherent_equal)
+      | throw <| IO.userError "Capture omitted the selected node"
+    let some graphNode := model.graph.nodes.find? (·.label == `coherent_equal)
+      | throw <| IO.userError "Graph omitted the selected node"
+    let some summaryItem := model.summary.pendingInformalEntries.find? (·.label == `coherent_equal)
+      | throw <| IO.userError "Summary omitted the selected formalization"
+    unless model.summary.totalEntries == 1 && graphNode.kind == some .definition &&
+        rendered.priority == some "high" &&
+        rendered.externalRefs.any (·.canonical == `CoherenceEqualA.declaration) &&
+        rendered.externalRefs.any (·.canonical == `CoherenceEqualB.declaration) &&
+        summaryItem.leanObjects.contains `CoherenceEqualA.declaration &&
+        summaryItem.leanObjects.contains `CoherenceEqualB.declaration do
+      throw <| IO.userError "Capture, graph, and summary lost accepted selected associations"
+    : IO Unit)

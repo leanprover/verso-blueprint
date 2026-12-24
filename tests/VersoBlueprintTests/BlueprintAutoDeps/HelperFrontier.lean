@@ -195,8 +195,8 @@ theorem afterAssociation : lateHelper := True.intro
 private def impls : Genre.Manual.ExtensionImpls := extension_impls%
 
 -- Check the projection boundary, not merely the elaboration-time environment.
-#eval show IO Unit from do
-  let files ← buildManualPreviewDataFiles impls helpersDoc
+#eval withCapturedModel fun model => do
+  let files ← buildManualPreviewDataFiles impls helpersDoc (model := model)
   for text in #["auto.frontier.attribute", "auto.frontier.external", "auto.frontier.inline",
       "auto.frontier.persisted"] do
     let some entry := files.manifest.previews.find? (fun entry =>

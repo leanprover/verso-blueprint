@@ -69,8 +69,9 @@ Base statement for graph preview mode option coverage.
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (out, st) ← renderManualDocHtmlStringAndState manualImpls previewWiringDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let (out, st) ← renderManualDocHtmlStringAndState manualImpls previewWiringDoc (model := model)
     let graphJs? := findGraphPreviewJs? st
     pure (
       -- The runtime builds the graph's panels from the shared shell.
@@ -112,8 +113,9 @@ Base statement for graph preview mode option coverage.
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (out, _) ← renderManualDocHtmlStringAndState manualImpls hoverPreviewGraphDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let (out, _) ← renderManualDocHtmlStringAndState manualImpls hoverPreviewGraphDoc (model := model)
     pure (
       hasSubstr out "data-bp-graph-default-preview-mode=\"hover\"" &&
       hasSubstr out "data-bp-graph-default-preview-placement=\"docked\"" &&
@@ -130,8 +132,9 @@ Base statement for graph preview mode option coverage.
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (out, _) ← renderManualDocHtmlStringAndState manualImpls anchoredHoverPreviewGraphDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let (out, _) ← renderManualDocHtmlStringAndState manualImpls anchoredHoverPreviewGraphDoc (model := model)
     pure (
       hasSubstr out "data-bp-graph-default-preview-mode=\"hover\"" &&
       hasSubstr out "data-bp-graph-default-preview-placement=\"anchored\""
@@ -140,8 +143,9 @@ Base statement for graph preview mode option coverage.
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (out, _) ← renderManualDocHtmlStringAndState manualImpls optionHoverPreviewGraphDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let (out, _) ← renderManualDocHtmlStringAndState manualImpls optionHoverPreviewGraphDoc (model := model)
     pure (
       hasSubstr out "data-bp-graph-default-preview-mode=\"hover\"" &&
       hasSubstr out "data-bp-graph-default-preview-placement=\"docked\""
@@ -150,8 +154,9 @@ Base statement for graph preview mode option coverage.
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (out, _) ← renderManualDocHtmlStringAndState manualImpls lrDirectionGraphDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let (out, _) ← renderManualDocHtmlStringAndState manualImpls lrDirectionGraphDoc (model := model)
     pure (
       hasSubstr out "data-bp-graph-direction=\"LR\"" &&
       hasSubstr out "data-bp-graph-pack=\"false\"" &&
@@ -167,8 +172,9 @@ Base statement for graph preview mode option coverage.
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (_, state) ← renderManualDocHtmlStringAndState manualImpls previewWiringDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let (_, state) ← renderManualDocHtmlStringAndState manualImpls previewWiringDoc (model := model)
     let malformedKey := "graph:malformed"
     let state :=
       Informal.TraversalIndex.Graphs.saveId state malformedKey default

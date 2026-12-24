@@ -68,8 +68,6 @@ lemma unit_cor: "unit_step (unit_step x) = Suc (Suc x)" by (simp add: unit_id)
 
 @[blueprint "unit.placed.probe"] def placedProbeWitness : Nat := 7
 
-private def codeOnlyPlacedModel : Informal.RenderModel := blueprint_render_model%
-
 #docs (Genre.Manual) placedOriginDoc "Placed Origin Fixture" :=
 :::::::
 ::::definition "unit.placed.probe"
@@ -93,13 +91,11 @@ Reference to {lspRef "placed-ref" (context := "isabelle")}[`placed_step`].
 Following reference {lspRef "placed-later-use" (context := "isabelle")}[`placed_step`].
 :::::::
 
-private def localIsabelleModel : Informal.RenderModel := blueprint_render_model%
-
 private def assertTrue (label : String) (cond : Bool) : IO Unit := do
   unless cond do
     throw <| IO.userError s!"assertion failed: {label}"
 
-private def runChecks : IO Unit := do
+private def runChecks (codeOnlyPlacedModel localIsabelleModel : Informal.RenderModel) : IO Unit := do
   -- 1. Collect requests from the locally elaborated Isabelle fixture using verified package srcDir.
   -- (Upstream `sanitizeDiagnosticText` and `IsabelleSessionConfig` unit matrices live in `rosetta`.)
   let srcDirs ← defaultReplaySourceDirs #["tests"]
@@ -716,7 +712,25 @@ private def runChecks : IO Unit := do
   finally
     try IO.FS.removeDirAll tmpDir catch _ => pure ()
 
-#eval runChecks
+#eval show Lean.Elab.Term.TermElabM Unit from do
+  let localIsabelleModel ← Informal.captureRenderModel
+  let probeLabel := Lean.Name.mkSimple "unit.placed.probe"
+  -- Capture the code-only model at the end of the file with the prose source removed
+  -- from `unit.placed.probe`; only the unused `initialCount` field differs (6 vs 0)
+  -- relative to an earlier mid-file capture.
+  let codeOnlyPlacedModel ← Lean.withoutModifyingEnv do
+    Lean.modifyEnv fun env =>
+      Informal.Environment.informalExt.modifyState env fun st =>
+        match st.inventory.get? probeLabel with
+        | some node =>
+          let sources := node.sources.filter fun s =>
+            match s.payload with
+            | .prose _ => false
+            | _ => true
+          { st with inventory := st.inventory.insert probeLabel { node with sources } }
+        | none => st
+    Informal.captureRenderModel
+  runChecks codeOnlyPlacedModel localIsabelleModel
 
 private partial def collectCustomHovers (infoState : Lean.Elab.InfoState) :
     Lean.Elab.InfoTree → Array (Nat × String) → Array (Nat × String)

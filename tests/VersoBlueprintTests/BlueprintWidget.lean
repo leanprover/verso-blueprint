@@ -1455,9 +1455,9 @@ Prose proof: the default preview falls back to the proof facet.
 private partial def partBlocks (part : Doc.Part Genre.Manual) : Array (Doc.Block Genre.Manual) :=
   part.content ++ part.subParts.foldl (init := #[]) fun acc child => acc ++ partBlocks child
 
-private def projectFiles (graphs : Array (Doc.VersoDoc Genre.Manual))
+private def projectFiles (model : Informal.RenderModel)
+    (graphs : Array (Doc.VersoDoc Genre.Manual))
     (selections : Array (Array Name) := #[]) : IO PreviewManifest.Files := do
-  let model : Informal.RenderModel := blueprint_render_model%
   let impls := model.withExtensions extension_impls%
   let blocks := graphs.foldl (init := partBlocks projectCatalogDoc.toPart) fun acc doc =>
     acc ++ partBlocks doc.toPart
@@ -1525,7 +1525,7 @@ private def checkSharedDestination (file : PreviewManifest.File) (encoded : Stri
       "A reference did not resolve the current destination title"
 
 -- Failures are collected, so one run reports every divergence.
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let failures ← IO.mkRef (#[] : Array String)
   let check (ok : Bool) (msg : String) : IO Unit := unless ok do failures.modify (·.push msg)
   let offsite := Name.mkSimple "widget.project.offsite"
@@ -1536,8 +1536,8 @@ private def checkSharedDestination (file : PreviewManifest.File) (encoded : Stri
   let base := Name.mkSimple "widget.project.base"
   let tmpDir ← IO.FS.createTempDir
   try
-    let generated ← projectFiles #[]
-    let sites := #[generated] ++ (← #[#[projectGraphA], #[projectGraphA, projectGraphB]].mapM projectFiles)
+    let generated ← projectFiles model #[]
+    let sites := #[generated] ++ (← #[#[projectGraphA], #[projectGraphA, projectGraphB]].mapM (projectFiles model))
     -- Generation only advertises usable defaults, including a code-only node without prose,
     -- so the reader can trust `defaultPreview` without re-checking the cache.
     let index := PreviewManifest.PreviewArtifactIndex.ofFiles generated
@@ -1627,11 +1627,11 @@ private def checkSharedDestination (file : PreviewManifest.File) (encoded : Stri
 A graph block selects project labels; it cannot add nodes or change dependencies.
 `none` shows the whole project, `some #[]` an empty graph. -/
 
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let label := Name.mkSimple
   let (base, thm, ghost) := (label "widget.project.base", label "widget.project.thm", label "widget.project.ghost")
-  let plain := (← projectFiles #[]).manifest
-  let site ← projectFiles #[projectGraphA] #[#[base, thm], #[], #[thm, ghost]]
+  let plain := (← projectFiles model #[]).manifest
+  let site ← projectFiles model #[projectGraphA] #[#[base, thm], #[], #[thm, ghost]]
   let selected := site.manifest
   let json {α} [ToJson α] (a : α) := (toJson a).compress
   -- The catalog and the widget's project do not depend on selections.
@@ -1664,7 +1664,7 @@ A graph block selects project labels; it cannot add nodes or change dependencies
   -- an unknown label, or a captured node without a rendered occurrence.
   for missing in #[label "widget.project.nope", label "widget.project.offsite"] do
     let failure ← try
-        discard <| projectFiles #[] #[#[thm, missing]]
+        discard <| projectFiles model #[] #[#[thm, missing]]
         pure none
       catch err => pure (some err.toString)
     ensure (failure.any fun msg => msg.contains "project graph does not show" && msg.contains missing.toString)

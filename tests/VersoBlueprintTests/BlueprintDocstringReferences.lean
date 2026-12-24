@@ -80,9 +80,10 @@ private def manualImpls : ExtensionImpls := extension_impls%
 -- Both placement surfaces resolve forward references through ordinary traversal.
 /-- info: true -/
 #guard_msgs in
-#eval show IO Bool from do
+#eval show Lean.Elab.Term.TermElabM Bool from do
+  let model ← Informal.captureRenderModel
   for doc in #[includedDoc, placedDoc] do
-    let (html, state) ← renderManualDocHtmlStringAndState manualImpls doc
+    let (html, state) ← renderManualDocHtmlStringAndState manualImpls doc (model := model)
     let some source := Informal.TraversalIndex.Nodes.renderedData? state (Name.mkSimple "attr.doc.source")
       | return false
     let some target := Informal.TraversalIndex.Nodes.renderedData? state (Name.mkSimple "attr.doc.target")
@@ -118,8 +119,9 @@ private def manualImpls : ExtensionImpls := extension_impls%
 -- so downstream manifest consumers see the same semantics as the Manual page.
 /-- info: true -/
 #guard_msgs in
-#eval show IO Bool from do
-  let files ← buildManualPreviewDataFiles manualImpls includedDoc
+#eval show Lean.Elab.Term.TermElabM Bool from do
+  let model ← Informal.captureRenderModel
+  let files ← buildManualPreviewDataFiles manualImpls includedDoc (model := model)
   let key := Informal.PreviewCache.statementKey (Name.mkSimple "attr.doc.source")
   let some entry := files.manifest.previews.find? (·.key == key) | return false
   let some html := (← previewBodyHtml? files key) | return false

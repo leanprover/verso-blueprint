@@ -33,8 +33,8 @@ run_cmd liftTermElabM do
 {blueprint_summary}
 :::::::
 
-#eval show IO Unit from do
-  let html ← renderManualDocHtmlString extension_impls% coverageDoc
+#eval withCapturedModel fun model => do
+  let html ← renderManualDocHtmlString extension_impls% coverageDoc (model := model)
   unless hasSubstr html "Missing informal coverage (3)" &&
       hasSubstr html "dependencyOnly" do
     throw <| IO.userError "Rendered summary omitted missing informal coverage"

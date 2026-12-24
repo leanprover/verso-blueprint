@@ -272,11 +272,11 @@ run_cmd liftTermElabM do
     ensurePreviewSelection two (.ok wrong) (some (.statement, markdownMarker))
 
 private def impls : Manual.ExtensionImpls := extension_impls%
-private def model : RenderModel := blueprint_render_model%
 
 /-- info: true -/
 #guard_msgs in
-#eval show IO Bool from do
+#eval show Lean.Elab.Term.TermElabM Bool from do
+  let model ← Informal.captureRenderModel
   let html ← renderManualDocHtmlString impls ExternalDocstringFixture.chapter (model := model)
   let files ← buildManualPreviewDataFiles impls ExternalDocstringFixture.chapter (model := model)
   let preview (label : Name) := previewBodyHtml? files (PreviewCache.statementKey label)
@@ -411,11 +411,10 @@ Manual override for inherited docstring.
 :::
 :::::::
 
-private def modelAfterOverride : RenderModel := blueprint_render_model%
-
 /-- info: true -/
 #guard_msgs in
-#eval show IO Bool from do
+#eval show Lean.Elab.Term.TermElabM Bool from do
+  let modelAfterOverride ← Informal.captureRenderModel
   let label := Name.mkSimple "external.docstring.inheritedWithOwnComment"
   let rejectedText := "An own body that is overridden by inheritance."
   let manualText := "Manual override for inherited docstring."

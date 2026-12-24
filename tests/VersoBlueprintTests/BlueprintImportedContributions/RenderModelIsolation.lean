@@ -17,29 +17,28 @@ A theorem belonging to this document.
 {blueprint_summary}
 :::::::
 
-def isolatedBlueprint : BlueprintDocument := .capture isolatedDocument.toPart
-
 -- A registry or wrapper may import other projects after this document was captured.
-@[blueprint "unrelated_theorem"] theorem unrelatedTheorem : True := trivial
-
-#eval show IO Unit from do
-  let current : RenderModel := blueprint_render_model%
-  unless isolatedBlueprint.model.summary.totalEntries == 1 && current.summary.totalEntries == 2 do
-    throw <| IO.userError "A captured project followed the caller's unrelated environment"
+run_cmd do
+  let isolatedModel ← Lean.Elab.Command.liftTermElabM Informal.captureRenderModel
+  let declName := Lean.mkIdent `unrelatedTheorem
+  Lean.Elab.Command.elabCommand (← `(@[blueprint "unrelated_theorem"] theorem $declName : True := trivial))
+  let current ← Lean.Elab.Command.liftTermElabM Informal.captureRenderModel
+  unless isolatedModel.summary.totalEntries == 1 && current.summary.totalEntries == 2 do
+    throwError "A captured project followed the caller's unrelated environment"
   let html ← renderManualDocHtmlString extension_impls% isolatedDocument
-    (model := isolatedBlueprint.model)
+    (model := isolatedModel)
   unless !hasSubstr html "unrelatedTheorem" do
-    throw <| IO.userError "An isolated summary acquired an unrelated declaration"
+    throwError "An isolated summary acquired an unrelated declaration"
 
   let state := current.install (Verso.Genre.Manual.TraverseState.initialize {})
   let request : Commands.SummaryBlockData := { showDebugDiagnostics := true }
   let .ok data := request.resolve state
-    | throw <| IO.userError "Missing project summary"
+    | throwError "Missing project summary"
   unless data.showDebugDiagnostics && data.totalEntries == 2 do
-    throw <| IO.userError "Shared summary resolution lost occurrence-specific diagnostic visibility"
+    throwError "Shared summary resolution lost occurrence-specific diagnostic visibility"
   let custom : Commands.SummaryBlockData := { summary := some { totalEntries := 17 } }
   unless (custom.resolve state).toOption.any (·.totalEntries == 17) do
-    throw <| IO.userError "The project summary replaced an explicitly supplied summary"
+    throwError "The project summary replaced an explicitly supplied summary"
 
   let errors ← IO.mkRef (#[] : Array String)
   let missing : BlockOccurrence := { label := `unregistered, count := 1 }
@@ -47,7 +46,7 @@ def isolatedBlueprint : BlueprintDocument := .capture isolatedDocument.toPart
     #[.other (Block.informal missing) #[]]
     (current.withExtensions extension_impls%) (fun message => errors.modify (·.push message))
   unless (← errors.get).any (·.contains "Unknown Blueprint label") do
-    throw <| IO.userError "Traversal silently accepted a reference outside its rendering context"
+    throwError "Traversal silently accepted a reference outside its rendering context"
 
 -- Explicit models can be built outside elaboration and still acquire traversal anchors.
 #eval show IO Unit from do
@@ -69,13 +68,12 @@ def isolatedBlueprint : BlueprintDocument := .capture isolatedDocument.toPart
     throw <| IO.userError "A synthetic rendering model lost its body or metadata"
 
 -- Captured nodes without a rendered target do not acquire graph membership or numbering.
-#eval show IO Unit from do
-  let model : RenderModel := blueprint_render_model%
+#eval withCapturedModel fun model => do
   let initialized := model.install (Verso.Genre.Manual.TraverseState.initialize {})
   let beforeTraversal ← IO.ofExcept <| GraphApi.finishData initialized "before-traversal" model.graph {}
   unless beforeTraversal.nodes.isEmpty do
     throw <| IO.userError "Captured nodes counted as rendered graph nodes"
-  let (blocks, _) ← traverseManualDocBlocksAndState extension_impls% isolatedDocument
+  let (blocks, _) ← traverseManualDocBlocksAndState extension_impls% isolatedDocument (model := model)
   let graph : Doc.Block Manual := .other (Commands.Block.graph {}) #[]
   let (_, state) ← traverseManualBlocks (blocks ++ #[graph, graph]) (model.withExtensions extension_impls%)
   let cached := TraversalIndex.Graphs.entries state

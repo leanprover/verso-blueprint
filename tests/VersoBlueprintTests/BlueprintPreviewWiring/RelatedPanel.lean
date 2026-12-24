@@ -264,8 +264,9 @@ private def cachedStatement
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (out, st) ← renderManualDocHtmlStringAndState manualImpls usedByPreviewDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let (out, st) ← renderManualDocHtmlStringAndState manualImpls usedByPreviewDoc (model := model)
     let relationJs? := findRelationPanelJs? st
     pure (
       hasSubstr out "used by 2" &&
@@ -301,8 +302,9 @@ private def cachedStatement
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let out ← renderManualDocHtmlString manualImpls usedBySinglePreviewDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let out ← renderManualDocHtmlString manualImpls usedBySinglePreviewDoc (model := model)
     pure (
       hasSubstr out "uses 1" &&
       hasSubstr out "uses 0" &&
@@ -323,8 +325,9 @@ private def cachedStatement
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (out, st) ← renderManualDocHtmlStringAndState manualImpls usesPreviewDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let (out, st) ← renderManualDocHtmlStringAndState manualImpls usesPreviewDoc (model := model)
     let relationJs? := findRelationPanelJs? st
     pure (
       hasSubstr out "uses 2" &&
@@ -352,8 +355,9 @@ private def cachedStatement
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (out, st) ← renderManualDocHtmlStringAndState manualImpls groupPreviewDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let (out, st) ← renderManualDocHtmlStringAndState manualImpls groupPreviewDoc (model := model)
     let relationJs? := findRelationPanelJs? st
     pure (
       hasSubstr out "class=\"bp_extra_slot bp_extra_slot_group\"" &&
@@ -374,8 +378,9 @@ private def cachedStatement
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let out ← renderManualDocHtmlString manualImpls missingGroupPreviewDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let out ← renderManualDocHtmlString manualImpls missingGroupPreviewDoc (model := model)
     pure (
       hasSubstr out "bp_relation_chip_warn" &&
       hasSubstr out "data-bp-relation-note=" &&
@@ -385,8 +390,9 @@ private def cachedStatement
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let out ← renderManualDocHtmlString manualImpls singleDeclaredGroupDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let out ← renderManualDocHtmlString manualImpls singleDeclaredGroupDoc (model := model)
     pure (
       !hasSubstr out "class=\"bp_extra_slot bp_extra_slot_group\"" &&
       !hasSubstr out "bp_relation_chip_warn" &&

@@ -30,12 +30,12 @@ private def impls : ExtensionImpls := extension_impls%
 :::::::
 
 -- Selection is exact-module contribution, while rendering uses the merged node.
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   for doc in #[contributorA, contributorB] do
-    let html ← renderManualDocHtmlString impls doc
+    let html ← renderManualDocHtmlString impls doc (model := model)
     unless hasSubstr html "docstringAttachmentA" && hasSubstr html "docstringAttachmentB" do
       throw <| IO.userError "Module inclusion lost a sibling's contribution"
-  let html ← renderManualDocHtmlString impls contributorB
+  let html ← renderManualDocHtmlString impls contributorB (model := model)
   unless !hasSubstr html "docstringAuthoredAttachment" do
     throw <| IO.userError "Module inclusion selected another module's distinct label"
 
@@ -61,13 +61,13 @@ private def combine (docs : Array (Doc.VersoDoc Genre.Manual)) : Doc.VersoDoc Ge
 
 -- The advertised declaration link must name exactly one emitted row, including
 -- compact-first placement. A compact-only document must not advertise a code row.
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let label := Name.mkSimple "attr.exported.theorem"
   let decl := ``BlueprintAttribute.Provider.exportedTheorem
   for doc in #[BlueprintAttributeRendering.placedAttributeDoc,
       BlueprintAttributeRendering.includedAttributeModuleDoc,
       combine #[folded, expanded], combine #[compact, expanded]] do
-    let (html, state) ← renderManualDocHtmlStringAndState impls doc
+    let (html, state) ← renderManualDocHtmlStringAndState impls doc (model := model)
     let some href := Resolve.resolveInformalDeclHref? state label decl
       | throw <| IO.userError "Missing declaration destination"
     let fragment := (href.splitOn "#").getLast!
@@ -75,7 +75,7 @@ private def combine (docs : Array (Doc.VersoDoc Genre.Manual)) : Doc.VersoDoc Ge
       throw <| IO.userError s!"Declaration destination is missing or duplicated: {href}"
     let rows := (html.splitOn "bp_external_decl_item").length
     unless rows > 1 do throw <| IO.userError "Destination has no rendered code"
-  let (_, state) ← renderManualDocHtmlStringAndState impls compact
+  let (_, state) ← renderManualDocHtmlStringAndState impls compact (model := model)
   unless (Resolve.resolveRenderedExternalDeclHref? state label decl).isNone do
     throw <| IO.userError "Compact placement advertised code it does not render"
   let some entry := TraversalIndex.TraversalPreviews.entry? state (PreviewCache.key label .statement)
@@ -85,10 +85,10 @@ private def combine (docs : Array (Doc.VersoDoc Genre.Manual)) : Doc.VersoDoc Ge
 
 -- Each occurrence honors its own setting. The selected facet supplies the
 -- exported default, independently of the second occurrence's override.
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   for (docs, defaultFold) in #[(#[folded, expanded], true), (#[expanded, folded], false)] do
     let doc := combine docs
-    let (html, state) ← renderManualDocHtmlStringAndState impls doc
+    let (html, state) ← renderManualDocHtmlStringAndState impls doc (model := model)
     unless countSubstr html "class=\"bp_code_block bp_code_panel\"" == 2 &&
         countSubstr html "open=\"open\"" == 1 do
       throw <| IO.userError "Repeated placements lost occurrence-local folding"
@@ -124,10 +124,10 @@ Proof with its own folded presentation.
 {blueprint_node "presentation.facets" (facet := "proof")}
 :::::::
 
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   for docs in #[#[statement, proof, proofGraft], #[proof, statement, proofGraft]] do
     let doc := combine docs
-    let (html, state) ← renderManualDocHtmlStringAndState impls doc
+    let (html, state) ← renderManualDocHtmlStringAndState impls doc (model := model)
     unless !hasSubstr html "open=\"open\"" do
       throw <| IO.userError "Direct proof and proof graft disagree on folding"
     let files ← PreviewManifest.buildPreviewDataFiles impls (fun e => throw <| IO.userError e)
@@ -143,11 +143,11 @@ Proof with its own folded presentation.
 -- These chapters were elaborated independently, not fabricated as completed
 -- occurrences. Reordering them or inserting an attribute placement cannot
 -- change their positive local counts.
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let a := BlueprintNumbering.ChapterA.chapter
   let b := BlueprintNumbering.ChapterB.chapter
   for docs in #[#[a, b], #[b, a], #[a, expanded, b], #[b, expanded, a]] do
-    let (_, state) ← renderManualDocHtmlStringAndState impls (combine docs)
+    let (_, state) ← renderManualDocHtmlStringAndState impls (combine docs) (model := model)
     for chapterName in #["A", "B"] do
       for (suffix, expected) in #[("first", 1), ("second", 2)] do
         let label := Name.mkSimple s!"local.{chapterName}.{suffix}"
@@ -157,7 +157,7 @@ Proof with its own folded presentation.
           throw <| IO.userError s!"Ordinary source-local count changed for {label}: {data.count}"
   let reordered := Doc.VersoDoc.mk
     (fun _ => { a.toPart with content := a.toPart.content.reverse }) "{}"
-  let (_, state) ← renderManualDocHtmlStringAndState impls reordered
+  let (_, state) ← renderManualDocHtmlStringAndState impls reordered (model := model)
   unless (TraversalIndex.Nodes.renderedData? state (Name.mkSimple "local.A.first")).map (·.count) == some 1 do
     throw <| IO.userError "Reordered authored blocks were renumbered"
 
@@ -172,13 +172,13 @@ By {uses "attr.exported.undocumented"}[code-only dependency].
 
 -- Reordering and generated insertion must also compose within ONE source.
 -- Exercise every permutation through real traversal, with and without insertion.
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let source := BlueprintAttributeRendering.interleavedLocalAttributePlacementDoc
   let content := source.toPart.content
   unless content.size == 3 do throw <| IO.userError "Unexpected interleaved fixture shape"
   let labels := #["attr.consumer.before.placement", "attr.exported.theorem",
     "attr.consumer.after.placement"].map Name.mkSimple
-  let (_, baseline) ← renderManualDocHtmlStringAndState impls source
+  let (_, baseline) ← renderManualDocHtmlStringAndState impls source (model := model)
   let sourcePaths := labels.map fun label =>
     (TraversalIndex.Nodes.renderedData? baseline label).bind (·.sourceLocation.location) |>.map (·.path)
   unless sourcePaths[0]!.isSome && sourcePaths.all (· == sourcePaths[0]!) do
@@ -187,7 +187,7 @@ By {uses "attr.exported.undocumented"}[code-only dependency].
       #[0, 2], #[2, 0]] do
     let doc := Doc.VersoDoc.mk
       (fun _ => { source.toPart with content := order.map (content[·]!) }) "{}"
-    let (_, state) ← renderManualDocHtmlStringAndState impls doc
+    let (_, state) ← renderManualDocHtmlStringAndState impls doc (model := model)
     let mut counts : Array Nat := #[]
     for i in order do
       let some data := TraversalIndex.Nodes.renderedData? state labels[i]!
@@ -211,12 +211,12 @@ private partial def proseParagraphs : Doc.Block Genre.Manual → Array (Doc.Bloc
 
 -- External witnesses change body selection, never the public statement key.
 -- Start from both real placement paths and exercise the persisted-data consumer.
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let label := Name.mkSimple "attr.exported.undocumented"
   let node := ({ label := label.toString } : Graft.BlueprintNodeConfig).toNode
   for doc in #[BlueprintAttributeRendering.placedAttributeDoc,
       BlueprintAttributeRendering.includedAttributeModuleDoc] do
-    let (blocks, baseline) ← traverseManualDocBlocksAndState impls (combine #[doc, codeOnlyReferences])
+    let (blocks, baseline) ← traverseManualDocBlocksAndState impls (combine #[doc, codeOnlyReferences]) (model := model)
     for witness in #[none,
         some ({ language := .markdown, slot := "statement", raw := "**Witness marker**" } : Data.ExternalMarkup),
         some { language := .tex, slot := "statement", raw := "Witness marker" },
@@ -335,8 +335,7 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
 :::
 :::::::
 
-#eval show IO Unit from IO.FS.withTempDir fun output => do
-  let model : RenderModel := blueprint_render_model%
+#eval withCapturedModel fun model => IO.FS.withTempDir fun output => do
   let config : RenderConfig := {
     features := {}
     destination := output
@@ -508,8 +507,7 @@ run_cmd liftTermElabM do
       context := doc.context
       body := .materialized #[] #[doc] }] }
 
-#eval show IO Unit from do
-  let model : RenderModel := blueprint_render_model%
+#eval withCapturedModel fun model => do
   let rows := model.frontier.realizations.filter (·.key.node == `same_body)
   let selected (origin role : Name) := do
     let some row := rows.find? (·.key == ⟨`same_body, origin, `verso, role⟩)

@@ -411,8 +411,9 @@ private def checkSpanValidation (name : String) (span : Informal.Source.Span)
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (html, st) ← renderManualDocHtmlStringAndState extension_impls% sourceProvenanceDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let (html, st) ← renderManualDocHtmlStringAndState extension_impls% sourceProvenanceDoc (model := model)
     let sourceDocument? := Informal.TraversalIndex.SourceDocuments.data? st "paper"
     let .ok (some sourcedLabelFacet) := RenderingResolution.facetByKey? st (PreviewCache.statementKey sourcedLabel)
       | return false
@@ -442,8 +443,9 @@ private def checkSpanValidation (name : String) (span : Informal.Source.Span)
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let files ← buildManualPreviewDataFiles extension_impls% sourceProvenanceDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let files ← buildManualPreviewDataFiles extension_impls% sourceProvenanceDoc (model := model)
     let entry? := files.manifest.previews.find? fun entry => entry.label == sourcedLabel
     let secondEntry? := files.manifest.previews.find? fun entry => entry.label == secondSourcedLabel
     let codeKey := Informal.TraversalIndex.LeanCodePreviews.lookupKey `Nat.add
@@ -477,10 +479,11 @@ private def checkSpanValidation (name : String) (span : Informal.Source.Span)
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
     let logged ← IO.mkRef #[]
     let _ ← traverseManualDocBlocksAndState extension_impls% conflictingSourceDocumentDoc
-      (fun message => logged.modify (·.push message))
+      (fun message => logged.modify (·.push message)) (model := model)
     let messages ← logged.get
     pure <|
       messages.any fun message =>
@@ -489,10 +492,11 @@ private def checkSpanValidation (name : String) (span : Informal.Source.Span)
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
     let logged ← IO.mkRef #[]
     let _files ← buildManualPreviewDataFiles extension_impls% missingSourceProvenanceDoc
-      (fun message => logged.modify (·.push message))
+      (fun message => logged.modify (·.push message)) (model := model)
     let messages ← logged.get
     pure <|
       messages.any fun message =>

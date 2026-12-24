@@ -452,9 +452,7 @@ Uses $\DeclSnipMacro$.
 
 end ManifestDoc
 
-def declSnippetManifestModel : Informal.RenderModel := blueprint_render_model%
-
-#eval show IO Unit from do
+#eval Verso.VersoBlueprintTests.Blueprint.Support.withCapturedModel fun declSnippetManifestModel => do
   let impls := declSnippetManifestModel.withExtensions extension_impls%
   let (_, state) ← Informal.traverseManualBlocks declSnippetManifestDoc.toPart.content impls
     (fun msg => throw <| IO.userError msg)

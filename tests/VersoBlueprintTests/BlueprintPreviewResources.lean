@@ -173,10 +173,8 @@ This semantic-only node must remain in the graph without a preview link.
 {blueprint_graph}
 :::::::
 
-private def model : RenderModel := blueprint_render_model%
-
 -- The render model transports one accepted capture to every node occurrence.
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let some node := model.nodes.find? (·.label == `resource_statement)
     | throw <| IO.userError "Render model omitted the captured resource node"
   let some assessment := node.assessment
@@ -205,7 +203,7 @@ private def readFiles (root : System.FilePath) : IO EmittedFiles := do
 -- Exercise actual generation rather than just comparing finalization wrappers.
 -- A probe inside the informal body renders once for its resource and once for its page.
 -- Export and post-render callbacks must reuse the prepared resources.
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let suffix ← IO.rand 0 1000000000000
   let root := (← IO.currentDir) / ".lake/build/tmp/preview-resources" / toString suffix
   IO.FS.createDirAll root
@@ -473,7 +471,7 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
 {blueprint_summary}
 :::::::
 
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let label := `blank_statement_with_proof
   let codeLabel := `blank_statement_with_code
   let statementKey := PreviewCache.statementKey label
@@ -484,7 +482,6 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
     traverse := fun _ _ _ => pure none
     toHtml := some fun _ _ _ _ _ => pure .empty
     toTeX := none }
-  let model : RenderModel := blueprint_render_model%
   let part := proofFallbackDoc.toPart
   let blocks := (part.content ++ part.subParts.flatMap (·.content)).map fun block => block.rewriteOther
     (fun go container contents => .other container (contents.map go))
@@ -795,9 +792,8 @@ Fourth emitter group member.
 :::
 :::::::
 
-#eval IO.FS.withTempDir fun root => do
+#eval withCapturedModel fun model => IO.FS.withTempDir fun root => do
   let impls : ExtensionImpls := extension_impls%
-  let model : RenderModel := blueprint_render_model%
   let part := groupEmitterDoc.toPart
   -- Two chips per chapter, all four together on the single page. The first
   -- chapter and single page also contain the member we later discard.

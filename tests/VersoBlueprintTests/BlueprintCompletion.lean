@@ -206,8 +206,9 @@ run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
 
 -- All three cards show the same correspondence. Only the two semantic
 -- endpoints can reach its review, and only A requests a proof.
-#eval show IO Unit from IO.FS.withTempDir fun output => do
-  let model : RenderModel := blueprint_render_model%
+#eval show Lean.Elab.Term.TermElabM Unit from do
+  let model ← Informal.captureRenderModel
+  liftM (m := IO) <| IO.FS.withTempDir fun output => do
   let config : RenderConfig := { destination := output, emitHtmlSingle := .no, features := {} }
   let (messages, code) ← IO.FS.withIsolatedStreams <|
     PreviewManifest.blueprintMainWithPreviewData book.toPart [] (by exact extension_impls%)

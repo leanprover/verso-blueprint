@@ -48,33 +48,33 @@ structure InlineIncompleteRecord where
 ```
 :::::::
 
-def statusCaptureBlueprint : BlueprintDocument := .capture statusCaptureDoc.toPart
-
-private def capturedStatus? (label : String) : Option ProvedStatus := do
-  let node ← statusCaptureBlueprint.model.nodes.find? (·.label == Name.mkSimple label)
+private def capturedStatus? (model : RenderModel) (label : String) : Option ProvedStatus := do
+  let node ← model.nodes.find? (·.label == Name.mkSimple label)
   let (_, status) ← node.statementExternalChecks[0]?
   status
 
-private def capturedAssessment? (label : String) : Option Validation.NodeAssessment := do
-  let node ← statusCaptureBlueprint.model.nodes.find? (·.label == Name.mkSimple label)
+private def capturedAssessment? (model : RenderModel) (label : String) : Option Validation.NodeAssessment := do
+  let node ← model.nodes.find? (·.label == Name.mkSimple label)
   node.assessment
 
 /-- info: true -/
 #guard_msgs in
-#eval
+#eval show Lean.Elab.Term.TermElabM Bool from do
+  let model ← Informal.captureRenderModel
   let statement : SorryInfo := { location := .statement, origin := .dependency }
   let proof : SorryInfo := { location := .proof }
   let inheritedProof : SorryInfo := { location := .proof, origin := .dependency }
-  capturedStatus? "sorry.capture.type-only" == some (.incomplete { knownSorry := #[statement] }) &&
-    capturedStatus? "sorry.capture.both" == some (.incomplete { knownSorry := #[statement, proof, inheritedProof] }) &&
-    capturedStatus? "sorry.capture.proof-only" == some (.incomplete { knownSorry := #[inheritedProof] }) &&
-    capturedStatus? "sorry.capture.complete" == some .proved &&
-    capturedStatus? "sorry.capture.external" == capturedStatus? "sorry.capture.both"
+  pure <|
+    capturedStatus? model "sorry.capture.type-only" == some (.incomplete { knownSorry := #[statement] }) &&
+      capturedStatus? model "sorry.capture.both" == some (.incomplete { knownSorry := #[statement, proof, inheritedProof] }) &&
+      capturedStatus? model "sorry.capture.proof-only" == some (.incomplete { knownSorry := #[inheritedProof] }) &&
+      capturedStatus? model "sorry.capture.complete" == some .proved &&
+      capturedStatus? model "sorry.capture.external" == capturedStatus? model "sorry.capture.both"
 
 /-- info: #[] -/
 #guard_msgs in
-#eval
-  let model := statusCaptureBlueprint.model
+#eval show Lean.Elab.Term.TermElabM (Array String) from do
+  let model ← Informal.captureRenderModel
   let stageMap := model.frontier.actionableStageMap
   let graphNode? (label : String) :=
     model.graph.nodes.find? (·.label == Name.mkSimple label)
@@ -99,7 +99,7 @@ private def capturedAssessment? (label : String) : Option Validation.NodeAssessm
     ("incomplete source declarations remain inventoried", model.summary.incompleteDecls > 5),
     ("fresh native summary retains inline record type hole", (summaryStatus "sorry.capture.inline-record").any
       (fun status => status.hasTypeGap && status.containsExplicitSorry)),
-    ("native proof completeness remains separate", (capturedAssessment? "sorry.capture.both").any fun assessment =>
+    ("native proof completeness remains separate", (capturedAssessment? model "sorry.capture.both").any fun assessment =>
       assessment.hasBodyRequirement && !assessment.isLocallyComplete)]
   pure <| checks.filterMap fun (name, ok) => if ok then none else some name
 
@@ -107,8 +107,9 @@ private def capturedAssessment? (label : String) : Option Validation.NodeAssessm
 -- later consumer whose neutral lookup contributes no additional evidence.
 /-- info: true -/
 #guard_msgs in
-#eval
-  match capturedStatus? "sorry.capture.both" with
+#eval show Lean.Elab.Term.TermElabM Bool from do
+  let model ← Informal.captureRenderModel
+  pure <| match capturedStatus? model "sorry.capture.both" with
   | none => false
   | some status =>
     let merged := status.mergeConservative .proved
