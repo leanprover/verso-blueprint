@@ -477,6 +477,14 @@ private def runPreparedGenerator
 
 private def serveScript : String := String.intercalate "\n" [
   "import functools, http.server, socketserver, sys",
+  "class PreviewHandler(http.server.SimpleHTTPRequestHandler):",
+  "    def send_head(self):",
+  "        # Last-Modified cannot distinguish two publications in the same second.",
+  "        del self.headers['If-Modified-Since']",
+  "        return super().send_head()",
+  "    def end_headers(self):",
+  "        self.send_header('Cache-Control', 'no-cache')",
+  "        super().end_headers()",
   "class ReusableTCPServer(socketserver.TCPServer):",
   "    allow_reuse_address = True",
   "mode = sys.argv[1]",
@@ -486,7 +494,7 @@ private def serveScript : String := String.intercalate "\n" [
   "ports = [requested] if mode == 'fixed' else [requested, 0]",
   "last_error = None",
   "for port in ports:",
-  "    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=directory)",
+  "    handler = functools.partial(PreviewHandler, directory=directory)",
   "    try:",
   "        with ReusableTCPServer((host, port), handler) as httpd:",
   "            actual = httpd.server_address[1]",
