@@ -157,13 +157,6 @@ private structure GeneratorContext where
   workspace : Lake.Workspace
   generatorFile : FilePath
 
-private def lineImportModule? (line : String) : Option String :=
-  let line := line.trimAscii.toString
-  if line.startsWith "import " then
-    firstToken? ((line.drop "import ".length).toString)
-  else
-    none
-
 private def docModule? (text : String) : Option String :=
   text.splitOn "\n" |>.findSome? fun line =>
     match line.splitOn "%doc " with
@@ -171,19 +164,20 @@ private def docModule? (text : String) : Option String :=
       firstToken? (after.replace ")" " ")
     | _ => none
 
-private def isBlueprintModuleImport (mod : String) : Bool :=
-  mod == "Blueprint" || mod.endsWith ".Blueprint"
-
-def topLevelBlueprintModuleFromSource? (text : String) : Option String :=
-  docModule? text <|>
-    (text.splitOn "\n" |>.filterMap lineImportModule? |>.find? isBlueprintModuleImport)
+def topLevelBlueprintModuleFromSource? (text : String) : IO (Option String) := do
+  if let some mod := docModule? text then return some mod
+  let .ok header ← (Lean.parseImports' text "<generator>").toBaseIO | return none
+  return header.imports.findSome? fun imp =>
+    match imp.module with
+    | .str _ "Blueprint" => some imp.module.toString
+    | _ => none
 
 private def topLevelBlueprintModule? (cwd generator : FilePath) : IO (Option String) := do
   if !(← (cwd / generator).pathExists) then
     pure none
   else
     let text ← IO.FS.readFile (cwd / generator)
-    pure (topLevelBlueprintModuleFromSource? text)
+    topLevelBlueprintModuleFromSource? text
 
 private def pathString (path : FilePath) : String :=
   path.toString

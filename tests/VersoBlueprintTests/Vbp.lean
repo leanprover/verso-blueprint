@@ -4091,17 +4091,24 @@ end TypedFrontier
       (VersoBlueprint.Vbp.querySelectorValueOptions "prose-backlog").isEmpty &&
       (VersoBlueprint.Vbp.querySelectorValueOptions "stats").isEmpty do
     throw <| IO.userError "Unexpected querySelectorValueOptions metadata"
-  -- `vbp discover` top-level module guess must handle bare `import Blueprint`,
-  -- qualified `import Pkg.Blueprint`, and `%doc ...` (with `%doc` taking precedence).
-  unless VersoBlueprint.Vbp.Main.topLevelBlueprintModuleFromSource?
-        "import VersoBlueprint\nimport Blueprint\ndef main := blueprintMain\n" == some "Blueprint" &&
-      VersoBlueprint.Vbp.Main.topLevelBlueprintModuleFromSource?
-        "import Foo.Blueprint\ndef main := blueprintMain\n" == some "Foo.Blueprint" &&
-      VersoBlueprint.Vbp.Main.topLevelBlueprintModuleFromSource?
-        "import Blueprint\ndef main := blueprintMain (%doc Custom.Manual)\n" == some "Custom.Manual" &&
-      VersoBlueprint.Vbp.Main.topLevelBlueprintModuleFromSource?
-        "import VersoBlueprint\ndef main := pure 0\n" == none do
-    throw <| IO.userError "Unexpected topLevelBlueprintModuleFromSource? results"
+  -- Prefer explicit %doc targets. Otherwise inspect only the generator's import header.
+  for (source, expected) in [
+      ("import VersoBlueprint\nimport Blueprint\ndef main := blueprintMain\n", some "Blueprint"),
+      ("import Foo.Blueprint\ndef main := blueprintMain\n", some "Foo.Blueprint"),
+      ("import Blueprint\ndef main := blueprintMain (%doc Custom.Manual)\n", some "Custom.Manual"),
+      ("import VersoBlueprint\ndef main := pure 0\n", none),
+      ("module\npublic import Foo.Blueprint", some "Foo.Blueprint"),
+      ("module\nmeta import all Bar.Blueprint", some "Bar.Blueprint"),
+      ("module\npublic meta import Blueprint", some "Blueprint"),
+      ("module\nimport all Pkg.Blueprint", some "Pkg.Blueprint"),
+      ("module\npublic import Pkg.Blueprint\ndef main := blueprintMain (%doc Custom.Manual)", some "Custom.Manual"),
+      ("/- old:\nimport Old.Blueprint\n-/\nimport New.Blueprint", some "New.Blueprint"),
+      ("import A\n/-- usage\nimport Doc.Blueprint\n-/\ndef x := 1", none),
+      ("import A import B.Blueprint", some "B.Blueprint"),
+      ("import A.Blueprint\nimport", none)] do
+    let actual ← VersoBlueprint.Vbp.Main.topLevelBlueprintModuleFromSource? source
+    unless actual == expected do
+      throw <| IO.userError s!"Expected {expected}, got {actual} for {source}"
   -- Missing `--site` diagnostics must not double `html-multi/html-multi` and must include
   -- the resolved absolute path for relative `--site` arguments, while a valid nested
   -- `html-multi/html-multi` output root (from `vbp build --output html-multi`) still resolves.
