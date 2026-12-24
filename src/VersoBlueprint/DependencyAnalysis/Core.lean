@@ -88,6 +88,17 @@ private def rootBodyConstants (env : Environment) (attachmentsFor : Name → Arr
       constants := constants ++ ctorInfo.type.getUsedConstants
   return constants
 
+/-- The memo is valid for exactly this environment and attachment lookup. -/
+private structure Search where
+  env : Environment
+  attachmentsFor : Name → Array RealizationBase
+  empty : IO.Ref (Std.HashSet Name)
+
+private def startSearch (env : Environment) (attachmentsFor : Name → Array RealizationBase) :
+    CoreM Search := do
+  -- Inspect locally available bodies even inside a public command.
+  return ⟨env.setExporting false, attachmentsFor, ← IO.mkRef {}⟩
+
 /--
 The Blueprint frontier of a declaration graph, following LeanArchitect's
 `CollectUsed` boundary: associated declarations and unassociated axioms are
@@ -97,43 +108,60 @@ The root is reserved to prevent self references crossing axes.
 Keep Lean's exact names throughout the walk. A macro helper and an unrelated
 labelled declaration can have the same spelling once macro scopes are erased.
 -/
-private def frontierAttachments
-    (env : Environment) (attachmentsFor : Name → Array RealizationBase)
+private def Search.frontierAttachments (search : Search)
     (root : Name) (seeds : Array Name) (expandHelpers : Bool) :
     CoreM (Array RealizationBase) := do
+  let empty ← search.empty.get
   let mut pending := seeds
-  let mut visited : NameSet := ({} : NameSet).insert root
+  let mut visited : Std.HashSet Name := ({} : Std.HashSet Name).insert root
   let mut attachments : Std.HashSet RealizationBase := {}
+  let mut parents : Std.HashMap Name (Array Name) := {}
+  let mut barriers := #[root]
   while !pending.isEmpty do
     Core.checkSystem "Blueprint dependency inference"
     let decl := pending.back!
     pending := pending.pop
-    if visited.contains decl then
-      continue
+    if empty.contains decl || visited.contains decl then continue
     visited := visited.insert decl
-    let associated := attachmentsFor decl
+    let associated := search.attachmentsFor decl
     if !associated.isEmpty then
-      for base in associated do
-        attachments := attachments.insert base
+      barriers := barriers.push decl
+      for base in associated do attachments := attachments.insert base
       continue
-    if !expandHelpers then
-      continue
-    match env.find? decl with
+    if !expandHelpers then continue
+    match search.env.find? decl with
     | none | some (.axiomInfo _) | some (.quotInfo _) => pure ()
     | some info =>
-      pending := pending ++ info.type.getUsedConstants ++ bodyConstants info
+      for child in info.type.getUsedConstants ++ bodyConstants info do
+        if empty.contains child then continue
+        -- A second path matters even if the forward search saw the child earlier.
+        parents := parents.alter child fun ps => some ((ps.getD #[]).push decl)
+        pending := pending.push child
+  if expandHelpers then
+    -- A path to the reserved root was cut short. It is just as inconclusive
+    -- for later searches as a path to an attachment, even through a cycle.
+    while !barriers.isEmpty do
+      Core.checkSystem "Blueprint dependency inference"
+      let decl := barriers.back!
+      barriers := barriers.pop
+      if !visited.contains decl then continue
+      visited := visited.erase decl
+      barriers := barriers ++ parents.getD decl #[]
+    unless visited.isEmpty do
+      search.empty.modify fun known => visited.fold (·.insert ·) known
   return canonical attachments.toArray
 
-/-- Infer references using the complete association index supplied by the caller. -/
+private def Search.infer (search : Search) (expandHelpers : Bool)
+    (decl : Name) (info : ConstantInfo) : CoreM DeclarationReferences := do
+  let walk := search.frontierAttachments decl
+  let type ← walk info.type.getUsedConstants expandHelpers
+  let body ← walk (rootBodyConstants search.env search.attachmentsFor info) expandHelpers
+  return { type, body }
+
+/-- Inspect one declaration independently of any inventory capture. -/
 def inferWith (env : Environment) (attachmentsFor : Name → Array RealizationBase)
     (expandHelpers : Bool) (decl : Name) (info : ConstantInfo) : CoreM DeclarationReferences := do
-  -- Inspect all bodies already available locally; do not depend on whether the
-  -- surrounding authoring command is public. This does not load private imports.
-  let env := env.setExporting false
-  let walk := frontierAttachments env attachmentsFor decl
-  let type ← walk info.type.getUsedConstants expandHelpers
-  let body ← walk (rootBodyConstants env attachmentsFor info) expandHelpers
-  return { type, body }
+  (← startSearch env attachmentsFor).infer expandHelpers decl info
 
 /-- Resolve exclusions at the same time and against the same associations as positive uses. -/
 private def resolveSpecExclusions (attachmentsFor : Name → Array RealizationBase)
@@ -151,13 +179,12 @@ private def resolveSpecExclusions (attachmentsFor : Name → Array RealizationBa
 /-- Attach each inferred use to the role that supplies its source content.
 Computational definitions have a type and an implementation. Proposition
 definitions supply both parts through their statement. -/
-private def inferDeclUsesFor (env : Environment)
-    (attachmentsFor : Name → Array RealizationBase)
+private def Search.inferDeclUsesFor (search : Search)
     (spec : SourceData.AutoDepSpec)
     (stmtExcl proofExcl : Array AuthoredTarget)
     (decl : SourceData.AutoDepDecl) (info : ConstantInfo) :
     CoreM (Array AuthoredUse) := do
-  let refs ← inferWith env attachmentsFor spec.expandHelpers decl.name info
+  let refs ← search.infer spec.expandHelpers decl.name info
   let mkUses (role : Name) (demand : UseDemand) (targets : Array RealizationBase) :=
     targets.filterMap fun target =>
       let use : AuthoredUse := {
@@ -171,20 +198,17 @@ private def inferDeclUsesFor (env : Environment)
 
 /-- Resolve all sites together. Only inferred edges are canonicalized. An exclusion
 belongs to the site that declared it, even when another site uses the same label. -/
-def resolveSpecs (env : Environment) (attachmentsFor : Name → Array RealizationBase)
-    (specs : Array SourceData.AutoDepSpec) :
+private def Search.resolve (search : Search) (specs : Array SourceData.AutoDepSpec) :
     CoreM (Array AuthoredUse × Array (RealizationKey × Context)) := do
-  -- Inspect local bodies even when called from a public `module` elaboration context.
-  let env := env.setExporting false
   let mut inferred := #[]
   let mut authored := #[]
   let mut planning := #[]
   for spec in specs do
     Core.checkSystem "Blueprint dependency inference"
-    let (stmtExcl, proofExcl) := resolveSpecExclusions attachmentsFor spec
+    let (stmtExcl, proofExcl) := resolveSpecExclusions search.attachmentsFor spec
     for decl in spec.decls do
-      if let some info := env.find? decl.name then
-        inferred := inferred ++ (← inferDeclUsesFor env attachmentsFor spec stmtExcl proofExcl decl info)
+      if let some info := search.env.find? decl.name then
+        inferred := inferred ++ (← search.inferDeclUsesFor spec stmtExcl proofExcl decl info)
     let localUses := spec.authoredUses.filter (spec.allowsUse stmtExcl proofExcl)
     authored := authored ++ localUses
     if let some ctx := spec.proofPlanning? then
@@ -192,6 +216,14 @@ def resolveSpecs (env : Environment) (attachmentsFor : Name → Array Realizatio
       if localUses.any (·.source == key) then
         planning := planning.push (key, ctx)
   return (canonical inferred ++ authored, planning)
+
+abbrev SpecResolver := Array SourceData.AutoDepSpec →
+  CoreM (Array AuthoredUse × Array (RealizationKey × Context))
+
+/-- Bind the associations once. No names or lookup results are saved in the environment. -/
+def makeResolver (env : Environment) (attachmentsFor : Name → Array RealizationBase) :
+    CoreM SpecResolver := do
+  return (← startSearch env attachmentsFor).resolve
 
 end DependencyAnalysis
 

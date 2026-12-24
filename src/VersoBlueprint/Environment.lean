@@ -592,11 +592,11 @@ private def hasErrorsSince [MonadLiftT CoreM m] (messageCount : Nat) : m Bool :=
 
 /-- Derive a view for a reader. Never publish inferred uses into the extension.
 A conflict with a derived edge can only be decided after all providers are known. -/
-private def resolveNode (env : Environment) (state : State) (label : Label) (node : NodeInventory) :
+private def resolveNode (resolve : DependencyAnalysis.SpecResolver) (label : Label)
+    (node : NodeInventory) :
     ExceptT Realizations.Diagnostic CoreM NodeInventory := do
   if node.autoDeps.isEmpty then return node
-  let (derived, extraPlanning) ←
-    DependencyAnalysis.resolveSpecs env state.attachmentsForLeanDecl node.autoDeps
+  let (derived, extraPlanning) ← resolve node.autoDeps
   let (uses, conflicts) := (NodeAssembly.mergeUses label derived node.uses).run #[]
   if let some message := conflicts[0]? then
     throwThe Realizations.Diagnostic { code := Realizations.DiagnosticCode.conflictingDependencyIntents, subject := label.toString, message }
@@ -610,10 +610,11 @@ private def resolveNode (env : Environment) (state : State) (label : Label) (nod
 def resolveInventory : ExceptT Realizations.Diagnostic CoreM State := do
   let env ← getEnv
   let state := informalExt.getState env
+  let resolve ← DependencyAnalysis.makeResolver env state.attachmentsForLeanDecl
   let mut inventory := state.inventory
   for (label, node) in state.inventory.toArray do
     unless node.autoDeps.isEmpty do
-      inventory := inventory.insert label (← resolveNode env state label node)
+      inventory := inventory.insert label (← resolveNode resolve label node)
   return { state with inventory }
 
 private def checkedView (action : ExceptT Realizations.Diagnostic CoreM α) : CoreM α := do
@@ -817,7 +818,8 @@ def getNodeInventory? (label : Label) : CoreM (Option NodeInventory) := do
   let env ← getEnv
   let state := informalExt.getState env
   let some node := state.inventory.get? label | return none
-  return some (← checkedView (resolveNode env state label node))
+  let resolve ← DependencyAnalysis.makeResolver env state.attachmentsForLeanDecl
+  return some (← checkedView (resolveNode resolve label node))
 
 def attachmentsForLeanDecl (decl : Name) : m (Array Realizations.RealizationBase) := do
   return (informalExt.getState (← getEnv)).attachmentsForLeanDecl decl
