@@ -16,6 +16,14 @@ def preview.showcase.cite : Verso.Genre.Manual.Bibliography.Citable := .arXiv
   , id := "preview.showcase.cite"
   }
 
+@[bib "Preview.showcase.cite"]
+def Preview.showcase.cite : Verso.Genre.Manual.Bibliography.Citable := .arXiv
+  { title := inlines!"Case-sensitive companion work"
+  , authors := #[inlines!"C. Companion"]
+  , year := 2025
+  , id := "2501.00001"
+  }
+
 #doc (Manual) "Inline Hover Previews" =>
 
 :::definition "nested_inner"
@@ -33,7 +41,8 @@ second hover target.
 
 :::lemma_ "bibliography_hover"
 See {Informal.citet preview.showcase.cite (kind := lemma) (index := 1)}[] for a
-bibliography-backed inline preview.
+bibliography-backed inline preview. Compare
+{Informal.citet Preview.showcase.cite (kind := lemma) (index := 1)}[].
 :::
 
 :::definition "typed_native_only"

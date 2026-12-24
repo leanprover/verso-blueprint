@@ -63,8 +63,16 @@ A[; ]B
 /-- info: true -/
 #guard_msgs in
 #eval
-  Informal.Cite.citationAnchorId "hover.cite" == "hover-cite" &&
-  Informal.Cite.citationAnchorId "Hover.Cite" == "hover-cite" &&
+  let row := Informal.Cite.bibliographyEntryId
+  let preview := Informal.Cite.citationPreviewKey hoverCiteItem .textual none
+  row "hover.cite" == row "  hover.cite " &&
+  row "hover.cite" != row "Hover.Cite" &&
+  row "hover.cite" != row "«hover.cite»" &&
+  -- U+10000 and U+1000 followed by the digit zero share an unframed hex encoding.
+  row "𐀀" != row "က0" &&
+  preview none != preview (some "none") &&
+  preview (some "𐀀") != preview (some "က0") &&
+  preview (some " 3 ") == preview (some "3") &&
   Informal.HtmlId.key "hover.cite" == "hover-002Ecite"
 
 /-- info: true -/
@@ -291,7 +299,7 @@ Mention {uses "lem:hover.reject.inline.intent.target" (intent := "aux")}[].
       countSubstr out "class=\"bp_inline_preview_ref\"" >= 3 &&
       !hasSubstr out "class=\"bp_inline_preview_tpl\"" &&
       hasSubstr out "Bibliography: hover.cite" &&
-      hasSubstr out "#bp-bib-hover-cite" &&
+      hasSubstr out ("#" ++ Informal.Cite.bibliographyEntryId hoverCiteItem.label) &&
       hasSubstr out "class=\"bp_bibliography_use_line\"" &&
       hasSubstr out "data-bp-preview-key=\"«lem:hover.link»--statement\"" &&
       !hasSubstr out "data-bp-preview-fallback-label" &&
