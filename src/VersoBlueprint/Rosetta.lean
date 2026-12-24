@@ -4,13 +4,17 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Rosetta.Document
-import VersoRosetta
-import VersoBlueprint.Attribute.Placement
-import VersoBlueprint.ForeignCode
-import VersoBlueprint.Informal.ForeignCodeBlock
-import VersoBlueprint.RenderModel
-import VersoBlueprint.Rosetta.PackageTarget
+module
+
+public import Rosetta.Document
+public import VersoRosetta
+public import VersoBlueprint.Attribute.Placement
+public import VersoBlueprint.ForeignCode
+public import VersoBlueprint.Informal.ForeignCodeBlock
+public import VersoBlueprint.RenderModel
+public import VersoBlueprint.Rosetta.PackageTarget
+
+public section
 
 open Lean
 open Verso.Doc

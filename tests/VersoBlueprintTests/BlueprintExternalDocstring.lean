@@ -730,8 +730,8 @@ run_cmd liftTermElabM do
   let verifiedModel := forSnapshot captured
   ensure ((verifiedModel.nodes.find? (·.label == label)).any (·.adoptedStatement.isSome))
     "Initial model did not verify the adopted statement"
-  let unverifiedModel := forSnapshot { captured with
-    docstringBlocks := captured.docstringBlocks.erase adoption.selectedDocumentKey }
+  let unverifiedModel := forSnapshot <| captured.withDocstringBlocks <|
+    captured.docstringBlocks.erase adoption.selectedDocumentKey
   ensure ((unverifiedModel.nodes.find? (·.label == label)).any fun node =>
     node.adoptedStatement.isNone &&
       (unverifiedModel.resolveStatementBlocks? node.defaultStatement).isNone)

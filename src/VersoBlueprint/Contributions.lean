@@ -3,8 +3,12 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Data
-import VersoBlueprint.SourceData
+module
+
+public import VersoBlueprint.Data
+public import VersoBlueprint.SourceData
+
+public section
 
 /-! Identified external-declaration and priority contributions. This pure core
 retains complete evidence and is used by registration and import assembly.

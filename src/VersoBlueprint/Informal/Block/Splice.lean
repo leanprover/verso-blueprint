@@ -3,9 +3,13 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Attribute.Placement
-import VersoBlueprint.Lib.ExtensionDecode
-import VersoBlueprint.PreviewRender
+module
+
+public import VersoBlueprint.Attribute.Placement
+public import VersoBlueprint.Lib.ExtensionDecode
+public import VersoBlueprint.PreviewRender
+
+public section
 
 namespace Informal
 

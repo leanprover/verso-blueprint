@@ -3,9 +3,13 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Informal.CodeSummary
-import VersoBlueprint.Informal.RealizationDisplay
-import VersoBlueprint.TraversalIndex
+module
+
+public import VersoBlueprint.Informal.CodeSummary
+public import VersoBlueprint.Informal.RealizationDisplay
+public import VersoBlueprint.TraversalIndex
+
+public section
 
 /-!
 The list of unfinished requests on a node's card, and its address.

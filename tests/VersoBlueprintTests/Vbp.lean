@@ -2399,7 +2399,7 @@ open Informal.Realizations Informal.Translations
       label := node, bodyless := some occurrence
       assessment := some {}
     }
-    let (_, frontier, _) := ({ registry := r, uses := #[] } : Assessment.Snapshot).completionWithFrontier
+    let (_, frontier, _) := (Assessment.Snapshot.ofRegistry r).completionWithFrontier
     let manifest : ManifestFile := { nodes := #[row], frontier }
 
     let compact := VersoBlueprint.Vbp.Internal.nodeCompactJson manifest.index row occurrence none
@@ -2420,7 +2420,7 @@ open Informal.Realizations Informal.Translations
     label := node, bodyless := some editedOccurrence
     assessment := some {}
   }
-  let (_, frontier, _) := ({ registry := editedRegistry, uses := #[] } : Assessment.Snapshot).completionWithFrontier
+  let (_, frontier, _) := (Assessment.Snapshot.ofRegistry editedRegistry).completionWithFrontier
   let editedManifest : ManifestFile := { nodes := #[editedRow], frontier }
   let editedCompact := VersoBlueprint.Vbp.Internal.nodeCompactJson editedManifest.index editedRow editedOccurrence none
 
@@ -2829,7 +2829,7 @@ run_cmd liftTermElabM do
 #eval show IO Unit from do
   let input ← withMockEvidence fixture `nativeProof proofKey mockProof
   let input ← withMockEvidence input `claimReview reviewKey mockReview
-  let snapshot : Assessment.Snapshot := { registry := ← registry input, uses := #[] }
+  let snapshot : Assessment.Snapshot := .ofRegistry (← registry input)
   let query := VersoBlueprint.Vbp.Navigation.prepare { frontier := snapshot.completionWithFrontier.2.1 }
   let some routes := query.reachableActions? leanKey | throw (IO.userError "Missing the Lean endpoint")
   expect "An optional review remains reachable on a complete blueprint"

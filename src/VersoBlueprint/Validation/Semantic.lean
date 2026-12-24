@@ -3,11 +3,15 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import Lean.Meta.Sym.ExprPtr
-import Vir.Package.Name
-import VersoBlueprint.Validation
-import VersoBlueprint.ProvedStatus
-import VersoBlueprint.Util.Merkle
+module
+
+public import Lean.Meta.Sym.ExprPtr
+public import Vir.Package.Name
+public import VersoBlueprint.Validation
+public import VersoBlueprint.ProvedStatus
+public import VersoBlueprint.Util.Merkle
+
+public section
 
 /-! Capture-local fingerprints of the checked semantic graph. SHA-256 collision
 resistance is an explicit assumption for freshness, not a proof checker. No

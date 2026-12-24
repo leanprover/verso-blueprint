@@ -4,64 +4,63 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias, David Thrane Christiansen
 -/
 
--- XXX VersoManual is not module yet
--- module
+module
 
 -- Blueprint library extending the Verso `Manual` genre.
 
-import Lean.Elab.InfoTree.Types
+public import Lean.Elab.InfoTree.Types
 
-import VersoManual
+public import VersoManual
 
-import VersoBlueprint.Data
-import VersoBlueprint.ProvedStatus
-import VersoBlueprint.Process
-import VersoBlueprint.Git
-import VersoBlueprint.Html
-import VersoBlueprint.RuntimeCache
-import VersoBlueprint.ExternalRefSnapshot
-import VersoBlueprint.Macros
-import VersoBlueprint.Math
-import VersoBlueprint.Rust
-import VersoBlueprint.ForeignCode
-import VersoBlueprint.Source
-import VersoBlueprint.Environment
-import VersoBlueprint.DependencyAnalysis
-import VersoBlueprint.Attribute
-import VersoBlueprint.Cite
-import VersoBlueprint.Commands.Graph
-import VersoBlueprint.GraphApi
-import VersoBlueprint.Commands.Summary
-import VersoBlueprint.Commands.Bibliography
-import VersoBlueprint.Informal.Block.Assets
-import VersoBlueprint.Informal.Block.Config
-import VersoBlueprint.Informal.Code
-import VersoBlueprint.Informal.ForeignCodeBlock
-import VersoBlueprint.Informal.Block
-import VersoBlueprint.Informal.Block.RelatedPanel
-import VersoBlueprint.Informal.Block.Store
-import VersoBlueprint.Informal.Block.Traversal
-import VersoBlueprint.Informal.MetadataView
-import VersoBlueprint.Informal.LeanCodePreviewKey
-import VersoBlueprint.Informal.LeanCodePreview
-import VersoBlueprint.Informal.GroupData
-import VersoBlueprint.Informal.Group
-import VersoBlueprint.Informal.Author
-import VersoBlueprint.Informal.Uses
-import VersoBlueprint.ExternalDeclRender
-import VersoBlueprint.DeclSnippet
-import VersoBlueprint.Lean
-import VersoBlueprint.LabelNameParsing
-import VersoBlueprint.LeanNameParsing
-import VersoBlueprint.PreviewCache
-import VersoBlueprint.PreviewManifest
-import VersoBlueprint.Graft
-import VersoBlueprint.ModuleInclude
-import VersoBlueprint.Resolve
-import VersoBlueprint.Rosetta
-import VersoBlueprint.TraversalIndex
-import VersoBlueprint.PageBehavior
-import VersoBlueprint.Profiling
-import VersoBlueprint.Widget
+public import VersoBlueprint.Data
+public import VersoBlueprint.ProvedStatus
+public import VersoBlueprint.Process
+public import VersoBlueprint.Git
+public import VersoBlueprint.Html
+public import VersoBlueprint.RuntimeCache
+public import VersoBlueprint.ExternalRefSnapshot
+public import VersoBlueprint.Macros
+public import VersoBlueprint.Math
+public import VersoBlueprint.Rust
+public import VersoBlueprint.ForeignCode
+public import VersoBlueprint.Source
+public import VersoBlueprint.Environment
+public import VersoBlueprint.DependencyAnalysis
+public import VersoBlueprint.Attribute
+public import VersoBlueprint.Cite
+public import VersoBlueprint.Commands.Graph
+public import VersoBlueprint.GraphApi
+public import VersoBlueprint.Commands.Summary
+public import VersoBlueprint.Commands.Bibliography
+public import VersoBlueprint.Informal.Block.Assets
+public import VersoBlueprint.Informal.Block.Config
+public import VersoBlueprint.Informal.Code
+public import VersoBlueprint.Informal.ForeignCodeBlock
+public import VersoBlueprint.Informal.Block
+public import VersoBlueprint.Informal.Block.RelatedPanel
+public import VersoBlueprint.Informal.Block.Store
+public import VersoBlueprint.Informal.Block.Traversal
+public import VersoBlueprint.Informal.MetadataView
+public import VersoBlueprint.Informal.LeanCodePreviewKey
+public import VersoBlueprint.Informal.LeanCodePreview
+public import VersoBlueprint.Informal.GroupData
+public import VersoBlueprint.Informal.Group
+public import VersoBlueprint.Informal.Author
+public import VersoBlueprint.Informal.Uses
+public import VersoBlueprint.ExternalDeclRender
+public import VersoBlueprint.DeclSnippet
+public import VersoBlueprint.Lean
+public import VersoBlueprint.LabelNameParsing
+public import VersoBlueprint.LeanNameParsing
+public import VersoBlueprint.PreviewCache
+public import VersoBlueprint.PreviewManifest
+public import VersoBlueprint.Graft
+public import VersoBlueprint.ModuleInclude
+public import VersoBlueprint.Resolve
+public import VersoBlueprint.Rosetta
+public import VersoBlueprint.TraversalIndex
+public import VersoBlueprint.PageBehavior
+public import VersoBlueprint.Profiling
+public import VersoBlueprint.Widget
 
 set_option doc.verso true

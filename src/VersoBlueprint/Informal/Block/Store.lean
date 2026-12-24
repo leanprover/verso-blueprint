@@ -4,8 +4,12 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.Informal.Block.Model
-import VersoBlueprint.TraversalIndex
+module
+
+public import VersoBlueprint.Informal.Block.Model
+public import VersoBlueprint.TraversalIndex
+
+public section
 
 /-!
 Traversal-time storage and numbering logic for informal blocks.
@@ -37,7 +41,7 @@ def nextGlobalBlockNumber (st : TraverseState) : Nat :=
 /-- Reserve one document-order informal block number and advance the global counter. -/
 def reserveGlobalBlockNumber (st : TraverseState) : Nat × TraverseState :=
   let next := nextGlobalBlockNumber st
-  (next, st.set numberingCounterState (next + 1))
+  (next, st.set numberingCounterState (next + 1) (by unfold numberingCounterState; grind))
 
 /--
 Traversal-state namespace for source-local allocation.
@@ -71,7 +75,8 @@ private def resolveSourceBlockNumber (st : TraverseState) (data : BlockData) :
     offset := current.offset + if data.count == 0 then 1 else 0
     reserved := current.reserved.insert count }
   (count, st.set sourceNumberingCounterState
-    ((counters.filter (·.1 != source)).push (source, updated)))
+    ((counters.filter (·.1 != source)).push (source, updated))
+    (by unfold sourceNumberingCounterState; grind))
 
 /-- Prefix-local counters, stored as a small association list in traversal state. -/
 private def prefixBlockCounters (st : TraverseState) : Array (String × Nat) :=
@@ -93,7 +98,8 @@ private def setPrefixBlockCounter
 def reservePrefixBlockNumber (st : TraverseState) (partPrefix : String) : Nat × TraverseState :=
   let counters := prefixBlockCounters st
   let next := nextPrefixBlockNumber counters partPrefix
-  (next, st.set prefixNumberingCounterState (setPrefixBlockCounter counters partPrefix (next + 1)))
+  (next, st.set prefixNumberingCounterState (setPrefixBlockCounter counters partPrefix (next + 1))
+    (by unfold prefixNumberingCounterState; grind))
 
 private def numberingPartString : Numbering → String
   | .nat n => toString n

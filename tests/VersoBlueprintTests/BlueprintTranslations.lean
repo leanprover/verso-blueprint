@@ -373,7 +373,7 @@ def mockOwnType : Observation := .check {
   let input ← withMockEvidence input `proof proofKey mockProof
   let input ← withMockEvidence input `review reviewKey mockReview
   let r ← registry input
-  let snapshot : Informal.Realizations.Assessment.Snapshot := { registry := r, uses := #[] }
+  let snapshot : Informal.Realizations.Assessment.Snapshot := .ofRegistry r
   expect "Completion retains the cycle and leaves internal prerequisites under their roots"
     (snapshot.completionIndex.progress.blueprint == ⟨0, 2⟩ &&
       snapshot.completionItems.all (fun item => item.result.status == .blocked &&
@@ -1074,7 +1074,7 @@ def withMissingProofHelper : IO Input := do
     if c.value.subject == (.declaration leanKey leanObject) && c.value.name == NativeLean.statementContext then
       { c with value := { c.value with content := c.value.content ++ " statement changed" } } else c }
   let statementChanged ← registry statementOnly
-  let delivery (r : Registry) : Informal.Realizations.Assessment.Snapshot := { registry := r, uses := #[] }
+  let delivery (r : Registry) : Informal.Realizations.Assessment.Snapshot := .ofRegistry r
   let delivered (r : Registry) := (delivery r).completionIndex.progress.blueprint.complete
   expect "Stale approval and failed prerequisite closure both prevent delivery"
     (delivered before && !delivered after && !delivered statementChanged &&
@@ -1667,7 +1667,7 @@ private def passedTarget : Observation :=
     ⟨.subject declarationSubject, retired, DiagnosticCode.retiredObligation⟩] }
   let blocked (result : Result) :=
     result.status == .blocked && result.blockedBy == #[retired] && hasIssue result DiagnosticCode.retiredObligation
-  let snapshot : Informal.Realizations.Assessment.Snapshot := { registry := r, uses := #[] }
+  let snapshot : Informal.Realizations.Assessment.Snapshot := .ofRegistry r
   let items := snapshot.completionItems
   expect "An independent successful sibling cannot substitute for retired work"
     (items.any (fun i => i.request == .subject parentSubject && blocked i.result) &&

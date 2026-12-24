@@ -4,19 +4,23 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean
-import Verso
-import VersoManual
-import VersoBlueprint.Commands.Common
-import VersoBlueprint.Commands.Summary.Collect
-import VersoBlueprint.Commands.Summary.Order
-import VersoBlueprint.Informal.LeanCodeLink
-import VersoBlueprint.Informal.LeanCodePreview
-import VersoBlueprint.Informal.MetadataView
-import VersoBlueprint.Lib.HoverRender
-import VersoBlueprint.Lib.PreviewResources
-import VersoBlueprint.Stylesheet
-import VersoBlueprint.TraversalIndex
+module
+
+public import Lean
+public import Verso
+public import VersoManual
+public import VersoBlueprint.Commands.Common
+public import VersoBlueprint.Commands.Summary.Collect
+public import VersoBlueprint.Commands.Summary.Order
+public import VersoBlueprint.Informal.LeanCodeLink
+public import VersoBlueprint.Informal.LeanCodePreview
+public import VersoBlueprint.Informal.MetadataView
+public import VersoBlueprint.Lib.HoverRender
+public import VersoBlueprint.Lib.PreviewResources
+public import VersoBlueprint.Stylesheet
+public import VersoBlueprint.TraversalIndex
+
+public section
 
 /-!
 HTML primitives, row builders, and asset wiring used by the Blueprint summary renderer.

@@ -3,12 +3,16 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import Lean.Elab.DeclarationRange
-import VersoBlueprint.Docstring.Canonical
-import VersoBlueprint.Docstring.Manual
-import VersoBlueprint.ExternalModuleSource
-import VersoBlueprint.Realizations.PreparedBlocks
-import VersoBlueprint.Validation.Lean
+module
+
+public import Lean.Elab.DeclarationRange
+public import VersoBlueprint.Docstring.Canonical
+public import VersoBlueprint.Docstring.Manual
+public import VersoBlueprint.ExternalModuleSource
+public import VersoBlueprint.Realizations.PreparedBlocks
+public import VersoBlueprint.Validation.Lean
+
+public section
 
 /-! Native declaration and docstring preparation from the compiled environment. -/
 

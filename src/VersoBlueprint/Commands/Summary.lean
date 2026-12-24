@@ -4,14 +4,19 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean
-import Lean.Elab.Command
-import Verso
-import VersoManual
-import VersoBlueprint.Commands.Common
-import VersoBlueprint.Commands.SerializedExtension
-import VersoBlueprint.Commands.Summary.Collect
-import VersoBlueprint.Commands.Summary.Sections
+module
+
+public import VersoBlueprint.Commands.Summary.Sections
+public meta import Lean
+public meta import Lean.Elab.Command
+public meta import Verso
+public meta import VersoManual
+public meta import VersoBlueprint.Commands.Common
+public meta import VersoBlueprint.Commands.SerializedExtension
+public meta import VersoBlueprint.Commands.Summary.Collect
+public meta import VersoBlueprint.Commands.Summary.Sections
+
+public meta section
 
 namespace Informal.Commands
 
@@ -38,7 +43,7 @@ def mkSummaryPart (stx : Syntax) (endPos : String.Pos.Raw) : PartElabM FinishedP
 
 open Verso Doc Elab Syntax PartElabM in
 @[part_command Lean.Doc.Parser.Block.command]
-public meta def blueprintSummaryCmd : PartCommand
+def blueprintSummaryCmd : PartCommand
   | .command v => do
     if v.name.getId != `blueprint_summary || !v.args.isEmpty then
       Lean.Elab.throwUnsupportedSyntax

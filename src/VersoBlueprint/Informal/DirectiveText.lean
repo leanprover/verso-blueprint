@@ -4,7 +4,11 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoManual
+module
+
+public import VersoManual
+
+public section
 
 open Lean Verso Doc Elab
 

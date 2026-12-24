@@ -4,9 +4,13 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean.OriginalConstKind
-import Std.Data.HashMap.Lemmas
-import VersoBlueprint.Data
+module
+
+public import Lean.OriginalConstKind
+public import Std.Data.HashMap.Lemmas
+public import VersoBlueprint.Data
+
+public section
 
 namespace Informal.Data
 
@@ -258,6 +262,12 @@ deriving Inhabited
 
 def SorryInspection.isComplete (inspection : SorryInspection) : Bool :=
   certifiedNoSorry inspection.roots inspection.declarations
+
+theorem SorryInspection.isComplete_not_reachable (inspection : SorryInspection)
+    (h : inspection.isComplete = true) (root : Name)
+    (hroot : root ∈ inspection.roots.toList) :
+    ¬inspection.declarations.reachable root ``sorryAx :=
+  certifiedNoSorry_not_reachable inspection.roots inspection.declarations h root hroot
 
 def SorryInspection.isCompleteModulo (verified : InspectedDeclarations)
     (inspection : SorryInspection) : Bool :=

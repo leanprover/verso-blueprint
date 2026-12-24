@@ -4,40 +4,47 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias, David Thrane Christiansen
 -/
 
--- XXX VersoManual is not module yet
--- module
+module
 
 -- Blueprint library extending the Verso `Manual` genre.
 
-import Lean.Elab.InfoTree.Types
+public import Lean.Elab.InfoTree.Types
 
-import VersoManual
-import VersoRosetta
+public import VersoManual
 
-import VersoBlueprint.Commands.Common
-import VersoBlueprint.Data
-import VersoBlueprint.Docstring.References
-import VersoBlueprint.Environment
-import VersoBlueprint.Informal.RealizationDocuments
-import VersoBlueprint.Informal.Block.Assets
-import VersoBlueprint.Informal.Block.Common
-import VersoBlueprint.Informal.Block.Config
-import VersoBlueprint.Informal.Block.RelatedPanel
-import VersoBlueprint.Informal.Block.Render
-import VersoBlueprint.Informal.Block.Store
-import VersoBlueprint.Informal.Block.Splice
-import VersoBlueprint.Informal.Block.Traversal
-import VersoBlueprint.Informal.CodeSummary
-import VersoBlueprint.Informal.ExternalCode
-import VersoBlueprint.Informal.ExternalMarkupRender
-import VersoBlueprint.Informal.OpenWork
-import VersoBlueprint.Lib.ExtensionDecode
-import VersoBlueprint.Resolve
-import VersoBlueprint.RenderingResolution
-import VersoBlueprint.Source.Metadata
-import VersoBlueprint.TeX
-import VersoBlueprint.TraversalIndex
-import VersoBlueprint.Profiling
+public import VersoBlueprint.Commands.Common
+public import VersoBlueprint.Data
+public import VersoBlueprint.Informal.Block.Assets
+public import VersoBlueprint.Informal.Block.Common
+public import VersoBlueprint.Informal.Block.RelatedPanel
+public import VersoBlueprint.Informal.Block.Render
+public import VersoBlueprint.Informal.Block.Store
+public import VersoBlueprint.Informal.Block.Splice
+public import VersoBlueprint.Informal.Block.Traversal
+public import VersoBlueprint.Informal.CodeSummary
+public import VersoBlueprint.Informal.ExternalCode.Data
+public import VersoBlueprint.Informal.ExternalMarkupRender
+public import VersoBlueprint.Informal.OpenWork
+public import VersoBlueprint.Lib.ExtensionDecode
+public import VersoBlueprint.Resolve
+public import VersoBlueprint.RenderingResolution
+public import VersoBlueprint.TeX
+public import VersoBlueprint.TraversalIndex
+
+public meta import Lean.Elab.InfoTree.Types
+public meta import VersoManual
+public meta import VersoRosetta
+public meta import VersoBlueprint.Data
+public meta import VersoBlueprint.Docstring.References
+public meta import VersoBlueprint.Environment
+public meta import VersoBlueprint.Informal.RealizationDocuments
+public meta import VersoBlueprint.Informal.Block.Common
+public meta import VersoBlueprint.Informal.Block.Config
+public meta import VersoBlueprint.Informal.Block.Model
+public meta import VersoBlueprint.Source.Metadata
+public meta import VersoBlueprint.Profiling
+
+public section
 
 set_option doc.verso true
 
@@ -230,6 +237,19 @@ def Block.withPreviewRendering (impls : ExtensionImpls)
 def Block.withPreviewAvailability (impls : ExtensionImpls)
     (available : PreviewKey → Bool) : ExtensionImpls :=
   Block.withPreviewRendering impls (PreviewResources.immediate available)
+
+end Informal
+
+end
+
+public meta section
+
+open Verso Doc Elab
+open Verso.Genre Manual
+open Verso.ArgParse
+open Lean Elab
+
+namespace Informal
 
 private structure ParsedDirectiveContents where
   sourceRef? : Option Source.Ref := none

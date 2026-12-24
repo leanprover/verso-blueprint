@@ -4,13 +4,17 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoSlides
-import Verso.Doc.Elab
-import VersoBlueprint.Macros
-import VersoBlueprint.PreviewManifest
-import VersoBlueprint.Slides.Assets
-import VersoBlueprint.Slides.Node
-import VersoBlueprint.Slides.Render
+module
+
+public import VersoSlides
+public import Verso.Doc.Elab
+public import VersoBlueprint.Macros
+public import VersoBlueprint.PreviewManifest
+public import VersoBlueprint.Slides.Assets
+public import VersoBlueprint.Slides.Node
+public import VersoBlueprint.Slides.Render
+
+public section
 
 namespace Informal.Slides
 

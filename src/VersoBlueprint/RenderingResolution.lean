@@ -4,11 +4,15 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.Informal.Block.Store
-import VersoBlueprint.Informal.ExternalCode
-import VersoBlueprint.Informal.LeanCodePreview
-import VersoBlueprint.Lib.PreviewSource
-import VersoBlueprint.Util.Array
+module
+
+public import VersoBlueprint.Informal.Block.Store
+public import VersoBlueprint.Informal.ExternalCode
+public import VersoBlueprint.Informal.LeanCodePreview
+public import VersoBlueprint.Lib.PreviewSource
+public import VersoBlueprint.Util.Array
+
+public section
 
 namespace Informal.RenderingResolution
 

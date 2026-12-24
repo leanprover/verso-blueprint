@@ -3,8 +3,12 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Translations
-import VersoBlueprintRuntime.Chunk
+module
+
+public import VersoBlueprint.Translations
+public import VersoBlueprintRuntime.Chunk
+
+public section
 
 /-! Public document selections for realizations. The admitted registry owns
 identity and order. Only identical UTF-8 content is shared. -/

@@ -4,17 +4,21 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Verso.Output.Html.Markdown
-import VersoBlueprint.Docstring.Compiled
-import VersoBlueprint.Informal.Reference
-import VersoBlueprint.Math
+module
+
+public import Verso.Output.Html.Markdown
+public import VersoBlueprint.Docstring.Compiled
+public import VersoBlueprint.Informal.Reference
+public import VersoBlueprint.Math
+
+public section
 
 namespace Informal.Docstring
 
 open Lean
 
-private abbrev ManualInline := Verso.Doc.Inline Verso.Genre.Manual
-private abbrev ManualBlock := Verso.Doc.Block Verso.Genre.Manual
+abbrev ManualInline := Verso.Doc.Inline Verso.Genre.Manual
+abbrev ManualBlock := Verso.Doc.Block Verso.Genre.Manual
 
 open Verso Doc Elab
 open Verso.Genre Manual
@@ -34,7 +38,7 @@ private def imageSchemes : List String := linkSchemes ++ ["data"]
 private def allowedUrl? (schemes : List String) (url : String) : Option String :=
   if (urlScheme? url).all schemes.contains then some url else none
 
-private structure ExternalImage where
+structure ExternalImage where
   url : String
   alt : String
   deriving FromJson, ToJson

@@ -4,7 +4,11 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.OutputTransaction.Lock
+module
+
+public import VersoBlueprint.OutputTransaction.Lock
+
+public section
 
 namespace VersoBlueprint.OutputTransaction
 

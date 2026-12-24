@@ -4,18 +4,22 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean.Elab.InfoTree.Types
-import VersoManual
-import VersoBlueprint.Data
-import VersoBlueprint.DependencyAnalysis
-import VersoBlueprint.DirectiveArgParsing
-import VersoBlueprint.Docstring.Compiled
-import VersoBlueprint.Environment
-import VersoBlueprint.ExternalModuleSource
-import VersoBlueprint.Informal.ExternalCode
-import VersoBlueprint.Informal.LabelArg
-import VersoBlueprint.Informal.UseConfig
-import VersoBlueprint.LabelNameParsing
+module
+
+public meta import Lean.Elab.InfoTree.Types
+public meta import VersoManual
+public meta import VersoBlueprint.Data
+public meta import VersoBlueprint.DependencyAnalysis
+public meta import VersoBlueprint.DirectiveArgParsing
+public meta import VersoBlueprint.Docstring.Compiled
+public meta import VersoBlueprint.Environment
+public meta import VersoBlueprint.ExternalModuleSource
+public meta import VersoBlueprint.Informal.ExternalCode
+public meta import VersoBlueprint.Informal.LabelArg
+public meta import VersoBlueprint.Informal.UseConfig
+public meta import VersoBlueprint.LabelNameParsing
+
+public meta section
 
 namespace Informal
 

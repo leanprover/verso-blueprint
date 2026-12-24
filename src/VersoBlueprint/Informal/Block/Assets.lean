@@ -4,10 +4,14 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoManual
-import VersoBlueprint.Commands.Common
-import VersoBlueprint.PageBehavior
-import VersoBlueprint.Stylesheet
+module
+
+public import VersoManual
+public import VersoBlueprint.Commands.Common
+public import VersoBlueprint.PageBehavior
+public import VersoBlueprint.Stylesheet
+
+public section
 
 namespace Informal.Block.Assets
 

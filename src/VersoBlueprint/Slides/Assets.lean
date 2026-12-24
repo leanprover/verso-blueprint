@@ -4,15 +4,19 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Std.Data.HashMap
-import VersoSlides
-import VersoManual
-import VersoBlueprint.Commands.Common
-import VersoBlueprint.Commands.Graph
-import VersoBlueprint.Graft.Assets
-import VersoBlueprint.Html
-import VersoBlueprint.Informal.Block.Assets
-import VersoBlueprint.PreviewManifest
+module
+
+public import Std.Data.HashMap
+public import VersoSlides
+public import VersoManual
+public import VersoBlueprint.Commands.Common
+public import VersoBlueprint.Commands.Graph
+public import VersoBlueprint.Graft.Assets
+public import VersoBlueprint.Html
+public import VersoBlueprint.Informal.Block.Assets
+public import VersoBlueprint.PreviewManifest
+
+public section
 
 namespace Informal.Slides
 

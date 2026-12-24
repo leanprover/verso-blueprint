@@ -4,28 +4,38 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias, Wojciech Nawrocki
 -/
 
-import Lean
-import Lean.Server.Utils
-import ProofWidgets.Component.Panel.Basic
-import ProofWidgets.Component.GraphvizDisplay
-import ProofWidgets.Component.Maximizable
-import VersoBlueprint.Lib.VersoCast
-import VersoUtil.Base64
-import Verso.Output.Html.KaTeX
-import VersoBlueprint.Data
-import VersoBlueprint.Source.Resolution
-import VersoBlueprint.Environment
-import VersoBlueprint.Graph
-import VersoBlueprint.Informal.ExternalMarkupView
-import VersoBlueprint.PreviewManifest
-import VersoBlueprint.Realizations.Assessment
-import VersoBlueprintRuntime.Widget
-import VersoBlueprintRuntime.Statement
-import VersoBlueprint.Lib.PreviewSource
-import VersoBlueprint.Macros
-import VersoBlueprintVir.Widget.Resources
-import Vir.Resources.Validate
-import Vir.Compiler.Interface.JsonSafeWriter
+module
+
+public import Lean
+public import ProofWidgets.Component.Panel.Basic
+public import ProofWidgets.Component.GraphvizDisplay
+public import ProofWidgets.Component.Maximizable
+public import Verso.Output.Html.KaTeX
+public import VersoBlueprint.Widget.Codec
+public meta import Lean
+public meta import Lean.Server.Utils
+public meta import ProofWidgets.Component.Panel.Basic
+public meta import ProofWidgets.Component.GraphvizDisplay
+public meta import ProofWidgets.Component.Maximizable
+public meta import VersoBlueprint.Lib.VersoCast
+public meta import VersoUtil.Base64
+public meta import Verso.Output.Html.KaTeX
+public meta import VersoBlueprint.Data
+public meta import VersoBlueprint.Source.Resolution
+public meta import VersoBlueprint.Environment
+public meta import VersoBlueprint.Graph
+public meta import VersoBlueprint.Informal.ExternalMarkupView
+public meta import VersoBlueprint.PreviewManifest
+public meta import VersoBlueprint.Realizations.Assessment
+public meta import VersoBlueprintRuntime.Widget
+public meta import VersoBlueprintRuntime.Statement
+public meta import VersoBlueprint.Lib.PreviewSource
+public meta import VersoBlueprint.Macros.Data
+public meta import VersoBlueprint.Widget.Codec
+public meta import VersoBlueprintVir.Widget.Resources
+public meta import Vir.Resources.Validate
+
+public meta section
 
 namespace Informal.Widget
 
@@ -351,12 +361,6 @@ def readDiskGraphCached (path : System.FilePath) :
         if cached.path == path then
           manifestCacheRef.set none
       return (stamp?, .error err)
-
--- Generate the matching encoder for the VIR component's Js.FromJsonSafe decoder.
--- Ordinary Lean JSON encodes Nat and Option differently from VIR json-safe-v1.
-run_elab do
-  Vir.Interface.JsonSafeWriter.generateJson
-    `Informal.Widget.writeGraphPanelJson (Lean.mkConst ``GraphPanelData)
 
 /-- Document-level Blueprint graph state cached across cursor moves and hop-radius switches. -/
 structure CachedGraphModel where
@@ -714,13 +718,7 @@ def BlueprintGraph.graphView (params : GraphViewParams) : RequestM (RequestTask 
     withWidgetDocument doc fun _ _ model =>
       return ({ projectGraphView model.graph params with docVersion := doc.meta.version } : GraphView).toRpcJson
 
-abbrev StatementData := StatementPanelData PreviewSource.ManualBlock
-
-run_elab do
-  Vir.Interface.JsonSafeWriter.generateJson
-    `Informal.Widget.writeStatementJson (Lean.mkConst ``StatementData)
-
-private abbrev Target := Lsp.DocumentUri × Lsp.Range
+abbrev Target := Lsp.DocumentUri × Lsp.Range
 
 private def declTarget? (env : Lean.Environment) (uri : Lsp.DocumentUri) (name : Name) :
     IO (Option Target) := do
@@ -799,12 +797,6 @@ def BlueprintWidget.statementView (params : CursorInfoParams) : RequestM (Reques
       let errors := (← doc.collectCurrentDiagnostics).any (·.severity? == some .error)
       liftM (m := IO) <| Informal.Widget.statementView snapEnd.env doc.meta.uri doc.meta.version
         statement disk? errors
-
-abbrev DocumentData := DocumentPanelData ManualPage
-
-run_elab do
-  Vir.Interface.JsonSafeWriter.generateJson
-    `Informal.Widget.writeDocumentJson (Lean.mkConst ``DocumentData)
 
 private structure Placement where
   occurrence : BlockOccurrence
@@ -1054,6 +1046,14 @@ def BlueprintWidget.virBundle (params : WidgetResourceParams) : RequestM (Reques
     | .ok bundle => return bundle
     | .error err => throw ⟨.internalError, err⟩
 
+end Informal.Widget
+
+end
+
+public section
+
+namespace Informal.Widget
+
 /-- Adapt the UMD bundle already shipped by Verso to an Infoview module.
 Both previews share it. No external scripts or fonts are needed. -/
 @[widget_module]
@@ -1061,16 +1061,19 @@ def previewMath : Lean.Widget.Module where
   javascript := "const module = {exports: {}}; const exports = module.exports;\n" ++
     Verso.Output.Html.katex.js ++ "\nexport default module.exports;"
 
-structure BlueprintGraph.Props extends PanelWidgetProps where
-  deriving Server.RpcEncodable
+local elab "blueprintGraphHostJs%" : term => do
+  let js := (include_str "blueprint-widget-host.mjs")
+    |>.replace "GRAPHVIZ_DISPLAY_HASH" (toString ProofWidgets.GraphvizDisplay.javascriptHash)
+    |>.replace "MAXIMIZABLE_HASH" (toString _root_.Maximizable.javascriptHash)
+  return Lean.mkStrLit js
 
 @[widget_module]
-def BlueprintGraph : Component BlueprintGraph.Props where
-  javascript := (include_str "blueprint-widget-host.mjs")
+def BlueprintGraph : Lean.Widget.Module where
+  javascript := blueprintGraphHostJs%
     |>.replace "PREVIEW_MATH_HASH" (toString previewMath.javascriptHash)
-    |>.replace "GRAPHVIZ_DISPLAY_HASH" (toString GraphvizDisplay.javascriptHash)
-    |>.replace "MAXIMIZABLE_HASH" (toString Maximizable.javascriptHash)
 
 end Informal.Widget
 
 show_panel_widgets [Informal.Widget.BlueprintGraph]
+
+end

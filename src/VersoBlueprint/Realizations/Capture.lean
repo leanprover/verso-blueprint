@@ -3,9 +3,13 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Environment
-import VersoBlueprint.ExternalModuleSource
-import VersoBlueprint.Realizations.NativeSource
+module
+
+public import VersoBlueprint.Environment
+public import VersoBlueprint.ExternalModuleSource
+public import VersoBlueprint.Realizations.NativeSource
+
+public section
 
 /-! Plan and observe sources, then replay keyed answers into a policy-independent
 inventory. Both interpreters check the same source identities in the same order. -/

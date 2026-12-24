@@ -3,8 +3,15 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.NodeAssembly.Laws
-import VersoBlueprint.Node.MembershipLaws
+module
+
+public import VersoBlueprint.NodeAssembly.Laws
+public import VersoBlueprint.Node.MembershipLaws
+import all VersoBlueprint.Data
+import all VersoBlueprint.Contributions
+import all VersoBlueprint.NodeAssembly
+
+public section
 
 /-! Membership laws for the complete keyed native-association and source inventories.
 

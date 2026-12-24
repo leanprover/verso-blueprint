@@ -4,9 +4,13 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.ConceptMetadata
-import VersoManual
-import VersoBlueprint.ExternalDeclRender
+module
+
+public import VersoBlueprint.ConceptMetadata
+public import VersoManual
+public import VersoBlueprint.ExternalDeclRender
+
+public section
 
 /-! Provider/source/render primitives. This module installs no Blueprint state
 and contains no node representation or completion evaluator. -/
@@ -104,6 +108,18 @@ def ProvedStatus.mergeConservative : ProvedStatus → ProvedStatus → ProvedSta
       knownSorry := SorryInfo.mergeEvidence (a.knownSorry ++ b.knownSorry),
       unverified := (a.unverified ++ b.unverified).foldl (fun acc gap =>
         if acc.contains gap then acc else acc.push gap) #[] }
+
+@[simp] theorem ProvedStatus.mergeConservative_proved_left (status : ProvedStatus) :
+    ProvedStatus.mergeConservative .proved status = status := by
+  cases status <;> rfl
+
+@[simp] theorem ProvedStatus.mergeConservative_proved_right (status : ProvedStatus) :
+    ProvedStatus.mergeConservative status .proved = status := by
+  cases status <;> rfl
+
+theorem ProvedStatus.mergeConservative_eq_proved_iff (a b : ProvedStatus) :
+    a.mergeConservative b = .proved ↔ a = .proved ∧ b = .proved := by
+  cases a <;> cases b <;> simp [mergeConservative]
 
 /-- Canonical declaration status union, independent of the selected display source. -/
 def ProvedStatus.indexByName (observations : Array (Name × ProvedStatus)) : NameMap ProvedStatus :=

@@ -4,12 +4,18 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean
-import VersoRosetta
-import VersoBlueprint.Data
-import VersoBlueprint.Resolve
-import VersoBlueprint.Rust
-import Vir.Package.Name
+module
+
+public import Lean
+public import VersoRosetta
+public meta import VersoRosetta
+public meta import VersoBlueprint.Data
+public import VersoBlueprint.Data
+public import VersoBlueprint.Resolve
+public import VersoBlueprint.Rust
+public import Vir.Package.Name
+
+public section
 
 namespace Informal.ForeignCode
 
@@ -28,7 +34,11 @@ structure InlineCodeData where
   raw : String
   foldCodeBlock : Bool := false
   rosetta? : Option VersoRosetta.PendingRequest := none
-deriving Inhabited, ToJson, FromJson, Quote
+deriving Inhabited, ToJson, FromJson
+
+public meta section
+deriving instance Quote for InlineCodeData
+end
 
 /-- Normalize common foreign language aliases for display and Rosetta `languageId` matching. -/
 def canonicalLanguageId (raw : String) : String :=

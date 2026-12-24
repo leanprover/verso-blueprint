@@ -4,7 +4,11 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.LakeLayout
+module
+
+public import VersoBlueprint.LakeLayout
+
+public section
 
 namespace Informal.SourceResolution
 

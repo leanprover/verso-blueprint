@@ -16,6 +16,26 @@ run_meta do
     unless matchesKey == #[(record, key, projection)] do
       throwError "Unexpected field source for {record}.{key}: {repr matchesKey}"
 
+-- Every documented manifest field across imported modules must retain its
+-- description in `schemaJson`. Under Lean's module system, `PreviewManifest.lean`
+-- loads `.olean.server` docstrings via private `meta import all` on field-owning modules.
+run_meta do
+  let env ← getEnv
+  let fields ← schemaFieldSources
+  let .ok defsJson := schemaJson.getObjVal? "$defs"
+    | throwError "Schema is missing $defs"
+  for (record, key, proj) in fields do
+    if let some doc ← findDocString? env proj then
+      let doc := doc.trimAscii.toString
+      let actual? := do
+        let recSchema ← (defsJson.getObjVal? record.toString).toOption
+        let props ← (recSchema.getObjVal? "properties").toOption
+        let fieldSchema ← (props.getObjVal? key).toOption
+        (fieldSchema.getObjValAs? String "description").toOption
+      unless actual?.any (·.contains doc) do
+        let mod? := (env.getModuleIdxFor? proj).bind fun idx => env.header.moduleNames[idx.toNat]?
+        throwError "Schema field {record}.{key} (from {mod?.getD .anonymous}) lost its docstring in `schemaJson`; add `meta import all {mod?.getD .anonymous}` to `VersoBlueprint.PreviewManifest`."
+
 private def stringSchema (schema : Json) : Bool :=
   (schema.getObjValAs? String "type" |>.toOption) == some "string"
 

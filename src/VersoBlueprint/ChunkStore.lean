@@ -3,10 +3,14 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import Lean.Data.Json
-import Std.Data.HashMap
-import Std.Data.HashSet
-import VersoBlueprintRuntime.Chunk
+module
+
+public import Lean.Data.Json
+public import Std.Data.HashMap
+public import Std.Data.HashSet
+public import VersoBlueprintRuntime.Chunk
+
+public section
 
 /-!
 Writing and reading the keyed chunk stores of a generated site

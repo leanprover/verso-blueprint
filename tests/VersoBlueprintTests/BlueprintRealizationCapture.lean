@@ -784,7 +784,7 @@ run_cmd liftTermElabM do
     code := "test-document-failure", subject := "provider input", message := "Injected document failure" }
   for (document, belongs) in #[(source.selectedDocumentKey, true),
       ({ source.selectedDocumentKey with context := { source.context with project := `unrelatedProject } }, false)] do
-    let scopedSnapshot := { snapshot with sourceDiagnostics := { documents := #[(document, documentIssue)] } }
+    let scopedSnapshot := snapshot.withSourceDiagnostics { documents := #[(document, documentIssue)] }
     let errors := scopedSnapshot.sourceDiagnosticsFor label
     ensure (errors.contains documentIssue == belongs)
       "Document diagnostics did not use the full system/project/path identity"
@@ -800,7 +800,7 @@ run_cmd liftTermElabM do
   -- and must survive persisted Frontier.Snapshot JSON round-trip.
   let docA : DocumentKey := { context := Context.forSystem `rocq `PackageA, path := "missing.v" }
   let docB : DocumentKey := { context := Context.forSystem `rocq `PackageB, path := "missing.v" }
-  let multiDocSnapshot := { snapshot with sourceDiagnostics := { documents := #[(docA, documentIssue), (docB, documentIssue)] } }
+  let multiDocSnapshot := snapshot.withSourceDiagnostics { documents := #[(docA, documentIssue), (docB, documentIssue)] }
   let (_, exported, _) := multiDocSnapshot.completionWithFrontier
   let decodedFrontier ← obtain (fromJson? (α := Informal.Frontier.Snapshot) (toJson exported))
   let unattachedRows := decodedFrontier.sourceDiagnostics.filter (·.diagnostic == documentIssue)

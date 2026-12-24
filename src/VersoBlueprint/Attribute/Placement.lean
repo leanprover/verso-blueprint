@@ -3,38 +3,21 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Environment
-import VersoBlueprint.Graft.Node
-import VersoBlueprint.Informal.Block.Common
+module
+
+public import VersoBlueprint.Attribute.Placement.Data
+public meta import VersoBlueprint.Attribute.Placement.Data
+public meta import VersoBlueprint.Environment
+public meta import VersoBlueprint.Graft.Node
+public meta import VersoBlueprint.Informal.Block.Common
+
+public meta section
 
 namespace Informal.Graft
 
 open Lean Verso Doc Elab
 
-/--
-One visible placement. An optional statement occurrence materializes attribute
-contributions lazily during traversal; it is not a second, invisible source
-block. The placement's id owns any emitted code destinations. Explicit folding
-options override the selected facet's defaults, without changing that facet or
-the node's number.
--/
-structure Placement where
-  config : BlueprintNodeConfig
-  statement : Option BlockOccurrence := none
-  /-- Active expansion path, set only on grafts within spliced statement blocks. -/
-  expandingAncestors : Array (Data.Label × String) := #[]
-  foldProofBlock : Option Bool := none
-  foldCodeBlock : Option Bool := none
-  relationPanelsOpenOnHover : Option Bool := none
-deriving ToJson, FromJson, Quote
-
-def Placement.showsCode (placement : Placement) : Bool :=
-  !placement.config.compact && placement.config.toNode.facet == "statement"
-
-def nodeHasBlueprintAttributeAttachments (node : Data.NodeInventory) : Bool :=
-  node.hasAttributeAssociations
-
-private meta def attributeNodeOccurrence? (cfg : BlueprintNodeConfig) :
+private def attributeNodeOccurrence? (cfg : BlueprintNodeConfig) :
     DocElabM (Option BlockOccurrence) := do
   if cfg.toNode.facet != "statement" then return none
   let label := LabelNameParsing.parse cfg.label
@@ -61,7 +44,7 @@ private meta def attributeNodeOccurrence? (cfg : BlueprintNodeConfig) :
     subNumberingCounter := Informal.subNumberingCounter opts
   }
 
-public meta def elaboratePlacement (config : BlueprintNodeConfig) :
+def elaboratePlacement (config : BlueprintNodeConfig) :
     DocElabM Placement := do
   let statement ← attributeNodeOccurrence? config
   let opts ← getOptions

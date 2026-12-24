@@ -4,8 +4,12 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Lean.Data.Options
-import VersoBlueprint.Stylesheet
+module
+
+public import Lean.Data.Options
+public import VersoBlueprint.Stylesheet
+
+public section
 
 namespace Informal.Commands
 

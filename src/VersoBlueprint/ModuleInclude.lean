@@ -4,10 +4,14 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoManual
-import Verso.Doc.Elab
-import VersoBlueprint.Environment
-import VersoBlueprint.Graft
+module
+
+public meta import VersoManual
+public meta import Verso.Doc.Elab
+public meta import VersoBlueprint.Environment
+public meta import VersoBlueprint.Graft
+
+public meta section
 
 set_option doc.verso true
 
@@ -23,7 +27,7 @@ private structure BlueprintModuleConfig where
   title? : Option String := none
 deriving Inhabited, Repr
 
-private meta instance : FromArgs BlueprintModuleConfig PartElabM where
+private instance : FromArgs BlueprintModuleConfig PartElabM where
   fromArgs :=
     ((fun level moduleName title? =>
         { level? := some level, moduleName, title? })
@@ -40,7 +44,7 @@ private def moduleIsImported (env : Lean.Environment) (moduleName : Name) : Bool
 private def defaultTitle (moduleName : Name) : String :=
   moduleName.getString!
 
-private meta def mkBlueprintModulePart
+private def mkBlueprintModulePart
     (stx : Syntax) (endPos : String.Pos.Raw) (cfg : BlueprintModuleConfig) :
     PartElabM FinishedPart := do
   unless ← PartElabM.liftDocElabM Informal.Graft.inManualGenre do
@@ -71,7 +75,7 @@ level controls where the part is inserted; omitting it creates a child part.
 Use {lit}`(title := "...")` to replace the default final module-name component.
 -/
 @[part_command Lean.Doc.Parser.Block.command]
-public meta def includeBlueprintModuleCmd : PartCommand
+def includeBlueprintModuleCmd : PartCommand
   | .command v => do
     if v.name.getId != `includeBlueprintModule then
       Lean.Elab.throwUnsupportedSyntax
