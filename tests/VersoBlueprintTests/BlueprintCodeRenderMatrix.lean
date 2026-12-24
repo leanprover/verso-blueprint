@@ -62,12 +62,8 @@ private def statementData (label : Name) (kind : Data.NodeKind) (source : Option
   }
 
 private def inlineCode (declStatus : Data.ProvedStatus) (kind : Data.DeclarationKind := .defn) :
-    InlineCodeBlocks :=
-  #[{
-    blockId := `matrix.inline
-    label := `inline.status
-    definedDefs := #[{ name := `Inline.status, kind, provedStatus := declStatus }]
-  }]
+    LiterateDeclarations :=
+  { definedDefs := #[{ name := `Inline.status, kind, provedStatus := declStatus }] }
 
 private def codeEntryHtml (label : Name) (kind : Data.NodeKind) (source : Option BlockCodeData) : String :=
   let data := statementData label kind source
@@ -84,9 +80,9 @@ private def panelIndicatorHtml (label : Name) (source : BlockCodeData) : String 
 /-- info: true -/
 #guard_msgs in
 #eval!
-  let inlineProvedHtml := codeEntryHtml `inline.proved .definition (some { literateDeclarations := (inlineCode .proved).literateDeclarations })
-  let inlineSorryHtml := codeEntryHtml `inline.sorry .definition (some { literateDeclarations := (inlineCode (.incomplete { knownSorry := #[{ location := .proof, refs? := some 1 }] })).literateDeclarations })
-  let axiomCode := (inlineCode .axiomLike .axiom).literateDeclarations
+  let inlineProvedHtml := codeEntryHtml `inline.proved .definition (some { literateDeclarations := inlineCode .proved })
+  let inlineSorryHtml := codeEntryHtml `inline.sorry .definition (some { literateDeclarations := inlineCode (.incomplete { knownSorry := #[{ location := .proof, refs? := some 1 }] }) })
+  let axiomCode := inlineCode .axiomLike .axiom
   let inlineAxiomHtml := codeEntryHtml `inline.axiom .definition (some { literateDeclarations := axiomCode })
   hasSubstr inlineProvedHtml "bp_code_link_status_warning" &&
     hasSubstr inlineSorryHtml "bp_code_link_status_warning" &&
@@ -130,14 +126,13 @@ private def panelIndicatorHtml (label : Name) (source : BlockCodeData) : String 
 /-- info: true -/
 #guard_msgs in
 #eval!
-  let blocks := #[{
-    blockId := `matrix.siblings
-    label := `matrix.siblings
-    definedTheorems := #[
-      { kind := .thm, name := `Matrix.checked, provedStatus := .proved },
-      { kind := .thm, name := `Matrix.unselected, provedStatus := .proved }]
-  }]
-  let source : BlockCodeData := .ofInlineBlocks blocks
+  let source : BlockCodeData := {
+    literateDeclarations := {
+      definedTheorems := #[
+        { kind := .thm, name := `Matrix.checked, provedStatus := .proved },
+        { kind := .thm, name := `Matrix.unselected, provedStatus := .proved }]
+    }
+  }
   let assessment : Validation.NodeAssessment := {
     statement := some .complete
     proof := some .unfinished
@@ -171,7 +166,7 @@ private def panelIndicatorHtml (label : Name) (source : BlockCodeData) : String 
 -- A heading summarizes the union, even when literate code has its own panel.
 #eval show IO Unit from do
   let source : BlockCodeData := {
-    literateDeclarations := (inlineCode .proved).literateDeclarations
+    literateDeclarations := inlineCode .proved
     externalDecls := #[sorryExternalRef `Ext.mixed .thm] }
   let html := codeEntryHtml `mixed .theorem (some source)
   unless hasSubstr html "bp_code_link_status_warning" && hasSubstr html "Ext.mixed" &&
@@ -181,10 +176,10 @@ private def panelIndicatorHtml (label : Name) (source : BlockCodeData) : String 
 -- The inline and external declaration snapshots still merge for display, but
 -- their old status payload cannot complete the heading without a capture.
 #eval show IO Unit from do
-  let blocks := inlineCode .proved
-  let declaration := blocks.declarations[0]!
+  let decls := inlineCode .proved
+  let declaration := decls.declarations[0]!
   let external := missingExternalRef declaration.name
-  let source : BlockCodeData := { literateDeclarations := blocks.literateDeclarations, externalDecls := #[external] }
+  let source : BlockCodeData := { literateDeclarations := decls, externalDecls := #[external] }
   let summary := source.summaryLiterateDeclarations
   let inlineStatus? := summary.definedDefs[0]?.map (·.provedStatus)
   let heading := codeEntryHtml `missing.snapshot .definition (some source)

@@ -115,6 +115,24 @@ range must declare a project-relative `textRoot` (no `..` escapes); the build
 checks that each referenced file exists under `textRoot` and the line range is
 in bounds.
 
+### G. Adopting Lean's `module` System (Optional)
+
+Existing non-module Blueprint projects continue to work without adding `module`.
+Projects that opt into Lean's `module` system (`⟨`experimental.module, true⟩`)
+can migrate formalization modules, chapters, and the book root to `module`,
+keeping the generator entry point (`*Main.lean`) non-module so
+`blueprint_render_model%` can inspect imported proof bodies, docstrings, and
+declaration ranges:
+
+- External declaration popups retain full signatures, docstrings, and hover
+  docstrings at capture time.
+- Inside a `module` chapter, labelled Lean blocks (```` ```lean "label" ````),
+  plain Verso `lean` blocks, and `{lean}`/`{name}` roles retain type hovers,
+  but do **not** show docstrings of imported names on hover (and tactic
+  keywords such as `simp` and `sorry` lose their hover completely because their
+  hover was only a docstring) until the planned `vbp` capture worker exists
+  (the starter `project_template` has four such labelled blocks).
+
 ## 3. Dependency Axes, Diagnostics, and `vbp query` Changes
 
 ### Dependency Axes (`uses` vs `:::proof` vs `bpref`)

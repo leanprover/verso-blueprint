@@ -43,20 +43,21 @@ private def elabRenderModel (externalDeclSnippets : DeclSnippet.RenderExternalDe
       let proofExternalRefs ← liftM <| node.proofExternalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
       let literateDeclarations ← match state.inventory.get? node.label with
         | some inv =>
-          let definedDefs ← inv.inlineCodes.foldlM (init := #[]) fun acc code => do
-            let mod? := if code.moduleName.isAnonymous then none else some code.moduleName
-            let mut acc := acc
-            for decl in code.definedDefs do
-              let loc ← liftM <| Data.SourceLocationResult.reconcileForModule root mod? decl.sourceLocation
-              acc := acc.push (CodeDeclData.ofLiterateDef decl loc)
-            pure acc
-          let definedTheorems ← inv.inlineCodes.foldlM (init := #[]) fun acc code => do
-            let mod? := if code.moduleName.isAnonymous then none else some code.moduleName
-            let mut acc := acc
-            for decl in code.definedTheorems do
-              let loc ← liftM <| Data.SourceLocationResult.reconcileForModule root mod? decl.sourceLocation
-              acc := acc.push (CodeDeclData.ofLiterateThm decl loc)
-            pure acc
+          let sourceInfo : Lean.NameMap (Option Name × Data.SourceLocationResult) :=
+            inv.inlineCodes.foldl (init := {}) fun acc code =>
+              let mod? := if code.moduleName.isAnonymous then none else some code.moduleName
+              let acc := code.definedDefs.foldl (init := acc) fun acc decl =>
+                acc.insert decl.name.eraseMacroScopes (mod?, decl.sourceLocation)
+              code.definedTheorems.foldl (init := acc) fun acc decl =>
+                acc.insert decl.name.eraseMacroScopes (mod?, decl.sourceLocation)
+          let reconcileDecl (entry : CodeDeclData) : Lean.Elab.Term.TermElabM CodeDeclData := do
+            match sourceInfo.get? entry.name.eraseMacroScopes with
+            | some (mod?, rawLoc) =>
+              let sourceLocation ← liftM <| Data.SourceLocationResult.reconcileForModule root mod? rawLoc
+              pure { entry with sourceLocation }
+            | none => pure entry
+          let definedDefs ← node.literateDeclarations.definedDefs.mapM reconcileDecl
+          let definedTheorems ← node.literateDeclarations.definedTheorems.mapM reconcileDecl
           pure { definedDefs, definedTheorems }
         | none => pure node.literateDeclarations
       pure { node with externalRefs, proofExternalRefs, literateDeclarations
@@ -78,8 +79,11 @@ private def elabRenderModel (externalDeclSnippets : DeclSnippet.RenderExternalDe
 
 /-- Capture runtime data without carrying a Lean environment into the generator. -/
 elab "blueprint_render_model%" : term => do
+  if (← getEnv).header.isModule then
+    throwError "`blueprint_render_model%` cannot capture from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Keep the Blueprint generator entry point (e.g. `*Main.lean`) non-module (omit `module`); see `doc/GETTING_STARTED.md`."
   Environment.reportImportedConflicts
-  let externalDeclSnippets ← checkedExternalDeclSnippetStore
+  let state := Environment.informalExt.getState (← getEnv)
+  let externalDeclSnippets ← checkedExternalDeclSnippetStore (state.inventory.toArray.map (·.2))
   Realizations.Assessment.elabRender (elabRenderModel externalDeclSnippets)
 
 end Informal

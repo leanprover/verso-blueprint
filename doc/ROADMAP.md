@@ -133,6 +133,9 @@ Update or remove each row when the second implementation disappears (see
     code-summary templates repeating manifest declaration data
   - `authoredLabel` duplicating `label`, and graft-only folding flags
     (`foldCodeBlock`, `foldProofBlock`, `relationPanelsOpenOnHover`) on entries
+  - restore imported hover docstrings inside `module` chapters once the
+    `vbp`-owned capture worker combines chapter highlighting and the full
+    environment in one process
   - repeated traversal-store decoding and validation-message assembly
 - Extend `ProvedStatus.presentation` into a unified node-health record derived
   from `Data.NodeInventory` + external declaration checks.

@@ -174,7 +174,13 @@ private def externalRefRenderingControl : CoreM Bool := do
   let missingRef ← registerExternalRefAtCurrentDir {} (ExternalRef.ofName `unknownSorryImport)
   let nestedRef ← checkedReference {
     (ExternalRef.ofName `sorryImportNestedHypothesis) with kind := .thm }
-  let lookupSnippet := Informal.externalDeclSnippetPairLookup? (← getEnv)
+  let env ← getEnv
+  let mut snippets : Lean.NameMap (VersoBlueprint.DeclSnippet.DenseSubVersoExport × VersoBlueprint.DeclSnippet.ManualDeclSnippet) := {}
+  for r in #[ref, proofRef] do
+    if let some cinfo := env.find? r.canonical then
+      if let .ok payload ← (Informal.DeclSnippet.captureDeclPayload r.canonical cinfo).run' then
+        snippets := snippets.insert r.canonical (payload.exports, payload.snippet)
+  let lookupSnippet (name : Name) := snippets.get? name.eraseMacroScopes
   let html := (ExternalCode.renderPreviewHtml #[ref] lookupSnippet).render
   let proofHtml := (ExternalCode.renderPreviewHtml #[proofRef] lookupSnippet).render
   let renderHasUnknown := html.contains "depends on sorry"

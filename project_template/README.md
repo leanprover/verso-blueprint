@@ -55,7 +55,10 @@ Key files:
   `{includeBlueprintModule}`.
 - `ProjectTemplate/Blueprint.lean`: Blueprint top-level file assembling
   chapters, `{blueprint_graph}`, and `{blueprint_summary}`.
-- `ProjectTemplateMain.lean`: minimal generator entry point.
+- `ProjectTemplateMain.lean`: minimal generator entry point (kept non-module
+  so whole-project capture sees transitive `.olean.private` and `.olean.server`
+  artifacts while all files under `ProjectTemplate/` use Lean's `module`
+  system).
 - `source/addition-source.pdf`: small committed source-document fixture for the
   addition chapter's source chip and preview.
 - `scripts/ci-pages.sh` and `.github/workflows/{blueprint-pages,pages}.yml`:

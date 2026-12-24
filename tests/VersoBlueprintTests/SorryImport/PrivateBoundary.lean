@@ -68,22 +68,21 @@ private def hasRenderedDeclKind (html kind : String) : Bool :=
     | _ => false
   let register (name : Name) :=
     Informal.registerExternalRef {} (System.FilePath.mk ".") { written := name, canonical := name }
-  let htmlOf (env : Environment) (ref : ExternalRef) : String :=
-    if ref.renderError?.isSome then ""
-    else
-      match Informal.externalDeclSnippetPairLookup? env ref.canonical with
-      | some (exports, snippet) =>
-        (Informal.DeclSnippet.renderDeclSnippetSelfContained exports snippet).render
-      | none => ""
+  let htmlOf (ref : ExternalRef) : CoreM String := do
+    if ref.renderError?.isSome then return ""
+    let some cinfo := (← getEnv).find? ref.canonical | return ""
+    match ← (Informal.DeclSnippet.captureDeclPayload ref.canonical cinfo).run' with
+    | .ok payload =>
+      return (Informal.DeclSnippet.renderDeclSnippetSelfContained payload.exports payload.snippet).render
+    | .error _ => return ""
   let thmRef ← register `PrivateSorryBoundary.completeBridge
   let defRef ← register `PrivateSorryBoundary.hiddenDef
   let opaqueRef ← register `PrivateSorryBoundary.hiddenOpaque
   let axRef ← register `PrivateSorryBoundary.genuineAxiom
-  let envAfter ← getEnv
-  let thmHtml := htmlOf envAfter thmRef
-  let defHtml := htmlOf envAfter defRef
-  let opaqueHtml := htmlOf envAfter opaqueRef
-  let axHtml := htmlOf envAfter axRef
+  let thmHtml ← htmlOf thmRef
+  let defHtml ← htmlOf defRef
+  let opaqueHtml ← htmlOf opaqueRef
+  let axHtml ← htmlOf axRef
   let some thmInfo := env.find? `PrivateSorryBoundary.completeBridge | return false
   let some defInfo := env.find? `PrivateSorryBoundary.hiddenDef | return false
   let some opaqueInfo := env.find? `PrivateSorryBoundary.hiddenOpaque | return false
@@ -141,14 +140,13 @@ private def hasRenderedDeclKind (html kind : String) : Bool :=
     written := `PrivateSorryBoundary.hiddenOpaque
     canonical := `PrivateSorryBoundary.hiddenOpaque
   }
-  let envAfter ← getEnv
-  let opaqueHtml :=
-    if opaqueRef.renderError?.isSome then ""
+  let opaqueHtml ← do
+    if opaqueRef.renderError?.isSome then pure ""
     else
-      match Informal.externalDeclSnippetPairLookup? envAfter opaqueRef.canonical with
-      | some (exports, snippet) =>
-        (Informal.DeclSnippet.renderDeclSnippetSelfContained exports snippet).render
-      | none => ""
+      match ← (Informal.DeclSnippet.captureDeclPayload opaqueRef.canonical opaqueInfo).run' with
+      | .ok payload =>
+        pure (Informal.DeclSnippet.renderDeclSnippetSelfContained payload.exports payload.snippet).render
+      | .error _ => pure ""
   return isOpaque &&
     ConstantInfo.originalKind env opaqueInfo == some .opaque &&
     (match ConstantInfo.blueprintBodyAccess env opaqueInfo with | .available _ => true | _ => false) &&

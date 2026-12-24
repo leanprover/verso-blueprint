@@ -137,40 +137,33 @@ def LiterateDeclarations.declarations (code : LiterateDeclarations) : Array Code
 def LiterateDeclarations.isEmpty (code : LiterateDeclarations) : Bool :=
   code.definedDefs.isEmpty && code.definedTheorems.isEmpty
 
-def LiterateDeclarations.ofCodes (codes : Array Data.Code) : LiterateDeclarations := {
-  definedDefs := codes.flatMap fun code => code.definedDefs.map CodeDeclData.ofLiterateDef
-  definedTheorems := codes.flatMap fun code => code.definedTheorems.map CodeDeclData.ofLiterateThm
-}
+/-- Restrict captured declarations to those defined by one inline code block. -/
+def LiterateDeclarations.forNames (captured : LiterateDeclarations) (names : Array Name) :
+    LiterateDeclarations :=
+  let keep (d : CodeDeclData) := names.any (·.eraseMacroScopes == d.name.eraseMacroScopes)
+  { definedDefs := captured.definedDefs.filter keep
+    definedTheorems := captured.definedTheorems.filter keep }
 
-structure InlineCodeData extends LiterateDeclarations where
+/-- Block-local identity and display metadata for an inline Lean code fence.
+Declaration facts (including captured `provedStatus`) live once on
+`RenderNode.literateDeclarations`. -/
+structure InlineCodeData where
   /-- Source-module and source-position identity of this code block. -/
   blockId : Name
   label : Data.Label
   /-- Owning Lean module that elaborated this inline code block. -/
   sourceModule? : Option Name := none
+  /-- Declaration names defined by this specific code fence. -/
+  declNames : Array Name := #[]
+  /-- Source location of the first declaration in this fence (for preview entries). -/
+  sourceLocation : Data.SourceLocationResult :=
+    Data.SourceLocationResult.unavailable "inline Lean preview source location unavailable"
   foldCodeBlock : Bool := false
   foldProofs : Bool := true
 deriving Repr, Inhabited, FromJson, ToJson, Quote
 
-def InlineCodeData.declarations (code : InlineCodeData) : Array CodeDeclData :=
-  code.toLiterateDeclarations.declarations
-
 /-- The distinct literate blocks associated with one informal label, in document order. -/
 abbrev InlineCodeBlocks := Array InlineCodeData
-
-def InlineCodeBlocks.definedDefs (blocks : InlineCodeBlocks) : Array CodeDeclData :=
-  blocks.flatMap (·.definedDefs)
-
-def InlineCodeBlocks.definedTheorems (blocks : InlineCodeBlocks) : Array CodeDeclData :=
-  blocks.flatMap (·.definedTheorems)
-
-def InlineCodeBlocks.declarations (blocks : InlineCodeBlocks) : Array CodeDeclData :=
-  blocks.flatMap (·.declarations)
-
-def InlineCodeBlocks.literateDeclarations (blocks : InlineCodeBlocks) : LiterateDeclarations := {
-  definedDefs := blocks.definedDefs
-  definedTheorems := blocks.definedTheorems
-}
 
 /-- Each entry identifies an external declaration selected for checking in a
 facet. A missing result records that the capture could not check it. -/
@@ -198,10 +191,6 @@ def BlockCodeData.displayExternalDecls (code : BlockCodeData) : Array Data.Exter
 
 def BlockCodeData.isEmpty (code : BlockCodeData) : Bool :=
   code.literateDeclarations.isEmpty && code.externalDecls.isEmpty
-
-/-- A panel's own declaration facts, for panel-local status and tooltips. -/
-def BlockCodeData.ofInlineBlocks (blocks : InlineCodeBlocks) : BlockCodeData :=
-  { literateDeclarations := blocks.literateDeclarations }
 
 /-- Collect facts for the code previews included in a composite panel. -/
 def BlockCodeData.append (left right : BlockCodeData) : BlockCodeData := {
@@ -461,6 +450,14 @@ def BlockData.toPublicXrefData (data : BlockData) : PublicXrefData := {
   assessment := data.assessment
 }
 
+private def acceptedNativeStatus?
+    (acceptedStatuses : Std.HashMap (Realizations.RealizationKey × Realizations.ObjectKey) Data.ProvedStatus)
+    (base : Realizations.RealizationBase) (context : Realizations.Context) (name : Name) :
+    Option Data.ProvedStatus :=
+  let object : Realizations.ObjectKey := ⟨context, name.eraseMacroScopes.toString⟩
+  Validation.NativeLean.NativeRole.all.findSome? fun role =>
+    acceptedStatuses.get? (base.keyFor role.toName, object)
+
 /-- Match the same association selected by the facet's snapshot fold.
 Look up checks through the association's realization and full declaration
 identity before reducing the check to a name local to this facet. -/
@@ -475,10 +472,8 @@ private def externalChecksOn (node : Data.NodeInventory) (placement : Name)
       if previous.isNone || (association.reference.present && !previous.any (·.reference.present)) then
         selected := selected.insert name association
   return selected.toArray.map fun (name, association) =>
-    let object : Realizations.ObjectKey := ⟨association.context, name.toString⟩
     let status := if association.reference.present then
-      Validation.NativeLean.NativeRole.all.findSome? fun role =>
-        acceptedStatuses.get? (association.keyFor role.toName, object)
+      acceptedNativeStatus? acceptedStatuses association.realization association.context name
       else some .missing
     (name, status)
 
@@ -497,6 +492,27 @@ private def selectDefaultStatement (node : Data.NodeInventory)
   else
     let key := (node.defaultCuratedSource? `statement).bind (docstringKey? verified)
     (key.map StatementBlocksRef.docstring).getD .none
+
+private def literateDeclarationsOf (node : Data.NodeInventory)
+    (nativeChecks : Option (Std.HashMap (Realizations.RealizationKey × Realizations.ObjectKey) Data.ProvedStatus)) :
+    LiterateDeclarations := Id.run do
+  let statusFor (source : SourceData.SourceSelection) (name : Name) (original : Data.ProvedStatus) :
+      Data.ProvedStatus :=
+    match nativeChecks >>= fun accepted =>
+        acceptedNativeStatus? accepted source.destination.realization source.context name with
+    | some captured => captured.preserveDirectRefCounts original
+    | none => original
+  let mut definedDefs := #[]
+  let mut definedTheorems := #[]
+  for source in node.sources do
+    let .leanInline code := source.payload | continue
+    for decl in code.definedDefs do
+      let entry := CodeDeclData.ofLiterateDef decl
+      definedDefs := definedDefs.push { entry with provedStatus := statusFor source decl.name entry.provedStatus }
+    for decl in code.definedTheorems do
+      let entry := CodeDeclData.ofLiterateThm decl
+      definedTheorems := definedTheorems.push { entry with provedStatus := statusFor source decl.name entry.provedStatus }
+  return { definedDefs, definedTheorems }
 
 /-- Project a node using native statuses accepted by each association's realization. -/
 def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
@@ -520,7 +536,7 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     proofExternalRefs := node.nativeRefsOn `proof
     statementExternalChecks := (nativeChecks.map (externalChecksOn node `statement)).getD #[]
     proofExternalChecks := (nativeChecks.map (externalChecksOn node `proof)).getD #[]
-    literateDeclarations := .ofCodes node.inlineCodes
+    literateDeclarations := literateDeclarationsOf node nativeChecks
     parent := node.parent
     statementUses := usesOn `statement
     proofUses := usesOn `proof

@@ -93,7 +93,7 @@ theorem dependentAttachedResult : True := True.intro
       sources := #[BlueprintNativeFixture.source `providerSnapshot `blueprintFixtures none `lean (.leanInline code)] }
     let source : BlockCodeData := {
       externalDecls := node.associatedExternalRefs
-      literateDeclarations := .ofCodes node.inlineCodes }
+      literateDeclarations := (RenderNode.ofNode `overlap node).literateDeclarations }
     unless source.summaryExternalDecls.isEmpty && source.externalDecls.size == 1 &&
         source.externalDecls[0]!.provedStatus == some status &&
         source.summaryLiterateDeclarations.declarations[0]!.provedStatus.reportJson == status.reportJson do
@@ -299,7 +299,7 @@ run_meta do
       | throwError "Missing inline/external overlap"
     let source : BlockCodeData := {
       externalDecls := node.associatedExternalRefs
-      literateDeclarations := .ofCodes node.inlineCodes }
+      literateDeclarations := (RenderNode.ofNode (Name.mkSimple "proof.inline.overlap") node).literateDeclarations }
     unless source.externalDecls.size == 1 &&
         source.externalDecls[0]!.provedStatus.any (·.isIncomplete) &&
         node.inlineCodes[0]!.definedTheorems[0]!.provedStatus == .proved &&

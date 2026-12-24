@@ -59,7 +59,9 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
     let sourceHref? ←
       liftM <| sourceLinkHref? opts workspaceRoot moduleName? sourcePath? range?
     let renderError? ←
-      if (externalDeclSnippetLookup? env canonical).isSome then
+      -- `module` files cannot see imported `.olean.server`/`.olean.private` data;
+      -- skip chapter-time snippet capture here so capture computes them once.
+      if env.header.isModule || (externalDeclSnippetLookup? env canonical).isSome then
         pure none
       else do
         match ← (Informal.DeclSnippet.captureDeclPayload canonical cinfo).run' with
@@ -87,5 +89,39 @@ def registerExternalRefsAtCurrentDir (opts : Lean.Options)
     (refs : Array Data.ExternalRef) : Lean.CoreM (Array Data.ExternalRef) := do
   let root ← workspaceRoot
   refs.mapM fun ref => registerExternalRef opts root ref
+
+/-- Checked extraction and deterministic packing of canonical external declaration
+snippet chunks for `RenderModel`, static page rendering, widget previews, and
+`PreviewManifest`. Plain chapters contribute cached payloads via
+`externalDeclSnippetExt`; any remaining declarations referenced only from
+`module` files are captured once here in the live environment. -/
+def checkedExternalDeclSnippetStore (nodes : Array Data.NodeInventory) :
+    CoreM Informal.DeclSnippet.RenderExternalDeclSnippets := do
+  let env ← getEnv
+  let extState := externalDeclSnippetExt.getState env
+  let conflicts := extState.conflicts
+  unless conflicts.isEmpty do
+    let lines := conflicts.map fun conflict =>
+      s!"  - {conflict.decl}: differing declaration snippet payload between modules '{conflict.firstModule}' and '{conflict.secondModule}'"
+    throwError m!"Conflicting canonical external declaration snippet payloads across imported modules:\n{String.intercalate "\n" lines.toList}"
+  let mut payloads : Array (Name × VersoBlueprint.DeclSnippet.ManualDeclPayload) :=
+    extState.groups.toArray.filterMap fun (decl, buckets) =>
+      if buckets.size == 1 then some (decl, buckets[0]!.1) else none
+  let mut seen : NameSet := payloads.foldl (init := {}) fun acc (d, _) =>
+    acc.insert d.eraseMacroScopes
+  for node in nodes do
+    for ref in node.externalAssociationSnapshots do
+      if !ref.present then continue
+      let decl := ref.canonical.eraseMacroScopes
+      if seen.contains decl then continue
+      seen := seen.insert decl
+      if let some cinfo := env.find? decl then
+        match ← (Informal.DeclSnippet.captureDeclPayload decl cinfo).run' with
+        | .ok payload => payloads := payloads.push (decl, payload)
+        | .error err =>
+          logWarning m!"Failed to capture external declaration snippet for '{decl}': {err.message}"
+  match Informal.DeclSnippet.RenderExternalDeclSnippets.ofPayloads payloads with
+  | .ok store => return store
+  | .error err => throwError m!"Failed to pack external declaration snippet chunks: {err}"
 
 end Informal

@@ -6,7 +6,7 @@ Author: Emilio J. Gallego Arias
 
 module
 
-public import VersoBlueprint.ExternalRefSnapshot
+public import VersoBlueprint.ExternalRefSnapshot.Data
 public import VersoBlueprint.Math
 public import Lean
 public import VersoManual
@@ -172,67 +172,5 @@ def renderManualBlocksHtmlWithState
     IO Verso.Output.Html := do
   return (← renderManualBlocksHtmlWithStateAndHovers blocks impls st linkTargets
     (logError := logError)).html
-
-private unsafe def getExtensionImpls : Lean.Elab.Term.TermElabM Verso.Genre.Manual.ExtensionImpls := do
-  let tyExpr ← Lean.Elab.Term.elabType (← `(Verso.Genre.Manual.ExtensionImpls))
-  let implExpr ← Lean.Elab.Term.elabTermAndSynthesize (← `(extension_impls%)) (some tyExpr)
-  Lean.Meta.evalExpr Verso.Genre.Manual.ExtensionImpls tyExpr implExpr
-
-private unsafe def renderPreviewBlocksHtmlUsingCaptureUnsafe
-    (blocks : Array (Verso.Doc.Block Verso.Genre.Manual))
-    (snapshot? : Option Realizations.Assessment.Snapshot) :
-    Lean.Elab.Term.TermElabM Verso.Output.Html := do
-  let impls ← getExtensionImpls
-  let env ← Lean.getEnv
-  let state ← if snapshot?.isSome then
-      pure (Informal.Environment.informalExt.getState env)
-    else
-      liftM Informal.Environment.resolvedState
-  let assessments := (snapshot?.map (·.assessmentMap)).getD {}
-  let projectOpts ← Lean.getOptions
-  let root ← workspaceRoot
-  let nodes ← (TraversalIndex.Nodes.capture state snapshot? assessments.get?).mapM fun node => do
-    let externalRefs ← liftM <| node.externalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
-    let proofExternalRefs ← liftM <| node.proofExternalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
-    pure { node with externalRefs, proofExternalRefs }
-  let docstringBlocks := (snapshot?.map (·.renderDocstringBlocks)).getD {}
-  let externalDeclSnippets ← checkedExternalDeclSnippetStore
-  let projectPreludeChunks := Macros.texPreludeChunksOfEnv env
-  let impls := TraversalIndex.withInitializer impls fun traverseState =>
-    TraversalIndex.installRenderSources traverseState nodes docstringBlocks
-      projectPreludeChunks externalDeclSnippets
-  monadLift <| do
-    let (rendered, traversal) ← traverseManualBlocks blocks impls discardRenderError
-    -- Graph blocks register during traversal, including graphs introduced by grafts.
-    -- Every graph, including a selection, is resolved against the project model.
-    let needsGraph := (TraversalIndex.Graphs.entries traversal).any (·.isOk)
-    let traversal := match snapshot?, needsGraph with
-      | some snapshot, true =>
-        let roots := snapshot.registry.nodes.map Realizations.Node.label
-        let graph := Graph.buildModel snapshot roots (groupTitles := state.groups.toArray)
-          (assessmentFor := fun label =>
-            match assessments.get? label with
-            | some assessment => assessment
-            | none => snapshot.assessmentFor label)
-        TraversalIndex.RenderOverviews.saveData traversal `graph graph
-      | _, _ => traversal
-    renderManualBlocksHtmlWithState rendered impls traversal
-
-@[implemented_by renderPreviewBlocksHtmlUsingCaptureUnsafe]
-private opaque renderPreviewBlocksHtmlUsingCapture
-    (blocks : Array (Verso.Doc.Block Verso.Genre.Manual))
-    (snapshot? : Option Realizations.Assessment.Snapshot) :
-    Lean.Elab.Term.TermElabM Verso.Output.Html
-
-/-- Source-only producer previews do not capture or infer validation. -/
-def renderPreviewBlocksHtml
-    (blocks : Array (Verso.Doc.Block Verso.Genre.Manual)) : Lean.Elab.Term.TermElabM Verso.Output.Html :=
-  renderPreviewBlocksHtmlUsingCapture blocks none
-
-/-- Render preview blocks with the node data from an already completed capture. -/
-def renderPreviewBlocksHtmlWithSnapshot
-    (blocks : Array (Verso.Doc.Block Verso.Genre.Manual))
-    (snapshot : Informal.Realizations.Assessment.Snapshot) : Lean.Elab.Term.TermElabM Verso.Output.Html :=
-  renderPreviewBlocksHtmlUsingCapture blocks (some snapshot)
 
 end Informal

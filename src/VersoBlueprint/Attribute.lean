@@ -220,7 +220,9 @@ private def resolveAttributeDeps (decl : Name) (base : Realizations.RealizationB
     else #[]
   return (staticUses, autoDeps)
 
-private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref : Syntax) : CoreM Unit := do
+private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref : Syntax) : CoreM Unit := withoutExporting do
+  -- Attributes inspect the completed local declaration, not the public axiom
+  -- view of a non-exposed definition/theorem. This does not expose its body.
   let decl := decl.eraseMacroScopes
   let label := cfg.label.eraseMacroScopes
   let env ← getEnv

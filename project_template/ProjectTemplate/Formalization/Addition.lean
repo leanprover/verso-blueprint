@@ -1,4 +1,8 @@
-import VersoBlueprint
+module
+
+public import VersoBlueprint
+
+public section
 
 namespace ProjectTemplate.Formalization.Addition
 

@@ -576,7 +576,7 @@ def firstHref? (state : TraverseState) (label : Name) : Option String :=
 
 def forDecl? (state : TraverseState) (label decl : Name) : Option Informal.InlineCodeData :=
   (blocks state label).find? fun block =>
-    block.declarations.any (fun candidate => candidate.name.eraseMacroScopes == decl.eraseMacroScopes)
+    block.declNames.any (fun candidate => candidate.eraseMacroScopes == decl.eraseMacroScopes)
 
 def saveId (state : TraverseState) (blockId : Name) (id : Verso.Multi.InternalId) : TraverseState :=
   saveObjectId state domainName blockId.toString id

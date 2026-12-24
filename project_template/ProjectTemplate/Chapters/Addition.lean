@@ -1,6 +1,8 @@
-import Verso
-import VersoManual
-import VersoBlueprint
+module
+
+public import Verso
+public import VersoManual
+public import VersoBlueprint
 
 open Verso.Genre
 open Verso.Genre.Manual
