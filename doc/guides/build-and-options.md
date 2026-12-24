@@ -300,6 +300,12 @@ prefixes with document-order block counts.
 - `verso.blueprint.graph.defaultPack` (`Bool`, default `false`)
   - sets the fallback component-packing behavior in the bundled Graphviz layout
     engine for `blueprint_graph` when `(pack := ...)` is omitted
+- `verso.blueprint.graph.defaultCluster` (`Bool`, default `true`)
+  - sets whether multi-child parent groups are rendered inside Graphviz cluster
+    subgraphs when `(cluster := ...)` is omitted
+- `verso.blueprint.graph.defaultTransitiveReduction` (`Bool`, default `false`)
+  - sets whether transitively redundant shortcut edges are hidden in rendered
+    graph output when `(transitiveReduction := ...)` is omitted
 - `verso.blueprint.graph.defaultPreviewMode` (`String`, default `"pinned"`)
   - sets the fallback graph-node preview behavior for `blueprint_graph` when
     `(preview := ...)` is omitted; accepts `"pinned"` and `"hover"`

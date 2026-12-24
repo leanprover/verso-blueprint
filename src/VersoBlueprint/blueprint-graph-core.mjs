@@ -142,7 +142,7 @@ export function readJsonScript(node) {
   }
 }
 
-const graphDataSchemaVersion = 12;
+const graphDataSchemaVersion = 13;
 const actionableStages = ["statement", "implementation", "proof"];
 const statementStatuses = Object.freeze(/** @type {const} */ (["unassessed", "blocked", "ready", "formalized"]));
 const proofStatuses = Object.freeze(/** @type {const} */ (
@@ -305,7 +305,9 @@ function isGraphLayoutOptions(value) {
   const options = /** @type {Record<string, unknown>} */ (value);
   return typeof options.direction === "string" &&
     ["TB", "LR", "RL", "BT"].includes(options.direction) &&
-    typeof options.pack === "boolean";
+    typeof options.pack === "boolean" &&
+    typeof options.cluster === "boolean" &&
+    typeof options.transitiveReduction === "boolean";
 }
 
 /**

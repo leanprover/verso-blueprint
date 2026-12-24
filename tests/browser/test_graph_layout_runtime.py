@@ -349,7 +349,7 @@ class TestGraphLayoutRuntime:
         assert graph_data["pageNodes"] >= 55
         assert graph_data["pageEdges"] >= 13
         assert graph_data["pageGroups"] >= 3
-        assert graph_data["pageSchemaVersion"] == 12
+        assert graph_data["pageSchemaVersion"] == 13
         assert graph_data["sampleOmitsAssessment"]
         assert graph_data["sampleHasActionableStage"]
         assert {"full", "group"}.issubset(set(graph_data["variantKeys"]))
@@ -389,12 +389,12 @@ class TestGraphLayoutRuntime:
                     key: "full",
                     label: "Full Graph",
                     dot: "strict digraph {}",
-                    options: { direction: "TB", pack: false },
+                    options: { direction: "TB", pack: false, cluster: true, transitiveReduction: false },
                     selectOnNodeId: [],
                     hoverOnNodeId: [],
                     previewKeyByNodeId: []
                 };
-                const schemaVersion = 12;
+                const schemaVersion = 13;
                 const completeRecord = (key, variants) => ({
                     schemaVersion,
                     key,
@@ -426,7 +426,7 @@ class TestGraphLayoutRuntime:
                 });
                 const records = [
                     completeRecord("graph:current", [fullVariant]),
-                    { ...completeRecord("graph:old-schema", [fullVariant]), schemaVersion: 11 },
+                    { ...completeRecord("graph:old-schema", [fullVariant]), schemaVersion: 12 },
                     withNode("graph:finalized-status"),
                     withNode("graph:unassessed", {
                         actionableStage: null, statementStatus: "unassessed", proofStatus: "unassessed"
@@ -923,6 +923,89 @@ class TestGraphLayoutRuntime:
         assert switched["activePack"] == "true"
         assert switched["width"] > switched["height"]
         assert_graph_is_well_placed(page)
+
+    def test_graph_options_popover_toggles_clusters_and_transitive_reduction(self, named_site, page: Page):
+        page.set_viewport_size({"width": 1400, "height": 900})
+        goto_graph_page(page, f"{named_site('visual_inspection')}/Dependency-Graph/")
+        wait_for_graph(page)
+
+        options_button = page.locator(".bp_graph_options_button").first
+        cluster_input = page.locator(".bp_graph_cluster_input").first
+        tr_input = page.locator(".bp_graph_transitive_reduction_input").first
+
+        initial_clusters = page.locator(".bp_graph_canvas svg g.cluster").count()
+        assert initial_clusters > 0, "expected clustered groups in default full graph"
+
+        options_button.click()
+        expect(cluster_input).to_be_visible()
+        expect(cluster_input).to_be_checked()
+        expect(tr_input).not_to_be_checked()
+
+        cluster_input.uncheck()
+        page.wait_for_function(
+            """() => {
+                const block = document.querySelector(".bp_graph_fullwidth");
+                const canvas = document.querySelector(".bp_graph_canvas");
+                const state = block ? block.__bpGraphState : null;
+                return (
+                    !!canvas &&
+                    !!state &&
+                    canvas.getAttribute("data-bp-active-cluster") === "false" &&
+                    state.renderFinalizedToken === state.renderToken &&
+                    canvas.querySelectorAll("svg g.cluster").length === 0
+                );
+            }"""
+        )
+
+        cluster_input.check()
+        page.wait_for_function(
+            """() => {
+                const block = document.querySelector(".bp_graph_fullwidth");
+                const canvas = document.querySelector(".bp_graph_canvas");
+                const state = block ? block.__bpGraphState : null;
+                return (
+                    !!canvas &&
+                    !!state &&
+                    canvas.getAttribute("data-bp-active-cluster") === "true" &&
+                    state.renderFinalizedToken === state.renderToken &&
+                    canvas.querySelectorAll("svg g.cluster").length > 0
+                );
+            }"""
+        )
+
+        edges_before = page.locator(".bp_graph_canvas svg g.edge").count()
+        tr_input.check()
+        page.wait_for_function(
+            """() => {
+                const block = document.querySelector(".bp_graph_fullwidth");
+                const canvas = document.querySelector(".bp_graph_canvas");
+                const state = block ? block.__bpGraphState : null;
+                return (
+                    !!canvas &&
+                    !!state &&
+                    canvas.getAttribute("data-bp-active-transitive-reduction") === "true" &&
+                    state.renderFinalizedToken === state.renderToken
+                );
+            }"""
+        )
+        edges_after = page.locator(".bp_graph_canvas svg g.edge").count()
+        assert edges_after < edges_before, "expected transitive reduction to hide at least one redundant edge"
+
+        tr_input.uncheck()
+        page.wait_for_function(
+            """() => {
+                const block = document.querySelector(".bp_graph_fullwidth");
+                const canvas = document.querySelector(".bp_graph_canvas");
+                const state = block ? block.__bpGraphState : null;
+                return (
+                    !!canvas &&
+                    !!state &&
+                    canvas.getAttribute("data-bp-active-transitive-reduction") === "false" &&
+                    state.renderFinalizedToken === state.renderToken
+                );
+            }"""
+        )
+        assert page.locator(".bp_graph_canvas svg g.edge").count() == edges_before
 
     def test_graph_options_popover_uses_readable_mobile_width(self, server: str, page: Page):
         page.set_viewport_size({"width": 390, "height": 844})

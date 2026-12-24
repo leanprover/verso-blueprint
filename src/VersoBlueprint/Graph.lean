@@ -109,6 +109,18 @@ structure GraphOptions where
   the SVG into the canvas.
   -/
   pack : Bool := false
+  /--
+  Wrap multi-child parent groups inside Graphviz `subgraph "cluster_..."` boxes.
+  Set `false` for a flat layout without cluster boxes.
+  -/
+  cluster : Bool := true
+  /--
+  Hide transitively redundant shortcut edges (`u -> v` already implied on every
+  carried dependency axis by a directed path `u -> w ->* v` through a strict
+  intermediate SCC) in rendered DOT output. Semantic `GraphData.edges` always
+  keeps all edges.
+  -/
+  transitiveReduction : Bool := false
 deriving Inhabited, Repr, BEq, FromJson, ToJson
 
 private def graphPackAttr (pack : Bool) : String :=
@@ -118,18 +130,21 @@ private def graphPackAttr (pack : Bool) : String :=
 One rendered graph view.
 
 The bundled renderer uses variants for the full graph, the synthetic group
-overview, and per-group subgraphs. The `selectOnNodeId` and `hoverOnNodeId`
-arrays describe variant transitions keyed by SVG node id, and
-`previewKeyByNodeId` maps SVG nodes to manifest/cache-backed preview keys.
+overview, and per-group subgraphs. Each variant's `dot` always contains all
+edges and clusters (marking transitively redundant edges with
+`class="bp_graph_edge_transitive"`), while `options` supplies the initial
+toggle state. The `selectOnNodeId` and `hoverOnNodeId` arrays describe variant
+transitions keyed by SVG node id, and `previewKeyByNodeId` maps SVG nodes to
+manifest/cache-backed preview keys.
 -/
 structure GraphRenderVariant where
   /-- Stable key used by the graph view selector and variant links. -/
   key : String
   /-- Human-readable view label. -/
   label : String
-  /-- DOT source for this view. -/
+  /-- Full DOT source for this view (including all clusters and edges, with redundant edges marked). -/
   dot : String
-  /-- Initial layout options used to build the DOT source. -/
+  /-- Initial layout and display options for this view. -/
   options : GraphOptions := {}
   /-- Node ids that switch to another variant when selected. -/
   selectOnNodeId : Array (String × String) := #[]
@@ -249,7 +264,7 @@ structure GraphModel where
   groupMetadata : Array Relation.GroupMetadata := #[]
 deriving Inhabited, Repr, ToJson, FromJson
 
-def graphDataSchemaVersion : Nat := 12
+def graphDataSchemaVersion : Nat := 13
 
 structure LegendSwatch where
   background : String := "#ffffff"
@@ -571,6 +586,68 @@ private def edgesForGraph (nodes : Array NodeData)
     (known : NameSet := nodes.foldl (init := {}) fun acc node => acc.insert node.label) :
     Array EdgeData :=
   nodes.flatMap fun node => (edgesForNode node).filter fun edge => known.contains edge.source
+
+private def reachableNodes (adj : NameMap (Array Name)) (start : Name) : NameSet :=
+  Id.run do
+    let mut visited : NameSet := ({} : NameSet).insert start
+    let mut queue : Array Name := #[start]
+    let mut idx : Nat := 0
+    while idx < queue.size do
+      let current := queue[idx]!
+      idx := idx + 1
+      for next in adj.getD current #[] do
+        if !visited.contains next then
+          visited := visited.insert next
+          queue := queue.push next
+    return visited
+
+private def redundantEdgesForAxis (edges : Array EdgeData) (axis : EdgeAxis) :
+    Std.HashSet (Name × Name) :=
+  let axisEdges := edges.filter fun edge => edge.source != edge.target && edge.axes.contains axis
+  let adj : NameMap (Array Name) :=
+    axisEdges.foldl (init := ({} : NameMap (Array Name))) fun acc edge =>
+      let targets := acc.getD edge.source #[]
+      if targets.contains edge.target then acc
+      else acc.insert edge.source (targets.push edge.target)
+  let reachMap : NameMap NameSet :=
+    adj.toArray.foldl (init := ({} : NameMap NameSet)) fun acc (node, _) =>
+      acc.insert node (reachableNodes adj node)
+  let reaches (fromNode toNode : Name) : Bool :=
+    match reachMap.get? fromNode with
+    | some set => set.contains toNode
+    | none => fromNode == toNode
+  axisEdges.foldl (init := ({} : Std.HashSet (Name × Name))) fun acc edge =>
+    let redundant := (adj.getD edge.source #[]).any fun mid =>
+      mid != edge.target &&
+        reaches mid edge.target &&
+        !reaches edge.target mid &&
+        !reaches mid edge.source
+    if redundant then acc.insert (edge.source, edge.target) else acc
+
+/--
+Partition edges into `(kept, redundant)` under per-axis, SCC-safe transitive
+reduction.
+
+Reduction runs independently on statement edges and proof edges so a proof-only
+path never hides a statement dependency (or vice versa). On a single axis, an
+edge `u -> v` (`u != v`) is redundant iff there is another outgoing neighbor `w`
+of `u` (`w != v`) in a strictly intermediate strongly connected component
+(`reaches w v`, `¬ reaches v w`, and `¬ reaches w u`). A multi-axis edge is
+marked redundant only when every axis it carries is redundant in its own run;
+mixed edges are otherwise kept whole.
+-/
+def partitionTransitiveEdges (edges : Array EdgeData) : Array EdgeData × Array EdgeData :=
+  let stmtRedundant := redundantEdgesForAxis edges .statement
+  let proofRedundant := redundantEdgesForAxis edges .proof
+  let isRedundant (edge : EdgeData) : Bool :=
+    if edge.source == edge.target || edge.axes.isEmpty then false
+    else
+      edge.axes.all fun axis =>
+        match axis with
+        | .statement => stmtRedundant.contains (edge.source, edge.target)
+        | .proof => proofRedundant.contains (edge.source, edge.target)
+  edges.foldl (init := (#[], #[])) fun (kept, redundant) edge =>
+    if isRedundant edge then (kept, redundant.push edge) else (kept.push edge, redundant)
 
 private def graphParentChildren (nodes : Array NodeData) : Lean.NameMap (Array Name) :=
   nodes.foldl (init := ({} : Lean.NameMap (Array Name))) fun acc node =>
@@ -943,20 +1020,48 @@ def graphDotHeader (options : GraphOptions := {}) (bgcolor : String := "white") 
   "    graph [fontname=\"Helvetica\"];\n" ++
   "  "
 
+/-- DOT class attached to transitively redundant edges in full render-variant DOT. -/
+def transitiveEdgeDotClass : String := "bp_graph_edge_transitive"
+
+private def formatDotEdgeLine (defLike : NameSet) (edge : EdgeData)
+    (isTransitive : Bool := false) : Option String :=
+  let depId := quoteDotId edge.source
+  let nodeId := quoteDotId edge.target
+  let isStmt := edge.axes.contains .statement
+  let isProof := edge.axes.contains .proof
+  let attrs? : Option (Array String) :=
+    if isStmt then
+      if defLike.contains edge.source then
+        if isProof then some #["style=dashed", "penwidth=1.7"]
+        else some #["style=dashed", "penwidth=1.2"]
+      else if isProof then some #["penwidth=1.7"]
+      else some #[]
+    else if isProof then
+      some #["style=dotted", "penwidth=1.2"]
+    else
+      none
+  attrs?.map fun attrs =>
+    let attrs := if isTransitive then attrs.push s!"class=\"{transitiveEdgeDotClass}\"" else attrs
+    if attrs.isEmpty then
+      s!"  {depId} -> {nodeId};"
+    else
+      s!"  {depId} -> {nodeId} [{String.intercalate ", " attrs.toList}];"
+
 private def nodesToDot (nodes : Array NodeData) (options : GraphOptions := {})
     (bgcolor : String := "white")
     (resolveGroupTitle : Name → Option String := fun _ => none)
     (includeLinks : Bool := true)
-    (nodeClass? : Option (NodeData → String) := none) : String :=
+    (nodeClass? : Option (NodeData → String) := none)
+    (preserveFullForToggles : Bool := false) : String :=
   let known : NameSet := nodes.foldl (init := {}) fun acc node => acc.insert node.label
   let defLike : NameSet := nodes.foldl (init := {}) fun acc node =>
     if node.visual.shape == "box" then acc.insert node.label else acc
   let nodeByLabel : NameMap NodeData :=
     nodes.foldl (init := ({} : NameMap NodeData)) fun acc node => acc.insert node.label node
-  let (nodeDefs, groupMembers, edges) :=
+  let (nodeDefs, groupMembers) :=
     nodes.foldl
-      (init := (({} : NameMap String), ({} : NameMap (Array Name)), (#[] : Array String)))
-      fun (nodeDefs, groupMembers, edges) node =>
+      (init := (({} : NameMap String), ({} : NameMap (Array Name))))
+      fun (nodeDefs, groupMembers) node =>
         let v := node.visual
         let base : Array String := #[
           s!"id=\"{escapeDotString (graphNodeSvgId node.label)}\"",
@@ -987,70 +1092,71 @@ private def nodesToDot (nodes : Array NodeData) (options : GraphOptions := {})
         let groupMembers := match node.parent with
           | none => groupMembers
           | some parent => groupMembers.insert parent ((groupMembers.getD parent #[]).push node.label)
-        let edges := (edgesForNode node).foldl (init := edges) fun edges edge =>
-          if !known.contains edge.source then
-            edges
+        (nodeDefs, groupMembers)
+  let rawEdges := edgesForGraph nodes known
+  let (reducedEdges, redundantEdgeRecords) := partitionTransitiveEdges rawEdges
+  let edges :=
+    if preserveFullForToggles then
+      let redundantKeys : Std.HashSet (Name × Name) :=
+        redundantEdgeRecords.foldl (init := {}) fun acc edge => acc.insert (edge.source, edge.target)
+      rawEdges.filterMap fun edge =>
+        formatDotEdgeLine defLike edge (isTransitive := redundantKeys.contains (edge.source, edge.target))
+    else
+      let activeEdges := if options.transitiveReduction then reducedEdges else rawEdges
+      activeEdges.filterMap (formatDotEdgeLine defLike ·)
+  let emitClusters := preserveFullForToggles || options.cluster
+  let (ungroupedNodeLines, clusterLines) :=
+    if !emitClusters then
+      let allNodeLines :=
+        nodes.foldl (init := (#[] : Array String)) fun acc node =>
+          match nodeDefs.get? node.label with
+          | some line => acc.push s!"  {line}"
+          | none => acc
+      (allNodeLines, (#[] : Array String))
+    else
+      let groupMembers :=
+        groupMembers.foldl (init := ({} : NameMap (Array Name))) fun acc parent members =>
+          if members.size > 1 then acc.insert parent members else acc
+      let groupedLabels : NameSet :=
+        groupMembers.foldl (init := ({} : NameSet)) fun acc _parent members =>
+          members.foldl (init := acc) fun acc label => acc.insert label
+      let groups : Array Name := groupMembers.toArray.map (·.1)
+      let groupSet : NameSet := groups.foldl (init := ({} : NameSet)) fun acc group => acc.insert group
+      let groupParent : NameMap Name :=
+        groups.foldl (init := ({} : NameMap Name)) fun acc group =>
+          match nodeByLabel.get? group with
+          | some node =>
+            match node.parent with
+            | some parent => if groupSet.contains parent then acc.insert group parent else acc
+            | none => acc
+          | none => acc
+      let groupChildren : NameMap (Array Name) :=
+        groupParent.toArray.foldl (init := ({} : NameMap (Array Name))) fun acc (child, parent) =>
+          let children := acc.getD parent #[]
+          if children.contains child then acc else acc.insert parent (children.push child)
+      let (groupIds, _nextId) :=
+        groups.foldl (init := (({} : NameMap Nat), 0)) fun (acc, i) group =>
+          (acc.insert group i, i + 1)
+      let rootGroups :=
+        let roots := groups.filter (fun group => !(groupParent.contains group))
+        if roots.isEmpty then groups else roots
+      let (clusterLines, visitedGroups) :=
+        rootGroups.foldl (init := ((#[] : Array String), ({} : NameSet))) fun (acc, visited) group =>
+          let (lines, visited) := emitGroupClusterLines nodeDefs groupMembers groupChildren groupIds resolveGroupTitle group 2 (groups.size + 1) visited
+          (acc ++ lines, visited)
+      let (clusterLines, _visitedGroups) :=
+        groups.foldl (init := (clusterLines, visitedGroups)) fun (acc, visited) group =>
+          if visited.contains group then (acc, visited)
           else
-            let depId := quoteDotId edge.source
-            let isStmt := edge.axes.contains .statement
-            let isProof := edge.axes.contains .proof
-            if isStmt then
-              if defLike.contains edge.source then
-                if isProof then
-                  edges.push s!"  {depId} -> {nodeId} [style=dashed, penwidth=1.7];"
-                else
-                  edges.push s!"  {depId} -> {nodeId} [style=dashed, penwidth=1.2];"
-              else if isProof then
-                edges.push s!"  {depId} -> {nodeId} [penwidth=1.7];"
-              else
-                edges.push s!"  {depId} -> {nodeId};"
-            else if isProof then
-              edges.push s!"  {depId} -> {nodeId} [style=dotted, penwidth=1.2];"
-            else
-              edges
-        (nodeDefs, groupMembers, edges)
-  let groupMembers :=
-    groupMembers.foldl (init := ({} : NameMap (Array Name))) fun acc parent members =>
-      if members.size > 1 then acc.insert parent members else acc
-  let groupedLabels : NameSet :=
-    groupMembers.foldl (init := ({} : NameSet)) fun acc _parent members =>
-      members.foldl (init := acc) fun acc label => acc.insert label
-  let groups : Array Name := groupMembers.toArray.map (·.1)
-  let groupSet : NameSet := groups.foldl (init := ({} : NameSet)) fun acc group => acc.insert group
-  let groupParent : NameMap Name :=
-    groups.foldl (init := ({} : NameMap Name)) fun acc group =>
-      match nodeByLabel.get? group with
-      | some node =>
-        match node.parent with
-        | some parent => if groupSet.contains parent then acc.insert group parent else acc
-        | none => acc
-      | none => acc
-  let groupChildren : NameMap (Array Name) :=
-    groupParent.toArray.foldl (init := ({} : NameMap (Array Name))) fun acc (child, parent) =>
-      let children := acc.getD parent #[]
-      if children.contains child then acc else acc.insert parent (children.push child)
-  let (groupIds, _nextId) :=
-    groups.foldl (init := (({} : NameMap Nat), 0)) fun (acc, i) group =>
-      (acc.insert group i, i + 1)
-  let rootGroups :=
-    let roots := groups.filter (fun group => !(groupParent.contains group))
-    if roots.isEmpty then groups else roots
-  let (clusterLines, visitedGroups) :=
-    rootGroups.foldl (init := ((#[] : Array String), ({} : NameSet))) fun (acc, visited) group =>
-      let (lines, visited) := emitGroupClusterLines nodeDefs groupMembers groupChildren groupIds resolveGroupTitle group 2 (groups.size + 1) visited
-      (acc ++ lines, visited)
-  let (clusterLines, _visitedGroups) :=
-    groups.foldl (init := (clusterLines, visitedGroups)) fun (acc, visited) group =>
-      if visited.contains group then (acc, visited)
-      else
-        let (lines, visited) := emitGroupClusterLines nodeDefs groupMembers groupChildren groupIds resolveGroupTitle group 2 (groups.size + 1) visited
-        (acc ++ lines, visited)
-  let ungroupedNodeLines :=
-    nodes.foldl (init := (#[] : Array String)) fun acc node =>
-      if groupedLabels.contains node.label then acc
-      else match nodeDefs.get? node.label with
-        | some line => acc.push s!"  {line}"
-        | none => acc
+            let (lines, visited) := emitGroupClusterLines nodeDefs groupMembers groupChildren groupIds resolveGroupTitle group 2 (groups.size + 1) visited
+            (acc ++ lines, visited)
+      let ungroupedNodeLines :=
+        nodes.foldl (init := (#[] : Array String)) fun acc node =>
+          if groupedLabels.contains node.label then acc
+          else match nodeDefs.get? node.label with
+            | some line => acc.push s!"  {line}"
+            | none => acc
+      (ungroupedNodeLines, clusterLines)
   let lines := (#[graphDotHeader options bgcolor] ++ ungroupedNodeLines ++ clusterLines ++ edges).push "}"
   lines.foldl (init := "") fun acc line =>
     if acc.isEmpty then line else acc ++ "\n" ++ line
@@ -1286,7 +1392,7 @@ private def mkGraphVariants (nodes : Array NodeData) (parents : Array Name) (opt
     #[{
       key := "full"
       label := "Full Graph"
-      dot := nodesToDot nodes options (resolveGroupTitle := resolveGroupTitle)
+      dot := nodesToDot nodes options (resolveGroupTitle := resolveGroupTitle) (preserveFullForToggles := true)
       options
       selectOnNodeId := #[]
       hoverOnNodeId := #[]
@@ -1297,7 +1403,7 @@ private def mkGraphVariants (nodes : Array NodeData) (parents : Array Name) (opt
     let groupVariant : GraphRenderVariant := {
       key := groupVariantKey
       label := "Group View"
-      dot := nodesToDot (mkParentOverviewGraph nodes parents groupTitles) options
+      dot := nodesToDot (mkParentOverviewGraph nodes parents groupTitles) options (preserveFullForToggles := true)
       options
       selectOnNodeId := parentVariantRefs
       hoverOnNodeId := parentVariantRefs
@@ -1306,7 +1412,7 @@ private def mkGraphVariants (nodes : Array NodeData) (parents : Array Name) (opt
     let fullVariant : GraphRenderVariant := {
       key := "full"
       label := "Full Graph"
-      dot := nodesToDot nodes options (resolveGroupTitle := resolveGroupTitle)
+      dot := nodesToDot nodes options (resolveGroupTitle := resolveGroupTitle) (preserveFullForToggles := true)
       options
       selectOnNodeId := #[]
       hoverOnNodeId := #[]
@@ -1318,7 +1424,7 @@ private def mkGraphVariants (nodes : Array NodeData) (parents : Array Name) (opt
       {
         key := parentVariantKey parent
         label := title
-        dot := nodesToDot parentSubgraph options (resolveGroupTitle := resolveGroupTitle)
+        dot := nodesToDot parentSubgraph options (resolveGroupTitle := resolveGroupTitle) (preserveFullForToggles := true)
         options
         selectOnNodeId := #[]
         hoverOnNodeId := #[]
