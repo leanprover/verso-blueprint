@@ -77,10 +77,9 @@ lean_lib Blueprint where
 > unresolved or ambiguous `(lean := "...")` references into build errors instead
 > of warnings, catching renamed Lean declarations automatically in CI.
 
-### 3. Add a root generator file and build with `vbp`
+### 3. Add a site module and build with `vbp`
 
-Place a minimal root-level generator file `BlueprintMain.lean` beside
-`lakefile.lean`:
+Add a library site module `Blueprint/Site.lean` inside `lean_lib Blueprint`:
 
 ```lean
 import Blueprint.Blueprint
@@ -88,8 +87,8 @@ import VersoBlueprint.PreviewManifest
 
 open Informal.PreviewManifest
 
-def main : List String → IO UInt32 :=
-  blueprintMainWithPreviewData (%doc Blueprint.Blueprint)
+def Blueprint.site : Informal.SiteBuild := fun capture args =>
+  blueprintMainWithPreviewData capture (%doc Blueprint.Blueprint) args
 ```
 
 Then warm Mathlib's cache and build the site:
@@ -99,8 +98,10 @@ lake exe cache get
 lake exe vbp build
 ```
 
-`lake exe vbp build` discovers `BlueprintMain.lean` automatically and asks Lake
-to build **only its imports**, so it does not require `lean_lib Blueprint` to
+`lake exe vbp build` discovers `Blueprint.Site` (`Blueprint/Site.lean`)
+automatically, builds **only its imports**, and runs
+`#blueprint_build Blueprint.site` in a disposable non-module wrapper using
+`Blueprint`'s `leanOptions` — so it does not require `lean_lib Blueprint` to
 have the same name as `package MyProject` and does not rebuild unrelated
 targets.
 
@@ -121,8 +122,8 @@ my-project/
     lean-toolchain        # matches root (or pinned independently)
     Blueprint/
       Blueprint.lean
+      Site.lean
       Chapters/
-    BlueprintMain.lean
 ```
 
 In `blueprint/lakefile.lean`:
@@ -174,7 +175,7 @@ Two built-in behaviors prevent the classic 16 GB GitHub Actions runner OOM:
    running `lake exe cache get` before building (while skipping it on
    non-Mathlib repos).
 2. **`scripts/ci-pages.sh` runs `lake exe vbp build`**, which builds only the
-   generator file's imports instead of compiling the entire root library tree.
+   site module's imports instead of compiling the entire root library tree.
 
 If you use Option B (nested `blueprint/`), run `scripts/ci-pages.sh` from
 `blueprint/` or adapt the working directory in `scripts/ci-pages.sh`.
@@ -187,5 +188,5 @@ If you use Option B (nested `blueprint/`), run `scripts/ci-pages.sh` from
 | Mathlib linter errors inside Verso `.lean` chapters | Package-wide `linter.mathlibStandardSet` or style linters apply to `Blueprint` | Disable those linters on `lean_lib Blueprint` (Option A) or move the blueprint into `blueprint/` (Option B). |
 | `doc-gen4` fails or indexes Verso chapter internals | `doc-gen4` and `VersoBlueprint` share the same root package | Keep `doc-gen4` in a separate `docbuild/` subpackage (standard Mathlib layout) or use Option B. |
 | Renamed Lean theorem silently stays linked as a warning | `verso.blueprint.externalCode.strictResolve` defaults to `false` | Add `⟨\`weak.verso.blueprint.externalCode.strictResolve, true⟩` to `leanOptions` so unresolved/ambiguous `(lean := ...)` names fail the build. |
-| `lake exe vbp build` cannot find the generator | Generator `.lean` file is nested inside a subdirectory | Place `BlueprintMain.lean` (or `Main.lean` / `<Pkg>Main.lean`) at the package root beside `lakefile.lean`. |
+| `lake exe vbp build` cannot find the site module | Missing `<Lib>/Site.lean` in any root `lean_lib` | Add `<Lib>/Site.lean` exporting `def <Lib>.site : Informal.SiteBuild` inside your Blueprint library (or pass `--site <Lib>` / `--site <Module>:<decl>` if multiple sites exist). |
 | `experimental.module` warnings when mixing module and non-module files | Different `module` settings across libraries | Keep `Blueprint` on matching `lean-toolchain` (`v4.37.0`+ has `VersoBlueprint` migrated to `module`), or isolate in Option B if your library cannot enable `experimental.module`. |
