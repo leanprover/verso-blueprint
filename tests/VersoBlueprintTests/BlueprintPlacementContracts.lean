@@ -209,21 +209,37 @@ private partial def proseParagraphs : Doc.Block Genre.Manual → Array (Doc.Bloc
   | .concat content | .other _ content => content.flatMap proseParagraphs
   | _ => #[]
 
--- External witnesses change body selection, never the public statement key.
--- Start from both real placement paths and exercise the persisted-data consumer.
+#docs (Genre.Manual) markdownWitness "Markdown witness" :=
+:::::::
+```md "attr.exported.undocumented" (slot := statement)
+**Witness marker**
+```
+:::::::
+
+#docs (Genre.Manual) texWitness "TeX witness" :=
+:::::::
+```tex "attr.exported.undocumented" (slot := statement)
+Witness marker
+```
+:::::::
+
+#docs (Genre.Manual) blankWitness "Blank witness" :=
+:::::::
+```md "attr.exported.undocumented"
+
+```
+:::::::
+
+-- All three originals are captured. Vary which chapter is visited with each placement.
 #eval withCapturedModel fun model => do
   let label := Name.mkSimple "attr.exported.undocumented"
   let node := ({ label := label.toString } : Graft.BlueprintNodeConfig).toNode
   for doc in #[BlueprintAttributeRendering.placedAttributeDoc,
       BlueprintAttributeRendering.includedAttributeModuleDoc] do
-    let (blocks, baseline) ← traverseManualDocBlocksAndState impls (combine #[doc, codeOnlyReferences]) (model := model)
-    for witness in #[none,
-        some ({ language := .markdown, slot := "statement", raw := "**Witness marker**" } : Data.ExternalMarkup),
-        some { language := .tex, slot := "statement", raw := "Witness marker" },
-        some { language := .markdown, slot := "statement", raw := "   " }] do
-      let some captured := TraversalIndex.Nodes.node? baseline label
-        | throw <| IO.userError "Missing placed node"
-      let state := TraversalIndex.Nodes.saveNode baseline { captured with originals := witness.toArray }
+    for (chapters, hasText) in #[(#[], false), (#[markdownWitness], true),
+        (#[texWitness], true), (#[blankWitness], false)] do
+      let site := combine (#[doc, codeOnlyReferences] ++ chapters)
+      let (blocks, state) ← traverseManualDocBlocksAndState impls site (model := model)
       let direct ← renderManualBlocksHtmlWithState blocks impls state
       unless PreviewSource.traversalPreviewCandidateKey? state label == PreviewKey.ofString? node.key &&
           (PreviewSource.traversalEntry? state label).isNone do
@@ -244,8 +260,7 @@ private partial def proseParagraphs : Doc.Block Genre.Manual → Array (Doc.Bloc
             (files.manifest.findEntry? alternateKey).isNone &&
             (files.htmlCache.findHtml? alternateKey).isNone do
           throw <| IO.userError "A placed witness must publish only the standard statement"
-        let hasWitnessBody := (ExternalMarkupRender.previewBody? { mode }
-          (witness.toArray)).isSome
+        let hasWitnessBody := hasText && mode == .markdown
         unless entry.codeOnlyPreview == !hasWitnessBody &&
             (files.htmlCache.findHtml? node.key).isSome == hasWitnessBody do
           throw <| IO.userError "Code-only hover fallback disagrees with exported body selection"
@@ -256,7 +271,8 @@ private partial def proseParagraphs : Doc.Block Genre.Manual → Array (Doc.Bloc
             !hasSubstr cached.render "Blueprint node not found" do
           throw <| IO.userError "Witness attachment broke exported graft reuse"
         if mode == .markdown then
-          unless hasSubstr direct.render "Witness marker" == hasSubstr cached.render "Witness marker" do
+          unless hasSubstr direct.render "Witness marker" == hasText &&
+              hasSubstr cached.render "Witness marker" == hasText do
             throw <| IO.userError "Direct and exported witness body availability disagree"
 
 -- Register the theorem here so the selected document can include only its proof.
