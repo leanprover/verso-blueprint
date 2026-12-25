@@ -711,7 +711,7 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
           const height = Math.max(220, body.clientHeight || 0);
           const container = d3.select(body);
           if (!groupHoverGraphviz) {
-            groupHoverGraphviz = container.graphviz().fit(true);
+            groupHoverGraphviz = container.graphviz({ useWorker: false }).fit(true);
           }
           groupHoverGraphviz
             .width(width)
@@ -902,7 +902,7 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
         ) {
           resetGraphvizForVariant(graphRoot, graphState);
         }
-        const gv = graphState.graphviz || graphContainer.graphviz();
+        const gv = graphState.graphviz || graphContainer.graphviz({ useWorker: false });
         graphState.graphviz = gv;
         graphState.renderedVariantKey = activeVariant.key;
         graphState.renderedOptionsKey = optionsKey;
@@ -1157,27 +1157,20 @@ function showGraphLoadError(graphBlock) {
   message.setAttribute("role", "alert");
   message.textContent =
     "The dependency graph could not be drawn because its drawing libraries " +
-    "(d3 and d3-graphviz) did not load. Check the network connection and reload the page.";
+    "(d3 and d3-graphviz) did not load. Reload the page or verify that site assets are available.";
   canvas.prepend(message);
 }
 
-const defaultGraphRuntimeLibraryUrls = {
-  d3: "https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js",
-  graphviz: "https://cdn.jsdelivr.net/npm/d3-graphviz@5.6.0/build/d3-graphviz.min.js"
-};
-
 let graphRuntimeLibrariesPromise = null;
 
-function readGraphRuntimeLibraryUrls(options) {
+function readCustomGraphRuntimeLibraryUrls(options) {
   const opts = options && typeof options === "object" ? options : {};
-  const libs = opts.libraries && typeof opts.libraries === "object" ? opts.libraries : {};
-  return {
-    d3: typeof libs.d3 === "string" && libs.d3.length > 0 ? libs.d3 : defaultGraphRuntimeLibraryUrls.d3,
-    graphviz:
-      typeof libs.graphviz === "string" && libs.graphviz.length > 0
-        ? libs.graphviz
-        : defaultGraphRuntimeLibraryUrls.graphviz
-  };
+  const libs = opts.libraries && typeof opts.libraries === "object" ? opts.libraries : null;
+  if (!libs) return null;
+  const d3Url = typeof libs.d3 === "string" && libs.d3.length > 0 ? libs.d3 : "";
+  const graphvizUrl = typeof libs.graphviz === "string" && libs.graphviz.length > 0 ? libs.graphviz : "";
+  if (!d3Url && !graphvizUrl) return null;
+  return { d3: d3Url, graphviz: graphvizUrl };
 }
 
 function hasD3Library() {
@@ -1194,18 +1187,54 @@ function hasGraphvizLibrary() {
   }
 }
 
+function loadGraphRuntimeBundle() {
+  return import("./blueprint-graphviz-bundle.mjs");
+}
+
+function installBundledGraphviz(bundle) {
+  if (!bundle || !bundle.d3) return;
+  if (!hasD3Library()) {
+    window.d3 = bundle.d3;
+    return;
+  }
+  if (!hasGraphvizLibrary() &&
+      typeof bundle.d3.select === "function" &&
+      window.d3.selection && window.d3.selection.prototype) {
+    window.d3.selection.prototype.graphviz = function (gvOptions) {
+      return bundle.d3.select(this.node()).graphviz(gvOptions);
+    };
+  }
+}
+
 export function ensureGraphRuntimeLibraries(options) {
-  const urls = readGraphRuntimeLibraryUrls(options);
+  const customUrls = readCustomGraphRuntimeLibraryUrls(options);
   if (hasGraphvizLibrary()) return Promise.resolve();
   if (!graphRuntimeLibrariesPromise) {
     graphRuntimeLibrariesPromise = Promise.resolve()
       .then(function () {
-        if (hasD3Library()) return null;
-        return load(urls.d3);
+        if (!customUrls) {
+          return loadGraphRuntimeBundle().then(installBundledGraphviz);
+        }
+        return Promise.resolve()
+          .then(function () {
+            if (hasD3Library()) return null;
+            if (customUrls.d3) return load(customUrls.d3);
+            return loadGraphRuntimeBundle().then(function (bundle) {
+              if (bundle && bundle.d3 && !hasD3Library()) {
+                window.d3 = bundle.d3;
+              }
+            });
+          })
+          .then(function () {
+            if (customUrls.graphviz) return load(customUrls.graphviz);
+            if (hasGraphvizLibrary()) return null;
+            return loadGraphRuntimeBundle().then(installBundledGraphviz);
+          });
       })
       .then(function () {
-        if (hasGraphvizLibrary()) return null;
-        return load(urls.graphviz);
+        if (!hasGraphvizLibrary()) {
+          throw new Error("Bundled d3-graphviz runtime did not initialize");
+        }
       })
       .catch(function (err) {
         graphRuntimeLibrariesPromise = null;

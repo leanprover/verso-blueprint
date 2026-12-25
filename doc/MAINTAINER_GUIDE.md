@@ -138,9 +138,11 @@ scripts/lean-low-priority .lake/build/bin/blueprint-contribution-bench assemble 
 ### Browser Runtime, VIR Hosts, and Infoview Widget Checks
 
 After editing browser TypeScript/JS modules, `scripts/react-host-entry.mjs`,
-`scripts/math-entry.mjs`, `scripts/widget-host-entry.mjs`,
-`scripts/widget-runtime.mjs`, or updating `lean_vir`, rebuild and verify the
-committed bundles (`src/VersoBlueprint/Commands/blueprint-react-host.mjs`,
+`scripts/graphviz-entry.mjs`, `scripts/math-entry.mjs`,
+`scripts/widget-host-entry.mjs`, `scripts/widget-runtime.mjs`, or updating
+`lean_vir`, rebuild and verify the committed bundles
+(`src/VersoBlueprint/Commands/blueprint-react-host.mjs`,
+`src/VersoBlueprint/Commands/blueprint-graphviz-bundle.mjs`,
 `static-web/math.js`, `src/VersoBlueprint/blueprint-widget-host.mjs`):
 
 ```bash

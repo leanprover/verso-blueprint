@@ -32,6 +32,10 @@ input_file mathLintWorkerJs where
   path := "static-web/katex-lint.mjs"
   text := true
 
+input_file graphvizBundleJs where
+  path := "src/VersoBlueprint/Commands/blueprint-graphviz-bundle.mjs"
+  text := true
+
 -- Current source/config for the three-way example, never a foreign artifact.
 input_file realizationFlagRocqSource where
   path := "tests/fixtures/realizations/rocq/Flag.v"
@@ -121,7 +125,7 @@ lean_lib VersoBlueprint where
   srcDir := "src"
   roots := #[`VersoBlueprint]
   precompileModules := true
-  needs := #[embeddedBlueprintAssets, blueprintMathJs, mathLintWorkerJs, lakeConfigReader]
+  needs := #[embeddedBlueprintAssets, blueprintMathJs, mathLintWorkerJs, graphvizBundleJs, lakeConfigReader]
 
 -- Lake resolves overlapping module roots in reverse declaration order. Keep
 -- this pure owner after the main library so VIR never imports its shared binary.

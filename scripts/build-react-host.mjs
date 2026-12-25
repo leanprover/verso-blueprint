@@ -9,6 +9,7 @@ const checkOnly = process.argv.includes("--check");
 // Static Manual documents embed a classic script and need no module loader.
 for (const [entry, target, format] of [
   ["react-host-entry.mjs", "src/VersoBlueprint/Commands/blueprint-react-host.mjs", "esm"],
+  ["graphviz-entry.mjs", "src/VersoBlueprint/Commands/blueprint-graphviz-bundle.mjs", "esm"],
   ["math-entry.mjs", "static-web/math.js", "iife"],
 ]) {
   const outputPath = path.join(packageRoot, target);

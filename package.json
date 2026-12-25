@@ -11,6 +11,8 @@
     "check:react-host": "node scripts/build-react-host.mjs --check"
   },
   "devDependencies": {
+    "d3": "^7.9.2",
+    "d3-graphviz": "^5.6.0",
     "esbuild": "^0.28.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
