@@ -197,11 +197,16 @@ manifest and rendered fragments for previews, grafts, and slides under
 [Generated Data Files](../reference/manifest-and-render.md#generated-data-files)
 for implementation details.
 
-For Lean-side schema or dump inspection, `Informal.PreviewManifest.schemaJson`
-/ `schemaString` exposes the manifest JSON Schema directly, and
-`blueprintMainWithPreviewData` accepts `--dump-schema`, `--dump-manifest`,
-`--dump-html-cache`, and `--help` in its `options` list (these flags are not
-forwarded by `lake exe vbp build`).
+To inspect the schema, run this in a separate Lean file in your project.
+
+```lean
+import VersoBlueprint.PreviewManifest
+#eval IO.println Informal.PreviewManifest.schemaString
+```
+
+Use `Informal.PreviewManifest.schemaJson` for the parsed value. Keep inspection
+separate from `Site.lean`. A site function that only prints a schema or a dump
+can return success without writing a site.
 
 ## Blueprint Options
 
