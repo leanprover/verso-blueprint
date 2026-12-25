@@ -622,3 +622,16 @@ def test_escape_from_a_focused_token_without_a_tooltip_closes_the_relation_panel
     expect(page.locator("[data-verso-hover-popover]")).to_have_count(0)
     page.keyboard.press("Escape")
     expect(panel).to_be_hidden()
+
+
+def test_relation_panel_rearms_listeners_after_close(page, relation_chip):
+    """The same panel scope needs a fresh lifetime on each opening."""
+    for dismissal in ("Escape", "outside", "Escape"):
+        panel = open_relation_panel(page, relation_chip)
+        if dismissal == "outside":
+            page.evaluate("""() => document.body.dispatchEvent(
+                new PointerEvent('pointerdown', {bubbles: true}))""")
+        else:
+            page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+        expect(relation_chip).to_have_attribute("aria-expanded", "false")

@@ -352,7 +352,7 @@ def mountInlinePreview
   scope.on doc "focusin" ctx.handleTriggerEnter
   scope.on doc "mouseout" ctx.handleTriggerLeave
   scope.on doc "focusout" ctx.handleTriggerLeave
-  scope.on doc "keydown" fun ev => do
+  scope.onKeydown doc fun ev => do
     -- Either inline panel's Cast tooltip, including a pointer hover's, takes Escape first.
     if ← isDismissEscape ev #[childSurface.panel, mainSurface.panel] then
       if ← childSurface.isOpen then ctx.hideChild else ctx.hideMain

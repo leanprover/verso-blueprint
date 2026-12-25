@@ -202,12 +202,9 @@ already handled, not part of an input method's composition, not a held key's rep
 and not owed to a Cast tooltip in one of them. Cast's document listener runs after
 ours, so while a panel holds a tooltip, including a pointer hover's, the first Escape
 is Cast's. -/
-def isDismissEscape (ev : Event) (panels : Array Element) : DomM Bool := do
-  let some kb ← ev.as? KeyboardEvent | return false
-  if (← JsValue.toString (← kb.getKey)) != "Escape" then return false
-  let event := toAny ev
-  if (← jsBoolField event "defaultPrevented") || (← jsBoolField event "isComposing") ||
-      (← jsBoolField event "repeat") then return false
+def isDismissEscape (ev : KeyboardEvent) (panels : Array Element) : DomM Bool := do
+  if (← JsValue.toString (← ev.getKey)) != "Escape" then return false
+  if (← ev.getDefaultPrevented) || (← ev.getIsComposing) || (← ev.getRepeat) then return false
   for panel in panels do
     if (← querySel panel "[data-verso-hover-popover], [data-verso-hover-anchor]").isSome then return false
   return true

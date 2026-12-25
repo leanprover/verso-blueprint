@@ -364,10 +364,9 @@ def bindDismissHandlers (scope : DomScope) (opts : Js.Any)
         | some target =>
           if !(← elContains root target) then runClose (toAny ev)
   if bindEscape then
-    scope.on doc "keydown" fun ev => do
-      if let some kb ← ev.as? KeyboardEvent then
-        if (← JsValue.toString (← kb.getKey)) == "Escape" then
-          if ← runIsOpen then runClose (toAny ev)
+    scope.onKeydown doc fun ev => do
+      if (← JsValue.toString (← ev.getKey)) == "Escape" then
+        if ← runIsOpen then runClose (toAny ev)
   return ctrl
 
 /-- Bind window `resize` and capture `scroll` repositioning in `DomScope`. -/
@@ -581,17 +580,15 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
         scope.on root "click" fun ev => do
           if let some t ← resolveTrig ev then activateTrigger t ev
       if activateOnKeydown then
-        scope.on root "keydown" fun ev => do
-          if let some kb ← ev.as? KeyboardEvent then
-            let key ← JsValue.toString (← kb.getKey)
-            if key == "Enter" || key == " " then
-              if let some t ← resolveTrig ev then activateTrigger t ev
+        scope.onKeydown root fun ev => do
+          let key ← JsValue.toString (← ev.getKey)
+          if key == "Enter" || key == " " then
+            if let some t ← resolveTrig ev then activateTrigger t ev
 
   if bindEscape then
     let doc ← Document.current
-    scope.on doc "keydown" fun ev => do
-      if let some kb ← ev.as? KeyboardEvent then
-        if (← JsValue.toString (← kb.getKey)) == "Escape" then hideNow
+    scope.onKeydown doc fun ev => do
+      if (← JsValue.toString (← ev.getKey)) == "Escape" then hideNow
 
   scope.addDisposer cancelHide
   return controls
