@@ -268,10 +268,15 @@ structure Index extends Frontier.Lookup where
 private def realizationLanguage (row : Frontier.RealizationRow) : Name :=
   (row.system <|> row.externalFormat? <|> row.documents[0]?.map RealizationDocuments.Selection.format).getD `prose
 
+/-- Whether a relation says something of its own: an author wrote it, or its policy
+requires or claims something. Any other policy relation only asks for code. -/
+private def isStated (tr : Frontier.RelationIncidence) : Bool :=
+  !tr.key.isPolicy || !tr.required.isEmpty || !tr.claims.isEmpty
+
 /-- A policy with no selected contract or claim describes work to create a
 target. A check about the same subject does not select that check. -/
 def Index.hasLink (index : Index) (tr : Frontier.RelationIncidence) : Bool :=
-  !tr.key.isPolicy || !tr.required.isEmpty || !tr.claims.isEmpty ||
+  isStated tr ||
     tr.target.all fun ep => index.models[ep.realization]?.any (! ·.planned)
 
 /-- Hex digits of a link address: short enough for a URL, and 48 bits, so two links of
@@ -708,6 +713,29 @@ private def relationTitle (row : Frontier.RelationIncidence) : String :=
       s!"{if name.isEmpty then kind else s!"{kind} {name}"} ({ends row.source label} → {ends row.target label})"
     | _ => s!"{kind} {text name}: {ends row.source node} → {ends row.target node}"
 
+/-- The titles of one list, given with the text shown before each and its identity (a
+project and an address). Those that would read the same add the first part of the identity
+that tells them apart. -/
+private def distinctTitles (rows : Array (String × String × String × String)) : Array String :=
+  let groups := rows.foldl (init := ({} : Std.HashMap (String × String) (Array String)))
+    fun groups (before, title, project, _) =>
+      groups.alter (before, title) fun found => some ((found.getD #[]).push project)
+  rows.map fun (before, title, project, address) =>
+    let projects := groups.getD (before, title) #[]
+    if projects.size < 2 then title else
+      let byProject := projects.toList.eraseDups.length == projects.size
+      s!"{title} [{if byProject then project else address}]"
+
+/-- The links about a node, each with its title there. A title is worked out from all of
+the node's links, finished or not, so that a link reads the same wherever its card names it.
+An end that only gives a review its content does not make the link about that end's node. -/
+private def Index.titledLinks (index : Index) (label : Name) :
+    Array (Frontier.RelationIncidence × String) :=
+  let rows := (index.linkedByNode.getD label #[]).filter fun row =>
+    isStated row && (Frontier.semanticKeys (row.source ++ row.target)).any (·.node == label)
+  rows.zip <| distinctTitles <| rows.map fun row =>
+    ("", relationTitle row, row.key.project.toString (escape := false), linkAddress row.key)
+
 private def requirementTitle (requirement : Requirement) : String :=
   match requirement.kind with
   | "review" => s!"Review of {requirement.criterion} by {requirement.reviewer}"
@@ -746,8 +774,10 @@ private def readerReasons (reasons : Array Reason) (waits : Array String) :
   return (kept, waitsOn)
 
 /-- Describe one unfinished request: its subject's own reasons, then those where the
-chains of its open requirements end. An end on another node is what it waits on. -/
-def Index.openItem (index : Index) (item : Realizations.Assessment.Completion.Outstanding) : OpenItem :=
+chains of its open requirements end. An end on another node is what it waits on.
+`linkTitles` has the titles that the links already have on the same card. -/
+def Index.openItem (index : Index) (item : Realizations.Assessment.Completion.Outstanding)
+    (linkTitles : Std.HashMap Realizations.TranslationKey String := {}) : OpenItem :=
   let here := item.concerns.map (·.toString (escape := false))
   let make (title : String) (own : Array Reason) (required : Array Requirement) : OpenItem :=
     let unfinished := blocking (required ++ item.result.blockedBy.map index.requirement)
@@ -769,7 +799,7 @@ def Index.openItem (index : Index) (item : Realizations.Assessment.Completion.Ou
       let keys := if required then row.allRequirements else #[]
       -- A relation can have two open judgments, so name the second one.
       let both := row.coverageResult.any (·.openReasons?.isSome) && row.correspondenceResult.any (·.openReasons?.isSome)
-      let title := relationTitle row
+      let title := linkTitles.getD key (relationTitle row)
       make (if both then s!"{title}, {judgment}" else title) own (keys.map index.requirement)
   match item.request with
   | .subject (.realization key) =>
@@ -803,27 +833,17 @@ private def Index.identity (index : Index) (request : Request) : String × Strin
     | .requirement key => s!"{(index.ref key).name}, {address}"
     | _ => address)
 
-/-- The titles of one list, given with the text shown before each and its identity (a
-project and an address). Those that would read the same add the first part of the identity
-that tells them apart. -/
-private def distinctTitles (rows : Array (String × String × String × String)) : Array String :=
-  let groups := rows.foldl (init := ({} : Std.HashMap (String × String) (Array String)))
-    fun groups (before, title, project, _) =>
-      groups.alter (before, title) fun found => some ((found.getD #[]).push project)
-  rows.map fun (before, title, project, address) =>
-    let projects := groups.getD (before, title) #[]
-    if projects.size < 2 then title else
-      let byProject := projects.toList.eraseDups.length == projects.size
-      s!"{title} [{if byProject then project else address}]"
-
 open Realizations.Assessment.Completion in
-/-- Describe the requests of one list. Titles leave out the project and the address, which
-rarely matter, so requests that would read the same add the first that tells them apart.
-Their nodes do so only in a list that names them (`named`), unlike a card's. -/
-def Index.openItems (index : Index) (items : Array Outstanding) (named : Bool := false) : Array OpenItem :=
-  let rows := items.map index.openItem
+/-- Describe the requests of one list: a node's card, or without one a list that names
+the nodes. Titles leave out the project and the address, which rarely matter, so requests
+that would read the same add the first that tells them apart. A card's links are told apart
+already (`titledLinks`). -/
+def Index.openItems (index : Index) (items : Array Outstanding) (card? : Option Name) : Array OpenItem :=
+  let links := card?.elim #[] index.titledLinks
+  let linkTitles := Std.HashMap.ofList (links.map fun (row, title) => (row.key, title)).toList
+  let rows := items.map (index.openItem · linkTitles)
   let titles := distinctTitles <| rows.map fun row =>
-    (if named then row.nodeCaption else "", row.title, index.identity row.request)
+    (if card?.isNone then row.nodeCaption else "", row.title, index.identity row.request)
   rows.zipWith (fun row title => { row with title }) titles
 
 /-! ## Links on a card
@@ -851,17 +871,10 @@ structure LinkItem where
   claims : Array LinkClaim := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson
 
-/-- The links on a node's card, unfinished ones first: those an author wrote, and those
-of a policy that requires or claims something. Any other policy relation only asks for
-code, which the mark and the open work report. An end that only gives a review its
-content does not put the link on that end's card. -/
+/-- The links on a node's card, unfinished ones first. A policy relation that only asks for
+code is not one of them: the mark and the open work report it. -/
 def Index.cardLinks (index : Index) (label : Name) : Array LinkItem :=
-  let rows := (index.linkedByNode.getD label #[]).filter fun row =>
-    (!row.key.isPolicy || !row.required.isEmpty || !row.claims.isEmpty) &&
-      (Frontier.semanticKeys (row.source ++ row.target)).any (·.node == label)
-  let titles := distinctTitles <| rows.map fun row =>
-    ("", relationTitle row, row.key.project.toString (escape := false), linkAddress row.key)
-  let items := rows.zipWith (bs := titles) fun row title =>
+  let items := (index.titledLinks label).map fun (row, title) =>
     let reviews := row.allRequirements.map index.requirement |>.filter (·.kind == "review")
     let reviews := reviews.filter fun review => match row.standing with
       | .complete => true

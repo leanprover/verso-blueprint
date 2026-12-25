@@ -40,6 +40,9 @@ A node with links of its own.
 :::definition "Other"
 A node at the other end of one of them.
 :::
+:::definition "Twins" (lean := "Value")
+Two of its links have names that read the same.
+:::
 :::definition "Context"
 A node that only gives a review its content.
 :::
@@ -50,6 +53,9 @@ private def code (node : Name) : RealizationKey := ⟨node, `Probe, `lean, `stat
 private def link (name : Name) : TranslationKey := .authored `Probe name
 private def claim (name : Name) : ClaimKey := ⟨link name, `same⟩
 private def reviewOf (name : Name) : RequirementKey := .named (.claim (claim name)) `faithful
+-- These names differ, but both read "twin.link".
+private def finishedTwin : Name := `twin.link
+private def openTwin : Name := .mkSimple "twin.link"
 private def second : RequirementKey := .named (.claim (claim `across)) `second
 
 run_cmd liftCoreM do
@@ -60,6 +66,8 @@ run_cmd liftCoreM do
     (`approved, ends (prose `Linked) (code `Linked)),
     (`pending, ends (prose `Linked) (code `Linked) #[⟨prose `Context, .context⟩]),
     (`across, ends (prose `Linked) (prose `Other)),
+    (finishedTwin, ends (prose `Twins) (code `Twins)),
+    (openTwin, ends (prose `Twins) (code `Twins)),
     (`holds, ends ⟨`Judged, `Probe, `lean, `proof⟩ (code `Judged))]
   Authoring.stage `links {
     translations := links.map fun (name, source, target) =>
@@ -71,22 +79,30 @@ run_cmd liftCoreM do
         interpretation := "They agree when x < 3 & y > 4."
         assumptions := #["Both use natural numbers."] },
       { key := claim `across, required := #[reviewOf `across, second]
-        interpretation := "One generalizes the other." }]
+        interpretation := "One generalizes the other." },
+      { key := claim finishedTwin, required := #[reviewOf finishedTwin], interpretation := "They agree." },
+      { key := claim openTwin, required := #[reviewOf openTwin], interpretation := "They agree." }]
     requirements := #[
       { key := reviewOf `approved, expected := .review `fidelity `Alice },
       { key := reviewOf `pending, expected := .review `fidelity `Bob },
       { key := reviewOf `across, expected := .review `fidelity `Dana },
+      { key := reviewOf finishedTwin, expected := .review `fidelity `Alice },
+      { key := reviewOf openTwin, expected := .review `fidelity `Alice },
       { key := second, expected := .review `fidelity `Erin }] }
 
 run_cmd liftTermElabM do
   let .ok snapshot ← Assessment.run | throwError "No review subjects"
   let some binding := snapshot.registry.bindingFor (reviewOf `approved) | throwError "Missing binding"
+  let some twinBinding := snapshot.registry.bindingFor (reviewOf finishedTwin) | throwError "Missing binding"
   liftM (m := TermElabM) (α := Unit) <| Authoring.stage `judgments {
     reviews := #[{ id := `approval, requirement := reviewOf `approved, binding
+                   observation := { criterion := `fidelity, reviewer := `Alice, outcome := .passed } },
+                 { id := `twin, requirement := reviewOf finishedTwin, binding := twinBinding
                    observation := { criterion := `fidelity, reviewer := `Alice, outcome := .passed } },
                  { id := `old, requirement := reviewOf `across, binding := "recorded for other content"
                    observation := { criterion := `fidelity, reviewer := `Dana, outcome := .passed } }]
     reviewSelections := #[{ requirement := reviewOf `approved, judgment := some `approval },
+      { requirement := reviewOf finishedTwin, judgment := some `twin },
       { requirement := reviewOf `across, judgment := some `old }] }
 
 run_cmd liftTermElabM do
@@ -120,10 +136,20 @@ run_cmd liftTermElabM do
     s!"Only Dana's review is out of date: {repr across}"
 
   -- The list of open work names each of them the same way.
-  let work := (index.openItems ((Assessment.Completion.outstandingByNode frontier).getD `Linked #[])).map (·.title)
+  let workOf (label : Name) :=
+    (index.openItems ((Assessment.Completion.outstandingByNode frontier).getD label #[]) label).map (·.title)
+  let work := workOf `Linked
   ensure (work.contains "Correspondence pending (Verso → Lean)" &&
       !work.contains "Correspondence approved (Verso → Lean)")
     s!"The two lists disagree: {work}"
+
+  -- That holds too when only one of two links that read the same is still open.
+  let twins := index.cardLinks `Twins
+  let expected (name : Name) := s!"Correspondence twin.link (Verso → Lean) [{RealizationDisplay.linkAddress (link name)}]"
+  ensure (twins.map (fun l => (l.title, l.standing)) ==
+      #[(expected openTwin, .awaitingReview), (expected finishedTwin, .complete)])
+    s!"Links that read the same must be told apart: {repr twins}"
+  ensure (workOf `Twins == #[expected openTwin]) s!"The two lists disagree: {workOf `Twins}"
 
   -- Each link gives its state, and opens only when it claims something.
   let html := htmlOf `Linked

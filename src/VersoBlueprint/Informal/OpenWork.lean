@@ -32,7 +32,7 @@ namespace OpenWork
 def install (state : TraverseState) (index : RealizationDisplay.Index)
     (frontier : Frontier.Snapshot) : TraverseState :=
   (outstandingByNode frontier).fold (init := state) fun state label items =>
-    TraversalIndex.OpenWork.saveData state label (index.openItems items)
+    TraversalIndex.OpenWork.saveData state label (index.openItems items label)
 
 /-- The facet whose cards list a node's open work: its statement, or its proof when the
 document shows only that. A node without either has no card. -/
@@ -50,7 +50,7 @@ def withoutCard (state : TraverseState) (frontier : Frontier.Snapshot) :
     Array RealizationDisplay.OpenItem :=
   let rest := outstandingWithoutCard frontier fun label => (cardFacet? state label).isSome
   if rest.isEmpty then #[] else
-    (RealizationDisplay.Index.ofRecords frontier.toRecords).openItems rest (named := true)
+    (RealizationDisplay.Index.ofRecords frontier.toRecords).openItems rest none
 
 /-- One card's list: its rows, and where it is on the site. -/
 structure CardList where
