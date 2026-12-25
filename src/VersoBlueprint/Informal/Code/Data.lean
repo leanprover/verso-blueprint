@@ -157,7 +157,7 @@ block_extension Block.externalMarkup (data : ExternalMarkupBlockData) where
     let some cdata ← ExtensionDecode.decode? (α := ExternalMarkupBlockData) data
         (fun _ => s!"Malformed external markup data: {data}")
       | pure none
-    modify fun s => TraversalIndex.ExternalMarkup.saveId s cdata.label id
+    modify fun s => TraversalIndex.ExternalMarkup.saveAnchor s cdata.label cdata.key id
     pure none
   toTeX :=
     open Verso.Output.TeX in

@@ -242,7 +242,8 @@ quoting such as `«plain»` for `plain` is rejected.
 `lake exe vbp query node <label> [--full]` returns `originals` once for the
 node, even if both statement and proof have previews. Each item includes
 `language`, `slot` and `location` (null when absent). Only `--full` includes
-`raw`, directly from the node row. This also works for a standalone original
+`raw`, directly from the node row. For a node on the site, this includes
+originals from omitted chapters. This also works for a standalone original
 with an empty realization list.
 
 Option parsing happens first. Use `«--site»` to address a node named

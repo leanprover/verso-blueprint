@@ -920,7 +920,8 @@ external markup.
       | return false
     let sourcedWitnessShell ← renderCachedStatement sourcedWitnessFiles sourcedWitnessEntry
     pure <|
-      !anchors.ids.isEmpty && anchors.data == .null &&
+      !anchors.ids.isEmpty && anchors.data == toJson
+        (#[⟨.tex, "statement"⟩, ⟨.markdown, "proof"⟩] : Array Data.ExternalMarkupKey) &&
       (originals externalFiles.manifest externalBlockEntry).size == 2 &&
       !externalFiles.manifest.previews.any (fun entry => entry.key == externalMarkupOnlyKey) &&
       entryIsExternalMarkup witnessEntry &&
@@ -1039,5 +1040,73 @@ external markup.
 Rejected body.
 ```
 :::::::
+
+-- Capture sees both chapters, but only the second one is in this site.
+#docs (Manual) omittedOriginals "Omitted chapter" :=
+:::::::
+```md "bodyless" (slot := statement)
+OMITTED statement.
+```
+
+:::theorem "proofonly"
+The statement lives in this chapter.
+:::
+
+```md "proofonly"
+OMITTED original.
+```
+
+```md "splitOriginal"
+OMITTED preferred language.
+```
+
+```tex "splitOriginal" (slot := statement)
+OMITTED preferred slot.
+```
+:::::::
+
+#docs (Manual) includedOriginals "Included chapter" :=
+:::::::
+:::theorem "bodyless" (lean := "Nat.add_zero")
+:::
+
+:::proof "proofonly"
+A proof on this site.
+:::
+
+:::theorem "splitOriginal"
+:::
+
+```tex "splitOriginal"
+Included text.
+```
+
+See {bpref "bodyless"}[] and {bpref "proofonly"}[].
+:::::::
+
+#eval withCapturedModel fun model => do
+  let (page, state) ← renderManualDocHtmlStringAndState extension_impls% includedOriginals model
+  let files ← PreviewManifest.buildPreviewDataFiles extension_impls% (fun msg => throw <| IO.userError msg)
+    (preparePreviewState state)
+  let manifest := files.manifest
+  let some proof := manifest.findNodeRow? "proofonly"
+    | throw <| IO.userError "Missing proof-only node"
+  unless proof.primaryKey == some (PreviewCache.proofKey `proofonly) && proof.reference?.isNone &&
+      (manifest.findEntry? (PreviewManifest.externalMarkupEntryKey `proofonly)).isNone do
+    throw <| IO.userError "An omitted original displaced the included proof"
+  let some blank := manifest.findEntry? (PreviewCache.statementKey `bodyless)
+    | throw <| IO.userError "Missing code-only statement"
+  unless blank.codeOnlyPreview && !blank.sourceBackedPreview do
+    throw <| IO.userError "An omitted original supplied a bodyless statement"
+  let some split := manifest.findEntry? (PreviewCache.statementKey `splitOriginal)
+    | throw <| IO.userError "Missing statement with a local original"
+  let popup := (files.htmlCache.findHtml? split.key).getD ""
+  unless split.sourceBackedPreview && page.contains "Included text." && popup.contains "Included text." &&
+      !page.contains "OMITTED" && !popup.contains "OMITTED" do
+    throw <| IO.userError "Cards and popups must choose among visited originals before applying preferences"
+  unless proof.originals.size == 1 && (originals manifest blank).size == 1 &&
+      (originals manifest split).size == 3 && hasOriginal manifest split .markdown "default" &&
+      hasOriginal manifest split .tex "statement" do
+    throw <| IO.userError "Node queries lost captured originals from the omitted chapter"
 
 end Verso.VersoBlueprintTests.BlueprintExternalMarkup

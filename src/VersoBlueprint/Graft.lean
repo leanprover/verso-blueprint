@@ -165,7 +165,8 @@ private def renderManualGraftNode
         relationPanelsOpenOnHover :=
           placement.relationPanelsOpenOnHover.getD entry.relationPanelsOpenOnHover }
       let externalBody? := if preview.facet == .statement then
-        Informal.ExternalMarkupRender.previewBody? {} resolved.data.originals else none
+        Informal.ExternalMarkupRender.previewBody? {}
+          (Informal.TraversalIndex.ExternalMarkup.visited state resolved.data) else none
       if !preview.hasRenderedBody && entry.leanCodePreviewKeys.isEmpty && externalBody?.isNone then
         pure <| Lean.Html.element "div" (manualNodeAttrs node) <|
           renderNotice "bp_graft_node_notice" "error"

@@ -97,12 +97,11 @@ private def informalBlockToHtml
         let ctxt ← HtmlT.context
         let some data ← ExtensionDecode.report? (RenderingResolution.occurrence s occurrence (some ctxt))
           | pure .empty
-        let markup := data.originals
         let selectedMarkupAndContent? :=
           match data.isProof with
           | false =>
               if blocks.isEmpty then
-                Informal.ExternalMarkupRender.selectedContent? {} markup
+                Informal.ExternalMarkupRender.selectedContent? {} (TraversalIndex.ExternalMarkup.visited s data)
               else
                 none
           | true => none
@@ -168,7 +167,7 @@ private def informalBlockToHtml
         let headerExtras := HeaderExtras.forFacet data.isProof (HeaderExtra.uses usesEntry) fun _ => {
           group? := groupExtra?.map HeaderExtra.group
           usedBy? := some (HeaderExtra.usedBy (RelatedPanel.renderUsedByExtra s data renderPreview))
-          markup? := renderExternalMarkupHeaderExtra? markup
+          markup? := renderExternalMarkupHeaderExtra? data.originals
           code? := some (HeaderExtra.code codeEntry)
         }
         return renderInformalBlockModel {

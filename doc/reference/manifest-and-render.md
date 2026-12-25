@@ -148,8 +148,10 @@ an absent facet has neither. Included code can supply a preview without inventin
 a prose body.
 An original can back a standalone preview. Resolve its source through
 `index.nodesByLabel.get? entry.label`. The node's `originals` holds the
-language, slot, raw text and optional location for each attachment. This
-lookup needs no realization document or secondary payload fetch.
+language, slot, raw text and optional location for every attachment, including
+those in chapters omitted from this site. A card or popup can use an original
+as its body only if the site includes that fence. This lookup needs no
+realization document or secondary payload fetch.
 Authored references use checked lookup in traversal and HTML/TeX rendering;
 only optional relation targets use `referenceOrLabel`. Live relation panels and manifest relations share the same queries. Human-facing fallback
 titles consistently use unquoted label text, including qualified names with punctuation.

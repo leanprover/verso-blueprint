@@ -2152,6 +2152,9 @@ private def publicXrefDomains (state : TraverseState) :
               let data : Informal.PublicXrefData := { canonical.toPublicXrefData with
                 facet := facet.suffix }
               some { obj with data := toJson data, ids := { target } } }
+        else if name == Informal.TraversalIndex.ExternalMarkup.domainName then
+          -- The attachment keys are local to body selection, not public link metadata.
+          { domain with objects := domain.objects.map fun _ obj => { obj with data := .null } }
         else domain
       publicDomains := publicDomains.insert! name domain
   publicDomains
@@ -2252,14 +2255,15 @@ private def prepareSiteInputs (state : TraverseState) (logError : String → IO 
       if stored.canonicalName != label.toString then
         logError s!"Blueprint manifest: node key {stored.canonicalName} disagrees with its label {label}"
         continue
+      let hasOriginal := TraversalIndex.ExternalMarkup.hasAnchor state label
       unless requested.contains label || TraversalIndex.Nodes.hasRenderedOccurrence state label ||
-          TraversalIndex.ExternalMarkup.hasAnchor state label do continue
+          hasOriginal do continue
       requested := requested.erase label
       let canonical := (TraversalIndex.Nodes.resolveCanonical state node).withResolvedNumbering state
       let resolve := RenderingResolution.Facet.ofNode node canonical
       let statement? := match facets[PreviewCache.statementKey label]? with
         | some stored => stored.map fun preview => (EntryKind.block, resolve preview)
-        | none => if node.originals.isEmpty then none else
+        | none => if !hasOriginal then none else
             some (.externalMarkup, resolve (PreviewCache.Entry.ofBlocks label .statement #[]))
       let proof? := (facets[PreviewCache.proofKey label]?).join.map resolve
       inputs := inputs.push { canonical, statement?, proof? }
@@ -2474,7 +2478,7 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
     (codeEntries : Std.HashMap String Entry) (kind : EntryKind) (facet : RenderingResolution.Facet)
     (hovers : Verso.Code.Hover.State Output.Html) : IO (Option SiteEntry × Verso.Code.Hover.State Output.Html) := do
   let preview := facet.preview
-  let markup := facet.data.originals
+  let markup := TraversalIndex.ExternalMarkup.visited state facet.data
   -- `buildLeanCodeEntries` owns every stored panel: it reports invalid ones and
   -- omits blank ones by design. Only inline code panels can be blank: a
   -- declaration panel always renders a row. A required key with no stored panel
@@ -2524,7 +2528,8 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
     sourceBackedPreview := true }
   let resource := do
     let selected ← ExternalMarkupRender.selected? markupConfig markup
-    let html ← renderExternalMarkupEntryHtml markupConfig entry.blockData entry.heading selected markup entry.sources
+    let html ← renderExternalMarkupEntryHtml markupConfig entry.blockData entry.heading selected
+      facet.data.originals entry.sources
       (TraversalIndex.SourceDocuments.forRefs state entry.sources)
     guard (!PreviewResources.textIsBlank html)
     return { key := entry.key, html := some (.raw html) : RenderedResource }

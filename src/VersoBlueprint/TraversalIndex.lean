@@ -21,6 +21,7 @@ public import VersoBlueprint.Resolve
 public import VersoBlueprint.ForeignCode
 public import VersoBlueprint.DeclSnippet
 public import VersoBlueprint.Source.Data
+import VersoBlueprint.Util.Array
 
 public section
 
@@ -655,8 +656,8 @@ def spec : StoreSpec := {
   name := Resolve.externalMarkupDomainName
   kind := .semanticDomain
   key := "informal label"
-  value := "Original block anchor ids"
-  summary := "Labels with an original in this traversal. RenderNode owns the attachments."
+  value := "Original block anchor ids and visited language/slot keys"
+  summary := "Originals visited in this traversal. RenderNode owns the attachments."
 }
 
 def domainName : Name := spec.name
@@ -664,8 +665,20 @@ def domainName : Name := spec.name
 def hasAnchor (state : TraverseState) (label : Name) : Bool :=
   (state.getDomainObject? domainName label.toString).any (! ·.ids.isEmpty)
 
-def saveId (state : TraverseState) (label : Name) (id : Verso.Multi.InternalId) : TraverseState :=
-  saveObjectId state domainName label.toString id
+private def keys (state : TraverseState) (label : Name) : Array Data.ExternalMarkupKey :=
+  (objectData? state domainName label.toString).getD #[]
+
+def saveAnchor (state : TraverseState) (label : Name) (key : Data.ExternalMarkupKey)
+    (id : Verso.Multi.InternalId) : TraverseState :=
+  let state := saveObjectId state domainName label.toString id
+  saveObjectData state domainName label.toString (toJson (pushUnique (keys state label) key))
+
+/-- Restrict body selection to this site before applying language preferences.
+The captured node can also own originals from omitted chapters. -/
+def visited (state : TraverseState) (data : BlockData) : Array Data.ExternalMarkup :=
+  if data.originals.isEmpty then #[] else
+    let seen := keys state data.label
+    data.originals.filter (seen.contains ·.key)
 
 end ExternalMarkup
 
