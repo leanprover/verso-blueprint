@@ -524,6 +524,26 @@ def saveData (state : TraverseState) (label : Name)
 
 end OpenWork
 
+/- The links between realizations by node, derived from the same frontier. -/
+namespace CardLinks
+
+def spec : StoreSpec := {
+  name := `_versoBlueprintCardLinks
+  kind := .internalIndex
+  key := "informal label"
+  value := "Array RealizationDisplay.LinkItem"
+  summary := "Each node's links as its card shows them."
+}
+
+def items (state : TraverseState) (label : Name) : Array Informal.RealizationDisplay.LinkItem :=
+  (objectData? state spec.name label.toString).getD #[]
+
+def saveData (state : TraverseState) (label : Name)
+    (items : Array Informal.RealizationDisplay.LinkItem) : TraverseState :=
+  saveObjectData state spec.name label.toString (toJson items)
+
+end CardLinks
+
 namespace InlineCode
 
 def spec : StoreSpec := {
@@ -945,6 +965,7 @@ def allSpecs : Array StoreSpec := #[
   Nodes.spec,
   RenderOverviews.spec,
   OpenWork.spec,
+  CardLinks.spec,
   InlineCode.spec,
   InlineCode.labelSpec,
   ForeignInlineCode.spec,

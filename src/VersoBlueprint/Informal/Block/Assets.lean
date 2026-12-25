@@ -494,6 +494,58 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   font-size: 0.82rem;
 }
 
+.bp_card_links {
+  margin-top: 0.6rem;
+  color: var(--bp-color-text-muted);
+  font-size: 0.85rem;
+  font-style: normal;
+  line-height: 1.5;
+}
+
+.bp_card_link {
+  overflow-wrap: anywhere;
+}
+
+.bp_card_link > summary {
+  width: fit-content;
+  cursor: pointer;
+  scroll-margin-top: 5rem;
+}
+
+/* Lines up with the links that open. */
+div.bp_card_link {
+  padding-left: 1rem;
+}
+
+.bp_card_link_title {
+  margin-right: 0.35rem;
+  color: var(--bp-color-text-strong);
+  font-weight: 600;
+}
+
+.bp_card_link_standing {
+  display: inline-block;
+}
+
+.bp_card_link_standing_complete {
+  color: var(--bp-color-status-success-text);
+}
+
+.bp_card_link_standing_open {
+  color: var(--bp-color-status-warning-text);
+}
+
+.bp_card_link_claim {
+  margin: 0.25rem 0 0.5rem 0.3rem;
+  padding-left: 0.7rem;
+  border-left: 2px solid var(--bp-color-border-soft);
+}
+
+.bp_card_link_claim p,
+.bp_card_link_assumptions ul {
+  margin: 0;
+}
+
 .bp_open_work {
   margin-top: 0.6rem;
   padding-top: 0.4rem;

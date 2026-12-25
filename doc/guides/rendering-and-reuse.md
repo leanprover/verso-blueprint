@@ -94,6 +94,15 @@ and declaration rows:
 Hovering any mark shows its meaning, and the summary page's overview lists them
 all. `Informal.statusKey` is the one source of this wording.
 
+A node can exist in several forms, such as prose, Lean and Rocq, and links relate
+them to each other or to other nodes. The card lists its node's links under the
+statement, unfinished ones first, each with its state: "Correspondence (Rocq →
+Lean): ◐ awaits review by Bob". A link that makes a claim opens to show the claim and
+what it assumes, also without JavaScript. The card has the links an author
+wrote, and those of a policy that requires a review or makes a claim. A policy that
+only asks for Lean code adds no link. A link between two nodes is on both cards. Its
+address ends in `#…--link-` and the link's own address, which `vbp query` prints too.
+
 Each statement card ends with the open work that concerns its node, under
 "Open work" and the number of requests. The list is one line until a reader opens
 it, which works without JavaScript. If the document shows only the proof,
@@ -101,7 +110,8 @@ the list is on the proof's card. Requests that are
 open for the same reason share a line, such as "Lean proof, Formalization (Lean
 proof): Lean found sorry in its proof." A declaration of the wrong type shows
 the requested proposition and the declared type, and a blocked request names the
-nodes it waits on.
+nodes it waits on. An unfinished link has the same name here as on its own line, and
+this list gives the reason.
 
 The mark, the completion count and the list answer different questions. The
 mark reports the Lean status of the node's own code. The count covers the

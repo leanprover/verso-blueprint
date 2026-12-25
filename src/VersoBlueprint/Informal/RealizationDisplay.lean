@@ -268,10 +268,15 @@ structure Index extends Frontier.Lookup where
 private def realizationLanguage (row : Frontier.RealizationRow) : Name :=
   (row.system <|> row.externalFormat? <|> row.documents[0]?.map RealizationDocuments.Selection.format).getD `prose
 
+/-- Whether a relation says something of its own: an author wrote it, or its policy
+requires or claims something. Any other policy relation only asks for code. -/
+private def isStated (tr : Frontier.RelationIncidence) : Bool :=
+  !tr.key.isPolicy || !tr.required.isEmpty || !tr.claims.isEmpty
+
 /-- A policy with no selected contract or claim describes work to create a
 target. A check about the same subject does not select that check. -/
 def Index.hasLink (index : Index) (tr : Frontier.RelationIncidence) : Bool :=
-  !tr.key.isPolicy || !tr.required.isEmpty || !tr.claims.isEmpty ||
+  isStated tr ||
     tr.target.all fun ep => index.models[ep.realization]?.any (! ·.planned)
 
 /-- Hex digits of a link address: short enough for a URL, and 48 bits, so two links of
@@ -684,7 +689,8 @@ def OpenItem.nodeCaption (item : OpenItem) : String := ", ".intercalate item.nod
 
 /-- What a relation asks for: a policy's kind and the facet it wants, such as
 "Formalization (Lean proof)", or an authored link's kind, name and ends. The ends of a
-link within one node, whose card shows the node already, are languages. -/
+link within one node, whose card shows the node already, are languages, with their roles
+when the languages are the same. -/
 private def relationTitle (row : Frontier.RelationIncidence) : String :=
   let text (n : Name) := n.toString (escape := false)
   let kind := row.kind.wireName.capitalize
@@ -702,8 +708,33 @@ private def relationTitle (row : Frontier.RelationIncidence) : String :=
       -- A link named after its node says nothing more. Any other name stays whole.
       let name := if text name == node then "" else text name
       let language (key : Realizations.RealizationKey) := (text key.format).capitalize
-      s!"{if name.isEmpty then kind else s!"{kind} {name}"} ({ends row.source language} → {ends row.target language})"
+      let withRole (key : Realizations.RealizationKey) := s!"{language key} {text key.role}"
+      let label := if ends row.source language == ends row.target language then withRole else language
+      s!"{if name.isEmpty then kind else s!"{kind} {name}"} ({ends row.source label} → {ends row.target label})"
     | _ => s!"{kind} {text name}: {ends row.source node} → {ends row.target node}"
+
+/-- The titles of one list, given with the text shown before each and its identity (a
+project and an address). Those that would read the same add the first part of the identity
+that tells them apart. -/
+private def distinctTitles (rows : Array (String × String × String × String)) : Array String :=
+  let groups := rows.foldl (init := ({} : Std.HashMap (String × String) (Array String)))
+    fun groups (before, title, project, _) =>
+      groups.alter (before, title) fun found => some ((found.getD #[]).push project)
+  rows.map fun (before, title, project, address) =>
+    let projects := groups.getD (before, title) #[]
+    if projects.size < 2 then title else
+      let byProject := projects.toList.eraseDups.length == projects.size
+      s!"{title} [{if byProject then project else address}]"
+
+/-- The links about a node, each with its title there. A title is worked out from all of
+the node's links, finished or not, so that a link reads the same wherever its card names it.
+An end that only gives a review its content does not make the link about that end's node. -/
+private def Index.titledLinks (index : Index) (label : Name) :
+    Array (Frontier.RelationIncidence × String) :=
+  let rows := (index.linkedByNode.getD label #[]).filter fun row =>
+    isStated row && (Frontier.semanticKeys (row.source ++ row.target)).any (·.node == label)
+  rows.zip <| distinctTitles <| rows.map fun row =>
+    ("", relationTitle row, row.key.project.toString (escape := false), linkAddress row.key)
 
 private def requirementTitle (requirement : Requirement) : String :=
   match requirement.kind with
@@ -743,8 +774,10 @@ private def readerReasons (reasons : Array Reason) (waits : Array String) :
   return (kept, waitsOn)
 
 /-- Describe one unfinished request: its subject's own reasons, then those where the
-chains of its open requirements end. An end on another node is what it waits on. -/
-def Index.openItem (index : Index) (item : Realizations.Assessment.Completion.Outstanding) : OpenItem :=
+chains of its open requirements end. An end on another node is what it waits on.
+`linkTitles` has the titles that the links already have on the same card. -/
+def Index.openItem (index : Index) (item : Realizations.Assessment.Completion.Outstanding)
+    (linkTitles : Std.HashMap Realizations.TranslationKey String := {}) : OpenItem :=
   let here := item.concerns.map (·.toString (escape := false))
   let make (title : String) (own : Array Reason) (required : Array Requirement) : OpenItem :=
     let unfinished := blocking (required ++ item.result.blockedBy.map index.requirement)
@@ -766,7 +799,7 @@ def Index.openItem (index : Index) (item : Realizations.Assessment.Completion.Ou
       let keys := if required then row.allRequirements else #[]
       -- A relation can have two open judgments, so name the second one.
       let both := row.coverageResult.any (·.openReasons?.isSome) && row.correspondenceResult.any (·.openReasons?.isSome)
-      let title := relationTitle row
+      let title := linkTitles.getD key (relationTitle row)
       make (if both then s!"{title}, {judgment}" else title) own (keys.map index.requirement)
   match item.request with
   | .subject (.realization key) =>
@@ -801,19 +834,56 @@ private def Index.identity (index : Index) (request : Request) : String × Strin
     | _ => address)
 
 open Realizations.Assessment.Completion in
-/-- Describe the requests of one list. Titles leave out the project and the address, which
-rarely matter, so requests that would read the same add the first that tells them apart.
-Their nodes do so only in a list that names them (`named`), unlike a card's. -/
-def Index.openItems (index : Index) (items : Array Outstanding) (named : Bool := false) : Array OpenItem :=
-  let shown (row : OpenItem) := (if named then row.nodeCaption else "", row.title)
-  let rows := items.map index.openItem
-  let groups := rows.foldl (init := ({} : Std.HashMap (String × String) (Array (String × String)))) fun groups row =>
-    groups.alter (shown row) fun found => some ((found.getD #[]).push (index.identity row.request))
-  rows.map fun row =>
-    let alike := groups.getD (shown row) #[]
-    if alike.size < 2 then row else
-      let (project, address) := index.identity row.request
-      let byProject := (alike.map (·.1)).toList.eraseDups.length == alike.size
-      { row with title := s!"{row.title} [{if byProject then project else address}]" }
+/-- Describe the requests of one list: a node's card, or without one a list that names
+the nodes. Titles leave out the project and the address, which rarely matter, so requests
+that would read the same add the first that tells them apart. A card's links are told apart
+already (`titledLinks`). -/
+def Index.openItems (index : Index) (items : Array Outstanding) (card? : Option Name) : Array OpenItem :=
+  let links := card?.elim #[] index.titledLinks
+  let linkTitles := Std.HashMap.ofList (links.map fun (row, title) => (row.key, title)).toList
+  let rows := items.map (index.openItem · linkTitles)
+  let titles := distinctTitles <| rows.map fun row =>
+    (if card?.isNone then row.nodeCaption else "", row.title, index.identity row.request)
+  rows.zipWith (fun row title => { row with title }) titles
+
+/-! ## Links on a card
+
+A card names its links as its open work does, so that a reader can match the two. A link
+says what it claims and how far it is. Why it is unfinished is in the open work.
+-/
+
+/-- What one claim of a link says. -/
+structure LinkClaim where
+  interpretation : String
+  assumptions : Array String := #[]
+  standing : Validation.Standing
+deriving Inhabited, Repr, BEq, ToJson, FromJson
+
+/-- One link, in readers' terms. -/
+structure LinkItem where
+  /-- `Link.address`. -/
+  address : String
+  title : String
+  standing : Validation.Standing
+  /-- Whose reviews the standing is about: those of a complete link, those that are out of
+  date, or those still needed. -/
+  reviewers : Array String := #[]
+  claims : Array LinkClaim := #[]
+deriving Inhabited, Repr, BEq, ToJson, FromJson
+
+/-- The links on a node's card, unfinished ones first. A policy relation that only asks for
+code is not one of them: the mark and the open work report it. -/
+def Index.cardLinks (index : Index) (label : Name) : Array LinkItem :=
+  let items := (index.titledLinks label).map fun (row, title) =>
+    let reviews := row.allRequirements.map index.requirement |>.filter (·.kind == "review")
+    let reviews := reviews.filter fun review => match row.standing with
+      | .complete => true
+      | .reviewOutOfDate => review.reviewOutOfDate
+      | _ => review.status != .complete
+    { address := linkAddress row.key, title, standing := row.standing
+      reviewers := (reviews.map (·.reviewer)).toList.eraseDups.toArray
+      claims := row.claims.filter (!·.interpretation.isEmpty) |>.map fun claim =>
+        { interpretation := claim.interpretation, assumptions := claim.assumptions, standing := claim.standing } }
+  items.filter (·.standing != .complete) ++ items.filter (·.standing == .complete)
 
 end Informal.RealizationDisplay

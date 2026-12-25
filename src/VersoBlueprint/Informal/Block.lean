@@ -24,6 +24,7 @@ public import VersoBlueprint.Informal.Block.Traversal
 public import VersoBlueprint.Informal.CodeSummary
 public import VersoBlueprint.Informal.ExternalCode.Data
 public import VersoBlueprint.Informal.ExternalMarkupRender
+public import VersoBlueprint.Informal.CardLinks
 public import VersoBlueprint.Informal.OpenWork
 public import VersoBlueprint.Lib.ExtensionDecode
 public import VersoBlueprint.Resolve
@@ -120,8 +121,9 @@ private def informalBlockToHtml
           Resolve.resolveInformalDeclHref? s data.label decl
         let getDeclAnchorAttrs (decl : Data.ExternalRef) : Array (String × String) :=
           Informal.TraversalIndex.ExternalDeclAnchors.htmlIdAttrs s id decl.canonical
-        let openWork := OpenWork.CardList.of s ctxt.path id data.label
-          (if data.isProof then .proof else .statement)
+        let facet : PreviewCache.Facet := if data.isProof then .proof else .statement
+        let openWork := OpenWork.CardList.of s ctxt.path id data.label facet
+        let links := CardLinks.CardList.of s id data.label facet
         let headingParts? : Option CodeSummary.RenderParts :=
           match data.isProof with
           | false => some <| CodeSummary.renderParts data {
@@ -181,7 +183,7 @@ private def informalBlockToHtml
             (sourceDocuments :=
               Informal.TraversalIndex.SourceDocuments.forRefs s data.sourceRef.toArray)
             (folded := data.foldInformalShell)
-          content := content.push openWork.render
+          content := content ++ #[links.render, openWork.render]
           companionPanels := #[externalPanel]
           partJoin := Informal.TraversalIndex.BlockPartJoins.joinOf s id
         }

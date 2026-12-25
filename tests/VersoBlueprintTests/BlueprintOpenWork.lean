@@ -119,7 +119,7 @@ private def rowsOf (snapshot : Assessment.Snapshot) (label : Name) :
     Array RealizationDisplay.OpenItem × String :=
   let (_, frontier, _) := snapshot.completionWithFrontier
   let rows := (RealizationDisplay.Index.ofRecords frontier.toRecords).openItems
-    ((outstandingByNode frontier).getD label #[])
+    ((outstandingByNode frontier).getD label #[]) label
   (rows, (OpenWork.renderRows rows).render)
 
 -- The reasons on a card once `edit` has changed what its requirements report.
@@ -130,7 +130,7 @@ private def reasonsAfter (snapshot : Assessment.Snapshot) (label : Name)
   let records := { records with
     requirements := records.requirements.map fun row => { row with issues := edit row.issues } }
   let rows := (RealizationDisplay.Index.ofRecords records).openItems
-    ((outstandingByNode frontier).getD label #[])
+    ((outstandingByNode frontier).getD label #[]) label
   rows.flatMap fun row => row.reasons.map (·.message)
 
 run_cmd liftTermElabM do

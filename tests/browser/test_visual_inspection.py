@@ -196,6 +196,66 @@ def test_open_work_opens_and_closes_without_javascript(named_site, browser):
         context.close()
 
 
+def card_link(page: Page, label: str, title: str):
+    return page.locator(f'.bp_wrapper[title="{label}"] .bp_card_link').filter(has_text=title)
+
+
+def test_cards_show_their_links_and_open_work_explains_them(named_site, page: Page):
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Card-Links/")
+    # The node's own card, then its graft.
+    cards = page.locator('.bp_wrapper[title="links_sort"]')
+    expect(cards).to_have_count(2)
+    for card in cards.all():
+        expect(card.locator(".bp_card_link")).to_have_count(4)
+        rows = card.locator(".bp_open_work").text_content()
+        for title in card.locator(".bp_card_link_title").all_text_contents():
+            unfinished = card.locator(".bp_card_link").filter(has_text=title).locator(
+                ".bp_card_link_standing_open")
+            assert unfinished.count() == 0 or title in rows, f"no reason given for {title}"
+    ids = page.locator(".bp_card_links [id]").evaluate_all("all => all.map(e => e.id)")
+    assert len(ids) == len(set(ids)) and len(ids) > 8
+
+    rocq = card_link(page, "links_sort", "Correspondence rocq").first
+    expect(rocq).to_contain_text("◐ awaits review by BobMock")
+    expect(rocq.locator(".bp_card_link_claim")).to_be_hidden()
+    rocq.locator("summary").click()
+    expect(rocq.locator(".bp_card_link_claim")).to_be_visible()
+    expect(rocq).to_contain_text("List elements are positive")
+    expect(card_link(page, "links_sort", "Correspondence prose").first).to_contain_text(
+        "↻ review by AliceMock is out of date")
+
+    expect(card_link(page, "links_sort", "Proves rocqProof (Rocq proof → Rocq statement)")).to_have_count(2)
+
+    # Both ends of a link between two nodes show it. Other cards show nothing new.
+    expect(card_link(page, "links_general", "links_sort → links_general")).to_have_count(1)
+    expect(page.locator('.bp_wrapper[title="links_none"] .bp_card_links')).to_have_count(0)
+    assert_no_runtime_errors(errors)
+
+
+@pytest.mark.parametrize("javascript", [True, False])
+def test_card_link_address_leads_to_the_link(named_site, browser, javascript: bool):
+    context = browser.new_context(java_script_enabled=javascript)
+    try:
+        page = context.new_page()
+        url = f"{named_site('visual_inspection')}/Card-Links/"
+        page.goto(url)
+        rocq = card_link(page, "links_sort", "Correspondence rocq").first
+        line = rocq.locator("summary")
+        address = line.get_attribute("id")
+        page.goto("about:blank")
+        page.goto(f"{url}#{address}")
+        expect(line).to_be_in_viewport()
+        # Only a script opens the link. Without one, the address leads to the closed line.
+        expect(rocq).to_have_js_property("open", javascript)
+        if not javascript:
+            expect(line).to_be_focused()
+            page.keyboard.press("Enter")
+            expect(rocq.locator(".bp_card_link_claim")).to_be_visible()
+    finally:
+        context.close()
+
+
 def test_summary_keys_ignore_the_row_under_the_pointer(named_site, page: Page):
     """The summary's rows share one popup, which can show the hovered row. Keys stay with
     the focused row, so Down must not follow a link of the other one."""
