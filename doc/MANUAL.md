@@ -68,7 +68,7 @@ not create a duplicate.
 | External Lean associations | Union by canonical declaration, preferring resolved information |
 | Literate Lean code | Keep every distinct block, its declarations, and its code preview |
 | Attribute docstrings | A first attribute may supply an initial statement from its declaration docstring; later attributes attach code and dependencies only |
-| Foreign code (`rust`, `rocq`, `c`, `isabelle`, `foreign`) | At most one attachment per `(node, origin, format, role)` realization destination (duplicates fail with `duplicate-source`) |
+| Foreign code (`rust`, `rocq`, `c`, `isabelle`, `foreign`, `:::foreign_source`) | At most one attachment per `(node, origin, format, role)` realization destination (duplicates fail with `duplicate-source`) |
 | External markup (`tex`, `md`) | At most one attachment per language and slot |
 
 A rejected directive rolls back Blueprint registrations, inferred dependencies,

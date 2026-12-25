@@ -23,6 +23,7 @@ public meta import Verso.Output.Html.KaTeX
 public meta import VersoBlueprint.Data
 public meta import VersoBlueprint.Source.Resolution
 public meta import VersoBlueprint.Environment
+public meta import VersoBlueprint.ForeignCode
 public meta import VersoBlueprint.Graph
 public meta import VersoBlueprint.Informal.ExternalMarkupView
 public meta import VersoBlueprint.PreviewManifest
@@ -869,6 +870,14 @@ private partial def placeBlocks (blocks : Blocks) (previous : Option Name := non
               ext := { ext with data := toJson index }
           else if ext.name == `Informal.Block.informalCode || ext.name == `Informal.Block.informalForeignCode then
             next := (ext.data.getObjValAs? Name "label").toOption
+          else if ext.name == `Informal.Block.informalForeignSource then
+            if let .ok sdata := fromJson? (α := Informal.ForeignCode.ExternalSourceData) ext.data then
+              next := some sdata.label
+              ext := { ext with data := Json.mkObj [
+                ("displayLanguage", .str sdata.displayLanguage),
+                ("raw", .str sdata.targetSummary)] }
+            else
+              next := (ext.data.getObjValAs? Name "label").toOption
           pure (.other ext (← placeBlocks body).1)
       | other => pure other
     prev := next

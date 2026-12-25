@@ -594,29 +594,32 @@ namespace ForeignInlineCode
 def spec : StoreSpec := {
   name := Informal.ForeignCode.informalForeignCodeDomain
   kind := .internalIndex
-  key := "foreign code key (label, origin, language, role)"
-  value := "ForeignCode.InlineCodeData plus code-panel anchor ids and folding settings"
-  summary := "Traversal-local index for Blueprint foreign-language code panels."
+  key := "foreign code or source key (label, origin, language, role[, targetKey])"
+  value := "ForeignCode.InlineCodeData or ForeignCode.ExternalSourceData plus panel anchor ids and folding settings"
+  summary := "Traversal-local index for Blueprint foreign-language code and source panels."
 }
 
 def domainName : Name := spec.name
 
-def object? (state : TraverseState) (label origin language role : Name) :
-    Option Verso.Multi.Object :=
-  state.getDomainObject? domainName (Informal.ForeignCode.indexKey label origin language role)
+def object? (state : TraverseState) (label origin language role : Name)
+    (targetKey? : Option String := none) : Option Verso.Multi.Object :=
+  state.getDomainObject? domainName
+    (Informal.ForeignCode.indexKey label origin language role targetKey?)
 
-def data? (state : TraverseState) (label origin language role : Name) :
-    Option Informal.ForeignCode.InlineCodeData :=
-  objectData? state domainName (Informal.ForeignCode.indexKey label origin language role)
+def data? [FromJson α] (state : TraverseState) (label origin language role : Name)
+    (targetKey? : Option String := none) : Option α :=
+  objectData? state domainName
+    (Informal.ForeignCode.indexKey label origin language role targetKey?)
 
 def saveId (state : TraverseState) (label origin language role : Name)
-    (id : Verso.Multi.InternalId) : TraverseState :=
-  saveObjectId state domainName (Informal.ForeignCode.indexKey label origin language role) id
+    (id : Verso.Multi.InternalId) (targetKey? : Option String := none) : TraverseState :=
+  saveObjectId state domainName
+    (Informal.ForeignCode.indexKey label origin language role targetKey?) id
 
-def saveData (state : TraverseState) (label origin language role : Name)
-    (data : Informal.ForeignCode.InlineCodeData) : TraverseState :=
-  saveObjectData state domainName (Informal.ForeignCode.indexKey label origin language role)
-    (toJson data)
+def saveData [ToJson α] (state : TraverseState) (label origin language role : Name)
+    (data : α) (targetKey? : Option String := none) : TraverseState :=
+  saveObjectData state domainName
+    (Informal.ForeignCode.indexKey label origin language role targetKey?) (toJson data)
 
 end ForeignInlineCode
 

@@ -44,6 +44,48 @@ pub fn wrong(n: u64) -> u64 { n }
 ```
 :::::::
 
+#docs (Genre.Manual) foreignSourceIsabelleDoc "Foreign Source Isabelle Fixture" :=
+:::::::
+:::theorem "unit.isabelle.source"
+External Isabelle/HOL theorem referenced via `:::foreign_source`.
+:::
+
+:::foreign_source "unit.isabelle.source" (language := "isabelle") (origin := "isabelle2025_2") (context := "isabelle") (definition := "HOL.if_True") (extraLines := 1) (key := "unit-foreign-source-hol")
+Authored note on `HOL.if_True`.
+:::
+:::::::
+
+#docs (Genre.Manual) foreignSourceEofDoc "Foreign Source EOF Line Range Fixture" :=
+:::::::
+:::definition "unit.eof.source"
+Single-line external file without a trailing newline referenced via `:::foreign_source`.
+:::
+
+:::foreign_source "unit.eof.source" (language := "lean4") (context := "lean-eof") (file := "src/eof.lean") (startLine := 1) (endLine := 1) (key := "unit-eof-line1")
+EOF slice note.
+:::
+:::::::
+
+#docs (Genre.Manual) foreignSourceEofOutOfRangeDoc "Foreign Source EOF Out Of Range Fixture" :=
+:::::::
+:::definition "unit.eof.oob"
+Out-of-range line selection.
+:::
+
+:::foreign_source "unit.eof.oob" (language := "lean4") (context := "lean-eof") (file := "src/eof.lean") (startLine := 1) (endLine := 2) (key := "unit-eof-oob")
+:::
+:::::::
+
+#docs (Genre.Manual) mismatchedForeignSourceDoc "Rust Foreign Source in Isabelle Context" :=
+:::::::
+:::theorem "unit.source.mismatch"
+A Rust foreign source panel mistakenly tagged for an Isabelle context.
+:::
+
+:::foreign_source "unit.source.mismatch" (language := "rust") (context := "isabelle") (definition := "HOL.if_True") (key := "unit-source-mismatch")
+:::
+:::::::
+
 #docs (Genre.Manual) localIsabelleDoc "Local Isabelle Fixture" :=
 :::::::
 :::definition "unit.isabelle.step"
@@ -215,8 +257,11 @@ private def runChecks : IO Unit := do
     assertTrue "rendered TeX does not leak host path from diagnostic or coverage"
       (!tex.contains "/home/synthetic-review" && !tex.contains "/workspace/example" &&
         !tex.contains "/home/coverage-secret" && !tex.contains "buildserver" && !tex.contains "teamshare")
-    assertTrue "rendered TeX escapes verbatim closing delimiter in diagnostics"
-      ((tex.splitOn "\\end{verbatim}").length == 3 && tex.contains "end\\{verbatim\\}")
+    assertTrue "rendered TeX uses LeanVerbatim and escapes verbatim closing delimiter in diagnostics"
+      (!tex.contains "\\end{verbatim}" &&
+        (tex.splitOn "\\begin{LeanVerbatim}").length == 3 &&
+        (tex.splitOn "\\end{LeanVerbatim}").length == 3 &&
+        tex.contains "end\\{verbatim\\}")
 
     -- 3c-ii. Stale source, wrong-package rejection, nested-package rejection,
     -- and standalone package-scoping + same-package ambiguity checks:
@@ -568,7 +613,7 @@ private def runChecks : IO Unit := do
         (!html.contains "/secret/host" && !html.contains "/home/secret-excerpt")
     let exTex ← IO.FS.readFile (replayedDir / "tex" / "main.tex")
     assertTrue "excerpt TeX renders body and sanitized diagnostic without host paths"
-      (exTex.contains "lemma if_True" && exTex.contains "HOL.thy:1149:1" &&
+      (exTex.contains "lemma if\\symbol{95}True" && exTex.contains "HOL.thy:1149:1" &&
         !exTex.contains "/secret/host" && !exTex.contains "/home/secret-excerpt")
   finally
     try IO.FS.removeDirAll excerptTmpDir catch _ => pure ()
@@ -585,6 +630,198 @@ private def runChecks : IO Unit := do
   | .error err =>
     assertTrue "unexpected excerpt context rejected before server startup"
       (err.contains "unexpected Rosetta context 'rust-values'")
+
+  -- 4c. Authored `:::foreign_source` directive: collection, spliced-model
+  -- collection/enrichment, idempotency, baseline fallback vs enriched replay
+  -- HTML/TeX rendering, and language mismatch rejection across all entry points.
+  let authoredSourceExcerpts ← IO.ofExcept (collectRosettaExcerpts foreignSourceIsabelleDoc.toPart)
+  let expectedSourceReq : Rosetta.SourceExcerptRequest := {
+    key := VersoRosetta.requestKey "isabelle" "unit-foreign-source-hol"
+    context := "isabelle"
+    target := .definition "HOL.if_True" 1
+  }
+  assertTrue "collectRosettaExcerpts collects authored :::foreign_source request"
+    (authoredSourceExcerpts == #[expectedSourceReq])
+  let authoredSourceBundle : Rosetta.Bundle := {
+    requests := #[]
+    contexts := #[{
+      key := "isabelle", languageId := "isabelle", diagnosticCoverage := "foreign-source-unit",
+      completion := .null, generatedDiagnostics := #[] }]
+    excerpts := #[{
+      key := expectedSourceReq.key
+      context := expectedSourceReq.context
+      target := expectedSourceReq.target
+      snapshot := {
+        uri := "file:///secret/host/src/HOL/HOL.thy"
+        range := ⟨⟨1148, 0⟩, ⟨1150, 0⟩⟩
+        text := "lemma if_True [simp]: \"(if True then x else y) = x\"\n  by simp\n"
+        languageId := "isabelle"
+        tokens := .unsupported
+        diagnostics := #[{
+          range := ⟨⟨0, 0⟩, ⟨0, 5⟩⟩
+          severity? := some .warning
+          message := "Foreign source note from /home/secret-source/HOL.thy:1149:1" }]
+        queries := #[] } }]
+  }
+  let fsOnce ← IO.ofExcept (enrichWithRosetta emptyResolve authoredSourceBundle foreignSourceIsabelleDoc.toPart)
+  let fsTwice ← IO.ofExcept (enrichWithRosetta emptyResolve authoredSourceBundle fsOnce)
+  assertTrue ":::foreign_source replay is idempotent" (toJson fsOnce == toJson fsTwice)
+  let fsReqsAfter ← IO.ofExcept (collectRosettaExcerpts fsOnce)
+  assertTrue "collectRosettaExcerpts is idempotent on :::foreign_source after replay"
+    (fsReqsAfter == #[expectedSourceReq])
+  let splicedForeignSourceModel : Informal.RenderModel := {
+    localIsabelleModel with
+    nodes := localIsabelleModel.nodes.map fun node =>
+      if node.label == placedLabel then
+        let prepared := Informal.Realizations.Capture.PreparedBlocks.ofBlocks
+          foreignSourceIsabelleDoc.toPart.content
+        { node with defaultStatement := .authored prepared }
+      else node
+  }
+  let splicedFsExcerpts ← IO.ofExcept
+    (collectRosettaExcerpts placedOnlyDoc.toPart (model? := some splicedForeignSourceModel))
+  assertTrue "collectRosettaExcerpts finds :::foreign_source inside spliced {blueprint_node}"
+    (splicedFsExcerpts == #[expectedSourceReq])
+  let (splicedFsPart1, splicedFsModel1) ← IO.ofExcept
+    (enrichBlueprintWithRosetta emptyResolve authoredSourceBundle placedOnlyDoc.toPart splicedForeignSourceModel)
+  let (splicedFsPart2, splicedFsModel2) ← IO.ofExcept
+    (enrichBlueprintWithRosetta emptyResolve authoredSourceBundle splicedFsPart1 splicedFsModel1)
+  assertTrue "enrichBlueprintWithRosetta is idempotent for spliced :::foreign_source"
+    (toJson splicedFsPart1 == toJson splicedFsPart2 && toJson splicedFsModel1 == toJson splicedFsModel2)
+  let fsTmpDir : System.FilePath :=
+    s!"/tmp/vbp-foreign-source-unit-{← IO.Process.getPID}-{← IO.monoNanosNow}"
+  try
+    IO.FS.createDirAll fsTmpDir
+    let fsBundlePath := fsTmpDir / "foreign-source-bundle.json"
+    IO.FS.writeFile fsBundlePath (toJson authoredSourceBundle).pretty
+    let baselineDir := fsTmpDir / "baseline"
+    let (baseOut, baseCode) ← IO.FS.withIsolatedStreams <|
+      Informal.PreviewManifest.blueprintMainWithPreviewData
+        foreignSourceIsabelleDoc.toPart
+        ["--output", baselineDir.toString, "--with-html-single", "--without-html-multi", "--without-tex"]
+        (extensionImpls := by exact extension_impls%)
+        (model := localIsabelleModel)
+    assertTrue s!"baseline :::foreign_source render succeeded: {baseOut}" (baseCode == 0)
+    let baseHtml ← IO.FS.readFile (baselineDir / "html-single" / "index.html")
+    assertTrue "baseline :::foreign_source renders fallback, authored note, and card join"
+      (baseHtml.contains "bp_foreign_source_fallback" &&
+        baseHtml.contains "bp_foreign_source_body" &&
+        baseHtml.contains "bp_part_joined" &&
+        baseHtml.contains "HOL.if_True" &&
+        baseHtml.contains "Authored note on" &&
+        !baseHtml.contains "data-rosetta-location=\"")
+    let replayedDir := fsTmpDir / "replayed"
+    let (repOut, repCode) ← IO.FS.withIsolatedStreams <|
+      Informal.PreviewManifest.blueprintMainWithPreviewData
+        foreignSourceIsabelleDoc.toPart
+        ["--output", replayedDir.toString, "--with-html-single", "--with-html-multi", "--with-tex",
+         "--rosetta-bundle", fsBundlePath.toString, "--rosetta-source-dir", "tests"]
+        (extensionImpls := by exact extension_impls%)
+        (model := localIsabelleModel)
+    assertTrue s!"replayed :::foreign_source render succeeded: {repOut}" (repCode == 0)
+    for (name, relPath) in #[("single", "html-single/index.html"), ("multi", "html-multi/index.html")] do
+      let html ← IO.FS.readFile (replayedDir / relPath)
+      assertTrue s!"replayed {name} HTML renders :::foreign_source excerpt, authored note, and card join"
+        (html.contains "data-rosetta-location=\"HOL.thy:1149\"" &&
+          html.contains "if_True" &&
+          html.contains "HOL.thy:1149:1" &&
+          html.contains "bp_foreign_source_body" &&
+          html.contains "Authored note on" &&
+          html.contains "bp_part_joined" &&
+          !html.contains "bp_foreign_source_fallback" &&
+          !html.contains "data-rosetta-pending=\"true\"")
+      assertTrue s!"replayed {name} HTML leaks no host paths for :::foreign_source"
+        (!html.contains "/secret/host" && !html.contains "/home/secret-source")
+    let fsTex ← IO.FS.readFile (replayedDir / "tex" / "main.tex")
+    assertTrue "replayed :::foreign_source TeX renders excerpt, note, and sanitized diagnostic"
+      (fsTex.contains "lemma if\\symbol{95}True" &&
+        fsTex.contains "Authored note on" &&
+        fsTex.contains "HOL.thy:1149:1" &&
+        !fsTex.contains "/secret/host" && !fsTex.contains "/home/secret-source")
+
+    -- 4d. External excerpt text containing literal `\end{verbatim}` and
+    -- `\end{LeanVerbatim}` is escaped inside `LeanVerbatim` and compiles cleanly
+    -- with `lualatex` when `VBP_RUN_PDF_TESTS=1`.
+    let verbatimBreakBundle : Rosetta.Bundle := {
+      authoredSourceBundle with
+      excerpts := authoredSourceBundle.excerpts.map fun ex =>
+        { ex with
+          snapshot := { ex.snapshot with
+            text := "-- literal \\end{verbatim} and \\end{LeanVerbatim}\nlemma if_True_safe : True := trivial\n" } }
+    }
+    let texBundlePath := fsTmpDir / "foreign-source-verbatim-bundle.json"
+    IO.FS.writeFile texBundlePath (toJson verbatimBreakBundle).pretty
+    let texDir := fsTmpDir / "verbatim-tex"
+    let runPdf := (← IO.getEnv "VBP_RUN_PDF_TESTS") == some "1"
+    let texArgs : List String :=
+      ["--output", texDir.toString, "--without-html-single", "--without-html-multi", "--with-tex",
+       "--rosetta-bundle", texBundlePath.toString, "--rosetta-source-dir", "tests"] ++
+      (if runPdf then ["--pdf"] else [])
+    let (texOut, texCode) ← IO.FS.withIsolatedStreams <|
+      Informal.PreviewManifest.blueprintMainWithPreviewData
+        foreignSourceIsabelleDoc.toPart texArgs
+        (extensionImpls := by exact extension_impls%)
+        (model := localIsabelleModel)
+    assertTrue s!"verbatim-safe :::foreign_source TeX/PDF render succeeded: {texOut}" (texCode == 0)
+    let safeTex ← IO.FS.readFile (texDir / "tex" / "main.tex")
+    assertTrue "replayed :::foreign_source TeX uses LeanVerbatim and escapes literal end-verbatim tokens"
+      (safeTex.contains "\\begin{LeanVerbatim}" &&
+        safeTex.contains "if\\symbol{95}True\\symbol{95}safe" &&
+        safeTex.contains "\\symbol{92}end\\symbol{123}verbatim\\symbol{125}" &&
+        safeTex.contains "\\symbol{92}end\\symbol{123}LeanVerbatim\\symbol{125}" &&
+        (safeTex.splitOn "\\begin{LeanVerbatim}").length ==
+          (safeTex.splitOn "\\end{LeanVerbatim}").length)
+    assertTrue "replayed :::foreign_source TeX contains no raw unescaped \\end{verbatim}"
+      (!safeTex.contains "\\end{verbatim}")
+    if runPdf then
+      assertTrue "LuaLaTeX produced pdf/main.pdf for excerpt containing \\end{verbatim}"
+        (← (texDir / "pdf" / "main.pdf").pathExists)
+
+    -- 4e. Inclusive 1-based `(file := ...) (startLine := ...) (endLine := ...)`
+    -- compiles to `SourceTarget.fileLines` and analyzes/replays a final line
+    -- without a trailing newline while rejecting genuinely out-of-range lines.
+    let eofExcerpts ← IO.ofExcept (collectRosettaExcerpts foreignSourceEofDoc.toPart)
+    let expectedEofReq : Rosetta.SourceExcerptRequest := {
+      key := VersoRosetta.requestKey "lean-eof" "unit-eof-line1"
+      context := "lean-eof"
+      target := .fileLines "src/eof.lean" 1 1
+    }
+    assertTrue "collectRosettaExcerpts emits SourceTarget.fileLines for :::foreign_source"
+      (eofExcerpts == #[expectedEofReq])
+    let eofWs := fsTmpDir / "eof-ws"
+    IO.FS.createDirAll (eofWs / "src")
+    IO.FS.writeFile (eofWs / "src" / "eof.lean") "def eofNoNewline : Nat := 1"
+    let eofProfile ← IO.ofExcept ((← (Rosetta.ProverProfiles.leanProfile "lean-eof" {
+      client := { command := "lean", args := #["--server"], root := eofWs.toString, timeoutMs := 60000 }
+      document? := some "src/eof.lean"
+    }).toBaseIO).mapError toString)
+    match ← analyzeBlueprintWithRosetta #[eofProfile] foreignSourceEofDoc.toPart
+        (srcDirs? := some #["tests"]) (packageSrcDirs? := some #[("VersoBlueprint", "tests")]) with
+    | .error err => throw <| IO.userError s!"expected EOF fileLines analysis to succeed, got: {err}"
+    | .ok eofBundle =>
+      assertTrue s!"EOF fileLines bundle has 1 excerpt (got {eofBundle.excerpts.size})"
+        (eofBundle.excerpts.size == 1)
+      let some ex := eofBundle.excerpts[0]?
+        | throw <| IO.userError "missing EOF fileLines excerpt"
+      assertTrue s!"EOF fileLines snapshot preserved exact text without trailing newline (got {repr ex.snapshot.text})"
+        (ex.target == .fileLines "src/eof.lean" 1 1 && ex.snapshot.text == "def eofNoNewline : Nat := 1")
+      discard <| IO.ofExcept (enrichWithRosetta emptyResolve eofBundle foreignSourceEofDoc.toPart)
+    match ← analyzeBlueprintWithRosetta #[eofProfile] foreignSourceEofOutOfRangeDoc.toPart
+        (srcDirs? := some #["tests"]) (packageSrcDirs? := some #[("VersoBlueprint", "tests")]) with
+    | .ok _ => throw <| IO.userError "expected out-of-range EOF fileLines (1..2 on 1-line file) to fail"
+    | .error _ => pure ()
+  finally
+    try IO.FS.removeDirAll fsTmpDir catch _ => pure ()
+  let mismatchSourceBundle : Rosetta.Bundle := {
+    authoredSourceBundle with
+    excerpts := authoredSourceBundle.excerpts.map fun ex =>
+      { ex with key := VersoRosetta.requestKey "isabelle" "unit-source-mismatch" }
+  }
+  match enrichWithRosetta emptyResolve mismatchSourceBundle mismatchedForeignSourceDoc.toPart with
+  | .ok _ => throw <| IO.userError "expected rust :::foreign_source in isabelle bundle to be rejected by enrichWithRosetta"
+  | .error err =>
+    assertTrue "enrichWithRosetta reports :::foreign_source language mismatch"
+      (err.contains "does not match Rosetta analysis languageId 'isabelle'")
 
   -- 5. Unexpected non-Isabelle context is rejected explicitly before server startup.
   match ← analyzeIsabelleBlueprint rustOnlyDoc.toPart noSpawnCfg
@@ -607,6 +844,18 @@ private def runChecks : IO Unit := do
   | .ok _ => throw <| IO.userError "expected rust-in-isabelle panel to be rejected by analyzeBlueprintWithRosetta"
   | .error err =>
     assertTrue "analyzeBlueprintWithRosetta reports language mismatch"
+      (err.contains "does not match Rosetta profile languageId 'isabelle'")
+  match ← analyzeIsabelleBlueprint mismatchedForeignSourceDoc.toPart noSpawnCfg
+      (srcDirs? := some #["tests"]) (packageSrcDirs? := some #[("VersoBlueprint", "tests")]) with
+  | .ok _ => throw <| IO.userError "expected rust :::foreign_source in isabelle context to be rejected by analyzeIsabelleBlueprint"
+  | .error err =>
+    assertTrue "analyzeIsabelleBlueprint reports :::foreign_source language mismatch"
+      (err.contains "does not match Rosetta profile languageId 'isabelle'")
+  match ← analyzeBlueprintWithRosetta noSpawnProfiles mismatchedForeignSourceDoc.toPart
+      (srcDirs? := some #["tests"]) (packageSrcDirs? := some #[("VersoBlueprint", "tests")]) with
+  | .ok _ => throw <| IO.userError "expected rust :::foreign_source in isabelle context to be rejected by analyzeBlueprintWithRosetta"
+  | .error err =>
+    assertTrue "analyzeBlueprintWithRosetta reports :::foreign_source language mismatch"
       (err.contains "does not match Rosetta profile languageId 'isabelle'")
 
   -- 7. Global request key collision across fact and term contexts is rejected
@@ -1104,6 +1353,83 @@ private def runLiveForeignCardChecks (baseEnv : Environment) : IO Unit := do
       let closeRep? ← VersoRosetta.closeLiveSession "live-mixed-rb"
       assertTrue s!"mixed rollback session closed cleanly (got {repr closeRep?})"
         (closeRep?.any (·.complete))
+
+    -- 10j. Rejected `:::foreign_source` directive bodies roll back BOTH outer
+    -- and inner Blueprint registrations AND discard buffered live Rosetta keys
+    -- so retrying the corrected directive and inner card succeeds cleanly;
+    -- likewise, a duplicate outer `:::foreign_source` discards nested live
+    -- projections without launching a prover.
+    let fsRollbackSrc := String.intercalate "\n" [
+      "open Verso Verso.Doc Verso.Genre.Manual Informal VersoRosetta",
+      "set_option doc.verso true",
+      "set_option verso.blueprint.project \"LiveForeignSourceRollback\"",
+      s!"run_cmd VersoRosetta.registerLiveProfile \"live-fs-rb\" (Rosetta.ProverProfiles.leanProfile · \{ client := \{ command := \"lean\", args := #[\"--server\"], root := \"{tmpDir}\", timeoutMs := 60000 }, document? := some \"_LiveFsRb.lean\" })",
+      "#docs (Genre.Manual) liveFsRollbackDoc \"Live Foreign Source Rollback\" :=",
+      ":::::::",
+      "::::foreign_source \"unit.live.fs.rb\" (language := \"isabelle\") (origin := \"isa_rb\") (definition := \"HOL.if_True\")",
+      "```foreign \"unit.live.fs.rb.inner\" (language := \"lean4\") (context := \"live-fs-rb\") (key := \"fs-rb-key\")",
+      "def rolledBackFsInner (n : Nat) : Nat := n + 1",
+      "```",
+      ":::foreign_source \"unit.live.fs.bad\" (language := \"isabelle\")",
+      ":::",
+      "::::",
+      "::::foreign_source \"unit.live.fs.rb\" (language := \"isabelle\") (origin := \"isa_rb\") (definition := \"HOL.if_True\")",
+      "```foreign \"unit.live.fs.rb.inner\" (language := \"lean4\") (context := \"live-fs-rb\") (key := \"fs-rb-key\")",
+      "def retriedFsInner (k : Nat) : Nat := k + 2",
+      "```",
+      "::::",
+      ":::::::",
+      ""
+    ]
+    try
+      let (fsRbMsgs, _, fsRbEnv) ← elabOpts liveServerOpts fsRollbackSrc
+      assertTrue s!"rejected foreign_source body reported selector error (got {repr fsRbMsgs})"
+        (fsRbMsgs.any fun (sev, _, t) =>
+          sev == .error && t.contains "Foreign source directive requires one of")
+      assertTrue s!"retrying foreign_source after rejected body emitted no duplicate-source error (got {repr fsRbMsgs})"
+        (!fsRbMsgs.any fun (_, _, t) => t.contains "duplicate-source")
+      assertTrue s!"retrying inner live key after rejected foreign_source emitted no conflicting request identity warning (got {repr fsRbMsgs})"
+        (!fsRbMsgs.any fun (_, _, t) => t.contains "conflicting request identity")
+      let fsRbInv := Informal.Environment.informalExt.getState fsRbEnv |>.inventory
+      assertTrue "retried outer foreign_source registered in Blueprint inventory"
+        (fsRbInv.get? (Informal.LabelNameParsing.parse "unit.live.fs.rb") |>.isSome)
+      assertTrue "retried inner foreign card registered in Blueprint inventory"
+        (fsRbInv.get? (Informal.LabelNameParsing.parse "unit.live.fs.rb.inner") |>.isSome)
+      let fsRbFileMap := Lean.FileMap.ofString fsRollbackSrc
+      assertTrue "retried inner foreign card projected semantic tokens on line 16"
+        ((VersoRosetta.Internal.editorSemanticTokens fsRbEnv).any fun tok =>
+          (fsRbFileMap.toPosition tok.range.start).line == 16)
+    finally
+      let closeRep? ← VersoRosetta.closeLiveSession "live-fs-rb"
+      assertTrue s!"foreign_source rollback session closed cleanly (got {repr closeRep?})"
+        (closeRep?.any (·.complete))
+
+    if ← markerFile.pathExists then IO.FS.removeFile markerFile
+    let fsDupGuardSrc := String.intercalate "\n" [
+      "open Verso Verso.Doc Verso.Genre.Manual Informal VersoRosetta",
+      "set_option doc.verso true",
+      "set_option verso.blueprint.project \"LiveForeignSourceDupGuard\"",
+      s!"run_cmd VersoRosetta.registerLiveProfile \"live-fs-guard\" (fun key => pure \{ key, languageId := \"rust\", client := \{ command := \"{guardCmd}\", root := \"{tmpDir}\" }, overlay := Rosetta.AnalysisOverlay.static \"src/lib.rs\", collectDiagnostics := fun _ _ => pure \{ coverage := \"stub\", completion := .null, diagnostics := #[] } })",
+      "#docs (Genre.Manual) liveFsDupGuardDoc \"Duplicate Foreign Source Does Not Launch Nested Prover\" :=",
+      ":::::::",
+      ":::foreign_source \"unit.live.fs.dup\" (language := \"isabelle\") (origin := \"isa_dup\") (definition := \"HOL.if_True\")",
+      ":::",
+      "::::foreign_source \"unit.live.fs.dup\" (language := \"isabelle\") (origin := \"isa_dup\") (definition := \"HOL.if_True\")",
+      "```rust \"unit.live.fs.dup.inner\" (context := \"live-fs-guard\") (key := \"never-launched\")",
+      "pub fn never_launched(x: u64) -> u64 { x }",
+      "```",
+      "::::",
+      ":::::::",
+      ""
+    ]
+    let (dupFsMsgs, _, dupFsEnv) ← elabOpts liveServerOpts fsDupGuardSrc
+    assertTrue s!"duplicate outer foreign_source reported duplicate-source (got {repr dupFsMsgs})"
+      (dupFsMsgs.any fun (sev, _, t) => sev == .error && t.contains "duplicate-source")
+    assertTrue "duplicate outer foreign_source rolled back inner Rust card registration"
+      ((Informal.Environment.informalExt.getState dupFsEnv |>.inventory).get?
+        (Informal.LabelNameParsing.parse "unit.live.fs.dup.inner") |>.isNone)
+    assertTrue "duplicate outer foreign_source never launched nested live prover"
+      (!(← markerFile.pathExists))
   finally
     try IO.FS.removeDirAll tmpDir catch _ => pure ()
 
