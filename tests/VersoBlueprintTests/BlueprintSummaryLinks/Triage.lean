@@ -14,7 +14,7 @@ open Verso.VersoBlueprintTests.BlueprintSummaryLinks.Shared
 open Lean Elab Command Term
 
 run_cmd liftTermElabM do
-  let model := summaryTriageDocBlueprint.model
+  let model ← Informal.captureRenderModel
   let entries := model.summary.definitionIndex ++ model.summary.theoremLikeIndex
   unless entries.length == model.nodes.size &&
       model.nodes.all (fun node => entries.any (·.label == node.label)) do
@@ -46,13 +46,6 @@ run_cmd liftTermElabM do
   let some leaf := node leafLabel | throwError "Missing actionable native leaf"
   unless summary.quickWins.any (·.label == leafLabel) do
     throwError "An actionable native leaf remains a quick win without downstream dependents"
-  let missing := Name.mkSimple "def:blocker.missing"
-  let blockers := summaryBlockersDocBlueprint.model
-  unless (blockers.graph.nodes.find? (·.label == missing)).any (·.actionableStage.isNone) &&
-      blockers.summary.missingLeanDecls.any (·.label == missing) &&
-      blockers.summary.coverageSplit.readyToFormalize == 1 &&
-      blockers.summary.coverageSplit.blockedOrIncomplete == 1 do
-    throwError "A missing external declaration must be diagnosed and blocked in summary coverage"
   let readyCount := model.graph.nodes.countP (·.actionableStage.isSome)
   unless summary.coverageSplit.readyToFormalize == readyCount do
     throwError "Summary ready count must agree with the captured graph work queue"
@@ -68,12 +61,12 @@ run_cmd liftTermElabM do
 /-- info: #[] -/
 #guard_msgs in
 #eval
-  show IO (Array String) from do
-    let out ← renderManualDocHtmlString manualImpls summaryTriageDoc (model := summaryTriageDocBlueprint.model)
+  withCapturedModel fun model => do
+    let out ← renderManualDocHtmlString manualImpls summaryTriageDoc (model := model)
     let checks : Array (String × Bool) := #[
       ("overview", hasSubstr out ">Overview</summary>"),
       ("dependency insights", hasSubstr out "Dependency insights"),
-      ("ready card", hasSummaryCardValue out "Ready now" (toString summaryTriageDocBlueprint.model.summary.coverageSplit.readyToFormalize)),
+      ("ready card", hasSummaryCardValue out "Ready now" (toString model.summary.coverageSplit.readyToFormalize)),
       ("priority card", hasSummaryCardValue out "Actionable priorities" "1"),
       ("statement-use card", hasSummaryCardValue out "Statement-used entries" "12"),
       ("proof-use card", hasSummaryCardValue out "Proof-used entries" "2"),

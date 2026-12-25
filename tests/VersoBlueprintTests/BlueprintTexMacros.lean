@@ -107,7 +107,7 @@ def widgetMarkdown : Nat := 0
 :::
 :::::::
 
-def widgetPreviewDocBlueprint : Informal.BlueprintDocument := .capture widgetPreviewDoc.toPart
+#test_blueprint "widget-preview" widgetPreviewDoc.toPart
 
 /-- info: true -/
 #guard_msgs in
@@ -142,10 +142,9 @@ private def usesSharedMathNode (json : String) : Bool :=
     !hasSubstr json "chapterconflict{Second}" &&
     !hasSubstr json "mathsf"
 
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let text := { compiledMacroRoot.toPart with
     content := widgetPreviewDoc.toPart.content, subParts := #[chapterA.toPart, chapterB.toPart] }
-  let model := widgetPreviewDocBlueprint.model
   let first := r#"\def\chapterconflict{First}"#
   let second := r#"\def\chapterconflict{Second}"#
   let sharedBlocks := model.docstringBlocks.bodies.filter fun prepared =>
@@ -182,9 +181,8 @@ private def usesSharedMathNode (json : String) : Bool :=
     if ← out.pathExists then IO.FS.removeDirAll out
 
 -- A page can render math entirely in external declaration panels.
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let impls : ExtensionImpls := extension_impls%
-  let model := widgetPreviewDocBlueprint.model
   let (html, state) ← renderManualDocHtmlStringAndState impls externalPanelOnly (model := model)
   let panelAst := (toJson externalPanelOnly.toPart.content).compress
   let scripts := state.toHtmlAssets.extraJs.toArray.map (·.js)
@@ -328,7 +326,7 @@ checkRawMathInput(root => renderBlueprintMath(root, {
   let .ok snapshot ← Informal.Realizations.Assessment.run
     | throwError "Capture failed for TeX macro preview tests"
   let env ← getEnv
-  let model := widgetPreviewDocBlueprint.model
+  let model ← Informal.captureRenderModel
   let renderLabel (name : String) := do
     let sel? := PreviewSource.capturedSelection? env (Name.mkSimple name) snapshot
     return (← renderManualSelectionHtml extension_impls% sel? model).render
@@ -424,8 +422,7 @@ private def lualatexAvailable : IO Bool := do
           (!pdfEnabled || (← (out / "pdf" / "main.pdf").pathExists)) do
         throw <| IO.userError "Math-free generation did not check standard math packages cleanly at TeX runtime"
 
-#eval show IO Unit from do
-  let model := widgetPreviewDocBlueprint.model
+#eval withCapturedModel fun model => do
   let impls : ExtensionImpls := extension_impls%
   let html ← renderManualDocHtmlString impls docstringImages (model := model)
   unless hasSubstr html "<img src=\"data:image/png;base64," && hasSubstr html "alt=\"Swatch\"" &&

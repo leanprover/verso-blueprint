@@ -133,8 +133,8 @@ error: `blueprint_side_by_side` is only available in Slides decks; in Manual doc
 :::
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def manualMultiNodeGraftDocBlueprint : Informal.BlueprintDocument := .capture manualMultiNodeGraftDoc.toPart
+#test_blueprint "blueprint-grafts"
+  manualMultiNodeGraftDoc.toPart
 
 private def graftNode (label : String) : Informal.Graft.BlueprintNode :=
   ({ label := label } : Informal.Graft.BlueprintNodeConfig).toNode

@@ -10,11 +10,11 @@ open Lean Verso Informal
 open Verso.Genre.Manual
 open Verso.VersoBlueprintTests.Blueprint.Support
 
-def literateBlueprint : BlueprintDocument := .capture
-  (%doc VersoBlueprintTests.BlueprintImportedContributions.LiterateDoc)
+private def literateBlueprintText : Doc.Part Genre.Manual := (%doc VersoBlueprintTests.BlueprintImportedContributions.LiterateDoc)
+#test_blueprint "imported-literate-attachments" literateBlueprintText
 
 #eval show IO Unit from do
-  let forward := literateBlueprint.text
+  let forward := literateBlueprintText
   for part in #[forward, { forward with subParts := forward.subParts.reverse }] do
     let doc : Doc.VersoDoc Genre.Manual := .mk (fun _ => part) "{}"
     let (html, state) ← renderManualDocHtmlStringAndState extension_impls% doc
@@ -67,7 +67,7 @@ def literateBlueprint : BlueprintDocument := .capture
 -- the document needs a textRoot, the file must exist under it, and the lines must
 -- lie within the file.
 #eval show IO Unit from do
-  let doc : Doc.VersoDoc Genre.Manual := .mk (fun _ => literateBlueprint.text) "{}"
+  let doc : Doc.VersoDoc Genre.Manual := .mk (fun _ => literateBlueprintText) "{}"
   let (_, state) ← renderManualDocHtmlStringAndState extension_impls% doc
   let key := PreviewCache.key `key_theorem .statement
   let some preview := TraversalIndex.TraversalPreviews.entry? state key
@@ -95,12 +95,12 @@ def literateBlueprint : BlueprintDocument := .capture
       throw <| IO.userError s!"{name}: unexpected text span errors {errors}"
 
 -- Importing a statement does not number a document that renders only its code.
-#eval show IO Unit from do
-  let part := literateBlueprint.text
+#eval withCapturedModel fun model => do
+  let part := literateBlueprintText
   let text := { part with subParts := #[part.subParts[1]!, part.subParts[2]!] }
   let doc : Doc.VersoDoc Genre.Manual := .mk (fun _ => text) "{}"
   let (html, state) ← renderManualDocHtmlStringAndState extension_impls% doc
-    (model := literateBlueprint.model)
+    (model := model)
   unless !TraversalIndex.Nodes.hasRenderedOccurrence state `key_theorem &&
       countSubstr html "Lean code for key_theorem" >= 2 &&
       !hasSubstr html "Lean code for Theorem" do

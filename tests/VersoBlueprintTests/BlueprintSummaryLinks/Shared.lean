@@ -4,13 +4,15 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprintTests.Blueprint.Support
+import VersoBlueprintTests.BlueprintSummaryLinks.Blockers
 
 namespace Verso.VersoBlueprintTests.BlueprintSummaryLinks.Shared
 
 open Verso
 open Verso.Genre.Manual
 open Informal
+open Verso.VersoBlueprintTests.Blueprint.Support
+open Verso.VersoBlueprintTests.BlueprintSummaryLinks.Blockers
 
 set_option doc.verso true
 
@@ -49,8 +51,8 @@ External declaration wiring test.
 {blueprint_summary}
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def externalSummaryLinksDocBlueprint : Informal.BlueprintDocument := .capture externalSummaryLinksDoc.toPart
+#test_blueprint "external-summary-links"
+  externalSummaryLinksDoc.toPart
 
 /--
 warning: Label «def:blocker.missing»: external Lean name 'Nat.nope' could not be resolved in current namespace/open declarations; keeping parsed name
@@ -74,8 +76,8 @@ theorem summaryBlockerSorry : True := by
 {blueprint_summary}
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def summaryBlockersDocBlueprint : Informal.BlueprintDocument := .capture summaryBlockersDoc.toPart
+#test_blueprint "summary-blockers" summaryBlockersDoc.toPart
+#eval withCapturedModel (checkBlockers manualImpls summaryBlockersDoc)
 
 #docs (Genre.Manual) summaryTriageDoc "Summary Triage" :=
 :::::::
@@ -184,7 +186,7 @@ Proof uses {uses "def:triage.01"}[] and {uses "def:triage.02"}[].
 {blueprint_summary}
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def summaryTriageDocBlueprint : Informal.BlueprintDocument := .capture summaryTriageDoc.toPart
+#test_blueprint "summary-triage"
+  summaryTriageDoc.toPart
 
 end Verso.VersoBlueprintTests.BlueprintSummaryLinks.Shared

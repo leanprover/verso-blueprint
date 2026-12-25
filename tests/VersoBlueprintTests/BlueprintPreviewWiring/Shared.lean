@@ -71,8 +71,8 @@ Depends on {uses "def:preview.base"}[].
 {blueprint_summary}
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def previewWiringDocBlueprint : Informal.BlueprintDocument := .capture previewWiringDoc.toPart
+#test_blueprint "preview-wiring"
+  previewWiringDoc.toPart
 
 #docs (Genre.Manual) usedByPreviewDoc "Blueprint Used-By Preview Wiring" :=
 :::::::
@@ -97,8 +97,8 @@ Proof depends on {uses "def:used.target" (intent := "auxiliary")}[].
 :::
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def usedByPreviewDocBlueprint : Informal.BlueprintDocument := .capture usedByPreviewDoc.toPart
+#test_blueprint "used-by-preview"
+  usedByPreviewDoc.toPart
 
 #docs (Genre.Manual) usesPreviewDoc "Blueprint Uses Preview Wiring" :=
 :::::::
@@ -138,8 +138,8 @@ Statement depends on {uses "def:used.single"}[].
 :::
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def usedBySinglePreviewDocBlueprint : Informal.BlueprintDocument := .capture usedBySinglePreviewDoc.toPart
+#test_blueprint "used-by-single-preview"
+  usedBySinglePreviewDoc.toPart
 
 #docs (Genre.Manual) leanStatusChipDoc "Blueprint Lean Status Chip Wiring" :=
 :::::::
@@ -173,8 +173,56 @@ Statement without Lean code.
 :::
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def leanStatusChipDocBlueprint : Informal.BlueprintDocument := .capture leanStatusChipDoc.toPart
+#test_blueprint "lean-status-chip"
+  leanStatusChipDoc.toPart
+
+/-- info: #[] -/
+#guard_msgs in
+#eval
+  withCapturedModel fun model => do
+    let (out, st) ← renderManualDocHtmlStringAndState manualImpls leanStatusChipDoc (model := model)
+    let removedTemplateBinderJs? := findRemovedTemplatePreviewBinderJs? st
+    let assessmentFor? (label : String) :=
+      (model.nodes.find? (·.label == Lean.Name.mkSimple label)).bind (·.assessment)
+    let isCapturedComplete (label : String) := (assessmentFor? label).any fun assessment =>
+      assessment.hasNative && assessment.statementLocallyComplete &&
+        assessment.implementation == some .complete && assessment.isComplete
+    let isCapturedIncomplete (label : String) := (assessmentFor? label).any fun assessment =>
+      assessment.hasNative && assessment.proof.any (!·.isLocallyComplete) && !assessment.isComplete
+    let isCapturedAxiom (label : String) := (assessmentFor? label).any fun assessment =>
+      assessment.hasNative && assessment.axiomLike
+    let isNativeFree (label : String) := (assessmentFor? label).any fun assessment =>
+      !assessment.hasNative
+    let checks : Array (String × Bool) := #[
+      ("complete source has an actual captured native validation", isCapturedComplete "def:status.proved"),
+      ("sorry source remains unfinished in native validation", isCapturedIncomplete "def:status.sorry"),
+      ("axiom-like classification comes from current provider inventory", isCapturedAxiom "def:status.axiom"),
+      ("prose-only source remains native-unassessed", isNativeFree "def:status.none"),
+      ("captured incomplete source is warning", hasSubstr out "bp_code_link_status_warning"),
+      ("captured complete source is proved", hasSubstr out "bp_code_link_status_proved"),
+      ("axiom classification is displayed", hasSubstr out "bp_code_link_status_axiom"),
+      ("code-free node stays absent", hasSubstr out "bp_code_link_status_absent"),
+      ("axiom classification stays in source display", hasSubstr out "bp_code_decl_status_axiom"),
+      ("preview root", hasSubstr out "bp_code_summary_preview_root"),
+      ("preview trigger", hasSubstr out "bp_code_summary_preview_wrap_active"),
+      ("preview template", hasSubstr out "bp_code_summary_preview_tpl"),
+      ("preview panel class", hasSubstr out "data-bp-template-preview-panel-class=\"bp_code_summary_preview_panel\""),
+      ("preview eyebrow", hasSubstr out "data-bp-template-preview-eyebrow=\"Lean code\""),
+      ("no per-block panel markup", !hasSubstr out "<aside"),
+      ("preview id", hasSubstr out "data-bp-preview-id=\"bp-code-summary\""),
+      ("keyboard trigger", hasSubstr out "tabindex=\"0\""),
+      ("incomplete glyph", hasSubstr out ">⚠</span>"),
+      ("completed native validation glyph", hasSubstr out ">✓</span>"),
+      ("axiom classification glyph", hasSubstr out ">A</span>"),
+      ("absent glyph", hasSubstr out ">○</span>"),
+      ("preview CSS", hasExtraCss st ".bp_code_summary_preview_panel"),
+      ("preview descriptor", hasTemplatePreviewDescriptor out
+        "bp_code_summary_preview_panel"
+        "template.bp_code_summary_preview_tpl[data-bp-preview-id]"
+        ".bp_code_summary_preview_wrap_active[data-bp-preview-id]"),
+      ("preview title attribute", hasSubstr out "data-bp-template-preview-title-attr=\"data-bp-preview-title\""),
+      ("legacy preview binder absent", removedTemplateBinderJs?.isNone)]
+    pure <| checks.filterMap fun (name, ok) => if ok then none else some name
 
 #docs (Genre.Manual) leanCodeLinkPreviewDoc "Blueprint Lean Code Link Preview Wiring" :=
 :::::::
@@ -185,8 +233,8 @@ Statement with an associated Lean declaration link in the summary.
 {blueprint_summary}
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def leanCodeLinkPreviewDocBlueprint : Informal.BlueprintDocument := .capture leanCodeLinkPreviewDoc.toPart
+#test_blueprint "lean-code-link-preview"
+  leanCodeLinkPreviewDoc.toPart
 
 namespace ShortExternalPreview
 
@@ -254,8 +302,8 @@ Statement depends on {uses "def:group.target"}[].
 :::
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def groupPreviewDocBlueprint : Informal.BlueprintDocument := .capture groupPreviewDoc.toPart
+#test_blueprint "group-preview"
+  groupPreviewDoc.toPart
 
 #docs (Genre.Manual) missingGroupPreviewDoc "Blueprint Missing Group Preview Wiring" :=
 :::::::
@@ -268,8 +316,8 @@ Peer statement sharing the undeclared parent.
 :::
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def missingGroupPreviewDocBlueprint : Informal.BlueprintDocument := .capture missingGroupPreviewDoc.toPart
+#test_blueprint "missing-group-preview"
+  missingGroupPreviewDoc.toPart
 
 #docs (Genre.Manual) singleDeclaredGroupDoc "Blueprint Single Declared Group Wiring" :=
 :::::::
@@ -282,7 +330,7 @@ Only entry in its declared group.
 :::
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def singleDeclaredGroupDocBlueprint : Informal.BlueprintDocument := .capture singleDeclaredGroupDoc.toPart
+#test_blueprint "single-declared-group"
+  singleDeclaredGroupDoc.toPart
 
 end Verso.VersoBlueprintTests.BlueprintPreviewWiring.Shared

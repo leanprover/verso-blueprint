@@ -286,20 +286,12 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.DeclSnippet,
     `VersoBlueprintTests.RuntimeCache,
     `VersoBlueprintTests.SerializedExtension,
+    `VersoBlueprintTests.TestBlueprintRegistry,
     `VersoBlueprintTests.TestBlueprintRegistryMeta,
     `VersoBlueprintTests.TestBlueprintRegistryChecks,
     `VersoBlueprintTests.TestBlueprintRegistryCoverage,
     `VersoBlueprintTests.Vbp
   ]
-
-lean_lib VersoBlueprintTestDocs where
-  srcDir := "tests"
-  roots := #[`VersoBlueprintTests.TestBlueprintRegistry]
-
-lean_exe «blueprint-test-docs» where
-  root := `BlueprintTestDocsMain
-  srcDir := "tests"
-  supportInterpreter := true
 
 -- Optional native scaling probe; not part of normal builds or the test driver.
 lean_exe «blueprint-contribution-bench» where

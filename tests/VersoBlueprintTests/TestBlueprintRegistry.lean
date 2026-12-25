@@ -1,67 +1,54 @@
-/- 
+/-
 Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprintTests.BlueprintAutoDeps.Preview
-import VersoBlueprintTests.BlueprintExternalMarkup
-import VersoBlueprintTests.BlueprintGraft
-import VersoBlueprintTests.BlueprintLinkHover
-import VersoBlueprintTests.BlueprintMetadataPanel
-import VersoBlueprintTests.BlueprintPreviewSource.Provider
-import VersoBlueprintTests.BlueprintPreviewWiring.Shared
-import VersoBlueprintTests.BlueprintPreviewWiring.StateShowcase
-import VersoBlueprintTests.BlueprintRustCode
-import VersoBlueprintTests.BlueprintSummaryLinks.Shared
-import VersoBlueprintTests.BlueprintTexMacros
-import VersoBlueprintTests.BlueprintImportedContributions.LateRender
-import VersoBlueprintTests.BlueprintImportedContributions.LiterateRender
-import VersoBlueprintTests.BlueprintImportedContributions.FacetRender
-import VersoBlueprintTests.TestBlueprintRegistryMeta
+import VersoBlueprint.PreviewManifest
+import VersoBlueprint.RenderModel
+
+open Lean Elab Command Verso.Genre.Manual
+
+register_option blueprint.testCatalog : String := {
+  defValue := ""
+  descr := "Write the checked test blueprint catalog to this file"
+}
+
+register_option blueprint.testSites : String := {
+  defValue := ""
+  descr := "Destinations for curated sites selected in this invocation of lake lean"
+}
 
 namespace Verso.VersoBlueprintTests.TestBlueprintRegistry
 
-open Verso
-open Verso.Genre.Manual
-open Lean
-open Verso.VersoBlueprintTests.TestBlueprintRegistryMeta
+/-- Imports expose just the slug and the module that owns its capture point. -/
+initialize markers : SimplePersistentEnvExtension (String × Name) (Array (String × Name)) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := Array.push
+    addImportedFn := Array.flatten
+  }
 
-def manualImpls : ExtensionImpls := extension_impls%
+/-- The harness passes this option only to the selected source file, never to its imports. -/
+def registerSite (slug : String) : CommandElabM (Option String) := do
+  let owner ← getMainModule
+  if (markers.getState (← getEnv)).any (·.1 == slug) then
+    throwError "Duplicate test blueprint '{slug}'"
+  modifyEnv fun env => markers.addEntry env (slug, owner)
+  let request := blueprint.testSites.get (← getOptions)
+  if request.isEmpty then return none
+  let .ok (directory, slugs) := Json.parse request >>= fromJson? (α := String × Array String)
+    | throwError "Expected the output directory and selected test blueprint slugs"
+  unless slugs.contains slug do return none
+  return some (System.FilePath.mk directory / slug).toString
 
-private def curatedTestBlueprintDoc? (slug : String) : Option Informal.BlueprintDocument :=
-  match slug with
-  | "hover-link" => some Verso.VersoBlueprintTests.BlueprintLinkHover.hoverLinkDocBlueprint
-  | "hover-uses-dedup" => some Verso.VersoBlueprintTests.BlueprintLinkHover.hoverUsesDedupDocBlueprint
-  | "hover-cite-only" => some Verso.VersoBlueprintTests.BlueprintLinkHover.hoverCiteOnlyDocBlueprint
-  | "widget-preview" => some Verso.VersoBlueprintTests.BlueprintTexMacros.widgetPreviewDocBlueprint
-  | "rust-inline-preview" => some Verso.VersoBlueprintTests.BlueprintRustCode.rustCatalogDocBlueprint
-  | "external-markup-source" => some Verso.VersoBlueprintTests.BlueprintExternalMarkup.externalMarkupShowcaseDocBlueprint
-  | "metadata-panel" => some Verso.VersoBlueprintTests.BlueprintMetadataPanel.metadataPanelDocBlueprint
-  | "imported-preview-source" => some Verso.VersoBlueprintTests.BlueprintPreviewSource.Provider.importedPreviewSourceDocBlueprint
-  | "lean-auto-deps" => some Verso.VersoBlueprintTests.BlueprintAutoDeps.Preview.autoDepsPreviewDocBlueprint
-  | "blueprint-grafts" => some Verso.VersoBlueprintTests.BlueprintGraft.manualMultiNodeGraftDocBlueprint
-  | "state-showcase" => some Verso.VersoBlueprintTests.BlueprintPreviewWiring.StateShowcase.stateShowcaseDocBlueprint
-  | "external-summary-links" => some Verso.VersoBlueprintTests.BlueprintSummaryLinks.Shared.externalSummaryLinksDocBlueprint
-  | "summary-blockers" => some Verso.VersoBlueprintTests.BlueprintSummaryLinks.Shared.summaryBlockersDocBlueprint
-  | "summary-triage" => some Verso.VersoBlueprintTests.BlueprintSummaryLinks.Shared.summaryTriageDocBlueprint
-  | "preview-wiring" => some Verso.VersoBlueprintTests.BlueprintPreviewWiring.Shared.previewWiringDocBlueprint
-  | "used-by-preview" => some Verso.VersoBlueprintTests.BlueprintPreviewWiring.Shared.usedByPreviewDocBlueprint
-  | "used-by-single-preview" => some Verso.VersoBlueprintTests.BlueprintPreviewWiring.Shared.usedBySinglePreviewDocBlueprint
-  | "lean-status-chip" => some Verso.VersoBlueprintTests.BlueprintPreviewWiring.Shared.leanStatusChipDocBlueprint
-  | "lean-code-link-preview" => some Verso.VersoBlueprintTests.BlueprintPreviewWiring.Shared.leanCodeLinkPreviewDocBlueprint
-  | "group-preview" => some Verso.VersoBlueprintTests.BlueprintPreviewWiring.Shared.groupPreviewDocBlueprint
-  | "missing-group-preview" => some Verso.VersoBlueprintTests.BlueprintPreviewWiring.Shared.missingGroupPreviewDocBlueprint
-  | "single-declared-group" => some Verso.VersoBlueprintTests.BlueprintPreviewWiring.Shared.singleDeclaredGroupDocBlueprint
-  | "imported-late-attachments" => some _root_.lateBlueprint
-  | "imported-literate-attachments" => some _root_.literateBlueprint
-  | "imported-filled-facets" => some _root_.facetBlueprint
-  | _ => none
-
-def curatedTestBlueprintDocSlugs : Array String :=
-  curatedTestBlueprintMetas.map (·.slug)
-
-def findCuratedTestBlueprintDoc? (slug : String) : Option Informal.BlueprintDocument :=
-  curatedTestBlueprintDoc? slug
+/-- Capture here, before the next document can add declarations or change associations. -/
+macro "#test_blueprint " slug:str doc:term : command =>
+  `(run_cmd do
+      if let some output ← registerSite $slug then
+        let model ← liftTermElabM Informal.captureRenderModel
+        let status ← Informal.PreviewManifest.blueprintMainWithPreviewData
+          $doc ["--output", output] extension_impls% (model := model)
+        unless status == 0 do
+          throwError "Rendering test blueprint '{($slug : String)}' failed with status {status}")
 
 end Verso.VersoBlueprintTests.TestBlueprintRegistry

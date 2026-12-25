@@ -65,7 +65,7 @@ directory map of what lives under `scripts/`.
 - `blueprint_reference_harness.py` — `compose`, reference generation/validation,
   editable clones, pin bumps, and `prune` CLI
 - `blueprint_test_blueprints.py` — local test-blueprint fixture catalog
-  (`tests/VersoBlueprintTests/TestBlueprintRegistry.lean` +
+  (`#test_blueprint` markers, `tests/VersoBlueprintTests/TestBlueprintRegistryMeta.lean` and
   `tests/harness/test_blueprints.json`), generation, and validation CLI
 - `blueprint_harness_backports.py` — backport exemption and release-line helper
   logic shared between `blueprint_harness` and `check_backport_pr`

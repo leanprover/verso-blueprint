@@ -5,7 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoBlueprint
-import VersoManual
+import VersoBlueprintTests.TestBlueprintRegistry
 
 open Verso
 open Verso.Genre.Manual
@@ -22,8 +22,8 @@ Imported preview body.
 :::
 :::::::
 
-/-- Captured in this fixture's environment before unrelated fixtures are imported. -/
-def importedPreviewSourceDocBlueprint : Informal.BlueprintDocument := .capture importedPreviewSourceDoc.toPart
+#test_blueprint "imported-preview-source"
+  importedPreviewSourceDoc.toPart
 
 #docs (Genre.Manual) proofFallbackPreviewSourceDoc "Proof Fallback Preview Source" :=
 :::::::
