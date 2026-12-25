@@ -234,6 +234,8 @@ options must be quoted in `set_option`):
 - `verso.blueprint.externalMarkup.display` (`String`, default `"hidden"`)
   - default inline display mode for labeled `tex`/`md` external-markup blocks
     (`"hidden"`, `"summary"`, or `"source"`)
+  - setting it to `"hidden"` also keeps originals off cards that have nothing
+    else to show
 - `verso.blueprint.numbering` (`String`, default `"sub"`)
   - `"sub"`: prefixed numbering such as `Theorem 1.3.2`; the prefix and counter
     are controlled by the sub-numbering options below

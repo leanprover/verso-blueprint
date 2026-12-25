@@ -10,6 +10,7 @@ public import Lean
 public import Verso
 public import VersoManual
 public import SubVerso.Highlighting.Export
+public import VersoBlueprint.Math.Data
 public import VersoBlueprintRuntime.DeclSnippet
 public import VersoBlueprint.ChunkStore
 public import VersoBlueprint.Docstring.Manual
@@ -599,11 +600,6 @@ private def highlightedRootToHtml [Monad m] [MonadStateOf (Verso.Code.Hover.Stat
     set hoverState
     pure html
 
-private def bpMathClasses (mode : Lean.Doc.MathMode) : String :=
-  match mode with
-  | .inline => "bp_math inline"
-  | .display => "bp_math display"
-
 private partial def renderManualDocstringInline :
     Verso.Doc.Inline Verso.Genre.Manual → Html
   | .text s => .text s
@@ -611,7 +607,7 @@ private partial def renderManualDocstringInline :
   | .bold xs => .element "strong" #[] (.seq (xs.map renderManualDocstringInline))
   | .code s => .element "code" #[] (.text s)
   | .math mode s =>
-    .element "code" #[("class", bpMathClasses mode), ("data-bp-tex-prelude-id", "default")] (.text s)
+    .element "code" #[("class", Informal.Math.mathClasses mode), ("data-bp-tex-prelude-id", "default")] (.text s)
   | .linebreak _ => .element "br" #[] .empty
   | .link xs url => .element "a" #[("href", url)] (.seq (xs.map renderManualDocstringInline))
   | .footnote _ xs => .seq (xs.map renderManualDocstringInline)
@@ -621,7 +617,7 @@ private partial def renderManualDocstringInline :
     if ext.name == `Informal.Math.Inline.bpMath then
       match ext.data.getObjValAs? Lean.Doc.MathMode "mode", ext.data.getObjValAs? String "source" with
       | .ok mode, .ok source =>
-        .element "code" #[("class", bpMathClasses mode), ("data-bp-tex-prelude-id", "default")] (.text source)
+        .element "code" #[("class", Informal.Math.mathClasses mode), ("data-bp-tex-prelude-id", "default")] (.text source)
       | _, _ => .seq (xs.map renderManualDocstringInline)
     else if ext.name == `Informal.Docstring.Inline.bpExternalImage then
       match ext.data.getObjValAs? String "url", ext.data.getObjValAs? String "alt" with

@@ -164,9 +164,8 @@ private def renderManualGraftNode
         foldCodeBlock := placement.foldCodeBlock.getD entry.foldCodeBlock
         relationPanelsOpenOnHover :=
           placement.relationPanelsOpenOnHover.getD entry.relationPanelsOpenOnHover }
-      let externalBody? := if preview.facet == .statement then
-        Informal.ExternalMarkupRender.previewBody? {}
-          (Informal.TraversalIndex.ExternalMarkup.visited state resolved.data) else none
+      let externalBody? := Informal.ExternalMarkupRender.previewBody? .card
+        (Informal.TraversalIndex.ExternalMarkup.bodiesFor state resolved.data preview.facet (card := true))
       if !preview.hasRenderedBody && entry.leanCodePreviewKeys.isEmpty && externalBody?.isNone then
         pure <| Lean.Html.element "div" (manualNodeAttrs node) <|
           renderNotice "bp_graft_node_notice" "error"
@@ -174,7 +173,8 @@ private def renderManualGraftNode
       else
         let body ← if preview.hasRenderedBody then
             let rendered ← renderManualBlocks goB preview.blocks
-            pure <| if preview.target == some id then rendered
+            pure <| if PreviewResources.htmlIsBlank rendered then externalBody?.getD rendered
+              else if preview.target == some id then rendered
               else VersoBlueprint.Html.scopeIds (graftIdPrefix id) rendered
           else pure (externalBody?.getD .empty)
         let (codeBodies, codeData) ←

@@ -921,7 +921,8 @@ external markup.
     let sourcedWitnessShell ← renderCachedStatement sourcedWitnessFiles sourcedWitnessEntry
     pure <|
       !anchors.ids.isEmpty && anchors.data == toJson
-        (#[⟨.tex, "statement"⟩, ⟨.markdown, "proof"⟩] : Array Data.ExternalMarkupKey) &&
+        (#[{ label := .mkSimple "external.markup", key := ⟨.tex, "statement"⟩, supplies? := some `statement },
+          { label := .mkSimple "external.markup", key := ⟨.markdown, "proof"⟩ }] : Array ExternalMarkupBlockData) &&
       (originals externalFiles.manifest externalBlockEntry).size == 2 &&
       !externalFiles.manifest.previews.any (fun entry => entry.key == externalMarkupOnlyKey) &&
       entryIsExternalMarkup witnessEntry &&
@@ -950,7 +951,7 @@ external markup.
       hasSubstr markdownHtml "<table>" &&
       hasSubstr markdownHtml "<pre><code>#check Nat.add" &&
       hasSubstr markdownHtml "&lt;span&gt;raw HTML stays text&lt;/span&gt;" &&
-      hasSubstr markdownHtml "For every $n$" &&
+      hasSubstr markdownHtml "For every <code class=\"bp_math inline\" data-bp-tex-prelude-id=\"default\">n</code>" &&
       isSolePlacedStatement bodylessFiles bodylessEntry &&
       hasOriginal bodylessFiles.manifest bodylessEntry .markdown "statement" &&
       bodylessEntry.authoredLabel == "external.bodyless.lean" &&
@@ -1108,5 +1109,91 @@ See {bpref "bodyless"}[] and {bpref "proofonly"}[].
       (originals manifest split).size == 3 && hasOriginal manifest split .markdown "default" &&
       hasOriginal manifest split .tex "statement" do
     throw <| IO.userError "Node queries lost captured originals from the omitted chapter"
+
+#docs (Manual) originalBodies "Cards with only an original" :=
+:::::::
+:::theorem "body.enclosed"
+```md "body.enclosed" (slot := original)
+ENCLOSED text and a formula:
+
+$$x < y$$
+```
+:::
+
+{blueprint_node "body.enclosed"}
+
+:::theorem "body.hidden"
+```md "body.hidden" (display := hidden)
+HIDDEN text.
+```
+:::
+
+{blueprint_node "body.hidden"}
+
+:::theorem "body.prose"
+Written prose.
+
+```md "body.prose"
+PROSE original.
+```
+:::
+
+:::proof "body.prose"
+```md "body.prose" (slot := original)
+PROOF text.
+```
+:::
+
+:::definition "body.proofonly" (lean := "Nat.add")
+:::
+
+:::proof "body.proofonly"
+```md "body.proofonly"
+ELSEWHERE text.
+```
+:::
+:::::::
+
+set_option verso.blueprint.externalMarkup.display "hidden" in
+#docs (Manual) originalsHiddenByOption "Originals hidden by the project" :=
+:::::::
+:::theorem "body.option"
+```md "body.option"
+OPTION text.
+```
+:::
+:::::::
+
+-- A card shows an original that belongs to its part when it has nothing else, unless the
+-- author hides it. A popup shows a hidden one too.
+#eval withCapturedModel fun model => do
+  let build (doc : Doc.VersoDoc Genre.Manual) := do
+    let (page, state) ← renderManualDocHtmlStringAndState extension_impls% doc model
+    let files ← PreviewManifest.buildPreviewDataFiles extension_impls% (fun msg => throw <| IO.userError msg)
+      (preparePreviewState state)
+    return (page, files)
+  let (page, files) ← build originalBodies
+  let popup (files : PreviewManifest.Files) (key : String) := (files.htmlCache.findHtml? key).getD ""
+  let statement (label : String) := PreviewCache.statementKey (.mkSimple label)
+  let proof (label : String) := PreviewCache.proofKey (.mkSimple label)
+  -- Where each text shows on the page, with one card and one placement for the first two.
+  for (text, count) in [("ENCLOSED", 2), ("HIDDEN", 0), ("PROSE", 0), ("PROOF", 1), ("ELSEWHERE", 1)] do
+    unless countSubstr page text == count do
+      throw <| IO.userError s!"{text} shows {countSubstr page text} times on the page, not {count}"
+  for (key, text) in [(statement "body.enclosed", "ENCLOSED"), (statement "body.hidden", "HIDDEN"),
+      (proof "body.prose", "PROOF"), (proof "body.proofonly", "ELSEWHERE")] do
+    unless (popup files key).contains text do throw <| IO.userError s!"The popup {key} lost {text}"
+  for key in [statement "body.prose", statement "body.proofonly"] do
+    if ["PROSE", "PROOF", "ELSEWHERE"].any fun text => (popup files key).contains text then
+      throw <| IO.userError s!"The popup {key} shows another part's original, or one beside its prose"
+  let formula := "<code class=\"bp_math display\" data-bp-tex-prelude-id=\"default\">x &lt; y</code>"
+  unless countSubstr page formula == 2 && (popup files (statement "body.enclosed")).contains formula do
+    throw <| IO.userError "A formula in an original must be typeset like the page's own"
+  let notice := "bp_external_markup_notice\" role"
+  unless countSubstr page notice == 0 && (popup files (statement "body.enclosed")).contains notice do
+    throw <| IO.userError "Only a popup needs the notice: a card's header names the original"
+  let (page, files) ← build originalsHiddenByOption
+  unless !page.contains "OPTION" && (popup files (statement "body.option")).contains "OPTION" do
+    throw <| IO.userError "A project that hides originals must keep them off its cards"
 
 end Verso.VersoBlueprintTests.BlueprintExternalMarkup

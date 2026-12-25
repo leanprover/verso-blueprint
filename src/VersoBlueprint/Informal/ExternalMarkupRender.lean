@@ -10,6 +10,7 @@ public import VersoManual
 public import MD4Lean
 public import VersoBlueprint.Data
 public import VersoBlueprint.Html
+public import VersoBlueprint.Math.Data
 public import VersoBlueprint.Informal.ExternalMarkupView
 public import VersoBlueprint.Stylesheet
 
@@ -110,6 +111,9 @@ structure Config where
   preferences : Array Informal.Data.ExternalMarkupKey := defaultPreferences
 deriving Inhabited, Repr
 
+/-- Cards and placements name the original in their header, so its text needs no notice. -/
+def Config.card : Config := { showSourceNotice := false }
+
 def selected?
     (cfg : Config)
     (markup : Array Informal.Data.ExternalMarkup) : Option Informal.Data.ExternalMarkup :=
@@ -131,8 +135,15 @@ def noticeHtml (markup : Informal.Data.ExternalMarkup) : Verso.Output.Html :=
     #[("class", "bp_external_markup_notice"), ("role", "note")]
     (VersoBlueprint.Html.text text)
 
+/-- Formulas get the markup of authored math, so the page typesets both the same way.
+MD4Lean marks them with its own tag, which the text cannot contain unescaped. -/
 private def renderMarkdownBody? (raw : String) : Option Verso.Output.Html := do
-  let html ← MD4Lean.renderHtml raw
+  let html ← MD4Lean.renderHtml raw (rendererFlags := MD4Lean.MD_HTML_FLAG_XHTML)
+  let formula (mode : Verso.Doc.MathMode) :=
+    s!"<code class=\"{Informal.Math.mathClasses mode}\" data-bp-tex-prelude-id=\"default\">"
+  let html := html.replace "<x-equation type=\"display\">" (formula .display)
+    |>.replace "<x-equation>" (formula .inline)
+    |>.replace "</x-equation>" "</code>"
   some <| Lean.Html.element "div" #[("class", "bp_external_markdown_body")]
     (Lean.Html.raw html)
 
@@ -160,11 +171,11 @@ def selectedContent?
     (cfg : Config)
     (markup : Array Informal.Data.ExternalMarkup) :
     Option (Informal.Data.ExternalMarkup × Array Verso.Output.Html) := do
-  let selected ← selected? cfg (markup.filter fun item => item.key.part? != some `proof)
+  let selected ← selected? cfg markup
   let content ← content? cfg selected
   some (selected, content)
 
-/-- Shared body fallback for direct placements and exported statement previews. -/
+/-- Shared body fallback for direct placements and exported previews. -/
 def previewBody? (cfg : Config) (markup : Array Informal.Data.ExternalMarkup) :
     Option Verso.Output.Html := do
   let (selected, content) ← selectedContent? cfg markup

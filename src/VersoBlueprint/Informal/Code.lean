@@ -224,11 +224,12 @@ private def externalMarkupImpl
     | some label =>
       let some _ ← Environment.contribute label { introduces := true, originals := #[markup] }
         | ``(Block.concat #[])
-      let display := cfg.display.getD <| ExternalMarkupDisplayMode.fromOptions (← getOptions)
+      let enclosing? := (Environment.informalExt.getState (← getEnv)).activeDirective.filter (·.label == label)
       let data : ExternalMarkupBlockData := {
         label
         key := markup.key
-        display
+        supplies? := markup.key.supplies? (enclosing?.map (·.role))
+        display? := cfg.display <|> ExternalMarkupDisplayMode.fromOptions? (← getOptions)
       }
       ``(Block.other (Block.externalMarkup $(quote data)) #[])
     | none =>

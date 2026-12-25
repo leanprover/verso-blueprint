@@ -31,7 +31,8 @@ structure BpMathData where
   source : String
 deriving FromJson, ToJson, Quote
 
-private def mathClasses (mode : MathMode) : String :=
+/-- Classes the browser's math step selects. -/
+def mathClasses (mode : MathMode) : String :=
   "bp_math " ++ match mode with
     | .inline => "inline"
     | .display => "display"

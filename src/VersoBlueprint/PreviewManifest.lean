@@ -2513,8 +2513,9 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
         unless PreviewResources.htmlIsBlank rendered.html do prose? := some rendered.html
     let hasProse := typed || prose?.isSome
     let witness? := do
-      guard (!hasProse && preview.facet == .statement)
-      (ExternalMarkupRender.previewBody? markupConfig markup).filter (!PreviewResources.htmlIsBlank ·)
+      guard !hasProse
+      let bodies := TraversalIndex.ExternalMarkup.bodiesFor state facet.data preview.facet (card := false)
+      (ExternalMarkupRender.previewBody? markupConfig bodies).filter (!PreviewResources.htmlIsBlank ·)
     if hasProse || witness?.isSome || !code.isEmpty then
       let entry := { entry with
         sourceBackedPreview := witness?.isSome
