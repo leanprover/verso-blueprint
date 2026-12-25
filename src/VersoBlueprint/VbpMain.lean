@@ -24,7 +24,7 @@ private def discoverUsageLine : String :=
   "lake exe vbp discover"
 
 private def buildUsageLine : String :=
-  "lake exe vbp build [--output <dir>] [--pdf] [--verbose] [--serve] [--port <n>] [--rosetta-bundle <file>]"
+  "lake exe vbp build [--site <name>] [--output <dir>] [--pdf] [--verbose] [--serve] [--port <n>] [--rosetta-bundle <file>]"
 
 private def serveUsageLine : String :=
   "lake exe vbp serve [--site <dir>] [--port <n>]"
@@ -40,7 +40,7 @@ private def mainCommandLines : List String := [
 ]
 
 private def defaultHelpLines : List String := [
-  "build writes _out/site",
+  "build discovers <Lib>.Site / <Lib>.site in the root package and writes _out/site",
   "--pdf builds _out/site/pdf/main.pdf from the generated TeX",
   "--verbose shows Blueprint generation phase progress during build",
   "serve serves _out/site/html-multi without rebuilding",
@@ -50,6 +50,7 @@ private def defaultHelpLines : List String := [
 ]
 
 private def buildOptionLines : List String := [
+  "--site <name>       Select a Blueprint site (`<Lib>` or `<Module>:<decl>`)",
   "--output <dir>      Write generated output under <dir> instead of _out/site",
   "--pdf               Build _out/site/pdf/main.pdf from the generated TeX",
   "--pdf-engine <cmd>  Use <cmd> for PDF compilation",
@@ -91,7 +92,7 @@ def discoverHelpText : String := String.intercalate "\n" [
   "Usage:",
   indentHelpLine discoverUsageLine,
   "",
-  "Prints compact JSON describing the Lake package, generator entry point,",
+  "Prints compact JSON describing the Lake package, discovered Blueprint site,",
   "default output paths, and chapter module candidates."
 ]
 
@@ -141,21 +142,14 @@ private def printJson (json : Json) : IO Unit :=
 private def firstToken? (text : String) : Option String :=
   text.trimAscii.toString.splitOn " " |>.filter (!·.isEmpty) |>.head?
 
-def conventionalGeneratorFiles (packageName : String) : Array FilePath :=
-  #[FilePath.mk s!"{packageName}Main.lean", FilePath.mk "Main.lean", FilePath.mk "BlueprintMain.lean"]
+private def pathString (path : FilePath) : String :=
+  path.toString
 
-def generatorModuleFromFile (path : FilePath) : String :=
-  let text := path.toString
-  let text :=
-    if text.endsWith ".lean" then
-      (text.dropEnd ".lean".length).toString
-    else
-      text
-  text.replace "/" "."
-
-private structure GeneratorContext where
+private structure SiteTarget where
   workspace : Lake.Workspace
-  generatorFile : FilePath
+  library : Lake.LeanLib
+  mod : Lake.Module
+  siteDecl : Name
 
 private def docModule? (text : String) : Option String :=
   text.splitOn "\n" |>.findSome? fun line =>
@@ -166,70 +160,157 @@ private def docModule? (text : String) : Option String :=
 
 def topLevelBlueprintModuleFromSource? (text : String) : IO (Option String) := do
   if let some mod := docModule? text then return some mod
-  let .ok header ← (Lean.parseImports' text "<generator>").toBaseIO | return none
+  let .ok header ← (Lean.parseImports' text "<site>").toBaseIO | return none
   return header.imports.findSome? fun imp =>
     match imp.module with
     | .str _ "Blueprint" => some imp.module.toString
     | _ => none
 
-private def topLevelBlueprintModule? (cwd generator : FilePath) : IO (Option String) := do
-  if !(← (cwd / generator).pathExists) then
+private def topLevelBlueprintModule? (siteFile : FilePath) : IO (Option String) := do
+  if !(← siteFile.pathExists) then
     pure none
   else
-    let text ← IO.FS.readFile (cwd / generator)
+    let text ← IO.FS.readFile siteFile
     topLevelBlueprintModuleFromSource? text
 
-private def pathString (path : FilePath) : String :=
-  path.toString
-
-private def rootLeanFiles (cwd : FilePath) : IO (Array FilePath) := do
-  let mut files := #[]
+private def legacyMainCandidates (cwd : FilePath) (packageName : String) : IO (Array FilePath) := do
+  let preferred : Array FilePath := #[
+    FilePath.mk s!"{packageName}Main.lean",
+    FilePath.mk "Main.lean",
+    FilePath.mk "BlueprintMain.lean"
+  ]
+  let mut rootFiles : Array FilePath := #[]
   for entry in ← cwd.readDir do
     let name := entry.path.fileName.getD ""
     if name != "lakefile.lean" && name.endsWith ".lean" then
-      files := files.push (FilePath.mk name)
-  pure <| files.qsort (fun left right => pathString left < pathString right)
+      let rel := FilePath.mk name
+      if !preferred.contains rel then
+        rootFiles := rootFiles.push rel
+  let ordered := preferred ++ rootFiles.qsort (fun a b => pathString a < pathString b)
+  let mut found : Array FilePath := #[]
+  for file in ordered do
+    let full := cwd / file
+    if ← full.pathExists then
+      try
+        let text ← IO.FS.readFile full
+        if text.contains "blueprintMain" || text.contains "blueprint_render_model%" ||
+            text.contains "PreviewManifest" then
+          found := found.push file
+      catch _ => pure ()
+  return found
 
-private def looksLikeBlueprintGenerator (cwd file : FilePath) : IO Bool := do
-  try
-    let text ← IO.FS.readFile (cwd / file)
-    pure <|
-      text.contains "def main" &&
-        (text.contains "blueprintMain" || text.contains "PreviewManifest")
-  catch _ =>
-    pure false
+private def libRootPrefixes (lib : Lake.LeanLib) : Array Name := Id.run do
+  let mut roots : Array Name := #[]
+  let raw := if lib.config.roots.isEmpty then #[lib.name] else lib.config.roots
+  for r in raw do
+    if !roots.contains r then
+      roots := roots.push r
+  return roots
 
-private partial def firstGeneratorLikeFile? (cwd : FilePath) : List FilePath → IO (Option FilePath)
-  | [] => pure none
-  | file :: rest => do
-      if ← looksLikeBlueprintGenerator cwd file then
-        pure (some file)
-      else
-        firstGeneratorLikeFile? cwd rest
+private def findRootSiteModule? (lib : Lake.LeanLib) (modName : Name) :
+    IO (Option Lake.Module) := do
+  let some mod := lib.findModule? modName | return none
+  if ← mod.leanFile.pathExists then
+    return some mod
+  else
+    return none
 
-private def findGeneratorFile? (cwd : FilePath) (packageName : String) : IO (Option FilePath) := do
-  match ← firstGeneratorLikeFile? cwd (conventionalGeneratorFiles packageName).toList with
-  | some file => pure (some file)
-  | none =>
-      let rootFiles ← rootLeanFiles cwd
-      firstGeneratorLikeFile? cwd rootFiles.toList
+private def discoverDefaultSiteTargets (workspace : Lake.Workspace) :
+    IO (Array SiteTarget) := do
+  let mut targets : Array SiteTarget := #[]
+  for lib in workspace.root.leanLibs do
+    for rootPrefix in libRootPrefixes lib do
+      let modName := rootPrefix ++ `Site
+      if let some mod ← findRootSiteModule? lib modName then
+        targets := targets.push {
+          workspace
+          library := lib
+          mod
+          siteDecl := rootPrefix ++ `site
+        }
+  return targets
 
-private def generatorContext : IO (Except String GeneratorContext) := do
+private def formatSiteTarget (t : SiteTarget) : String :=
+  s!"{t.mod.name} ({t.siteDecl}, library {t.library.name}, {t.mod.leanFile})"
+
+private def parseExplicitSiteSpec (spec : String) : Except String (Name × Name) := do
+  let trimmed := spec.trimAscii.toString
+  if trimmed.isEmpty then
+    throw "empty value after --site"
+  match trimmed.splitOn ":" with
+  | [single] =>
+      let libPrefix := single.toName
+      if libPrefix.isAnonymous then
+        throw s!"invalid --site value '{spec}'; expected `<Lib>` or `<Module>:<decl>`"
+      return (libPrefix ++ `Site, libPrefix ++ `site)
+  | [modStr, declStr] =>
+      let modName := modStr.trimAscii.toString.toName
+      let declName := declStr.trimAscii.toString.toName
+      if modName.isAnonymous || declName.isAnonymous then
+        throw s!"invalid --site value '{spec}'; expected `<Lib>` or `<Module>:<decl>`"
+      return (modName, declName)
+  | _ =>
+      throw s!"invalid --site value '{spec}'; expected `<Lib>` or `<Module>:<decl>`"
+
+private def resolveExplicitSiteTarget (workspace : Lake.Workspace) (spec : String) :
+    IO (Except String SiteTarget) := do
+  let (modName, declName) ← match parseExplicitSiteSpec spec with
+    | .ok parsed => pure parsed
+    | .error err => return .error err
+  let mut candidates : Array SiteTarget := #[]
+  for lib in workspace.root.leanLibs do
+    if let some mod ← findRootSiteModule? lib modName then
+      candidates := candidates.push { workspace, library := lib, mod, siteDecl := declName }
+  match candidates.toList with
+  | [target] => return .ok target
+  | [] =>
+      let available ← discoverDefaultSiteTargets workspace
+      let availNote :=
+        if available.isEmpty then
+          let libs := String.intercalate ", " (workspace.root.leanLibs.toList.map (·.name.toString))
+          s!"no default `<Lib>.Site` modules were found (root libraries: {if libs.isEmpty then "<none>" else libs})"
+        else
+          s!"discovered site(s): {String.intercalate ", " (available.toList.map formatSiteTarget)}"
+      return .error s!"could not resolve Blueprint site '{spec}'; {availNote}"
+  | many =>
+      let listed := String.intercalate ", " (many.map formatSiteTarget)
+      return .error s!"ambiguous Blueprint site '{spec}'; matched multiple root targets: {listed}"
+
+private def resolveSiteTarget (siteSpec? : Option String := none) :
+    IO (Except String SiteTarget) := do
   let cwd ← IO.currentDir
   match ← VersoBlueprint.LakeWorkspace.loadWorkspace with
-  | .error err => pure (.error err)
+  | .error err => return .error err
   | .ok workspace =>
-      let packageName := workspace.root.prettyName
-      match ← findGeneratorFile? cwd packageName with
+      match siteSpec? with
+      | some spec => resolveExplicitSiteTarget workspace spec
       | none =>
-          let candidates :=
-            String.intercalate ", " ((conventionalGeneratorFiles packageName).toList.map pathString)
-          pure (.error s!"could not find a Blueprint generator entry point; expected one of {candidates} or a root-level Lean file with `def main` using VersoBlueprint.PreviewManifest")
-      | some generatorFile =>
-          pure (.ok {
-            workspace,
-            generatorFile
-          })
+          let candidates ← discoverDefaultSiteTargets workspace
+          match candidates.toList with
+          | [target] => return .ok target
+          | [] =>
+              let legacy ← legacyMainCandidates cwd workspace.root.prettyName
+              if !legacy.isEmpty then
+                let listed := String.intercalate ", " (legacy.toList.map pathString)
+                let exampleLib := (workspace.root.leanLibs[0]?.map (·.name.toString)).getD workspace.root.prettyName
+                return .error s!"found legacy Blueprint Main file(s) ({listed}) but no `<Lib>.Site` library module. Blueprint builds now use a library module `{exampleLib}/Site.lean` exporting `def {exampleLib}.site (capture : Informal.BlueprintCapture) (args : List String) : IO UInt32`; migrate and remove the old Main file (see `doc/MIGRATION_v437.md` and `doc/GETTING_STARTED.md`)."
+              else
+                let libs := String.intercalate ", " (workspace.root.leanLibs.toList.map (·.name.toString))
+                return .error s!"could not find a Blueprint site module (`<Lib>.Site`) in root package '{workspace.root.prettyName}' (checked libraries: {if libs.isEmpty then "<none>" else libs}); add `<Lib>/Site.lean` exporting `def <Lib>.site : Informal.SiteBuild` or select one with `--site <name>`"
+          | many =>
+              let listed := String.intercalate ", " (many.map formatSiteTarget)
+              return .error s!"found multiple Blueprint site modules ({listed}); select one with `--site <name>`"
+
+private def competingModuleOwners (workspace : Lake.Workspace) (modName : Name) :
+    Array String := Id.run do
+  let mut owners : Array String := #[]
+  for pkg in workspace.packages do
+    for lib in pkg.leanLibs do
+      if lib.isBuildableModule modName then
+        let label := s!"{pkg.prettyName}/{lib.name}"
+        if !owners.contains label then
+          owners := owners.push label
+  return owners
 
 private def chapterCandidates (cwd : FilePath) (packageName? : Option String) : IO (Array String) := do
   match packageName? with
@@ -251,25 +332,29 @@ private def chapterCandidates (cwd : FilePath) (packageName? : Option String) : 
 
 def discover : IO UInt32 := do
   let cwd ← IO.currentDir
-  let context? ← generatorContext
-  let (packageName?, generator?, discoveryErrors) :=
-    match context? with
-    | .ok context =>
-        (some context.workspace.root.prettyName, some context.generatorFile, #[])
-    | .error err => (none, none, #[err])
-  let generatorModule? := generator?.map generatorModuleFromFile
+  let target? ← resolveSiteTarget none
+  let (packageName?, siteModule?, siteDecl?, siteFile?, discoveryErrors) :=
+    match target? with
+    | .ok target =>
+        (some target.workspace.root.prettyName,
+         some target.mod.name.toString,
+         some target.siteDecl.toString,
+         some target.mod.leanFile,
+         #[])
+    | .error err => (none, none, none, none, #[err])
   let topLevel? ←
-    match generator? with
+    match siteFile? with
     | none => pure none
-    | some generator => topLevelBlueprintModule? cwd generator
+    | some file => topLevelBlueprintModule? file
   let chapters ← chapterCandidates cwd packageName?
   let manifestPath ← VersoBlueprint.Vbp.manifestPathForSite VersoBlueprint.Vbp.defaultSite
   let cachePath ← VersoBlueprint.Vbp.htmlCachePathForSite VersoBlueprint.Vbp.defaultSite
   printJson <| VersoBlueprint.Vbp.responseJson [
     ("projectRoot", Json.str cwd.toString),
     ("packageName", packageName?.map Json.str |>.getD Json.null),
-    ("generatorModule", generatorModule?.map Json.str |>.getD Json.null),
-    ("generator", generator?.map (Json.str ∘ pathString) |>.getD Json.null),
+    ("siteModule", siteModule?.map Json.str |>.getD Json.null),
+    ("siteDecl", siteDecl?.map Json.str |>.getD Json.null),
+    ("siteFile", siteFile?.map (Json.str ∘ pathString) |>.getD Json.null),
     ("topLevelBlueprintModuleGuess", topLevel?.map Json.str |>.getD Json.null),
     ("defaultOutput", Json.str VersoBlueprint.Vbp.defaultOutput.toString),
     ("manifest", Json.str manifestPath.toString),
@@ -280,6 +365,7 @@ def discover : IO UInt32 := do
   pure 0
 
 structure BuildOptions where
+  site? : Option String := none
   output : FilePath := VersoBlueprint.Vbp.defaultOutput
   pdf : Bool := false
   pdfEngine? : Option String := none
@@ -317,8 +403,21 @@ private def parsePathOption (option raw : String) : Except String FilePath :=
   else
     .ok (FilePath.mk raw)
 
+private def parseSiteNameOption (raw : String) : Except String String :=
+  let trimmed := raw.trimAscii.toString
+  if trimmed.isEmpty then
+    .error "empty site name after --site"
+  else if trimmed.startsWith "-" then
+    .error s!"expected a site name after --site, got option '{raw}'"
+  else
+    .ok trimmed
+
 private partial def parseBuildOptionsCore : List String → BuildOptions → Except String BuildOptions
   | [], opts => .ok opts
+  | "--site" :: name :: args, opts => do
+      let site ← parseSiteNameOption name
+      parseBuildOptionsCore args { opts with site? := some site }
+  | "--site" :: [], _ => .error "missing value after --site"
   | "--output" :: dir :: args, opts => do
       let output ← parsePathOption "--output" dir
       parseBuildOptionsCore args { opts with output }
@@ -414,17 +513,9 @@ private def runAttached (cmd : String) (args : Array String) : IO UInt32 := do
   let child ← IO.Process.spawn { cmd, args }
   child.wait
 
-/--
-Run a generator through Lake's Lean setup.
-
-The raw environment-wrapped Lean interpreter form does not load package native
-libraries such as MD4Lean. `Lake.prepareLeanCommand` is the preparation step
-behind `lake lean`; it builds the generator's imports, constructs the required
-module setup, and loads package native libraries while reusing the workspace
-that VBP already loaded for project discovery.
--/
-def generatorLeanArgs (generatorFile output : FilePath) (verbose : Bool) : Array String :=
-  let args := #["--run", generatorFile.toString, "--output", output.toString]
+/-- CLI arguments forwarded to the project's `SiteBuild` function via `#blueprint_build`. -/
+def siteBuildArgs (output : FilePath) (verbose : Bool) : Array String :=
+  let args := #["--output", output.toString]
   if verbose then
     args ++ #["--verbose"]
   else
@@ -440,33 +531,83 @@ private def pdfGeneratorArgs (opts : BuildOptions) : Array String :=
   | some runs => args ++ #[Informal.PreviewManifest.pdfRunsFlag, toString runs]
   | none => args
 
-private def prepareGeneratorCommand
-    (context : GeneratorContext) (opts : BuildOptions) : IO IO.Process.SpawnArgs := do
-  let args := generatorLeanArgs context.generatorFile opts.output opts.verbose ++ pdfGeneratorArgs opts
+/-- Source of the disposable non-module wrapper file prepared by `vbp build`. -/
+def siteWrapperSource (siteModule siteDecl : Name) (args : Array String) : String :=
+  let escaped := args.map fun arg => (Json.str arg).compress
+  let suffix := if escaped.isEmpty then "" else " " ++ String.intercalate " " escaped.toList
+  s!"import VersoBlueprint.SiteBuild\nimport {siteModule}\n#blueprint_build {siteDecl}{suffix}\n"
+
+private def setupFileArg? (args : Array String) : Option FilePath := do
+  let idx ← args.idxOf? "--setup"
+  let path ← args[idx + 1]?
+  return FilePath.mk path
+
+private def removeIfExists (path : FilePath) : IO Unit := do
+  try
+    if ← path.isDir then
+      IO.FS.removeDirAll path
+    else if ← path.pathExists then
+      IO.FS.removeFile path
+  catch _ =>
+    pure ()
+
+/--
+Prepare a disposable non-module wrapper file through Lake's `prepareLeanCommand`,
+then replace only `ModuleSetup.options` in Lake's temporary setup file with the
+selected site module's `leanOptions` so library-level Blueprint options reach
+capture while preserving all imports, dynamic libraries, and plugins.
+-/
+private def prepareSiteCommand
+    (target : SiteTarget) (opts : BuildOptions) (wrapperFile : FilePath) :
+    IO (IO.Process.SpawnArgs × Option FilePath) := do
+  let args := siteBuildArgs opts.output opts.verbose ++ pdfGeneratorArgs opts
   let args ← match opts.rosettaBundle? with
     | some bundle => do
         let mut extra := #[Informal.PreviewManifest.rosettaBundleFlag, bundle.toString]
-        for dir in ← VersoBlueprint.LakeWorkspace.sourceDirsOfWorkspace context.workspace do
+        for dir in ← VersoBlueprint.LakeWorkspace.sourceDirsOfWorkspace target.workspace do
           extra := extra ++ #[Informal.PreviewManifest.rosettaSourceDirFlag, dir.toString]
-        for target in ← VersoBlueprint.LakeWorkspace.packageTargetsOfWorkspace
-            context.workspace (activeExeFile? := some context.generatorFile) do
-          extra := extra ++ #[Informal.PreviewManifest.rosettaPackageTargetFlag, (toJson target).compress]
+        for pkgTarget in ← VersoBlueprint.LakeWorkspace.packageTargetsOfWorkspace
+            target.workspace (includeExes := false) (activeLibrary? := some target.library.name) do
+          extra := extra ++ #[Informal.PreviewManifest.rosettaPackageTargetFlag, (toJson pkgTarget).compress]
         pure (args ++ extra)
     | none => pure args
-  context.workspace.runBuild do
-    Lake.prepareLeanCommand context.generatorFile args
+  IO.FS.writeFile wrapperFile (siteWrapperSource target.mod.name target.siteDecl args)
+  let spawnArgs ←
+    try
+      target.workspace.runBuild do
+        Lake.prepareLeanCommand wrapperFile #[]
+    catch err =>
+      let owners := competingModuleOwners target.workspace target.mod.name
+      if owners.size > 1 then
+        throw <| IO.userError
+          s!"{err} (competing targets own module '{target.mod.name}': {String.intercalate ", " owners.toList})"
+      else
+        throw err
+  let setupFile? := setupFileArg? spawnArgs.args
+  match setupFile? with
+  | none =>
+      throw <| IO.userError s!"Lake did not supply a --setup file for {wrapperFile}"
+  | some setupFile =>
+      try
+        let setup ← Lean.ModuleSetup.load setupFile
+        let updated := { setup with options := target.mod.leanOptions }
+        IO.FS.writeFile setupFile (toJson updated).compress
+        return (spawnArgs, some setupFile)
+      catch err =>
+        removeIfExists setupFile
+        throw err
 
-private def runPreparedGenerator
-    (generatorFile : FilePath) (spawnArgs : IO.Process.SpawnArgs)
+private def runPreparedSite
+    (target : SiteTarget) (spawnArgs : IO.Process.SpawnArgs)
     (extraEnv : Array (String × Option String) := #[]) : IO UInt32 := do
   try
     let child ← IO.Process.spawn { spawnArgs with env := spawnArgs.env ++ extraEnv }
     let code ← child.wait
     unless code == 0 do
-      IO.eprintln s!"vbp build: generator run failed with exit code {code}: {generatorFile}"
+      IO.eprintln s!"vbp build: site build failed with exit code {code}: {target.siteDecl}"
     pure code
   catch err =>
-    IO.eprintln s!"vbp build: generator run failed: {err}"
+    IO.eprintln s!"vbp build: site build failed: {err}"
     pure 1
 
 private def serveScript : String := String.intercalate "\n" [
@@ -526,28 +667,38 @@ def build (args : List String) : IO UInt32 := do
         IO.eprintln err
         pure 2
     | .ok opts =>
-        match ← generatorContext with
+        match ← resolveSiteTarget opts.site? with
         | .error err =>
             IO.eprintln err
             pure 1
-        | .ok context =>
+        | .ok target =>
+            let tmpDir ← IO.FS.createTempDir
+            let setupRef ← IO.mkRef (none : Option FilePath)
             let (canonicalOutput, code) ←
               try
                 let canonicalOutput ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath opts.output
                 let code ← VersoBlueprint.OutputTransaction.run canonicalOutput fun stage => do
-                  -- Build generator imports before acquiring the destination lock.
+                  -- Build site imports and prepare setup before acquiring the destination lock.
+                  let wrapperFile := tmpDir / "VbpBuildWrapper.lean"
                   let spawnArgs ← try
-                      prepareGeneratorCommand context { opts with output := stage }
+                      let (spawnArgs, setupFile?) ← prepareSiteCommand target { opts with output := stage } wrapperFile
+                      setupRef.set setupFile?
+                      pure spawnArgs
                     catch error =>
-                      IO.eprintln s!"vbp build: generator run failed: {error}"
+                      IO.eprintln s!"vbp build: site build failed: {error}"
                       return pure 1
                   return do
-                    let env ← VersoBlueprint.OutputTransaction.handoffEnv canonicalOutput stage context.workspace.root.dir
-                    runPreparedGenerator context.generatorFile spawnArgs #[env]
+                    let env ← VersoBlueprint.OutputTransaction.handoffEnv canonicalOutput stage target.workspace.root.dir
+                    let siteSrcEnv := ("VBP_SITE_SOURCE_FILE", some target.mod.leanFile.toString)
+                    runPreparedSite target spawnArgs #[env, siteSrcEnv]
                 pure (canonicalOutput, code)
               catch err =>
                 IO.eprintln s!"vbp build: {err.toString}"
                 pure (opts.output, 1)
+              finally
+                if let some setupFile ← setupRef.get then
+                  removeIfExists setupFile
+                removeIfExists tmpDir
             if code != 0 then
               pure code
             else if opts.serve then
@@ -650,5 +801,7 @@ def main (args : List String) : IO UInt32 := do
 
 end VersoBlueprint.Vbp.Main
 
-def main (args : List String) : IO UInt32 :=
+end
+
+public def main (args : List String) : IO UInt32 :=
   VersoBlueprint.Vbp.Main.main args

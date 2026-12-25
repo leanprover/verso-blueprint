@@ -3182,17 +3182,17 @@ private def runWithOptions (parsed : Except String α) (run : α → IO UInt32) 
     IO.eprintln message
     return 2
 
-/-- Generate a document using semantic data captured after all generator imports. -/
-def blueprintMain (text : Part Manual)
-    (extensionImpls : ExtensionImpls := by exact extension_impls%)
+/-- Generate a document using a typed `BlueprintCapture` provided by `#blueprint_build`. -/
+def blueprintMain (capture : BlueprintCapture)
+    (text : Part Manual)
     (options : List String)
+    (extensionImpls : ExtensionImpls := by exact extension_impls%)
     (config : RenderConfig := {})
     (extraSteps : List BlueprintExtraStep := [])
-    (pdfOptions : PdfOptions := {})
-    (model : RenderModel := by exact blueprint_render_model%) : IO UInt32 :=
+    (pdfOptions : PdfOptions := {}) : IO UInt32 :=
   runWithOptions (parseRenderConfigOptions config options) fun cfg =>
-    blueprintMainCore text (model.withExtensions extensionImpls) (withBuildMetadataAssets cfg)
-      extraSteps pdfOptions none model.projectTexPreludeChunks
+    blueprintMainCore text (capture.model.withExtensions extensionImpls) (withBuildMetadataAssets cfg)
+      extraSteps pdfOptions none capture.model.projectTexPreludeChunks
 
 private structure PreviewOptions where
   config : RenderConfig
@@ -3218,12 +3218,12 @@ private def parsePreviewOptions (config : RenderConfig) (args : List String) :
   return { config, rosetta, externalMarkup, pdf, dump? }
 
 def blueprintMainWithPreviewData
+    (capture : BlueprintCapture)
     (text : Part Manual)
     (options : List String)
-    (extensionImpls : ExtensionImpls)
+    (extensionImpls : ExtensionImpls := by exact extension_impls%)
     (config : RenderConfig := {})
     (extraSteps : List BlueprintExtraStep := [])
-    (model : RenderModel := by exact blueprint_render_model%)
     (rosettaSourceDirs : Array System.FilePath := #[])
     (rosettaPackageSrcDirs : Array (String × System.FilePath) := #[]) : IO UInt32 := do
   if options.contains helpFlag then
@@ -3235,7 +3235,7 @@ def blueprintMainWithPreviewData
   runWithOptions (parsePreviewOptions config options) fun parsed => do
     let rosettaOptions := parsed.rosetta
     let (text, model) ← match rosettaOptions.bundle? with
-      | none => pure (text, model)
+      | none => pure (text, capture.model)
       | some path => do
         try
           let explicitDirs :=
@@ -3247,8 +3247,8 @@ def blueprintMainWithPreviewData
           let srcDirs ← Informal.RosettaReplay.defaultReplaySourceDirs explicitDirs
           let bundle ← IO.ofExcept (← Informal.RosettaReplay.loadRosettaBundle path)
           let resolveSource ← IO.ofExcept (← (Informal.RosettaReplay.resolveBlueprintModuleSources srcDirs text
-            (packageSrcDirs := packageSrcDirs) (packageTargets := packageTargets) (model? := some model)).run)
-          IO.ofExcept (Informal.RosettaReplay.enrichBlueprintWithRosetta resolveSource bundle text model)
+            (packageSrcDirs := packageSrcDirs) (packageTargets := packageTargets) (model? := some capture.model)).run)
+          IO.ofExcept (Informal.RosettaReplay.enrichBlueprintWithRosetta resolveSource bundle text capture.model)
         catch error =>
           IO.eprintln s!"Rosetta bundle {path}: {error}"
           return 1

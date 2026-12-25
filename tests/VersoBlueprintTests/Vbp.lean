@@ -423,11 +423,11 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
       text.contains "node <label>" &&
       !text.contains "all <label>" &&
       text.contains "search <text>" &&
-      text.contains "lake exe vbp build [--output <dir>] [--pdf] [--verbose]" &&
+      text.contains "lake exe vbp build [--site <name>] [--output <dir>] [--pdf] [--verbose]" &&
       text.contains "--pdf builds _out/site/pdf/main.pdf" &&
       text.contains "--verbose shows Blueprint generation phase progress during build" &&
       text.contains "--serve --port <n>" &&
-      text.contains "build writes _out/site" &&
+      text.contains "writes _out/site" &&
       !text.contains "lake exe vbp query [--site <dir>] node <label>"
 
 /-- info: true -/
@@ -435,7 +435,8 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
 #eval
   show Bool from
     let text := VersoBlueprint.Vbp.Main.buildHelpText
-    text.contains "lake exe vbp build [--output <dir>] [--pdf] [--verbose]" &&
+    text.contains "lake exe vbp build [--site <name>] [--output <dir>] [--pdf] [--verbose]" &&
+      text.contains "--site <name>" &&
       text.contains "--verbose" &&
       text.contains "Show Blueprint generation phase progress" &&
       text.contains "--port <n>"
@@ -444,24 +445,22 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
 #guard_msgs in
 #eval
   show Bool from
-    (VersoBlueprint.Vbp.Main.conventionalGeneratorFiles "ProjectTemplate").map (·.toString) ==
-        #["ProjectTemplateMain.lean", "Main.lean", "BlueprintMain.lean"] &&
-      VersoBlueprint.Vbp.Main.generatorModuleFromFile (System.FilePath.mk "ProjectTemplateMain.lean") ==
-        "ProjectTemplateMain" &&
-      VersoBlueprint.Vbp.Main.generatorModuleFromFile
-          (System.FilePath.mk "Blueprint" / "Main.lean") ==
-        "Blueprint.Main"
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  show Bool from
-    VersoBlueprint.Vbp.Main.generatorLeanArgs
-        "ProjectTemplateMain.lean" "_out/site" false ==
-      #["--run", "ProjectTemplateMain.lean", "--output", "_out/site"] &&
-    VersoBlueprint.Vbp.Main.generatorLeanArgs
-        "ProjectTemplateMain.lean" "_out/site" true ==
-      #["--run", "ProjectTemplateMain.lean", "--output", "_out/site", "--verbose"]
+    VersoBlueprint.Vbp.Main.siteBuildArgs "_out/site" false ==
+      #["--output", "_out/site"] &&
+    VersoBlueprint.Vbp.Main.siteBuildArgs "_out/site" true ==
+      #["--output", "_out/site", "--verbose"] &&
+    VersoBlueprint.Vbp.Main.siteWrapperSource `ProjectTemplate.Site `ProjectTemplate.site
+        #["--output", "_out/site"] ==
+      "import VersoBlueprint.SiteBuild\nimport ProjectTemplate.Site\n#blueprint_build ProjectTemplate.site \"--output\" \"_out/site\"\n" &&
+    (match VersoBlueprint.Vbp.Main.parseBuildOptions ["--site", "ProjectTemplate", "--output", "_out/custom"] {} with
+      | .ok opts => opts.site? == some "ProjectTemplate" && opts.output.toString == "_out/custom"
+      | .error _ => false) &&
+    (match VersoBlueprint.Vbp.Main.parseBuildOptions ["--site"] {} with
+      | .error msg => msg.contains "missing value after --site"
+      | .ok _ => false) &&
+    (match VersoBlueprint.Vbp.Main.parseBuildOptions ["--site", "--verbose"] {} with
+      | .error msg => msg.contains "expected a site name after --site"
+      | .ok _ => false)
 
 /-- info: true -/
 #guard_msgs in
@@ -1461,13 +1460,13 @@ The current chapter.
 -- Rebuilding into the same output replaces the generated HTML: removed routes
 -- disappear, and files added by hand are removed with a warning. These chapters
 -- carry no Blueprint previews.
-open Verso Genre Manual in
-#eval show IO Unit from do
+open Verso Genre Manual VersoBlueprintTests.Blueprint.Support in
+#eval withCapturedModel fun model => do
   let site ← freshVbpFixtureRoot
   let html := site / "html-multi"
   let config : Verso.Genre.Manual.RenderConfig := {
     destination := site, htmlDepth := 2, emitHtmlSingle := .no, features := {} }
-  let generate text := Informal.PreviewManifest.blueprintMainWithPreviewData text []
+  let generate text := Informal.PreviewManifest.blueprintMainWithPreviewData { model } text []
     (by exact extension_impls%) (config := config)
   let (_, code) ← IO.FS.withIsolatedStreams <|
     generate originalRouteDoc.toPart
@@ -1636,8 +1635,8 @@ open Verso Genre Manual in
       let _ ← (chmod "700" lockedParent).toBaseIO
 
 -- Single-page builds leave unmarked multi-page output untouched.
-open Verso Genre Manual in
-#eval show IO Unit from do
+open Verso Genre Manual VersoBlueprintTests.Blueprint.Support in
+#eval withCapturedModel fun model => do
   let site7Parent ← freshVbpFixtureRoot
   let site7 := site7Parent / "site"
   let html := site7 / "html-multi"
@@ -1646,7 +1645,7 @@ open Verso Genre Manual in
   let cfg : RenderConfig := {
     destination := site7, htmlDepth := 2, emitHtmlSingle := .no, features := {} }
   let generate (config : RenderConfig) := IO.FS.withIsolatedStreams <|
-    Informal.PreviewManifest.blueprintMainWithPreviewData originalRouteDoc.toPart []
+    Informal.PreviewManifest.blueprintMainWithPreviewData { model } originalRouteDoc.toPart []
       (by exact extension_impls%) (config := config)
   let (_, single) ← generate { cfg with emitHtmlSingle := .immediately, emitHtmlMulti := .no }
   let refused ← try
@@ -1722,8 +1721,8 @@ open Verso Genre Manual Informal in
 
 -- Query the persisted output of actual Manual traversal, with the exact same
 -- included nodes in documents with and without a graph block.
-open Verso Genre Manual in
-#eval show IO Unit from do
+open Verso Genre Manual VersoBlueprintTests.Blueprint.Support in
+#eval withCapturedModel fun model => do
   let plain := resourceFreeDoc.toPart
   let graphed := { plain with subParts := plain.subParts ++ catalogGraphDoc.toPart.subParts }
   let mut queues := #[]
@@ -1732,7 +1731,7 @@ open Verso Genre Manual in
     let config : Verso.Genre.Manual.RenderConfig := {
       destination := site, emitHtmlSingle := .no, features := {} }
     let (output, code) ← IO.FS.withIsolatedStreams <|
-      Informal.PreviewManifest.blueprintMainWithPreviewData doc [] (by exact extension_impls%) (config := config)
+      Informal.PreviewManifest.blueprintMainWithPreviewData { model } doc [] (by exact extension_impls%) (config := config)
     unless code == 0 do throw <| IO.userError s!"Could not generate included node fixture: {output}"
     let manifest ← VersoBlueprint.Vbp.readManifestForSite site
     let some row := manifest.findNodeRow? "query-bodyless"
@@ -2109,13 +2108,13 @@ run_cmd Lean.Elab.Command.liftCoreM do
     ]
   }
 
-open Verso Genre Manual in
-#eval show IO Unit from do
+open Verso Genre Manual VersoBlueprintTests.Blueprint.Support in
+#eval withCapturedModel fun model => do
   let site ← freshVbpFixtureRoot
   let config : Verso.Genre.Manual.RenderConfig := {
     destination := site, emitHtmlSingle := .no, features := {} }
   let (output, code) ← IO.FS.withIsolatedStreams <|
-    Informal.PreviewManifest.blueprintMainWithPreviewData liveAuditRenderedDoc.toPart [] (by exact extension_impls%) (config := config)
+    Informal.PreviewManifest.blueprintMainWithPreviewData { model } liveAuditRenderedDoc.toPart [] (by exact extension_impls%) (config := config)
   unless code == 0 do
     throw <| IO.userError s!"Could not generate live audit site: {output}"
   let manifest ← VersoBlueprint.Vbp.readManifestForSite site
@@ -4922,7 +4921,7 @@ open Verso Genre Manual Informal VersoBlueprintTests.Blueprint.Support in
     let site ← freshVbpFixtureRoot
     let config : RenderConfig := { destination := site, emitHtmlSingle := .no, features := {} }
     let (messages, code) ← IO.FS.withIsolatedStreams <|
-      PreviewManifest.blueprintMainWithPreviewData doc [] (by exact extension_impls%) (config := config) (model := nativeEvidenceModel)
+      PreviewManifest.blueprintMainWithPreviewData { model := nativeEvidenceModel } doc [] (by exact extension_impls%) (config := config)
     unless code == 0 do throw <| IO.userError s!"Could not generate the native evidence fixture: {messages}"
     let manifest ← VersoBlueprint.Vbp.readManifestForSite site
     let readCard (node : String) (role : Name) (standing : Validation.Standing) := do
@@ -5033,8 +5032,8 @@ open Verso Genre Manual Informal VersoBlueprintTests.Blueprint.Support in
   let site ← freshVbpFixtureRoot
   let config : RenderConfig := { destination := site, emitHtmlSingle := .no, features := {} }
   let (messages, code) ← IO.FS.withIsolatedStreams <|
-    PreviewManifest.blueprintMainWithPreviewData labelAddressDoc.toPart []
-      (by exact extension_impls%) (config := config) (model := labelAddressModel)
+    PreviewManifest.blueprintMainWithPreviewData { model := labelAddressModel } labelAddressDoc.toPart []
+      (by exact extension_impls%) (config := config)
   unless code == 0 do
     throw <| IO.userError s!"Could not generate label-addressing fixture: {messages}"
   let manifest ← VersoBlueprint.Vbp.readManifestForSite site

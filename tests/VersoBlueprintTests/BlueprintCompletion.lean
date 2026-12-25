@@ -211,8 +211,8 @@ run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
   liftM (m := IO) <| IO.FS.withTempDir fun output => do
   let config : RenderConfig := { destination := output, emitHtmlSingle := .no, features := {} }
   let (messages, code) ← IO.FS.withIsolatedStreams <|
-    PreviewManifest.blueprintMainWithPreviewData book.toPart [] (by exact extension_impls%)
-      (config := config) (model := model)
+    PreviewManifest.blueprintMainWithPreviewData { model } book.toPart [] (by exact extension_impls%)
+      (config := config)
   unless code == 0 do throw <| IO.userError s!"Could not render the port: {messages}"
   let site ← VersoBlueprint.Vbp.readManifestForSite output
   let index := site.index
@@ -255,8 +255,8 @@ run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
   let context := { book.toPart with content := book.toPart.content.extract 2 book.toPart.content.size }
   let cfg := { config with destination := output / "context" }
   let (messages, code) ← IO.FS.withIsolatedStreams <|
-    PreviewManifest.blueprintMainWithPreviewData context [] (by exact extension_impls%)
-      (config := cfg) (model := model)
+    PreviewManifest.blueprintMainWithPreviewData { model } context [] (by exact extension_impls%)
+      (config := cfg)
   unless code == 0 do throw <| IO.userError s!"Could not render the context: {messages}"
   let html ← IO.FS.readFile (cfg.destination / "html-multi" / "index.html")
   let some rest := ((← summaryPage cfg.destination).splitOn "Open work without a card (2)")[1]?
@@ -270,8 +270,8 @@ run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
   let excerpt := { book.toPart with content := book.toPart.content.extract 0 1 }
   let cfg := { config with destination := output / "excerpt" }
   let (messages, code) ← IO.FS.withIsolatedStreams <|
-    PreviewManifest.blueprintMainWithPreviewData excerpt [] (by exact extension_impls%)
-      (config := cfg) (model := model)
+    PreviewManifest.blueprintMainWithPreviewData { model } excerpt [] (by exact extension_impls%)
+      (config := cfg)
   unless code == 0 do throw <| IO.userError s!"Could not render the excerpt: {messages}"
   let partialSite ← VersoBlueprint.Vbp.readManifestForSite cfg.destination
   unless partialSite.nodes.map (·.label) == #[`A] &&

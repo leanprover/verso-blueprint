@@ -209,10 +209,10 @@ pub fn unrendered_attachment() {}
 
 :::::::
 
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let errors ← IO.mkRef (#[] : Array String)
   let (blocks, state) ← traverseManualDocBlocksAndState manualImpls hoverAvailabilityDoc
-    (fun error => errors.modify (·.push error))
+    (fun error => errors.modify (·.push error)) (model := model)
   let fullHtml ← renderManualBlocksHtmlWithState blocks manualImpls state
   unless !hasSubstr fullHtml.render "Theorem 0" &&
       hasSubstr fullHtml.render " code for hover:unrendered" do
@@ -307,8 +307,8 @@ Mention {uses "lem:hover.reject.inline.intent.target" (intent := "aux")}[].
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let out ← renderManualDocHtmlString manualImpls hoverLinkDoc
+  withCapturedModel fun model => do
+    let out ← renderManualDocHtmlString manualImpls hoverLinkDoc (model := model)
     pure (
       countSubstr out "class=\"bp_inline_preview_ref\"" >= 3 &&
       !hasSubstr out "class=\"bp_inline_preview_tpl\"" &&
@@ -323,8 +323,8 @@ Mention {uses "lem:hover.reject.inline.intent.target" (intent := "aux")}[].
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let out ← renderManualDocHtmlString manualImpls hoverUsesDedupDoc
+  withCapturedModel fun model => do
+    let out ← renderManualDocHtmlString manualImpls hoverUsesDedupDoc (model := model)
     pure (
       countSubstr out "class=\"bp_inline_preview_ref\"" >= 2 &&
       countSubstr out
@@ -362,8 +362,8 @@ Mention {uses "lem:hover.reject.inline.intent.target" (intent := "aux")}[].
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (_out, st) ← renderManualDocHtmlStringAndState manualImpls hoverUseIntentDoc
+  withCapturedModel fun model => do
+    let (_out, st) ← renderManualDocHtmlStringAndState manualImpls hoverUseIntentDoc (model := model)
     let hiddenLabel := Name.mkSimple "lem:hover.intent.hidden"
     let inlineLabel := Name.mkSimple "lem:hover.intent.inline"
     match Informal.TraversalIndex.Nodes.capturedData? st (Name.mkSimple "lem:hover.intent.node") with
@@ -395,8 +395,8 @@ Mention {uses "lem:hover.reject.inline.intent.target" (intent := "aux")}[].
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let out ← renderManualDocHtmlString manualImpls hoverBprefDoc
+  withCapturedModel fun model => do
+    let out ← renderManualDocHtmlString manualImpls hoverBprefDoc (model := model)
     pure (
       countSubstr out "class=\"bp_inline_preview_ref\"" >= 1 &&
       countSubstr out
@@ -408,8 +408,8 @@ Mention {uses "lem:hover.reject.inline.intent.target" (intent := "aux")}[].
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (out, st) ← renderManualDocHtmlStringAndState manualImpls hoverCiteOnlyDoc
+  withCapturedModel fun model => do
+    let (out, st) ← renderManualDocHtmlStringAndState manualImpls hoverCiteOnlyDoc (model := model)
     pure (
       countSubstr out "class=\"bp_inline_preview_ref\"" == 2 &&
       !hasSubstr out "class=\"bp_inline_preview_tpl\"" &&
@@ -438,8 +438,7 @@ The target is elaborated after the reference.
 {bpref "reference_forwad"}[].
 :::::::
 
-#eval show IO Unit from do
-  let model : RenderModel := blueprint_render_model%
+#eval withCapturedModel fun model => do
   let errors ← IO.mkRef (#[] : Array String)
   let logError := fun message => errors.modify (·.push message)
   let part := { referenceOnlyDoc.toPart with

@@ -671,8 +671,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     -- 1. Incoherent tuple `(ready, none, "proof")`: both generators fail without publishing partial HTML.
     let plainBadCfg := mkCfg "plain-bad"
     let (plainBadOut, plainBadCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMain graphDoc (extensionImpls := impls) (options := []) (config := plainBadCfg)
-        (model := projectModel incoherentModel)
+      blueprintMain { model := projectModel incoherentModel } graphDoc [] (extensionImpls := impls) (config := plainBadCfg)
     unless plainBadCode != 0 &&
         plainBadOut.contains "graph '" &&
         plainBadOut.contains "custom_assessed" &&
@@ -682,8 +681,8 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     expectUnpublished plainBadCfg
     let previewBadCfg := mkCfg "preview-bad"
     let (previewBadOut, previewBadCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMainWithPreviewData graphDoc ["--external-markup-render", "none"] impls
-        (config := previewBadCfg) (model := projectModel incoherentModel)
+      blueprintMainWithPreviewData { model := projectModel incoherentModel } graphDoc ["--external-markup-render", "none"] impls
+        (config := previewBadCfg)
     unless previewBadCode != 0 &&
         previewBadOut.contains "graph '" &&
         previewBadOut.contains "custom_assessed" &&
@@ -694,8 +693,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     -- 2. Valid control `(ready, none, "statement")`: both generators succeed and emit valid GraphData.
     let plainGoodCfg := mkCfg "plain-good"
     let (plainGoodOut, plainGoodCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMain graphDoc (extensionImpls := impls) (options := []) (config := plainGoodCfg)
-        (model := projectModel readyModel)
+      blueprintMain { model := projectModel readyModel } graphDoc [] (extensionImpls := impls) (config := plainGoodCfg)
     unless plainGoodCode == 0 do
       throw <| IO.userError
         s!"Plain blueprintMain rejected valid control graph: code={plainGoodCode}, out={plainGoodOut}"
@@ -709,8 +707,8 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
       throw <| IO.userError "Plain blueprintMain control lost expected node status tuple"
     let previewGoodCfg := mkCfg "preview-good"
     let (previewGoodOut, previewGoodCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMainWithPreviewData graphDoc ["--external-markup-render", "none"] impls
-        (config := previewGoodCfg) (model := projectModel readyModel)
+      blueprintMainWithPreviewData { model := projectModel readyModel } graphDoc ["--external-markup-render", "none"] impls
+        (config := previewGoodCfg)
     unless previewGoodCode == 0 do
       throw <| IO.userError
         s!"Preview blueprintMainWithPreviewData rejected valid control graph: code={previewGoodCode}, out={previewGoodOut}"
@@ -732,8 +730,8 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     }
     let plainDupValidCfg := mkCfg "plain-dup-valid"
     let (plainDupValidOut, plainDupValidCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMain graphDoc (extensionImpls := impls) (options := [])
-        (config := plainDupValidCfg) (model := projectModel dupValidFirst)
+      blueprintMain { model := projectModel dupValidFirst } graphDoc [] (extensionImpls := impls)
+        (config := plainDupValidCfg)
     unless plainDupValidCode == 0 do
       throw <| IO.userError
         s!"Plain blueprintMain rejected valid-first duplicate label: code={plainDupValidCode}, out={plainDupValidOut}"
@@ -750,8 +748,8 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
       throw <| IO.userError "Plain blueprintMain valid-first duplicate did not keep the first record"
     let previewDupValidCfg := mkCfg "preview-dup-valid"
     let (previewDupValidOut, previewDupValidCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMainWithPreviewData graphDoc ["--external-markup-render", "none"]
-        impls (config := previewDupValidCfg) (model := projectModel dupValidFirst)
+      blueprintMainWithPreviewData { model := projectModel dupValidFirst } graphDoc ["--external-markup-render", "none"]
+        impls (config := previewDupValidCfg)
     unless previewDupValidCode == 0 do
       throw <| IO.userError
         s!"Preview blueprintMainWithPreviewData rejected valid-first duplicate: code={previewDupValidCode}, out={previewDupValidOut}"
@@ -760,8 +758,8 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
       throw <| IO.userError "Preview generator changed the canonicalized duplicate graph"
     let plainDupInvalidCfg := mkCfg "plain-dup-invalid"
     let (plainDupInvalidOut, plainDupInvalidCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMain graphDoc (extensionImpls := impls) (options := [])
-        (config := plainDupInvalidCfg) (model := projectModel dupInvalidFirst)
+      blueprintMain { model := projectModel dupInvalidFirst } graphDoc [] (extensionImpls := impls)
+        (config := plainDupInvalidCfg)
     unless plainDupInvalidCode != 0 &&
         plainDupInvalidOut.contains "actionable proof requires an incomplete proof" do
       throw <| IO.userError
@@ -769,8 +767,8 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     expectUnpublished plainDupInvalidCfg
     let previewDupInvalidCfg := mkCfg "preview-dup-invalid"
     let (previewDupInvalidOut, previewDupInvalidCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMainWithPreviewData graphDoc ["--external-markup-render", "none"]
-        impls (config := previewDupInvalidCfg) (model := projectModel dupInvalidFirst)
+      blueprintMainWithPreviewData { model := projectModel dupInvalidFirst } graphDoc ["--external-markup-render", "none"]
+        impls (config := previewDupInvalidCfg)
     unless previewDupInvalidCode != 0 &&
         previewDupInvalidOut.contains "actionable proof requires an incomplete proof" do
       throw <| IO.userError

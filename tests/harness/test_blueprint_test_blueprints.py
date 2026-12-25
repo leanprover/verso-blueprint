@@ -64,16 +64,7 @@ class StandaloneTestBlueprintTests(unittest.TestCase):
         self.assertEqual(fixture.build_command, ("lake", "build", "PreviewRuntimeShowcase"))
         self.assertEqual(
             fixture.generate_command,
-            (
-                "lake",
-                "lean",
-                "PreviewRuntimeShowcaseMain.lean",
-                "--",
-                "--run",
-                "PreviewRuntimeShowcaseMain.lean",
-                "--output",
-                "{output_dir}",
-            ),
+            VBP_BUILD_OUTPUT_COMMAND,
         )
         self.assertEqual(fixture.browser_tests_path, "tests/browser")
         self.assertEqual(

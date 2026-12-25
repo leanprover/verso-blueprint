@@ -301,7 +301,9 @@ lean_exe «blueprint-contribution-bench» where
 -- Rosetta integration examples and checks (not default targets).
 lean_lib RosettaDocs where
   srcDir := "tests"
-  roots := #[`RosettaDocs.Plain, `RosettaDocs.Blueprint]
+  roots := #[`RosettaDocs.Plain, `RosettaDocs.Blueprint, `RosettaDocs.ForeignPanels,
+    `RosettaDocs.ForeignOnly, `RosettaDocs.Site, `RosettaDocs.ForeignPanelsSite,
+    `RosettaDocs.ForeignOnlySite]
 
 lean_exe «rosetta-docs» where
   root := `RosettaDocsMain
@@ -309,7 +311,7 @@ lean_exe «rosetta-docs» where
 
 lean_lib IsabelleBlueprint where
   srcDir := "tests"
-  roots := #[`IsabelleBlueprint.Document]
+  roots := #[`IsabelleBlueprint.Document, `IsabelleBlueprint.Site]
 
 lean_exe «isabelle-blueprint-docs» where
   root := `IsabelleBlueprintMain

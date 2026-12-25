@@ -63,9 +63,9 @@ def holIfTrueExcerpt : Rosetta.SourceExcerptRequest := {
   target := .definition "HOL.if_True" 1
 }
 
-def document : Informal.BlueprintDocument :=
+def documentPart : Verso.Doc.Part Verso.Genre.Manual :=
   let base := manual.toPart
-  .capture { base with
+  { base with
     content := base.content.push (.other (VersoRosetta.Block.lspSource holIfTrueExcerpt) #[]) }
 
 end IsabelleBlueprint

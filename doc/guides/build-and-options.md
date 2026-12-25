@@ -2,32 +2,38 @@
 
 Back to [Blueprint Manual](../MANUAL.md) · [Documentation Index](../README.md).
 
-## The Generator Entry Point
+## The Site Module
 
-Blueprint projects normally expose a small generator `main` function.
-
-In the commands below, `<GeneratorMain>.lean` stands for the Lean file that
-defines the generator `main`, such as `ProjectTemplateMain.lean`.
+Blueprint projects expose a library module `<Lib>/Site.lean` exporting a
+`def <Lib>.site : Informal.SiteBuild` (`Informal.BlueprintCapture → List String → IO UInt32`),
+such as `ProjectTemplate/Site.lean`.
 
 Minimal example:
 
 ```lean
-import VersoManual
-import VersoBlueprint.PreviewManifest
-import ProjectTemplate.Blueprint
+module
+
+public import VersoManual
+public import VersoBlueprint.PreviewManifest
+public import ProjectTemplate.Blueprint
+
+public section
 
 open Verso Doc
 open Verso.Genre Manual
 
-def main (args : List String) : IO UInt32 :=
+def ProjectTemplate.site : Informal.SiteBuild := fun capture args =>
   Informal.PreviewManifest.blueprintMainWithPreviewData
+    capture
     (%doc ProjectTemplate.Blueprint)
     args
-    (extensionImpls := by exact extension_impls%)
+
+end
 ```
 
 This Blueprint-provided main wrapper owns the Blueprint-specific generation
-layer around Verso's renderer. It injects the frontend assets required by
+layer around Verso's renderer. It receives the typed `BlueprintCapture`
+produced by `#blueprint_build`, injects the frontend assets required by
 Blueprint-specific rendered surfaces, applies Blueprint's preview-data and
 public-xref emission policy, and keeps downstream projects from needing to
 remember those dependencies manually.
@@ -36,24 +42,27 @@ Blueprint does not keep compatibility layers for renamed helpers, documented
 public entry points, read-through aliases, command aliases, or old rendering
 paths. When an interface changes, update the in-repository callers, tests,
 examples, and documentation together; downstream projects can migrate when
-they update their pinned Blueprint revision. New generators should call
+they update their pinned Blueprint revision. Site modules should call
 `Informal.PreviewManifest.blueprintMainWithPreviewData` directly.
 
 For normal local and CI usage, prefer the project helper:
 
 ```bash
-lake exe vbp build [--output <dir>] [--pdf] [--verbose] [--serve] [--port <n>] [--rosetta-bundle <file>]
+lake exe vbp build [--site <name>] [--output <dir>] [--pdf] [--verbose] [--serve] [--port <n>] [--rosetta-bundle <file>]
 lake exe vbp serve [--site <dir>] [--port <n>]
 lake exe vbp discover
 lake exe vbp query [--site <dir>] <selector>
 ```
 
-- `vbp discover` inspects how `vbp` locates the project generator and chapters
+- `vbp discover` inspects how `vbp` locates the project site module and chapters
   without running a build.
+- `vbp build --site <name>` selects a site when a package exposes multiple
+  `<Lib>.Site` modules or alternate site declarations (`<Lib>` or
+  `<Module>:<decl>`).
 - `vbp build --rosetta-bundle <file>` attaches offline Rosetta foreign-code
   analysis and automatically forwards `--rosetta-source-dir` and
-  `--rosetta-package-target` from Lake metadata. When driving the generator
-  directly (`lake lean <GeneratorMain>.lean -- --run ...`), pass
+  `--rosetta-package-target` from Lake metadata. When invoking
+  `#blueprint_build` directly in a standalone non-module wrapper, pass
   `--rosetta-bundle <file>` alongside optional companion flags
   `--rosetta-source-dir`, `--rosetta-package-src-dir`, or
   `--rosetta-package-target <json>` (those companion flags require
@@ -64,40 +73,44 @@ lake exe vbp query [--site <dir>] <selector>
   beginning with `-` with `./`. Argument errors exit with code 2 before loading
   the project or generated data.
 
-`build` discovers the generator and uses Lake to build its imports. It gives the
-generator a fresh output directory and publishes the result only after the
-generator exits successfully. A failed rebuild leaves the last successful site
-available, including when a project check fails after rendering. Only requested
-formats change. The generator stages output in the nearest existing parent
-directory and uses renames to publish it. That directory must be writable and
-on the same filesystem as the destination, with enough space for both copies.
-For a mounted volume, choose a subdirectory of the volume as the output path.
+`build` discovers `<Lib>.Site` / `<Lib>.site`, uses Lake to build its imports
+and prepare a disposable non-module wrapper running `#blueprint_build` with the
+site library's `leanOptions`, and executes it under a fresh temporary output
+directory, publishing the result only after the site exits successfully. A
+failed rebuild leaves the last successful site available, including when a
+project check fails after rendering. Only requested formats change. The site
+stages output in the nearest existing parent directory and uses renames to
+publish it. That directory must be writable and on the same filesystem as the
+destination, with enough space for both copies. For a mounted volume, choose a
+subdirectory of the volume as the output path.
 
-During generation, ordinary `git status` ignores the temporary build files.
-The project's ignore rules still govern published output. If rollback fails,
-use the recovery path in the error message to find the backup. Git may hide
-it if an ancestor directory is ignored.
+During generation, ordinary `git status` ignores the temporary build files
+(the disposable `#blueprint_build` wrapper lives outside the repository in
+`/tmp`). The project's ignore rules still govern published output. If rollback
+fails, use the recovery path in the error message to find the backup. Git may
+hide it if an ancestor directory is ignored.
 
 Use `vbp serve` to preview a site across rebuilds. A server started with its
 working directory inside a replaced HTML directory may need restarting.
 
-Generators and post-render steps should write relative to the supplied output
+Site builders and post-render steps should write relative to the supplied output
 directory. Its absolute path is temporary. Use relative links in published files.
 An explicit word-count path or another write outside that directory is a
 separate side effect.
 
-The generator renders each requested HTML layout in one invocation. To produce
-both layouts, pass `--with-html-single --with-html-multi` directly to the
-generator. For single-page output alone use `--with-html-single --without-html-multi`.
-To share a finished build, copy the complete site directory.
+The site renders each requested HTML layout in one invocation. To produce
+both layouts, pass `--with-html-single --with-html-multi` to
+`blueprintMainWithPreviewData`. For single-page output alone use
+`--with-html-single --without-html-multi`. To share a finished build, copy the
+complete site directory.
 
-For a direct generator invocation, the transaction ends when the Blueprint entry
-point returns. Put checks in its `extraSteps` or use `vbp build` to include later
-project checks. For example, a maintainer can run the generator directly with
-
-```bash
-lake lean <GeneratorMain>.lean -- --run <GeneratorMain>.lean --output _out/site
-```
+Use `lake exe vbp build` for all normal builds so capture inherits the site
+library's `leanOptions` and writes inside `vbp`'s output lock and transaction.
+If you invoke `#blueprint_build` directly in a standalone non-module file with
+`lake lean` for low-level debugging, note that `lake lean` applies only package
+options (not library `leanOptions`), bypasses `vbp`'s output transaction, and
+refuses to run inside the Lean language server (do not open a `#blueprint_build`
+file in the editor expecting it to build).
 
 ### Generated output ownership
 
