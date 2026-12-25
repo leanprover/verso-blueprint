@@ -108,10 +108,10 @@ The generated manifest entry is `targetKind: "externalMarkup"` with key
 the Markdown source, and its Lean preview keys and `codeData` still refer to
 `Nat.add_zero`. Because the directive has no authored Verso body, rendered pages
 and the HTML cache use a source-backed Markdown fragment for the visible body;
-when invoking the Lean generator directly (`lake lean <GeneratorMain>.lean -- --run ...`),
-pass `--external-markup-render source` to force escaped source or
-`--external-markup-render none` to disable that fragment (these flags belong to
-the direct generator, not `lake exe vbp build`).
+pass `"--external-markup-render", "source"` in your `<Lib>/Site.lean` call to
+`blueprintMainWithPreviewData` to force escaped source, or
+`"--external-markup-render", "none"` to disable that fragment (`lake exe vbp build`
+does not forward `--external-markup-render`).
 
 If a label needs more than one external span, give each block a separate slot.
 Common slots are `statement` and `proof`; importer-specific slots are also

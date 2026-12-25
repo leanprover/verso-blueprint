@@ -45,8 +45,10 @@ enriches the document before traversal. Use a fresh traversal when supplying a
 bundle.
 
 See the [manual guide](../guides/lean-integration.md#attached-foreign-code-and-rosetta-analysis),
-the [Rust/Rocq analysis fixture](../../tests/RosettaDocsMain.lean), the
-[Isabelle Blueprint fixture](../../tests/IsabelleBlueprintMain.lean), and
+the Rust/Rocq analysis fixtures ([`RosettaDocsMain.lean`](../../tests/RosettaDocsMain.lean)
+and [`RosettaDocs/Site.lean`](../../tests/RosettaDocs/Site.lean)), the
+Isabelle Blueprint fixtures ([`IsabelleBlueprintMain.lean`](../../tests/IsabelleBlueprintMain.lean)
+and [`IsabelleBlueprint/Site.lean`](../../tests/IsabelleBlueprint/Site.lean)), and
 [reproducible acceptance commands](../../tests/lsp/README.md).
 
 ## Contract and use cases

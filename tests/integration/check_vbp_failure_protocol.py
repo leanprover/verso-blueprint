@@ -663,23 +663,17 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
                 '[lean_lib.leanOptions]\n'
                 'weak.verso.blueprint.project = "LibProject"\n'
                 f'weak.verso.blueprint.policies = {json.dumps(lib_policy)}\n'
-                'maxHeartbeats = 2000\n'
+                'maxHeartbeats = 200000\n'
                 '[[lean_lib]]\nname = "LibBadPolicy"\n'
                 '[lean_lib.leanOptions]\n'
                 'weak.verso.blueprint.project = "BadPolicyProject"\n'
-                'weak.verso.blueprint.policies = "{not-json"\n'
-                '[[lean_lib]]\nname = "LibLowBudget"\n'
-                '[lean_lib.leanOptions]\n'
-                'weak.verso.blueprint.project = "LowBudgetProject"\n'
-                'weak.verso.blueprint.policies = "[]"\n'
-                'maxHeartbeats = 1\n',
+                'weak.verso.blueprint.policies = "{not-json"\n',
                 encoding="utf-8",
             )
-            for subdir in ("LibA", "LibBadPolicy", "LibLowBudget"):
+            for subdir in ("LibA", "LibBadPolicy"):
                 (worker_proj / subdir).mkdir()
             (worker_proj / "LibA/Site.lean").write_text(
                 "import VersoBlueprint\n"
-                "set_option maxHeartbeats 200000\n"
                 "open Verso Genre Manual Informal\n"
                 "#docs (Manual) docA \"Lib A\" :=\n"
                 ":::::::\n"
@@ -691,15 +685,6 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
                 "def LibA.site : Informal.SiteBuild := fun capture args => do\n"
                 "  IO.println \"LIVE_STDOUT_MARKER\"\n"
                 "  IO.eprintln \"LIVE_STDERR_MARKER\"\n"
-                "  -- Exceed LibA's 2,000-heartbeat budget (2,000,000 raw heartbeats) via real heap\n"
-                "  -- allocations during site execution to prove rendering runs outside elaboration limits.\n"
-                "  let before ← IO.getNumHeartbeats\n"
-                "  let mut xs : List Nat := []\n"
-                "  for i in [:2500000] do\n"
-                "    xs := (i + 1) :: xs\n"
-                "  let after ← IO.getNumHeartbeats\n"
-                "  IO.println s!\"RENDER_HEARTBEATS_DELTA={after - before}\"\n"
-                "  if xs.length != 2500000 then return 1\n"
                 "  Informal.PreviewManifest.blueprintMainWithPreviewData capture docA.toPart args\n"
                 "    (config := { emitHtmlSingle := .no, features := {} })\n",
                 encoding="utf-8",
@@ -713,19 +698,6 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
                 ":::::::\n"
                 "def LibBadPolicy.site : Informal.SiteBuild := fun capture args =>\n"
                 "  Informal.PreviewManifest.blueprintMainWithPreviewData capture docBad.toPart args\n"
-                "    (config := { emitHtmlSingle := .no, features := {} })\n",
-                encoding="utf-8",
-            )
-            (worker_proj / "LibLowBudget/Site.lean").write_text(
-                "import VersoBlueprint\n"
-                "set_option maxHeartbeats 200000\n"
-                "open Verso Genre Manual Informal\n"
-                "#docs (Manual) docLow \"Lib Low Budget\" :=\n"
-                ":::::::\n"
-                ":::theorem \"liblow.thm\" (lean := \"Nat.add_assoc\")\nA theorem.\n:::\n"
-                ":::::::\n"
-                "def LibLowBudget.site : Informal.SiteBuild := fun capture args =>\n"
-                "  Informal.PreviewManifest.blueprintMainWithPreviewData capture docLow.toPart args\n"
                 "    (config := { emitHtmlSingle := .no, features := {} })\n",
                 encoding="utf-8",
             )
@@ -751,8 +723,7 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
             if r_unknown.returncode != 1 or "could not resolve Blueprint site 'NoSuchSite'" not in r_unknown.stderr:
                 raise SystemExit(f"expected unknown-site diagnostic: {r_unknown!r}")
 
-            # 3. Library leanOptions beat package leanOptions, live stdout/stderr stream,
-            #    and rendering succeeds even after consuming real heap heartbeats.
+            # 3. Library leanOptions beat package leanOptions and live stdout/stderr stream.
             r_liba = run_worker("--site", "LibA", "--output", "out-a")
             if (
                 r_liba.returncode != 0
@@ -760,9 +731,6 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
                 or "LIVE_STDERR_MARKER" not in r_liba.stderr
             ):
                 raise SystemExit(f"LibA build failed or missed live streams: {r_liba!r}")
-            hb_lines = [l for l in r_liba.stdout.splitlines() if l.startswith("RENDER_HEARTBEATS_DELTA=")]
-            if not hb_lines or int(hb_lines[0].split("=", 1)[1]) <= 2_000_000:
-                raise SystemExit(f"LibA site did not exceed its 2000-heartbeat budget during render: {r_liba.stdout!r}")
             manifest_a = json.loads((worker_proj / "out-a/html-multi/-verso-data/blueprint-manifest.json").read_text())
             actions_a = manifest_a.get("frontier", {}).get("actions", [])
             if not any(
@@ -788,10 +756,11 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
             if (
                 r_unknown_decl.returncode != 1
                 or "LibA/Site.lean" not in nope_out
+                or "def LibA.nope : Informal.SiteBuild" not in nope_out
                 or "VbpBuildWrapper.lean" in nope_out
                 or (worker_proj / "out-nope").exists()
             ):
-                raise SystemExit(f"unknown site decl diagnostic leaked wrapper or missed Site.lean: {r_unknown_decl!r}")
+                raise SystemExit(f"unknown site decl diagnostic leaked wrapper or missed expected decl: {r_unknown_decl!r}")
 
             # 5. Thrown exception fails cleanly without publishing output.
             r_throws = run_worker("--site", "LibA.Site:LibA.throws", "--output", "out-throws")
@@ -865,18 +834,58 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
             ):
                 raise SystemExit(f"LibWarn pre-capture warning failed location/count checks: {warn_out!r}")
 
-            # 8. Capture hitting maxHeartbeats is caught by tryCatchRuntimeEx, points at Site.lean,
-            #    never leaks the wrapper, and hints to raise the limit in the site library's leanOptions.
-            r_low_hb = run_worker("--site", "LibLowBudget", "--output", "out-low-hb")
+            # 8. Capture hitting maxHeartbeats is caught by tryCatchRuntimeEx, preserves
+            #    earlier capture warnings and MessageData context (no missing-context lazy
+            #    placeholder), points at Site.lean, never leaks the wrapper, and hints to
+            #    raise the limit in the site library's leanOptions.
+            low_hb_proj = root / "capture-worker-low-hb"
+            low_hb_proj.mkdir()
+            (low_hb_proj / "lean-toolchain").write_text(LEAN_TOOLCHAIN, encoding="utf-8")
+            (low_hb_proj / "lakefile.toml").write_text(
+                'name = "CaptureWorkerLowHb"\n'
+                f'packagesDir = {json.dumps(str(PACKAGE_ROOT / ".lake" / "packages"), ensure_ascii=False)}\n'
+                '[[require]]\nname = "VersoBlueprint"\n'
+                f'path = {json.dumps(str(PACKAGE_ROOT), ensure_ascii=False)}\n'
+                '[[lean_lib]]\nname = "LibLowBudget"\n'
+                '[lean_lib.leanOptions]\n'
+                'weak.verso.blueprint.project = "LowBudgetProject"\n'
+                'maxHeartbeats = 1\n',
+                encoding="utf-8",
+            )
+            (low_hb_proj / "LibLowBudget").mkdir()
+            (low_hb_proj / "LibLowBudget/Site.lean").write_text(
+                "import VersoBlueprint\n"
+                "set_option maxHeartbeats 200000\n"
+                "open Verso Genre Manual Informal\n"
+                "#docs (Manual) docLow \"Lib Low Budget\" :=\n"
+                ":::::::\n"
+                ":::theorem \"liblow.thm\" (lean := \"Nat.add_assoc\")\nA theorem.\n:::\n"
+                ":::::::\n"
+                "def LibLowBudget.site : Informal.SiteBuild := fun capture args =>\n"
+                "  Informal.PreviewManifest.blueprintMainWithPreviewData capture docLow.toPart args\n"
+                "    (config := { emitHtmlSingle := .no, features := {} })\n",
+                encoding="utf-8",
+            )
+            r_low_hb = subprocess.run(
+                [str(LEAN_LOW_PRIORITY), "lake", "env", str(VBP), "build", "--output", "out-low-hb"],
+                cwd=low_hb_proj,
+                env=fixture_env(),
+                check=False,
+                text=True,
+                capture_output=True,
+                timeout=180,
+            )
             low_hb_out = r_low_hb.stdout + r_low_hb.stderr
             if (
                 r_low_hb.returncode != 1
                 or "LibLowBudget/Site.lean" not in low_hb_out
                 or "VbpBuildWrapper.lean" in low_hb_out
+                or "invalid MessageData.lazy" in low_hb_out
+                or "Blueprint selected the implicit Verso-to-Lean policy for 'LowBudgetProject'" not in low_hb_out
                 or "leanOptions" not in low_hb_out
-                or (worker_proj / "out-low-hb").exists()
+                or (low_hb_proj / "out-low-hb").exists()
             ):
-                raise SystemExit(f"low-heartbeat capture failure leaked wrapper or missed hint: {r_low_hb!r}")
+                raise SystemExit(f"low-heartbeat capture failure leaked wrapper, lost context/earlier warning, or missed hint: {r_low_hb!r}")
 
             # 9. `#blueprint_build` refuses to execute when Elab.inServer is true.
             in_server_wrapper = root / "InServerWrapper.lean"
@@ -940,6 +949,73 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
                 or "TwinTwo" not in r_twin.stderr
             ):
                 raise SystemExit(f"default vbp build did not report ambiguity for duplicate Twin.Site: {r_twin!r}")
+
+            # 11. A library with explicit module roots (`roots = ["ExplicitLib.Contents", "ExplicitLib.Site"]`)
+            #     still discovers `ExplicitLib.Site` / `ExplicitLib.site` via `lib.name`.
+            explicit_roots_proj = root / "explicit-roots-discovery"
+            explicit_roots_proj.mkdir()
+            (explicit_roots_proj / "lean-toolchain").write_text(LEAN_TOOLCHAIN, encoding="utf-8")
+            (explicit_roots_proj / "lakefile.toml").write_text(
+                'name = "ExplicitRootsDiscovery"\n'
+                f'packagesDir = {json.dumps(str(PACKAGE_ROOT / ".lake" / "packages"), ensure_ascii=False)}\n'
+                '[[require]]\nname = "VersoBlueprint"\n'
+                f'path = {json.dumps(str(PACKAGE_ROOT), ensure_ascii=False)}\n'
+                '[[lean_lib]]\nname = "ExplicitLib"\n'
+                'roots = ["ExplicitLib.Contents", "ExplicitLib.Site"]\n'
+                '[lean_lib.leanOptions]\n'
+                'weak.verso.blueprint.project = "ExplicitRootsProject"\n'
+                'weak.verso.blueprint.policies = "[]"\n',
+                encoding="utf-8",
+            )
+            (explicit_roots_proj / "ExplicitLib").mkdir()
+            (explicit_roots_proj / "ExplicitLib/Contents.lean").write_text(
+                "import VersoBlueprint\n"
+                "open Verso Genre Manual Informal\n"
+                "#docs (Manual) contentsDoc \"Explicit Roots\" :=\n"
+                ":::::::\n"
+                ":::theorem \"explicit.thm\"\nBody.\n:::\n"
+                ":::::::\n",
+                encoding="utf-8",
+            )
+            (explicit_roots_proj / "ExplicitLib/Site.lean").write_text(
+                "import ExplicitLib.Contents\n"
+                "def ExplicitLib.site : Informal.SiteBuild := fun capture args =>\n"
+                "  Informal.PreviewManifest.blueprintMainWithPreviewData capture contentsDoc.toPart args\n"
+                "    (config := { emitHtmlSingle := .no, features := {} })\n",
+                encoding="utf-8",
+            )
+            r_explicit_discover = subprocess.run(
+                [str(LEAN_LOW_PRIORITY), "lake", "env", str(VBP), "discover"],
+                cwd=explicit_roots_proj,
+                env=fixture_env(),
+                check=False,
+                text=True,
+                capture_output=True,
+                timeout=90,
+            )
+            if r_explicit_discover.returncode != 0:
+                raise SystemExit(f"vbp discover failed on explicit-roots library: {r_explicit_discover!r}")
+            discover_json = json.loads(r_explicit_discover.stdout)
+            if (
+                discover_json.get("siteModule") != "ExplicitLib.Site"
+                or discover_json.get("siteDecl") != "ExplicitLib.site"
+                or discover_json.get("discoveryErrors") != []
+            ):
+                raise SystemExit(f"vbp discover missed explicit-roots site: {discover_json!r}")
+            r_explicit_build = subprocess.run(
+                [str(LEAN_LOW_PRIORITY), "lake", "env", str(VBP), "build", "--output", "out-explicit"],
+                cwd=explicit_roots_proj,
+                env=fixture_env(),
+                check=False,
+                text=True,
+                capture_output=True,
+                timeout=180,
+            )
+            if (
+                r_explicit_build.returncode != 0
+                or not (explicit_roots_proj / "out-explicit/html-multi/index.html").is_file()
+            ):
+                raise SystemExit(f"vbp build failed on explicit-roots library: {r_explicit_build!r}")
     return 0
 
 

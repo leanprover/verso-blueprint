@@ -137,7 +137,11 @@ and top-level `*Main.lean` generator discovery have been replaced by
    library's `leanOptions` in `lakefile.lean` / `lakefile.toml`. Whole-project
    native assessment runs during `#blueprint_build` capture under the site
    library's `leanOptions`; rendering runs outside term elaboration and is not
-   bounded by `maxHeartbeats`.
+   bounded by `maxHeartbeats`. Note that a limit placed in the library's
+   `leanOptions` applies to every chapter in that library (triggering a one-time
+   rebuild of those chapters when changed), and that library `moreLeanArgs` /
+   `weakLeanArgs` do **not** reach the site build (only `leanOptions` are
+   forwarded into `ModuleSetup.options`).
 5. `lake exe vbp build` (via `#blueprint_build`) now exits with code `1`
    whenever a site returns any nonzero exit code (reporting the site's exit code
    in the diagnostic) or throws an exception.

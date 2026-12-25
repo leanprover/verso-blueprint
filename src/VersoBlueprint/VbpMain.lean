@@ -200,9 +200,8 @@ private def legacyMainCandidates (cwd : FilePath) (packageName : String) : IO (A
   return found
 
 private def libRootPrefixes (lib : Lake.LeanLib) : Array Name := Id.run do
-  let mut roots : Array Name := #[]
-  let raw := if lib.config.roots.isEmpty then #[lib.name] else lib.config.roots
-  for r in raw do
+  let mut roots : Array Name := #[lib.name]
+  for r in lib.config.roots do
     if !roots.contains r then
       roots := roots.push r
   return roots

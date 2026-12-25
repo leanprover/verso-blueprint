@@ -74,7 +74,10 @@ elab "#blueprint_build " site:ident args:str* : command => do
     Core.setMessageLog {}
     tryCatchRuntimeEx
       (do
-        let name ← realizeGlobalConstNoOverloadWithInfo site
+        let name ← try
+            realizeGlobalConstNoOverloadWithInfo site
+          catch ex =>
+            throwErrorAt site m!"{ex.toMessageData}\nExpected site declaration `def {site} : Informal.SiteBuild`."
         siteLocRef.set (← resolveSiteLocation site (some name))
         let info ← getConstInfo name
         unless ← Meta.isDefEq info.type (mkConst ``SiteBuild) do
@@ -103,7 +106,7 @@ elab "#blueprint_build " site:ident args:str* : command => do
         let siteLoc ← siteLocRef.get
         for m in captureMessages.toList do
           Lean.logMessage (relocateWrapperMessage wrapperFile siteLoc m)
-        let msgData :=
+        let msgData ← addMessageContext <|
           if isCaptureResourceLimit ex then
             m!"{ex.toMessageData}\nHint: raise the limit in the site library's `leanOptions` in your Lakefile (for example `maxHeartbeats := 4000000`)."
           else

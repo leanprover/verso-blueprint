@@ -151,10 +151,10 @@ passes. The generated prelude uses standard TeX Live packages plus the Source
 font packages; on Ubuntu CI, install `python3-pygments`, `texlive-luatex`,
 `texlive-latex-extra`, `texlive-fonts-recommended`, `texlive-fonts-extra`,
 and `texlive-plain-generic`. With `lake exe vbp build`,
-`--pdf` implies TeX generation automatically; when invoking the Lean generator
-directly (`lake lean <GeneratorMain>.lean -- --run ...`), `--pdf` implies
-`--with-tex`, and `--with-tex` alone writes only the TeX tree under
-`_out/site/tex/` (`vbp build` itself does not accept `--with-tex`).
+`--pdf` implies TeX generation automatically; if you need TeX output under
+`_out/site/tex/` without compiling a PDF, pass `"--with-tex"` (or set
+`config := { emitTeX := true }`) in your `<Lib>/Site.lean` call to
+`blueprintMainWithPreviewData` (`vbp build` itself does not accept `--with-tex`).
 
 ### HTML and PDF Feature Support
 
@@ -191,27 +191,17 @@ renders a pointer to the HTML output, and `Not in PDF` is absent from
 
 ## Metadata Export and Preview Data
 
-Use `lake exe vbp query` to inspect the site. The generator currently writes a private manifest and rendered
-fragments for previews, grafts and slides. Regenerate them together when
-changing VBP revisions. See [Generated Data Files](../reference/manifest-and-render.md#generated-data-files)
+Use `lake exe vbp query` to inspect the built site (the site writes a private
+manifest and rendered fragments for previews, grafts, and slides under
+`-verso-data/`). Regenerate them together when changing VBP revisions. See
+[Generated Data Files](../reference/manifest-and-render.md#generated-data-files)
 for implementation details.
 
-After building the relevant Lean targets, useful inspection flags on a
-Blueprint generator are:
-
-```bash
-lake lean <GeneratorMain>.lean -- --run <GeneratorMain>.lean --dump-schema
-lake lean <GeneratorMain>.lean -- --run <GeneratorMain>.lean --dump-manifest
-lake lean <GeneratorMain>.lean -- --run <GeneratorMain>.lean --dump-html-cache
-lake lean <GeneratorMain>.lean -- --run <GeneratorMain>.lean --help
-```
-
-- `--dump-schema` prints the JSON Schema for the manifest
-- `--dump-manifest` prints the generated manifest JSON instead of writing the
-  site and then reading the file
-- `--dump-html-cache` prints the rendered-fragment cache JSON
-- `--help` includes these manifest-related flags alongside the usual rendering
-  options
+For Lean-side schema or dump inspection, `Informal.PreviewManifest.schemaJson`
+/ `schemaString` exposes the manifest JSON Schema directly, and
+`blueprintMainWithPreviewData` accepts `--dump-schema`, `--dump-manifest`,
+`--dump-html-cache`, and `--help` in its `options` list (these flags are not
+forwarded by `lake exe vbp build`).
 
 ## Blueprint Options
 
