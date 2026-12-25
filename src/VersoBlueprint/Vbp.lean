@@ -43,15 +43,18 @@ private def nodeDetailFields (index : ManifestIndex) (node : NodeOccurrenceMetad
     ("group", group)
   ]
 
-private def nodeResponseJson (index : ManifestIndex) (node : NodeOccurrenceMetadata)
-    (entry : Option Entry) : Json :=
+private def nodeResponseJson (index : ManifestIndex) (row : NodeRow) (node : NodeOccurrenceMetadata)
+    (entry : Option Entry) (full : Bool) : Json :=
+  let originals := row.originals.map fun original =>
+    if full then toJson original
+    else (toJson original.key).setObjVal! "location" (toJson original.location)
   let panels := index.panels node.label
   let proof? := entry.bind fun primary =>
     (index.file.findBlockEntriesByLabel primary.authoredLabel).find? (·.facet == .proof)
   let proof := proof?.map fun resource =>
     Json.mkObj (nodeDetailFields index resource.toNodeOccurrenceMetadata (some resource) panels .null)
   responseJson <| nodeDetailFields index node entry panels (nodeGroupJson panels node.label) ++
-    [("proof", proof.getD .null)]
+    [("proof", proof.getD .null), ("originals", .arr originals)]
 
 /-- Read captured checks and node assessment alongside the per-facet declaration
 inventory observed at registration. -/
@@ -355,7 +358,7 @@ private def parseOptionalFullFlag (name : String) : List String → Except Strin
   | ["--full"] => .ok true
   | _ => .error s!"invalid arguments for query selector '{name}'; expected '{name} [--full]'"
 
-/-- Both selectors accept one exact label. Register the separator as consuming
+/-- These selectors accept one exact label. Register the separator as consuming
 the following argument so the global site parser leaves even `--site` alone. -/
 private def QuerySelector.oneNodeWithFull (name : String)
     (answer : ManifestIndex → NodeRow → NodeOccurrenceMetadata → Option Entry → Bool → Answer) :
@@ -393,8 +396,8 @@ private def querySelectors : List QuerySelector := [
             ("labels", Json.arr (nodeSummaries index fun row node _ =>
               filter.matches row node (stageMap.get? row.label)))
           ],
-  QuerySelector.oneNode "node" fun index _ node entry =>
-    nodeResponseJson index node entry,
+  QuerySelector.oneNodeWithFull "node" fun index row node entry full =>
+    { json := fun _ => nodeResponseJson index row node entry full },
   QuerySelector.oneNode "node-compact" fun index row node entry =>
     nodeCompactJson index row node entry,
   QuerySelector.oneNode "status" fun index row _ _ =>

@@ -18,7 +18,7 @@ Query selectors:
 ```text
 selectors
 labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]
-node <label>
+node <label> [--full]
 node-compact <label>
 status <label>
 frontier <label> [--full]
@@ -106,7 +106,7 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
   - `--owner <owner>`: exact match against `ownerDisplayName` or authored `owner` label.
   - `--tag <tag>`: exact tag match (may be repeated to require multiple tags).
   - `--kind <kind>`: one of `definition`, `proposition`, `lemma`, `theorem`, `corollary`, `unknown` (case-insensitive).
-- `node <label>`: one complete node entry with title, kind, href, parent/group, owner/tags/priority/effort/PR/issue links, statement/proof uses, reverse uses, group data, and Lean preview keys (or bodyless occurrence metadata when no preview resource exists).
+- `node <label> [--full]` lists the node’s `originals` (language, slot and location). Add `--full` for raw TeX or Markdown. The response includes the node entry with title, kind, href, parent/group, owner/tags/priority/effort/PR/issue links, statement/proof uses, reverse uses, group data, and Lean preview keys (or bodyless occurrence metadata when no preview resource exists).
 - `node-compact <label>`: compact node record retaining authored identity, metadata/links, source location, statement/proof uses, reverse-use labels, canonical declarations/ranges (without rendered HTML payloads), and compact captured status (including independent `proseCorrespondence`), while omitting sibling group expansion and full `codeData` blobs.
 - `status <label>`: requested work, native checks and node-scoped diagnostics. Returns `asOf: "captured-build"` or `"uncaptured"`, `validation` (including `captured`, nullable role standings under `standing`, `axiomLike`, graph statuses, `actionableStage`, `sourceDiagnostics`, and `externalDeclarationChecks`), and display-only `sourceDeclarationSnapshots`. For per-realization and link requirement results, use `realizations <label>` or `why-not-complete <label>`.
 - `frontier <label> [--full]`: follows exact realization citations, policy relations, and
@@ -207,7 +207,7 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
 If generated data is missing, run `lake exe vbp build` first. Node selectors
 accept public labels and canonical Lean names such as the `node` field of a
 frontier action. For a label that looks like an option, use its canonical
-spelling, for example `«--site»`. Both `frontier` and `realizations` also
+spelling, for example `«--site»`. `node`, `frontier` and `realizations` also
 accept the literal label after `--`, as in `vbp query realizations --full -- --site`.
 
 On exit 1, check the output stream. JSON on stdout with

@@ -1027,7 +1027,6 @@ class TestPreviewRuntimeRegressions:
                             facet: "statement",
                             title: "Semantic-only external theorem",
                             sourceLocation: unavailableSourceLocation,
-                            externalMarkup: [],
                             sources: []
                         },
                         {
@@ -1041,7 +1040,6 @@ class TestPreviewRuntimeRegressions:
                             codeOnlyPreview: true,
                             leanCodePreviewKeys: [],
                             sourceLocation: unavailableSourceLocation,
-                            externalMarkup: [],
                             sources: []
                         },
                         {
@@ -1052,13 +1050,12 @@ class TestPreviewRuntimeRegressions:
                             facet: "proof",
                             title: "Proof missing cache",
                             sourceLocation: unavailableSourceLocation,
-                            externalMarkup: [
-                                { language: "markdown", slot: "statement", raw: "Statement only" }
-                            ],
                             sources: []
                         }
                     ],
-                    nodes: [],
+                    nodes: [{label: "proof_missing_cache", originals: [
+                        { language: "markdown", slot: "statement", raw: "Statement only" }
+                    ]}],
                     groups: [],
                 };
                 const preview = createBlueprintDataApi({fetchJson: () => manifestPayload});

@@ -803,7 +803,11 @@ private structure Placement where
   attached : Bool
 
 private abbrev Blocks := Array PreviewSource.ManualBlock
-private abbrev Placements := ReaderT (Name → Option Blocks) (StateM (Array Placement))
+private structure Sources where
+  adopted : Name → Option Blocks
+  original : ExternalMarkupBlockData → Option Data.ExternalMarkup
+
+private abbrev Placements := ReaderT Sources (StateM (Array Placement))
 
 /-- The site resolves citations against the bibliography. The live document
 keeps the keys, typed locator and any inline note without a site traversal. -/
@@ -842,11 +846,12 @@ private partial def placeBlocks (blocks : Blocks) (previous : Option Name := non
           pure { term := i.term.map previewInline, desc := (← placeBlocks i.desc).1 }))
       | .other ext children => do
         if ext.name == `Informal.Block.externalMarkup then
-          let markup? := (ext.data.getObjValAs? Data.ExternalMarkup "markup").toOption
-          match (ext.data.getObjValAs? String "display").toOption, markup? with
-          | some "summary", some markup =>
+          let data? := (fromJson? (α := ExternalMarkupBlockData) ext.data).toOption
+          let display : Option ExternalMarkupDisplayMode := data?.map (·.display)
+          match display, data?.bind (← read).original with
+          | some .summary, some markup =>
             pure (.para #[.text (ExternalMarkupView.displaySummary markup)])
-          | some "source", some markup =>
+          | some .source, some markup =>
             let data := Json.mkObj [("title", .str (ExternalMarkupView.displaySummary markup)),
               ("raw", .str markup.raw)]
             pure (.other { ext with data } #[])
@@ -862,7 +867,7 @@ private partial def placeBlocks (blocks : Blocks) (previous : Option Name := non
           if ext.name == `Informal.Block.informal then
             if let .ok occurrence := fromJson? (α := BlockOccurrence) ext.data then
               if occurrence.role == .adoptedStatement then
-                body := ((← read) occurrence.label).getD #[.para #[.text "Adopted statement unavailable."]]
+                body := ((← read).adopted occurrence.label).getD #[.para #[.text "Adopted statement unavailable."]]
               next := some occurrence.label
               let index := (← get).size
               modify (·.push { occurrence, attached := prev == next })
@@ -889,7 +894,10 @@ def documentView (env : Lean.Environment) (uri : Lsp.DocumentUri) (page : Manual
     let source ← (← state.inventory.get? label).defaultAdoptedStatement?
     let prepared ← (← snapshot?).verifiedDocstringBlocks? source.selectedDocumentKey
     return prepared.blocks
-  let (page, placements) := ((placePage page).run adopted).run #[]
+  let original (data : ExternalMarkupBlockData) : Option Data.ExternalMarkup := do
+    let node ← state.inventory.get? data.label
+    data.key.find? node.originals
+  let (page, placements) := ((placePage page).run { adopted, original }).run #[]
   let mut inventory : NameMap Data.NodeInventory := {}
   for placement in placements do
     let label := placement.occurrence.label

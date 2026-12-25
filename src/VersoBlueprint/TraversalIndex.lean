@@ -21,6 +21,7 @@ public import VersoBlueprint.Resolve
 public import VersoBlueprint.ForeignCode
 public import VersoBlueprint.DeclSnippet
 public import VersoBlueprint.Source.Data
+import VersoBlueprint.Util.Array
 
 public section
 
@@ -655,25 +656,29 @@ def spec : StoreSpec := {
   name := Resolve.externalMarkupDomainName
   kind := .semanticDomain
   key := "informal label"
-  value := "ExternalMarkupData plus markup block anchor ids"
-  summary := "Semantic index for raw external markup attachments keyed by informal label."
+  value := "Original block anchor ids and visited language/slot keys"
+  summary := "Originals visited in this traversal. RenderNode owns the attachments."
 }
 
 def domainName : Name := spec.name
 
-def data? (state : TraverseState) (label : Name) : Option Informal.Data.ExternalMarkupData :=
-  objectData? state domainName label.toString
+def hasAnchor (state : TraverseState) (label : Name) : Bool :=
+  (state.getDomainObject? domainName label.toString).any (! ·.ids.isEmpty)
 
-def saveId (state : TraverseState) (label : Name) (id : Verso.Multi.InternalId) : TraverseState :=
-  saveObjectId state domainName label.toString id
+private def keys (state : TraverseState) (label : Name) : Array Data.ExternalMarkupKey :=
+  (objectData? state domainName label.toString).getD #[]
 
-def saveData (state : TraverseState) (label : Name) (data : Json) : TraverseState :=
-  saveObjectData state domainName label.toString data
+def saveAnchor (state : TraverseState) (label : Name) (key : Data.ExternalMarkupKey)
+    (id : Verso.Multi.InternalId) : TraverseState :=
+  let state := saveObjectId state domainName label.toString id
+  saveObjectData state domainName label.toString (toJson (pushUnique (keys state label) key))
 
-/-- Decode every external-markup store entry, preserving per-entry decode errors. -/
-def entries (state : TraverseState) :
-    Array (Except DecodeError (StoredEntry Informal.Data.ExternalMarkupData)) :=
-  decodeStoreEntries state domainName
+/-- Restrict body selection to this site before applying language preferences.
+The captured node can also own originals from omitted chapters. -/
+def visited (state : TraverseState) (data : BlockData) : Array Data.ExternalMarkup :=
+  if data.originals.isEmpty then #[] else
+    let seen := keys state data.label
+    data.originals.filter (seen.contains ·.key)
 
 end ExternalMarkup
 

@@ -15,21 +15,24 @@ private def sampleEntry : Informal.PreviewManifest.Entry := {
   targetKind := .externalMarkup
   facet := .statement
   title := "External markup example"
-  externalMarkup := #[
-    { language := .markdown, slot := "statement", raw := "# A Blueprint attachment\n\nFor every natural number n, n + 0 = n." },
-    { language := .tex, slot := "statement", raw := "\\forall n \\in \\mathbb{N},\\; n + 0 = n" },
-    { language := .markdown, slot := "proof", raw := "By the defining equation of addition." }]
 }
 
 private def sampleEntries : Array Informal.PreviewManifest.Entry := #[
   sampleEntry,
   { sampleEntry with
-    key := "external_markup_example--proof", facet := .proof
-    externalMarkup := #[sampleEntry.externalMarkup[2]!] },
+    key := "external_markup_example--proof", facet := .proof },
   { sampleEntry with
     label := `native_only_example, authoredLabel := "native_only_example"
     key := "native_only_example--statement", targetKind := .block
-    title := "Native-only example", externalMarkup := #[] }]
+    title := "Native-only example" }]
+
+private def sampleNodes : Array Informal.PreviewManifest.NodeRow := #[
+  { label := sampleEntry.label, primaryKey := some sampleEntry.key, assessment := none,
+    originals := #[
+      { language := .markdown, slot := "statement", raw := "# A Blueprint attachment\n\nFor every natural number n, n + 0 = n." },
+      { language := .tex, slot := "statement", raw := "\\forall n \\in \\mathbb{N},\\; n + 0 = n" },
+      { language := .markdown, slot := "proof", raw := "By the defining equation of addition." }] },
+  { label := `native_only_example, primaryKey := some "native_only_example--statement", assessment := none }]
 
 private def selectionCases : IO Lean.Json := do
   let cases ← IO.ofExcept <| Lean.Json.parse (include_str "external_markup_selection_cases.json")
@@ -66,7 +69,7 @@ def main (args : List String) : IO Unit := do
   -- Use the existing generated-site asset writer, not a second JS bundler.
   Informal.PreviewManifest.writeBlueprintRuntimeModules (directory / "-verso-data")
   IO.FS.writeFile (directory / "example.json") <| (Lean.Json.mkObj [
-    ("previews", Lean.toJson sampleEntries)]).compress
+    ("nodes", Lean.toJson sampleNodes), ("previews", Lean.toJson sampleEntries)]).compress
   IO.FS.writeFile (directory / "index.html") (include_str "../examples/external-markup/index.html")
   IO.FS.writeFile (directory / "client.mjs") (include_str "../examples/external-markup/client.mjs")
   IO.FS.writeFile (directory / "selector.mjs") (include_str "../examples/external-markup/selector.mjs")

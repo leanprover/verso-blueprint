@@ -23,7 +23,7 @@
  * External source markup attached to a Blueprint label.
  *
  * @typedef {Object} BlueprintExternalMarkup
- * @property {string} language Source language, for example `markdown`, `tex`, or `verso`.
+ * @property {"markdown" | "tex"} language Original syntax.
  * @property {string} slot Logical source slot, for example `statement` or `proof`.
  * @property {string} raw Raw source text.
  * @property {unknown} [location] Optional source provenance supplied by the generator.
@@ -201,7 +201,6 @@
  * @property {string} [href] Link to the canonical generated node.
  * @property {string | null} parent Parent group label, used by block and external-markup entries to join against the shared group catalog, which holds the group's title.
  * @property {BlueprintSourceLocationResult} sourceLocation Original source location lookup result for this entry.
- * @property {BlueprintExternalMarkup[]} [externalMarkup] Attached external source snippets.
  * @property {BlueprintSourceRef[]} [sources] Original source refs for this entry.
  * @property {BlueprintUseRef[]} statementUses Structured statement dependency refs.
  * @property {BlueprintUseRef[]} proofUses Structured proof dependency refs.
@@ -378,6 +377,7 @@
  *
  * @typedef {Object} BlueprintManifestNode
  * @property {string} label Canonical label, listed once per included node.
+ * @property {BlueprintExternalMarkup[]} originals Original attachments keyed by language and slot.
  * @property {string | null} primaryKey Manifest resource supplying the node's display metadata.
  * @property {{facet: {target: "statement" | "proof"}} | {anchor: {title: string, href: string | null}}} [reference] Ordinary click destination when it differs from the primary occurrence.
  * @property {BlueprintNodeOccurrenceMetadata | null} bodyless Display metadata when no primary resource exists.
@@ -463,7 +463,7 @@
  *
  * @typedef {Object} BlueprintManifestFile
  * @property {BlueprintProgress | null} completion Progress across the entire blueprint.
- * @property {45} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {46} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.

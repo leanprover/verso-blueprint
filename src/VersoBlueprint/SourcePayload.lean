@@ -289,13 +289,7 @@ def ExternalMarkupKey.compare (a b : ExternalMarkupKey) : Ordering :=
 instance : Ord ExternalMarkupKey where
   compare := ExternalMarkupKey.compare
 
-/-- External markup payload associated with one language/slot key. -/
-structure ExternalMarkupValue where
-  raw : String
-  location : Option ExternalMarkupLocation := none
-deriving Repr, Inhabited, DecidableEq, ToJson, FromJson, Quote
-
-/-- Manifest/display record for one external markup attachment. -/
+/-- One original, identified within its node by language and slot. -/
 structure ExternalMarkup where
   language : ExternalMarkupLanguage
   slot : String
@@ -303,69 +297,25 @@ structure ExternalMarkup where
   location : Option ExternalMarkupLocation := none
 deriving Repr, Inhabited, DecidableEq, ToJson, FromJson, Quote
 
+/-- Only an explicit part restricts where an original may supply prose.
+Other slots (including `original` and `default`) take the enclosing part. -/
+def ExternalMarkupKey.part? (key : ExternalMarkupKey) : Option Name :=
+  match key.slot with
+  | "statement" => some `statement
+  | "proof" => some `proof
+  | _ => none
+
 /-- Default slot for labeled external-markup witness blocks that omit `(slot := ...)`. -/
 def defaultExternalMarkupSlot : String := "default"
-
-/-- Ordered, unique external markup attachments keyed by language and slot. -/
-structure ExternalMarkupSet where
-  entries : Std.TreeMap ExternalMarkupKey ExternalMarkupValue := {}
-deriving Repr, Inhabited
 
 def ExternalMarkup.key (markup : ExternalMarkup) : ExternalMarkupKey := {
   language := markup.language
   slot := markup.slot
 }
 
-def ExternalMarkup.value (markup : ExternalMarkup) : ExternalMarkupValue := {
-  raw := markup.raw
-  location := markup.location
-}
-
-def ExternalMarkupSet.isEmpty (markup : ExternalMarkupSet) : Bool :=
-  markup.entries.isEmpty
-
-def ExternalMarkupSet.find? (markup : ExternalMarkupSet)
-    (language : ExternalMarkupLanguage) (slot : String) : Option ExternalMarkupValue :=
-  markup.entries.get? { language, slot }
-
-def ExternalMarkupSet.contains (markup : ExternalMarkupSet) (key : ExternalMarkupKey) : Bool :=
-  markup.entries.contains key
-
-def ExternalMarkupSet.insert (markup : ExternalMarkupSet) (entry : ExternalMarkup) :
-    ExternalMarkupSet :=
-  { entries := markup.entries.insert entry.key entry.value }
-
-def ExternalMarkupSet.toArray (markup : ExternalMarkupSet) : Array ExternalMarkup :=
-  Id.run do
-    let mut out := #[]
-    for (key, value) in markup.entries do
-      out := out.push {
-        language := key.language
-        slot := key.slot
-        raw := value.raw
-        location := value.location
-      }
-    out
-
-instance : ToJson ExternalMarkupSet where
-  toJson markup := toJson markup.toArray
-
-instance : FromJson ExternalMarkupSet where
-  fromJson? json := do
-    let entries ← fromJson? (α := Array ExternalMarkup) json
-    let mut markup : ExternalMarkupSet := {}
-    for entry in entries do
-      let key := entry.key
-      if markup.contains key then
-        throw s!"duplicate external markup entry for language '{key.language}' and slot '{key.slot}'"
-      markup := markup.insert entry
-    pure markup
-
-/-- Traversal payload for all external markup associated with one Blueprint label. -/
-structure ExternalMarkupData where
-  label : Label
-  markup : ExternalMarkupSet := {}
-deriving Repr, Inhabited, ToJson, FromJson
+def ExternalMarkupKey.find? (key : ExternalMarkupKey) (originals : Array ExternalMarkup) :
+    Option ExternalMarkup :=
+  originals.find? (·.key == key)
 
 inductive ExternalOrigin where
   | directiveLean

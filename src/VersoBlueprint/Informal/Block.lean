@@ -37,6 +37,7 @@ public meta import VersoRosetta
 public meta import VersoBlueprint.Data
 public meta import VersoBlueprint.Docstring.References
 public meta import VersoBlueprint.Environment
+public meta import VersoBlueprint.Informal.ExternalMarkupView
 public meta import VersoBlueprint.Informal.RealizationDocuments
 public meta import VersoBlueprint.Informal.Block.Common
 public meta import VersoBlueprint.Informal.Block.Config
@@ -96,13 +97,11 @@ private def informalBlockToHtml
         let ctxt ← HtmlT.context
         let some data ← ExtensionDecode.report? (RenderingResolution.occurrence s occurrence (some ctxt))
           | pure .empty
-        let markup :=
-          (Informal.TraversalIndex.ExternalMarkup.data? s data.label).map (·.markup.toArray) |>.getD #[]
         let selectedMarkupAndContent? :=
           match data.isProof with
           | false =>
               if blocks.isEmpty then
-                Informal.ExternalMarkupRender.selectedContent? {} markup
+                Informal.ExternalMarkupRender.selectedContent? {} (TraversalIndex.ExternalMarkup.visited s data)
               else
                 none
           | true => none
@@ -168,7 +167,7 @@ private def informalBlockToHtml
         let headerExtras := HeaderExtras.forFacet data.isProof (HeaderExtra.uses usesEntry) fun _ => {
           group? := groupExtra?.map HeaderExtra.group
           usedBy? := some (HeaderExtra.usedBy (RelatedPanel.renderUsedByExtra s data renderPreview))
-          markup? := renderExternalMarkupHeaderExtra? markup
+          markup? := renderExternalMarkupHeaderExtra? data.originals
           code? := some (HeaderExtra.code codeEntry)
         }
         return renderInformalBlockModel {
@@ -309,28 +308,54 @@ private opaque retainElaboratedBlocks
     (stxs : Array (TSyntax `term)) :
     TermElabM (Array (Doc.Block Genre.Manual) × TSyntax `term)
 
+/-- Decide what the directive owns before registration. Only directly enclosed
+originals can supply a part. Their visibility on the page is immaterial. -/
+private partial def suppliesBody (cfg : Config) (isProof : Bool)
+    (blocks : Array (Doc.Block Genre.Manual)) : DocElabM Bool := do
+  let part := if isProof then `proof else `statement
+  for block in blocks do
+    match block with
+    | .other ext _ =>
+      if ext.name != `Informal.Block.externalMarkup then return true
+      let .ok data := fromJson? (α := ExternalMarkupBlockData) ext.data
+        | throwError "Invalid original markup reference"
+      if cfg.leanDocstring.isSome || data.label != cfg.label || !data.key.part?.all (· == part) then
+        continue
+      let state := Environment.informalExt.getState (← getEnv)
+      let some value := (state.inventory.get? cfg.label).bind
+          (data.key.find? ·.originals)
+        | throwError "Missing original markup for {cfg.label}"
+      unless value.raw.trimAscii.isEmpty do return true
+    | .concat children =>
+      -- Verso wraps code fences in a transparent sequence.
+      if ← suppliesBody cfg isProof children then return true
+    | _ => return true
+  return false
+
 private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : DirectiveExpanderOf Config
   | cfg, contents => do
     let blockRef ← getRef
     let label := cfg.label
-    let hasAuthoredBody ← Source.Metadata.hasVisibleBlocks contents
     let some ((retainedContents, sourceRef), count, source) ←
       VersoRosetta.withDeferredLiveProjections <|
       Environment.withDirective
-        (cfg.resolveForDirective kind isProof hasAuthoredBody) blockRef do
+        (cfg.resolveForDirective kind isProof) blockRef do
         let parsedContents ← parseDirectiveSourceMetadata cfg contents
         let (blocks, retainedContents) ←
           if parsedContents.body.isEmpty then pure (#[], ← `(#[]))
           else
             let terms ← parsedContents.body.mapM elabBlock
             liftM <| retainElaboratedBlocks terms
+        let ownsBody ← suppliesBody cfg isProof blocks
         let sourceText := do
+          guard ownsBody
           let first ← parsedContents.body[0]?
           let last ← parsedContents.body.back?
           (SourceData.originalSourceSpan? first.raw last.raw).map (·.trimAscii.toString)
         pure {
           value := (retainedContents, parsedContents.sourceRef?)
-          blocks, sourceText
+          blocks := if ownsBody then blocks else #[]
+          sourceText
         }
       | return ← ``(Block.concat #[])
     Data.NodeInfo.save blockRef label
@@ -342,7 +367,7 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
         Data.SourceLocationResult.unavailable s!"label source location unavailable for {label}"
     let role : OccurrenceRole :=
       if isProof then .proof
-      else if !hasAuthoredBody && cfg.leanDocstring.isSome then .adoptedStatement
+      else if source.isNone && cfg.leanDocstring.isSome then .adoptedStatement
       else .authoredStatement
     let mainMod ← getMainModule
     let sourceModule? := if mainMod.isAnonymous then none else some mainMod
@@ -364,7 +389,12 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
       subNumberingPrefix := subNumberingPrefix opts
       subNumberingCounter := subNumberingCounter opts
     }
-    ``(Block.other (Block.informal $(quote data)) $retainedContents)
+    if role == .adoptedStatement && !contents.isEmpty then
+      -- Re-traversal replaces every child of the adoption. Keep any authored
+      -- fences adjacent on the page and outside that replaceable subtree.
+      ``(Block.concat #[Block.other (Block.informal $(quote data)) #[], Block.concat $retainedContents])
+    else
+      ``(Block.other (Block.informal $(quote data)) $retainedContents)
 
 private def directiveName (kind : Data.NodeKind) (isProof : Bool): String :=
   if isProof then "proof" else (toString kind).toLower

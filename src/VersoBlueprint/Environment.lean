@@ -51,8 +51,6 @@ structure DirectiveDraft extends Data.NodeContribution where
   externalRefs : Array ExternalRef := #[]
   /-- Explicit external docstring plus its directly observed format. -/
   adoption : Option (SourceData.AdoptedDocstring × Name) := none
-  /-- Whether this directive supplies an authored Verso body rather than only metadata or an adoption. -/
-  hasAuthoredBody : Bool := true
   priority : Option String := none
   uses : Array Realizations.AuthoredUse := #[]
   autoDeps : Array SourceData.AutoDepSpec := #[]
@@ -662,38 +660,20 @@ def contributeAttribute (fact : Record) (payload : SourceData.Registration) : Co
   commitContribution fact.label payload [fact]
     (some (do return !(← hasErrorsSince messageCount)))
 
-def checkLabelAndNesting [MonadLiftT CoreM m] (label : Label) (kind : Data.InProgressKind)
-    (incomingHasAuthoredBody : Bool := true) : m Bool := do
+private def checkLabelAndNesting [MonadLiftT CoreM m] (label : Label) (kind : Data.InProgressKind) :
+    m Bool := do
   let { inventory, activeDirective, .. } := informalExt.getState (← getEnv)
-  match (kind, inventory.get? label, activeDirective.isNone) with
-  | (.statement _, none, true) => return true
-  | (.statement _, some node, true) =>
-    if !incomingHasAuthoredBody then
-      return true
-    let project ← liftM (m := CoreM) sourceProject
-    if !node.hasProseBodyAt project `verso `statement then
-      return true
-    else do
-      logError m!"Label {label} already defined"
-      return false
-  | (.proof, some node, true) =>
-    let occupied ← if incomingHasAuthoredBody then
-      pure (node.hasProseBodyAt (← liftM (m := CoreM) sourceProject) `verso `proof)
-      else pure false
-    if occupied then
-      logError m!"Label {label} already has a proof"
-      return false
-    else if !node.kindIsExplicit && !node.hasStatementBody && (node.defaultProseView `statement).isNone then
+  if activeDirective.isSome then
+    logError "Cannot declare nested definitions"
+    return false
+  if let .proof := kind then
+    let some node := inventory.get? label
+      | logError m!"Cannot find proof for label {label}"
+        return false
+    if !node.kindIsExplicit && !node.hasStatementBody && (node.defaultProseView `statement).isNone then
       logError m!"Cannot add proof for {label}: statement/dependencies are missing"
       return false
-    else
-      return true
-  | (.proof, none, true) =>
-    logError m!"Cannot find proof for label {label}"
-    return false
-  | (_, _, false) =>
-    logError m!"Cannot declare nested definitions"
-    return false
+  return true
 
 private def DirectiveDraft.toRegistration (current : DirectiveDraft) (count : Nat) (ref : Syntax)
     (blocks : Array (Verso.Doc.Block Verso.Genre.Manual)) (sourceText : Option String) :
@@ -790,13 +770,21 @@ def withDirective [MonadExceptOf Exception m] [MonadLiftT CoreM m]
     let frame ← prepare
     let kind := frame.kind.map InProgressKind.statement |>.getD .proof
     if (← hasErrorsSince messageCount) ||
-        !(← checkLabelAndNesting frame.label kind frame.hasAuthoredBody) then return none
+        !(← checkLabelAndNesting frame.label kind) then return none
     modify fun state => { state with activeDirective := some frame }
     let output ← body
     if ← hasErrorsSince messageCount then return none
     let state := informalExt.getState (← getEnv)
     let some current := state.activeDirective
       | logError "Internal error: Blueprint directive scope was closed during elaboration"; return none
+    -- Only an occupied part can collide. A directive containing only attachments
+    -- may accompany an existing statement, just like a metadata-only directive.
+    if !output.blocks.isEmpty then
+      let project ← liftM (m := CoreM) sourceProject
+      if (state.inventory.get? current.label).any (·.hasProseBodyAt project `verso current.role) then
+        if current.role == `proof then logError m!"Label {current.label} already has a proof"
+        else logError m!"Label {current.label} already defined"
+        return none
     let contribution ← liftM <|
       current.toRegistration state.nextCount ref output.blocks output.sourceText
     let fact? ← liftM <| current.selectedFact? ref

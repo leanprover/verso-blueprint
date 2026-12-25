@@ -23,9 +23,11 @@ metadata and carries `SourceData.SourceSelection` values with a
 `SourceDestination` (node, origin, format, and optional role), a document key
 with `system` and `project` context, source location, and typed payload.
 Set `introduces := true` on producers that introduce a concept, including
-bodyless statements. Proof and metadata extensions can leave it false. Prose, text and markup sources
-state their role, such as `statement`, `proof` or `implementation`; Rust code
-blocks are `implementation`. Compiled Lean payloads state no role
+bodyless statements and standalone originals. Proof and metadata extensions
+can leave it false. TeX and Markdown originals belong to `Registration.originals`.
+An enclosed original can [supply a directive's text](../guides/math-and-provenance.md#math-tex-and-external-markup).
+Prose and text selections state their role, such as `statement`, `proof` or
+`implementation`. Rust code blocks are `implementation`. Compiled Lean payloads state no role
 (`role := none`): capture derives each declaration's roles from its checked
 classification. Each `AuthoredUse` names its exact source realization and an
 `AuthoredTarget`. A bare label uses the source origin, a reached base retains

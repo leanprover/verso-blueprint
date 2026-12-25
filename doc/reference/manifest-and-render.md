@@ -146,7 +146,12 @@ statement or proof request never borrows another facet's target or preview:
 a placeholder with neither prose nor code can have a link without a preview, and
 an absent facet has neither. Included code can supply a preview without inventing
 a prose body.
-External markup can supply a statement preview, but never a proof preview.
+An original can back a standalone preview. Resolve its source through
+`index.nodesByLabel.get? entry.label`. The node's `originals` holds the
+language, slot, raw text and optional location for every attachment, including
+those in chapters omitted from this site. A card or popup can use an original
+as its body only if the site includes that fence. This lookup needs no
+realization document or secondary payload fetch.
 Authored references use checked lookup in traversal and HTML/TeX rendering;
 only optional relation targets use `referenceOrLabel`. Live relation panels and manifest relations share the same queries. Human-facing fallback
 titles consistently use unquoted label text, including qualified names with punctuation.
@@ -479,7 +484,7 @@ When neither facet has a resource, `primaryKey` is null and `bodyless` supplies
 the occurrence metadata and canonical link. The node still participates in
 status, counts and the work queue.
 
-The internal manifest schema is version 45. Lean/VBP manifest readers check the
+The internal manifest schema is version 46. Lean/VBP manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 

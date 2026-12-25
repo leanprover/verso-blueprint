@@ -131,7 +131,8 @@ private def xrefTargets (state : TraverseState) : Except String Json := do
     throw <| IO.userError "Identity fixture must exercise a finalized graph"
   let some primary := baseline.files.manifest.findEntry? "source_identity_primary--statement"
     | throw <| IO.userError "Identity fixture has no primary statement"
-  unless primary.title == "Lemma 1" && !primary.externalMarkup.isEmpty &&
+  unless primary.title == "Lemma 1" &&
+      (baseline.files.manifest.index.nodesByLabel.get? primary.label).any (! ·.originals.isEmpty) &&
       hasSubstr baseline.html "source: Lemma 2.1(1)" do
     throw <| IO.userError "Fixture must separate Blueprint numbering, source citation, and informal markup"
   let codeKey := TraversalIndex.LeanCodePreviews.lookupKey `Nat.add_assoc

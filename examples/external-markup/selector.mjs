@@ -17,9 +17,11 @@ function externalMarkupPreferenceCanRender(preference) {
     externalMarkupPreferenceDisplay(preference) === "source");
 }
 
+export const originalsOf = node => Array.isArray(node?.originals) ? node.originals : [];
+
 // Source bodies, opaque metadata and callbacks stay in their original arrays.
-export function selectionInput(entry, preferences, facet = "") {
-  const markups = Array.isArray(entry?.externalMarkup) ? entry.externalMarkup : [];
+export function selectionInput(node, preferences, facet = "") {
+  const markups = originalsOf(node);
   return {
     markups: Array.from(markups, markup => ({
       language: normalizeExternalMarkupToken(isObject(markup) ? markup.language : ""),
@@ -62,9 +64,9 @@ function decodeOptionIndex(optionValue, values) {
 }
 
 export function createExternalMarkupSelector(program, entryName) {
-  return (entry, preferences, facet = "") => {
-    const markups = Array.isArray(entry?.externalMarkup) ? entry.externalMarkup : [];
-    const result = program.call(entryName, selectionInput(entry, preferences, facet));
+  return (node, preferences, facet = "") => {
+    const markups = originalsOf(node);
+    const result = program.call(entryName, selectionInput(node, preferences, facet));
     if (!isObject(result) || Array.isArray(result)) {
       throw new Error("VIR returned an invalid external markup selection");
     }
@@ -86,7 +88,7 @@ export function createExternalMarkupSelector(program, entryName) {
 }
 
 // The common client owns the program; this bridge only owns its value boundary.
-export async function selectExternalMarkup(entry, preferences, facet = "") {
+export async function selectExternalMarkup(node, preferences, facet = "") {
   const {program, entries} = await getBlueprintProgram();
-  return createExternalMarkupSelector(program, entries.externalMarkup)(entry, preferences, facet);
+  return createExternalMarkupSelector(program, entries.externalMarkup)(node, preferences, facet);
 }

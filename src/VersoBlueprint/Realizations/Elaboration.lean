@@ -157,7 +157,10 @@ private def UseIndex.resolveExact (index : UseIndex) (key : RealizationKey)
   let allowed := proseFallback || index.vocab[(key.origin, key.format)]?.any (·.contains key.role)
   if let some issue := endpointIssue? ⟨key, .semantic⟩ node model.isSome allowed index.classifications[key.base]? then
     throw issue
-  let some model := model | throw (endpointFailure DiagnosticCode.missingRealization key "Dependency realization is absent")
+  let some model := model
+    | throw (endpointFailure DiagnosticCode.missingRealization key (if proseFallback then
+        "Missing statement. Write a statement or put a nonblank original inside a statement directive with the same label."
+      else "Dependency realization is absent"))
   if model.isPlanned then
     throw (endpointFailure DiagnosticCode.plannedRealization key "Dependency realization is a planning stub")
   return model
@@ -281,7 +284,7 @@ private def UseIndex.resolve (index : UseIndex) (edge : SelectedUse) : SelectedU
       return index.resolveNative base demand edge
     if system.isSome then return foreign node
     let key (format : Name) : RealizationKey := ⟨node, use.source.origin, format, `statement⟩
-    let candidates := #[`verso, `versodocstring, `docstring, `markdown, `lean].map key
+    let candidates := #[`verso, `versodocstring, `docstring, `lean].map key
     let selected := candidates.find? fun key => (index.models[key]?).any (! ·.isPlanned)
     return exact (selected.getD (key `verso)) (proseFallback := selected.isNone)
 

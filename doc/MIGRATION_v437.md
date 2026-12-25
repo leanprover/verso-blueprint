@@ -1,7 +1,7 @@
 # Migrating from v4.36 to v4.37 (Realizations)
 
 This guide covers upgrading an existing Verso Blueprint project from `v4.36.0`
-to the `v4.37.0` release line (Lean `v4.37.1`, internal manifest schema **45**,
+to the `v4.37.0` release line (Lean `v4.37.1`, internal manifest schema **46**,
 graph schema **12**, validation binding **`vbp-binding-sha256-v6`**).
 
 ## 1. Preflight on `v4.36.0` and Safe Rollback
@@ -221,6 +221,7 @@ reviews under `vbp-binding-sha256-v6`. Realization keys are 4-tuples
 | `ExternalDeclRenderedHtml` / `EmittedDeclChunk.locate?` | `Informal.DeclSnippet.renderDeclSnippetHtmlWithHovers` / `DeclSnippet.Lookup.ofChunks` + `lookup.resolve?` |
 | `snapshot.frontier` (for completion) / `snapshot.policyOwners.contains` | `snapshot.completionWithFrontier` / `(snapshot.policyFor? key).isSome` |
 | `PreviewManifest.Entry.blockData` `realizations` arg | Dropped (`BlockData` carries only heading assessment & completion counts) |
+| `Entry.externalMarkup` or automatic `tex` and `markdown` realization rows for originals | Schema 46 stores `NodeRow.originals` once. Join previews by `label`, or use `vbp query node <label> [--full]`. A standalone fence still introduces its node. To supply a cited statement, move it inside the same-labelled directive. [Authoring examples](guides/math-and-provenance.md#math-tex-and-external-markup) |
 | Review bindings only computable in Lean (`Registry.bindingFor`) | Manifest schema 45 adds `Frontier.RequirementRow.binding?` (for `.review` contracts with available content only). `vbp query outstanding` and `why-not-complete` expose `reviewBindings` (including local `codes`) on open `correspondence`, `translation`, and `realization` items, and `vbp query frontier` exposes `binding` on `review-correspondence` actions so reviewers can paste literal bindings into `ReviewJudgment` + `ReviewSelection`. |
 
 See [API.md](API.md#reference-guide-map) for current signatures and detailed

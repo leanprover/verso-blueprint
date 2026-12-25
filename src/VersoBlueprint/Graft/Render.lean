@@ -202,6 +202,7 @@ private def resolveRenderedContent
     Informal.PreviewManifest.BlockRender.htmlFragment html
   let row := ctx.manifestIndex?.bind (·.nodesByLabel.get? entry.label)
   return .ok {
+    originals := row.map (·.originals) |>.getD #[]
     assessment := row.bind (·.assessment)
     completion := row.bind (·.completion)
     body

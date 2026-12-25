@@ -88,13 +88,7 @@ def Mode.parse? (raw : String) : Option Mode :=
 def Mode.cliValues : String :=
   "markdown, source, none"
 
-/-- Preferred language/slot when choosing one source attachment for generated HTML. -/
-structure Preference where
-  language : Informal.Data.ExternalMarkupLanguage
-  slot : String
-deriving Inhabited, Repr
-
-def defaultPreferences : Array Preference :=
+def defaultPreferences : Array Informal.Data.ExternalMarkupKey :=
   #[
     { language := .markdown, slot := "statement" },
     { language := .markdown, slot := Informal.Data.defaultExternalMarkupSlot },
@@ -113,26 +107,14 @@ structure Config where
   mode : Mode := .markdown
   /-- Include a visible note that generated HTML came from external source, not native Verso. -/
   showSourceNotice : Bool := true
-  preferences : Array Preference := defaultPreferences
+  preferences : Array Informal.Data.ExternalMarkupKey := defaultPreferences
 deriving Inhabited, Repr
-
-private def sameLanguage
-    (a b : Informal.Data.ExternalMarkupLanguage) : Bool :=
-  match a, b with
-  | .tex, .tex => true
-  | .markdown, .markdown => true
-  | _, _ => false
-
-private def matchesPreference
-    (markup : Informal.Data.ExternalMarkup) (preference : Preference) : Bool :=
-  sameLanguage markup.language preference.language && markup.slot == preference.slot
 
 def selected?
     (cfg : Config)
     (markup : Array Informal.Data.ExternalMarkup) : Option Informal.Data.ExternalMarkup :=
-  let nonempty := markup.filter fun item => !item.raw.trimAscii.toString.isEmpty
-  (cfg.preferences.findSome? fun preference =>
-    nonempty.find? fun item => matchesPreference item preference) <|> nonempty[0]?
+  let nonempty := markup.filter fun item => !item.raw.trimAscii.isEmpty
+  (cfg.preferences.findSome? (·.find? nonempty)) <|> nonempty[0]?
 
 /-- Data attributes attached to generated bodies whose visible text comes from external source. -/
 def sourceBackedAttrs (markup : Informal.Data.ExternalMarkup) : Array (String × String) :=
@@ -178,7 +160,7 @@ def selectedContent?
     (cfg : Config)
     (markup : Array Informal.Data.ExternalMarkup) :
     Option (Informal.Data.ExternalMarkup × Array Verso.Output.Html) := do
-  let selected ← selected? cfg markup
+  let selected ← selected? cfg (markup.filter fun item => item.key.part? != some `proof)
   let content ← content? cfg selected
   some (selected, content)
 

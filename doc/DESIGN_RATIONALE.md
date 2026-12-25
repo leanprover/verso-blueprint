@@ -38,8 +38,8 @@ An open directive keeps its metadata and uses in `Environment.DirectiveDraft`
 until admission. A registered source takes its project and language from the
 document key. Prose carries one typed Manual body and its original source
 syntax. The body feeds placement and previews, while the syntax locates the
-authored bytes for capture. Docstring ownership belongs to prose, and a fence
-selection belongs to its text or markup payload.
+authored bytes for capture. A labelled TeX or Markdown fence contributes a node
+attachment. No separate source selection is made for the attachment.
 
 Later, the generator binary re-enters that persisted state during Verso
 traversal and assembles the final rendered metadata in document context.
@@ -258,7 +258,7 @@ The same flow can be read as four contracts:
 
    Capture takes Lean declarations and docstrings from the loaded compiled
    artifacts. The owning module also retains the authored bodies of Verso
-   directives and Rust and markup fences at elaboration time. Rebuilding that
+   directives and Rust fences at elaboration time. Rebuilding that
    module updates those selections. Only explicitly authored external files
    use the disk provider. Recorded source ranges support presentation.
 
@@ -502,6 +502,8 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Formula rendering and project macro precedence | `Commands/preview-runtime-hydration.mjs` | Bundled into the standalone Manual script and React hosts so each can load independently | static pages, hydrated previews, Cast and Infoview |
 | Rendered preview bodies | Preview-data emission | `blueprint-html-cache.json` | browser runtime, Slides, custom generated consumers |
 | Semantic preview/catalog entries | Preview-data emission | `blueprint-manifest.json` | browser runtime, Slides, audit/custom UIs |
+| Original TeX and Markdown attachments | Registration checks uniqueness by label, language and slot | `NodeInventory.originals`, projected through `RenderNode` to `NodeRow.originals` | An included node keeps all its originals, including text from chapters the site omits. Blocks carry an address and display mode. Cards and popups select bodies only from the language and slot keys visited on this site. |
+| Reviewed directive text | Registration retains the exact Verso source span | The directive document, interned by content | A supplying original occurs inside this text too. The reviewed span includes the fence, arguments and spacing. Replacing it with the decoded attachment would change the binding. |
 | Included node rows | Preview-data emission | `PreviewManifest.File.nodes` (`NodeRow`) | CLI queries and status |
 | Ordinary links and popups | Traversal chooses the link. Resource finalization selects an available popup independently. Native generation and saved-site reads check that each default targets a node and is unique per canonical label. | Primary or bodyless occurrence, with `NodeRow.reference?` for exceptional links. `Entry.defaultPreview` selects the popup. `File.offsiteOrder` places referenced off-site labels in traversal order. | `Index.panels`, CLI, grafts and slides |
 | Group catalog | Preview-data emission collects the groups named by included nodes. A declaration supplies the title when present. | `File.groups` (`Relation.GroupMetadata`) holds group facts. The occurrence’s `parent` determines membership in site order. | Graph, CLI, grafts and slides |
@@ -843,8 +845,8 @@ may visibly contain relation panels, code panels, and headings, but those are a
 rendering of manifest semantics, not a second data source.
 
 Source-backed external-markup fragments follow the same split. The manifest
-entry owns the label, facet, Lean preview keys, code data, source language,
-slot, and optional source range. When external markup rendering is enabled, the
+entry owns the label, facet, Lean preview keys and code data. The node owns
+the original text, language, slot and optional source range. When external markup rendering is enabled, the
 cache entry owns only the generated body fragment: MD4Lean-rendered Markdown
 with raw HTML disabled by default, or escaped source text for TeX and
 `--external-markup-render source`. With `--external-markup-render none`, the
@@ -1358,7 +1360,7 @@ the main stores in prose.
 | `OpenWork` | internal index | informal label -> `Array RealizationDisplay.OpenItem` | The worded open requests that concern a node, grouped once from the captured frontier. Not saved in `xref.json`. |
 | `InlineCode` | internal index | source code-block identity -> `InlineCodeData` plus code-panel anchor ids | Inline/literate Lean code data for a node: declared definitions/theorems, command ordering, proof/code folding settings, and the code panel destination. |
 | `ForeignInlineCode` | internal index | `(label, realization, role[, symbol])` -> `ForeignCode` inline/decl data plus code-panel anchor ids | Foreign code and external declaration panel payloads: raw source or symbol, optional Rosetta target, and folding settings. |
-| `ExternalMarkup` | semantic domain | informal label -> `ExternalMarkupSet` plus markup block anchor ids | Raw imported TeX/Markdown attachments keyed by language and slot, with optional project-relative LSP ranges for source comparison tooling. |
+| `ExternalMarkup` | semantic domain | informal label → markup block anchor ids and visited language and slot keys | Public cross-references keep only the anchors. |
 | `Groups` | semantic domain | group label -> `GroupBlockData` | Declared group metadata for a parent/group label, currently its display header. Group membership itself is stored on `Nodes` through each node's `parent`. |
 | `TraversalPreviews` | runtime cache | `(informal label, preview facet)` -> selected `PreviewCache.Entry` and occurrence anchors | The selected body, canonical target, Lean source location and original-source provenance for each statement/proof facet. Entries may also carry HTML-cache keys for associated Lean-code previews; the code preview payloads themselves remain in `LeanCodePreviews`. |
 | `LeanCodePreviews` | runtime cache | external Lean declaration name or source code-block identity -> `LeanCodePreview.Entry` plus code-preview anchor ids | Preview payloads for external Lean declaration links and inline code blocks. Inline declarations inherit row-level identity from `(code-block identity, declaration index)` inside the owning block metadata. |
@@ -1379,7 +1381,7 @@ reasons:
 | `OpenWork` | Rendering-model initialization | Statement and proof cards, grafted cards, heading popups, and the summary's remainder | Group `Completion.foldOutstandingM` by the nodes each request concerns. The frontier owns the requests; this index only spares each card a scan of the project. |
 | `InlineCode` | `Block.informalCode.traverse` | Informal block/code renderers | Store every distinct inline Lean code block under its source identity. The label index retains block identities in document order, and statement headers, summaries, and manifests resolve the complete collection. Inline code takes precedence over external declaration hints for the heading source when both are available. |
 | `ForeignInlineCode` | `Block.informalForeignCode.traverse` | `TraversalIndex.ForeignInlineCode` accessors and foreign code-panel rendering | Store foreign code-panel payloads outside `Nodes` so the semantic node index stays language-neutral while renderers still get typed panel sources. |
-| `ExternalMarkup` | `Block.externalMarkup.traverse` | `TraversalIndex.ExternalMarkup.entries`, `Informal.ExternalMarkupView`, preview-manifest construction, `PreviewManifest/ExternalMarkupRender.lean`, and optional external-markup display | Store markup attachments outside `Nodes` so late source blocks can be merged by label during traversal. Preview-backed labels expose the deterministic language/slot array on their block manifest entry; witness-only labels become semantic `externalMarkup` manifest entries and, by default, source-backed HTML-cache bodies selected by `Informal.ExternalMarkupRender.Config`. |
+| `ExternalMarkup` | `Block.externalMarkup.traverse` | Preview selection and site enumeration | A visited original can provide a standalone `externalMarkup` preview. Filter by visited key before applying language preferences. |
 | `TraversalPreviews` | Informal block traversal, once per statement/proof block | `RenderingResolution.facetByKey?`, prose/candidate selection in `PreviewSource`, and checked whole-domain preview-data construction | Store preview metadata and rendered-preview source blocks once per `(label, facet)`, where facet is statement or proof. Entries may point at associated Lean-code HTML-cache keys even when the rendered body is empty; empty body blocks are not a signal that the semantic preview metadata is empty. This keeps hover/cache consumers from embedding preview bodies into every link or node entry. |
 | `LeanCodePreviews` | Inline Lean code traversal and external declaration snapshot registration | `TraversalIndex.LeanCodePreviews.entry?`, `TraversalIndex.LeanCodePreviews.decodedEntry?`, `TraversalIndex.LeanCodePreviews.entries`, preview-data construction, same-document grafts, and Lean declaration links via the shared lookup key | Store external declaration previews by canonical Lean declaration target and inline code previews by source code-block identity. This keeps external declaration previews shared across references while avoiding duplicate inline preview bodies for multiple declarations from the same code block; declaration-specific inline identity lives in the owning block's ordered inline code metadata. |
 | `ExternalDeclAnchors` | Informal block traversal for rendered external declarations | Informal block rendering plus summary/graph/code-summary links that jump to rendered external rows | Store only occurrence-specific row anchors keyed by `(statement occurrence, canonical declaration)`. Each rendered row has its own destination, including repeated occurrences of one label. Canonical links select the statement facet first and then its declaration row. |

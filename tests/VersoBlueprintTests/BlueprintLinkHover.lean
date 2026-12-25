@@ -491,12 +491,9 @@ The target is elaborated after the reference.
         toJson relation.label.toString, toJson relation.href]).compress.dropEnd 1 |>.toString
       unless relation.title == "odd namespace.odd label" && hasSubstr panel.render rowPrefix do
         throw <| IO.userError "Live relation and manifest label fallbacks disagree"
-  let markup : Data.ExternalMarkupData := {
-    label := qualified
-    markup := ({} : Data.ExternalMarkupSet).insert {
-      language := .markdown, slot := "default", raw := "A source-backed statement." }
-  }
-  let markupState := TraversalIndex.ExternalMarkup.saveData qualifiedState qualified (toJson markup)
+  let markupState := TraversalIndex.Nodes.saveNode qualifiedState {
+    label := qualified, originals := #[{ language := .markdown, slot := "default", raw := "A source-backed statement." }] }
+  let markupState := TraversalIndex.ExternalMarkup.saveAnchor markupState qualified ⟨.markdown, "default"⟩ default
   let .ok statement := RenderingResolution.reference markupState qualified (some .statement)
     | throw <| IO.userError "Could not resolve source-backed statement"
   let .ok proof := RenderingResolution.reference markupState qualified (some .proof)

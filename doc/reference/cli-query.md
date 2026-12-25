@@ -239,8 +239,15 @@ directly to a selector. Structural keys keep their lossless encoding.
 Node responses use the readable public spelling in `label`. Non-canonical
 quoting such as `«plain»` for `plain` is rejected.
 
+`lake exe vbp query node <label> [--full]` returns `originals` once for the
+node, even if both statement and proof have previews. Each item includes
+`language`, `slot` and `location` (null when absent). Only `--full` includes
+`raw`, directly from the node row. For a node on the site, this includes
+originals from omitted chapters. This also works for a standalone original
+with an empty realization list.
+
 Option parsing happens first. Use `«--site»` to address a node named
-`--site` with any selector. Both `frontier` and `realizations` also accept
+`--site` with any selector. `node`, `frontier` and `realizations` also accept
 a literal label after `--`, as in `vbp query realizations --full -- --site`.
 
 In Lean, bind `let index := file.index` once per loaded site. For each

@@ -24,7 +24,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
   let autoDeps := registrations.flatMap (·.autoDeps)
   let some resolvedNode ← Environment.getNodeInventory? label | throwError "Missing resolved storage.source node"
   let resolvedUses := resolvedNode.uses
-  unless sources.size == 8 && state.importedConflicts.isEmpty &&
+  unless sources.size == 5 && state.importedConflicts.isEmpty &&
       state.nodeRegistrations.all (fun _ pending => pending.localRegistrations.isEmpty) do
     throwError "Diamond import duplicated a source or re-exported imported registrations"
   unless sources.all (fun source => source.context.project == `blueprintFixtures &&
@@ -66,7 +66,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
     else match source.payload with | .text raw _ => some raw | _ => none
   unless rust == #["fn example() -> &'static str { \"𝒫::bad»name\" }\n"] do
     throwError "Original Rust text changed: {repr rust}"
-  let markup := sources.filterMap fun source => match source.payload with | .markup value _ => some value | _ => none
+  let markup := registrations.flatMap (·.originals)
   unless markup.size == 3 && markup[0]!.raw == "\\forall x,\\;𝒫(x)\n" &&
       markup[1]!.raw == "**𝒫** and `foreign::name.with.dot»tail`\n" &&
       markup[0]!.slot == "body.with.dot" && markup[1]!.slot == "body.with.dot" &&

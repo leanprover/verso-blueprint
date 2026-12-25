@@ -75,11 +75,12 @@ run_cmd liftTermElabM do
   let proofOnly ← obtain (Assessment.evaluate (Capture.plan {
     raw with nodes := raw.nodes.filter (·.1 == externalProof), authored := #[] }) {})
   let proofSummary ← liftM (m := CoreM) (Commands.buildSummary proofOnly)
-  ensure (proofOnly.registry.realizations.any (fun model =>
-      model.key.node == externalProof && model.documents.any fun key =>
-        (proofOnly.registry.document? key).any (·.format == `markdown)) &&
+  let proofKey : Data.ExternalMarkupKey := ⟨.markdown, "proof"⟩
+  let original := (state.inventory.get? externalProof).bind (proofKey.find? ·.originals)
+  ensure (original.any (·.raw == "An external Markdown proof.\n") &&
+    proofOnly.registry.realizations.isEmpty && proofOnly.registry.documents.isEmpty &&
     proofSummary.totalEntries == 1 && proofSummary.informalOnlyEntries == 0)
-    "A Markdown proof attachment must leave an otherwise bodyless theorem without a statement"
+    "A standalone Markdown proof must stay on the node without supplying a realization or statement"
   ensure (summary.leanDecls > 0 && summary.incompleteDecls > 0)
     "Summary native counts should come from captured declaration requirements"
   ensure (summary.incompleteDetails.any (·.label == Name.mkSimple "capture.admitted"))

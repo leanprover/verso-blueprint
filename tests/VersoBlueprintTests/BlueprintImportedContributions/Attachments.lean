@@ -15,8 +15,7 @@ import VersoBlueprintTests.BlueprintImportedContributions.Proof
   let some node ← Informal.Environment.getNodeInventory? `key_theorem | return false
   let labels ← node.leanDecls.mapM fun name =>
     return (← Informal.Environment.attachmentsForLeanDecl name).map (·.node)
-  let markup := node.sources.filterMap fun source =>
-    match source.payload with | .markup markup _ => some markup | _ => none
+  let markup := node.originals
   let hasRust := node.sources.any fun source =>
     match source.payload with | .text _ _ => true | _ => false
   return (← Informal.Environment.importedConflicts).isEmpty &&
