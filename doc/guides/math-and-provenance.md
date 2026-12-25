@@ -169,11 +169,12 @@ Current behavior:
 - generation emits a non-fatal warning if traversal recorded Lean preview
   metadata for a bodyless/source-backed node but the exported manifest entry no
   longer carries it
-- pass `--external-markup-render source` during manifest/cache generation to
-  render the selected source as escaped source text, or
-  `--external-markup-render none` to keep source-backed entries manifest-only with
-  no HTML cache body. An unknown or missing mode stops generation with exit
-  code 2 and preserves the previous output.
+- In `<Lib>/Site.lean`, pass `"--external-markup-render", "source"` to
+  `blueprintMainWithPreviewData` to render escaped source text, or use
+  `"none"` to omit the source-backed HTML cache body. `vbp build` does
+  not forward this flag. If a mode is missing or unknown, the site function
+  returns 2. `vbp build` reports that code, exits 1 and preserves the previous
+  output.
 - if the same label also has a rendered statement or proof, the external markup
   is attached to that block's manifest entry instead of creating a separate
   external-markup entry
