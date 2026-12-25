@@ -164,9 +164,12 @@ private def renderManualGraftNode
         foldCodeBlock := placement.foldCodeBlock.getD entry.foldCodeBlock
         relationPanelsOpenOnHover :=
           placement.relationPanelsOpenOnHover.getD entry.relationPanelsOpenOnHover }
-      let externalBody? := Informal.ExternalMarkupRender.previewBody? .card
-        (Informal.TraversalIndex.ExternalMarkup.bodiesFor state resolved.data preview.facet (card := true))
-      if !preview.hasRenderedBody && entry.leanCodePreviewKeys.isEmpty && externalBody?.isNone then
+      let originals (card : Bool) :=
+        Informal.TraversalIndex.ExternalMarkup.bodiesFor state resolved.data preview.facet card
+      let externalBody? := Informal.ExternalMarkupRender.previewBody? .card (originals true)
+      -- An original the author keeps off the cards is content: its card is empty by choice.
+      if !preview.hasRenderedBody && entry.leanCodePreviewKeys.isEmpty &&
+          (Informal.ExternalMarkupRender.selected? .card (originals false)).isNone then
         pure <| Lean.Html.element "div" (manualNodeAttrs node) <|
           renderNotice "bp_graft_node_notice" "error"
             "Blueprint node has no cached content" node.key

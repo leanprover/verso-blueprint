@@ -1130,6 +1130,20 @@ HIDDEN text.
 
 {blueprint_node "body.hidden"}
 
+:::theorem "body.outside"
+:::
+
+```md "body.outside" (display := hidden)
+OUTSIDE text.
+```
+
+{blueprint_node "body.outside"}
+
+:::theorem "body.nothing"
+:::
+
+{blueprint_node "body.nothing"}
+
 :::theorem "body.prose"
 Written prose.
 
@@ -1177,15 +1191,18 @@ OPTION text.
   let statement (label : String) := PreviewCache.statementKey (.mkSimple label)
   let proof (label : String) := PreviewCache.proofKey (.mkSimple label)
   -- Where each text shows on the page, with one card and one placement for the first two.
-  for (text, count) in [("ENCLOSED", 2), ("HIDDEN", 0), ("PROSE", 0), ("PROOF", 1), ("ELSEWHERE", 1)] do
+  for (text, count) in [("ENCLOSED", 2), ("HIDDEN", 0), ("OUTSIDE", 0), ("PROSE", 0), ("PROOF", 1), ("ELSEWHERE", 1)] do
     unless countSubstr page text == count do
       throw <| IO.userError s!"{text} shows {countSubstr page text} times on the page, not {count}"
   for (key, text) in [(statement "body.enclosed", "ENCLOSED"), (statement "body.hidden", "HIDDEN"),
+      (statement "body.outside", "OUTSIDE"),
       (proof "body.prose", "PROOF"), (proof "body.proofonly", "ELSEWHERE")] do
     unless (popup files key).contains text do throw <| IO.userError s!"The popup {key} lost {text}"
   for key in [statement "body.prose", statement "body.proofonly"] do
     if ["PROSE", "PROOF", "ELSEWHERE"].any fun text => (popup files key).contains text then
       throw <| IO.userError s!"The popup {key} shows another part's original, or one beside its prose"
+  unless countSubstr page "has no cached content" == 1 do
+    throw <| IO.userError "Only a placement of a node without any content reports an error"
   let formula := "<code class=\"bp_math display\" data-bp-tex-prelude-id=\"default\">x &lt; y</code>"
   unless countSubstr page formula == 2 && (popup files (statement "body.enclosed")).contains formula do
     throw <| IO.userError "A formula in an original must be typeset like the page's own"
