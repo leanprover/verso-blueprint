@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public meta import Lean
+meta import VersoBlueprint.Attribute.Target
 public meta import Lean.DocString.Extension
 public meta import VersoManual
 public meta import VersoBlueprint.DependencyAnalysis
@@ -43,7 +44,7 @@ open Lean
 private inductive AutoDepTarget where
   | label (label : Data.Label)
   | decl (decl : Name)
-deriving Repr
+deriving BEq, Repr
 
 private structure AutoDepEntries where
   add : Array AutoDepTarget := #[]
@@ -70,19 +71,6 @@ private def validateDeclKind (decl : Name) (info : ConstantInfo) : CoreM Unit :=
   | none =>
     throwError "invalid '[blueprint]' target '{decl}': expected a definition-like declaration or theorem, got {Informal.Data.ConstantInfo.blueprintKindText info}"
 
-private def pushTargetUnique (targets : Array AutoDepTarget) (target : AutoDepTarget) :
-    Array AutoDepTarget :=
-  match target with
-  | .label label =>
-    if targets.any (fun
-      | .label existing => existing == label
-      | _ => false) then targets else targets.push target
-  | .decl decl =>
-    let decl := decl.eraseMacroScopes
-    if targets.any (fun
-      | .decl existing => existing.eraseMacroScopes == decl
-      | _ => false) then targets else targets.push (.decl decl)
-
 private def parseLabel (label : String) : Data.Label :=
   LabelNameParsing.parse label
 
@@ -94,7 +82,7 @@ references use the same opaque-label parser rather than Lean namespace
 resolution.
 -/
 private def defaultLabelForDecl (decl : Name) : Data.Label :=
-  parseLabel decl.eraseMacroScopes.toString
+  parseLabel decl.toString
 
 private def parseDepList : TSyntax ``blueprintDepList → CoreM AutoDepEntries
   | `(blueprintDepList| [$[$deps:blueprintDepTerm],*]) => do
@@ -102,14 +90,16 @@ private def parseDepList : TSyntax ``blueprintDepList → CoreM AutoDepEntries
       match dep with
       | `(blueprintDepTerm| $id:ident) =>
         let decl ← Lean.Elab.realizeGlobalConstNoOverloadWithInfo id
-        return { cfg with add := pushTargetUnique cfg.add (.decl decl) }
+        if decl.hasMacroScopes then
+          throwErrorAt id "A hidden macro-generated declaration cannot be a Blueprint dependency. Use a string label or pass an explicit declaration name to the macro."
+        return { cfg with add := pushUnique cfg.add (.decl decl) }
       | `(blueprintDepTerm| -$id:ident) =>
         let decl ← Lean.Elab.realizeGlobalConstNoOverloadWithInfo id
-        return { cfg with exclude := pushTargetUnique cfg.exclude (.decl decl) }
+        return { cfg with exclude := pushUnique cfg.exclude (.decl decl) }
       | `(blueprintDepTerm| $label:str) =>
-        return { cfg with add := pushTargetUnique cfg.add (.label (parseLabel label.getString)) }
+        return { cfg with add := pushUnique cfg.add (.label (parseLabel label.getString)) }
       | `(blueprintDepTerm| -$label:str) =>
-        return { cfg with exclude := pushTargetUnique cfg.exclude (.label (parseLabel label.getString)) }
+        return { cfg with exclude := pushUnique cfg.exclude (.label (parseLabel label.getString)) }
       | _ => throwError "unsupported dependency syntax in '[blueprint]' attribute"
   | _ => throwError "unsupported dependency list syntax in '[blueprint]' attribute"
 
@@ -153,7 +143,6 @@ private def resolveManualTargets (base : Realizations.RealizationBase) (currentD
     match target with
     | .label label => pure #[.bare label demand]
     | .decl decl =>
-      let decl := decl.eraseMacroScopes
       let bases ← if decl == currentDecl then pure #[base] else Environment.attachmentsForLeanDecl decl
       if bases.isEmpty then
         throwError "Blueprint dependency declaration '{decl}' has no registered Blueprint attachment; use a string label or tag it with '[blueprint]' first"
@@ -163,11 +152,8 @@ private def resolveManualTargets (base : Realizations.RealizationBase) (currentD
 private def splitExclusions (targets : Array AutoDepTarget) : Array Name × Array Name :=
   targets.foldl (init := (#[], #[])) fun (labels, decls) target =>
     match target with
-    | .label label =>
-      (if labels.contains label then labels else labels.push label, decls)
-    | .decl decl =>
-      let decl := decl.eraseMacroScopes
-      (labels, if decls.contains decl then decls else decls.push decl)
+    | .label label => (pushUnique labels label, decls)
+    | .decl decl => (labels, pushUnique decls decl)
 
 private def resolveAttributeDeps (decl : Name) (base : Realizations.RealizationBase)
     (context : Realizations.Context)
@@ -223,7 +209,6 @@ private def resolveAttributeDeps (decl : Name) (base : Realizations.RealizationB
 private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref : Syntax) : CoreM Unit := withoutExporting do
   -- Attributes inspect the completed local declaration, not the public axiom
   -- view of a non-exposed definition/theorem. This does not expose its body.
-  let decl := decl.eraseMacroScopes
   let label := cfg.label.eraseMacroScopes
   let env ← getEnv
   let some info := env.find? decl
@@ -278,10 +263,7 @@ initialize
     ref := by exact decl_name%
     applicationTime := .afterCompilation
     add := fun decl stx kind => do
-      unless kind == AttributeKind.global do
-        throwError "invalid attribute '[blueprint]', must be global"
-      unless ((← getEnv).getModuleIdxFor? decl).isNone do
-        throwError "invalid attribute '[blueprint]', declaration is in an imported module"
+      checkAttributeTarget "blueprint" decl stx kind
       let cfg ← elabBlueprintConfig decl stx
       registerBlueprintDecl decl cfg stx
     descr := "Registers a compiled declaration as a Blueprint node, using its qualified declaration name as the default label; supports opt-in automatic dependency inference"

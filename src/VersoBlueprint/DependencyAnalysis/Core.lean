@@ -57,8 +57,7 @@ def bodyOwnerRole (info : ConstantInfo) : CoreM Name := do
 with their immutable body-owner roles. -/
 def autoDepDecls (decls : Array Name) : CoreM (Array SourceData.AutoDepDecl) := do
   let env ← getEnv
-  decls.filterMapM fun decl => do
-    let name := decl.eraseMacroScopes
+  decls.filterMapM fun name => do
     match env.find? name with
     | some info =>
       let bodyRole ← bodyOwnerRole info
@@ -83,9 +82,8 @@ private def rootBodyConstants (env : Environment) (attachmentsFor : Name → Arr
   let .inductInfo info := info | return bodyConstants info
   let mut constants := #[]
   for ctor in info.ctors do
-    let ctorName := ctor.eraseMacroScopes
-    if !(attachmentsFor ctorName).isEmpty then
-      constants := constants.push ctorName
+    if !(attachmentsFor ctor).isEmpty then
+      constants := constants.push ctor
     else if let some ctorInfo := env.find? ctor then
       constants := constants ++ ctorInfo.type.getUsedConstants
   return constants
@@ -96,18 +94,19 @@ The Blueprint frontier of a declaration graph, following LeanArchitect's
 leaves. The frontier retains each reached attachment's origin.
 An explicit worklist avoids recursion-depth limits on long helper chains.
 The root is reserved to prevent self references crossing axes.
+Keep Lean's exact names throughout the walk. A macro helper and an unrelated
+labelled declaration can have the same spelling once macro scopes are erased.
 -/
 private def frontierAttachments
     (env : Environment) (attachmentsFor : Name → Array RealizationBase)
     (root : Name) (seeds : Array Name) (expandHelpers : Bool) :
     CoreM (Array RealizationBase) := do
-  let rootName := root.eraseMacroScopes
   let mut pending := seeds
-  let mut visited : NameSet := ({} : NameSet).insert rootName
+  let mut visited : NameSet := ({} : NameSet).insert root
   let mut attachments : Std.HashSet RealizationBase := {}
   while !pending.isEmpty do
     Core.checkSystem "Blueprint dependency inference"
-    let decl := pending.back!.eraseMacroScopes
+    let decl := pending.back!
     pending := pending.pop
     if visited.contains decl then
       continue
@@ -141,13 +140,11 @@ private def resolveSpecExclusions (attachmentsFor : Name → Array RealizationBa
     (spec : SourceData.AutoDepSpec) : Array AuthoredTarget × Array AuthoredTarget := Id.run do
   let mut stmtExcl := spec.excludedStatementLabels.map (AuthoredTarget.bare · .statement)
   for decl in spec.excludedStatementDecls do
-    let name := decl.eraseMacroScopes
-    for base in attachmentsFor name do
+    for base in attachmentsFor decl do
       stmtExcl := stmtExcl.push (.reachedBase base .statement)
   let mut proofExcl := spec.excludedProofLabels.map (AuthoredTarget.bare · .complete)
   for decl in spec.excludedProofDecls do
-    let name := decl.eraseMacroScopes
-    for base in attachmentsFor name do
+    for base in attachmentsFor decl do
       proofExcl := proofExcl.push (.reachedBase base .complete)
   return (stmtExcl, proofExcl)
 
@@ -186,7 +183,7 @@ def resolveSpecs (env : Environment) (attachmentsFor : Name → Array Realizatio
     Core.checkSystem "Blueprint dependency inference"
     let (stmtExcl, proofExcl) := resolveSpecExclusions attachmentsFor spec
     for decl in spec.decls do
-      if let some info := env.find? decl.name.eraseMacroScopes then
+      if let some info := env.find? decl.name then
         inferred := inferred ++ (← inferDeclUsesFor env attachmentsFor spec stmtExcl proofExcl decl info)
     let localUses := spec.authoredUses.filter (spec.allowsUse stmtExcl proofExcl)
     authored := authored ++ localUses

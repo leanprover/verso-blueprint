@@ -300,8 +300,11 @@ abbrev LeanAttachmentIndex := NameMap (Array Realizations.RealizationBase)
 /-- Index each accepted Lean declaration under its complete pre-classification destination. -/
 def addLeanDeclAttachment (index : LeanAttachmentIndex) (decl : Name)
     (base : Realizations.RealizationBase) : LeanAttachmentIndex :=
-  let decl := decl.eraseMacroScopes
   index.insert decl (pushUnique (index.getD decl #[]) base)
+
+/-- Look up a resolved Lean constant with its macro scopes intact. -/
+def State.attachmentsForLeanDecl (state : State) (decl : Name) : Array Realizations.RealizationBase :=
+  state.leanNameLabels.getD decl #[]
 
 /-- Pure accepted-attachment index transition, public for admission law proofs. -/
 def addNodeLeanDeclAttachments (index : LeanAttachmentIndex) (node : NodeInventory) :
@@ -592,8 +595,8 @@ A conflict with a derived edge can only be decided after all providers are known
 private def resolveNode (env : Environment) (state : State) (label : Label) (node : NodeInventory) :
     ExceptT Realizations.Diagnostic CoreM NodeInventory := do
   if node.autoDeps.isEmpty then return node
-  let attachmentsFor (decl : Name) := state.leanNameLabels.getD decl.eraseMacroScopes #[]
-  let (derived, extraPlanning) ← DependencyAnalysis.resolveSpecs env attachmentsFor node.autoDeps
+  let (derived, extraPlanning) ←
+    DependencyAnalysis.resolveSpecs env state.attachmentsForLeanDecl node.autoDeps
   let (uses, conflicts) := (NodeAssembly.mergeUses label derived node.uses).run #[]
   if let some message := conflicts[0]? then
     throwThe Realizations.Diagnostic { code := Realizations.DiagnosticCode.conflictingDependencyIntents, subject := label.toString, message }
@@ -817,7 +820,7 @@ def getNodeInventory? (label : Label) : CoreM (Option NodeInventory) := do
   return some (← checkedView (resolveNode env state label node))
 
 def attachmentsForLeanDecl (decl : Name) : m (Array Realizations.RealizationBase) := do
-  return (informalExt.getState (← getEnv)).leanNameLabels.getD decl.eraseMacroScopes #[]
+  return (informalExt.getState (← getEnv)).attachmentsForLeanDecl decl
 
 def registerGroup (label : Label) (header : String) : m Unit := do
   reportImportedConflicts

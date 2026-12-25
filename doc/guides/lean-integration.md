@@ -81,6 +81,12 @@ theorem addition_assoc_compiled (a b c : Nat) : (a + b) + c = a + (b + c) := by
 This mode is useful when the formal declaration already exists as ordinary Lean
 code and you want to register it as a Blueprint node.
 
+When a macro applies `@[blueprint]`, take the declaration name from the
+caller (for example, `name:ident` and `theorem $name` in the expansion).
+Lean gives a name introduced inside the quotation a hidden macro scope.
+Blueprint rejects the attribute on such a declaration, even with an explicit
+string label or an ordinary declaration of the same spelling.
+
 An attribute may also contribute its declaration's docstring as the node's
 `docstring` statement realization, coexisting with any authored `verso`
 statement directive in either registration order (where authored `verso` prose
@@ -443,6 +449,12 @@ leaves an existing site's `autoDeps := false` setting intact. A declaration
 exclusion such as `-helper` has no effect if that declaration never receives
 a Blueprint association. Positive declaration references still require an
 association when authored.
+
+These rules use the exact Lean declaration, including its macro scopes.
+With helper expansion enabled, inference follows a hidden helper through its
+type and body. A hidden `helper` cannot pick up the label of an ordinary
+`helper`. In `uses` and `proofUses`, a positive reference to the hidden
+helper is an error and `-helper` leaves the ordinary declaration untouched.
 
 Lean associations are many-to-many. One Blueprint label may be associated with
 several Lean code items, and one Lean declaration may be associated with several
