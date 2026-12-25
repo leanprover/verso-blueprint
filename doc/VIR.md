@@ -19,7 +19,29 @@ programs and both JavaScript hosts together when updating VIR or Cast.
 A JavaScript callback can throw any value. Live page callbacks preserve that
 value through the native promise chain. The widget boundary and preview
 stores convert it to readable text only when reporting a failure. A disposed
-page ignores late callbacks before they enter Lean.
+page ignores late callbacks before they enter Lean. See
+[UPC-0046](roadmap/cards/UPC-0046-vir-promise-lifetime/README.md) for the
+guard the page bridge can retire once VIR supports a signal on settlement.
+
+## Which loader belongs in the editor?
+
+Blueprint opens its own graph and preview programs from RPC data. Its
+Infoview host bundles one copy of the VIR SDK. It does not load VIR's own
+widget. [VIR #403](https://github.com/leanprover/lean-vir/pull/403) lets
+clients that already embed that widget import its `prepareRuntime` export.
+
+Keep the standalone import while VIR’s own widget would otherwise be unused.
+In a comparison against the #403 source, externalizing `prepareRuntime`
+reduced the Blueprint bundle from 188,801 to 61,394 bytes but introduced
+a 330,001-byte widget dependency. Even minifying that dependency separately
+gave a combined 242,097 bytes. These are uncompressed JavaScript sizes.
+
+Revisit the decision if Blueprint embeds VIR's widget or VIR provides a
+shared loader module without the widget UI. Count the modules the editor
+actually loads. Sharing the loader still leaves the host responsible for
+program identity, cancellation and disposal.
+
+## Calling Lean from JavaScript
 
 The small example below calls a pure Lean function from JavaScript.
 Use the package's pinned Lean toolchain; VIR source and runtime compatibility
