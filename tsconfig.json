@@ -20,7 +20,6 @@
     "src/VersoBlueprint/Commands/preview-runtime-api.mjs",
     "src/VersoBlueprint/Commands/preview-runtime-base.mjs",
     "src/VersoBlueprint/Commands/preview-runtime-data.mjs",
-    "src/VersoBlueprint/Commands/preview-runtime-hydration.mjs",
-    "src/VersoBlueprint/Commands/preview-runtime-chunks.mjs"
+    "src/VersoBlueprint/Commands/preview-runtime-hydration.mjs"
   ]
 }

@@ -138,9 +138,4 @@ def CastRenderState.getOrCreate
   stateRef.set (some state)
   return state
 
-/-- Wrap a decoded data chunk in a self-owning `JSL` handle so JS can cache it in a
-bounded LRU map without globals or re-decoding. -/
-def toChunkHandle {α : Type} (chunk : α) : RuntimeM Js.Any :=
-  Js.erase <$> LeanRef.toJSL chunk
-
 end VersoBlueprint.Vir.Manual

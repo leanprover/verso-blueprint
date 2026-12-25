@@ -45,9 +45,8 @@ structure HostBridge where
   manifestEntry : Js.Function1 Js.String Js.Any
   /-- Optional `resolveLabel(label, opts)` -> `Promise<BlueprintResolveLabelResult>` -/
   resolveLabel? : Option (Js.Function2 Js.String Js.Any (Js.Promise Js.Any)) := none
-  /-- `loadChunk(directory, decoder, locator)` -> `Promise<{ ok, value }>`, with one
-  bounded cache per store directory; Lean names both (`VersoBlueprint.ChunkStore`) -/
-  loadChunk : Js.Function3 Js.String Js.String Js.Any (Js.Promise Js.Any)
+  /-- Transport a generated data path using the page's configured provider. -/
+  fetchChunk : Js.Function2 Js.String AbortSignal (Js.Promise Js.Any)
   /-- Optional `resolveMathComponent(explicitPrelude?)` -> React `MathFormula` component or `null` -/
   resolveMathComponent? : Option (Js.Function1 Js.Any Js.Any) := none
 
@@ -198,7 +197,7 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
     loadManifestEntry := ← getFn "loadManifestEntry"
     manifestEntry := ← getFn "manifestEntry"
     resolveLabel? := ← getFnOpt "resolveLabel"
-    loadChunk := ← getFn "loadChunk"
+    fetchChunk := ← getFn "fetchChunk"
     resolveMathComponent? := ← getFnOpt "resolveMathComponent"
   }
 

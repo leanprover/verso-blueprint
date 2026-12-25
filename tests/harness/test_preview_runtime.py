@@ -130,6 +130,7 @@ class PreviewRuntimeTests(unittest.TestCase):
         )
         for deleted_js in (
             BLUEPRINT_SRC / "Commands" / "preview-runtime-render.mjs",
+            BLUEPRINT_SRC / "Commands" / "preview-runtime-chunks.mjs",
             BLUEPRINT_SRC / "Commands" / "preview-runtime-source-metadata.mjs",
             BLUEPRINT_SRC / "Commands" / "block-parts.mjs",
             BLUEPRINT_SRC / "Commands" / "open-target-details.mjs",

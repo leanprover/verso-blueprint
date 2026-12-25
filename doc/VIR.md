@@ -115,7 +115,15 @@ same Lean type. Use `Informal.PreviewBody.readChunk` for prose and
 `VersoBlueprint.DeclSnippet.readDeclChunk` for declarations. Apply
 `validateManualChunk` before indexing declarations. The ordinary Lean JSON
 instances describe a different representation. Browser programs
-continue to decode the published chunks with `Js.FromJsonSafe`.
+use VIR’s generated `json-safe-v1` decoders on the provider’s JSON values.
+
+A page mount owns two Lean caches, one for declarations and one for typed
+bodies. The inline, child, relation, template and graph surfaces share them.
+A pending request serves all readers of that chunk. Each cache keeps eight
+decoded chunks in order of recent use. Failed reads can be retried on the
+next demand. Disposing the mount aborts its requests and releases both caches.
+A custom `fetchJson(url, signal)` provider may use the optional signal to stop
+work early. The lifetime guard also covers providers that ignore it.
 
 ## Resource ownership
 

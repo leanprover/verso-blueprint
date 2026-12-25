@@ -128,7 +128,7 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
                 loadFragment: () => promise,
                 manifestEntry() { throw Error('unexpected group lookup'); },
                 ensureReactHost() { throw Error('unexpected React host load'); },
-                loadChunk() { throw Error('unexpected chunk load'); },
+                fetchChunk() { throw Error('unexpected chunk load'); },
                 hydrate(body) {
                     if (!body.textContent) throw Error('hydration ran before fragment insertion');
                     renders++;
@@ -993,6 +993,7 @@ def test_page_startup_is_private_and_lazy(page, vir_client_site, vir_client_outp
     data_dir = vir_client_output_dir / "-verso-data"
     assert not (data_dir / "api").exists()
     assert not (data_dir / "Commands" / "preview-runtime-render.mjs").exists()
+    assert not (data_dir / "Commands" / "preview-runtime-chunks.mjs").exists()
     for retired in ("graph-api", "preview-api", "api-common", "data-api"):
         assert not (data_dir / f"blueprint-{retired}.mjs").exists()
     requests = []
@@ -1118,4 +1119,87 @@ def test_page_ui_claims_one_site_until_disposed(page, vir_client_site):
         "states": [False, False, True, False, True, False], "counts": [1, 0, 1, 0],
         "lazy": True, "pending": True, "shared": True,
         "mounted": True, "surface": True, "stale": True, "replaced": True,
+    }
+
+
+def test_typed_chunk_cache_lifetime(page, vir_client_site, external_markup_manifest):
+    """Exercise the actual Lean cache with repeated lookups of a generated prose body."""
+    entry = next(row for row in json.loads(external_markup_manifest.read_text())["previews"]
+                 if row["key"] == "group_peer_one--statement")
+    chunk = external_markup_manifest.parent / "bodies" / entry["typedBody"]["chunkName"]
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async ([entry, body]) => {
+        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const {disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const calls = [];
+        let fail, held, lastSignal;
+        async function pause(request) {
+            const started = Promise.withResolvers();
+            const payload = Promise.withResolvers();
+            held = {started, payload};
+            const completed = request();
+            await Promise.race([started.promise, completed.then(() => {
+                throw Error('preview finished before the expected request');
+            })]);
+            await Promise.resolve();
+            held = null;
+            return {completed, release: payload.resolve};
+        }
+        const previews = Array.from({length: 12}, (_, i) => ({
+            ...entry, key: String(i),
+            typedBody: {...entry.typedBody, chunkName: 'bodies-' + i + '-' + entry.typedBody.revision + '.json'}
+        }));
+        const preview = createPagePreview({
+            dataBaseUrl: 'https://example.org/site/-verso-data/',
+            fetchJson(url, signal) {
+                if (url.endsWith('/blueprint-manifest.json')) return {previews};
+                if (!url.startsWith('/site/-verso-data/bodies/')) throw Error('wrong path ' + url);
+                calls.push(Number(url.split('/').at(-1).split('-')[1]));
+                lastSignal = signal;
+                if (fail === 'network') throw Object.create(null);
+                if (fail === 'decode') return {records: 'invalid'};
+                if (held) {
+                    held.started.resolve();
+                    return held.payload.promise;
+                }
+                return body;
+            }
+        });
+        function surface() {
+            const panel = preview.createPreviewPanel({parent: document.body});
+            const view = preview.createPreviewSurface({panel});
+            return async i => {
+                await new Promise(onShown => view.showPreview({previewKey: String(i), onShown}));
+                return Boolean(panel.querySelector('[data-bp-preview-message="error"]'));
+            };
+        }
+        await preview.mountPageUi();
+        const show = surface(), other = surface();
+        const both = await pause(() => Promise.all([show(0), other(0)]));
+        both.release(body);
+        const first = await both.completed;
+        for (const i of [1,2,3,4,5,6,7,0,8,0,1]) await show(i);
+        const lru = calls.splice(0);
+        fail = 'network';
+        const network = await show(9);
+        fail = 'decode';
+        const malformed = await show(9);
+        fail = null;
+        const retry = await show(9);
+        const pending = await pause(() => show(10));
+        const old = lastSignal;
+        disposePageUi();
+        await preview.mountPageUi();
+        const current = surface();
+        const fresh = await current(10);
+        let reads = 0;
+        pending.release({get records() { reads++; return []; }});
+        await current(10);
+        disposePageUi();
+        return {first, lru, network, malformed, retry, calls, aborted: old.aborted, fresh, reads};
+    }""", [entry, json.loads(chunk.read_text())])
+    assert result == {
+        "first": [False, False], "lru": [*range(9), 1],
+        "network": True, "malformed": True, "retry": False,
+        "calls": [9, 9, 9, 10, 10], "aborted": True, "fresh": False, "reads": 0,
     }
