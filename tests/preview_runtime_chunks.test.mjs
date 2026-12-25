@@ -41,6 +41,29 @@ test("page preview shares one private data context for custom dataBaseUrl, fetch
   assert.equal(seenUrls[1], "/site/-verso-data/snippets/decls-0-r1.json");
 });
 
+test("either the caller or the page can cancel a native chunk fetch", async t => {
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    requests.push(options);
+    return { ok: true, json: async () => ({}) };
+  });
+  const caller = new AbortController();
+  const firstPage = new AbortController();
+  const secondPage = new AbortController();
+  const { dataApi } = createPagePreview({
+    fetchOptions: { signal: caller.signal, credentials: "include" },
+  });
+  await dataApi.fetchJson("chunk.json", firstPage.signal);
+  await dataApi.fetchJson("chunk.json", secondPage.signal);
+  assert.equal(requests[0].credentials, "include");
+  firstPage.abort();
+  assert.equal(requests[0].signal.aborted, true);
+  assert.equal(requests[1].signal.aborted, false);
+  caller.abort();
+  assert.equal(requests[1].signal.aborted, true);
+  assert.equal(secondPage.signal.aborted, false);
+});
+
 test("an in-flight preview keeps its site's manifest and body together", async () => {
   const key = "alpha--statement";
   const site = title => ({
