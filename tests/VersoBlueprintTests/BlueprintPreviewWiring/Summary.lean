@@ -22,8 +22,9 @@ private def sourceLocationOkWithPath
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (out, st) ← renderManualDocHtmlStringAndState manualImpls previewWiringDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let (out, st) ← renderManualDocHtmlStringAndState manualImpls previewWiringDoc (model := model)
     let removedTemplateBinderJs? := findRemovedTemplatePreviewBinderJs? st
     let inlineJs? := findInlinePreviewJs? st
     let mathJs? := findMathPreludeJs? st
@@ -58,8 +59,9 @@ private def sourceLocationOkWithPath
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let files ← buildManualPreviewDataFiles manualImpls externalDocstringDedupDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let files ← buildManualPreviewDataFiles manualImpls externalDocstringDedupDoc (model := model)
     let some blockEntry := files.manifest.findPrimaryBlockEntry? "def:external.docstring.one"
       | return false
     let codeKey := Informal.TraversalIndex.LeanCodePreviews.lookupKey
@@ -74,8 +76,9 @@ private def sourceLocationOkWithPath
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let files ← buildManualPreviewDataFiles manualImpls usedByPreviewDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let files ← buildManualPreviewDataFiles manualImpls usedByPreviewDoc (model := model)
     let some owner := files.manifest.findEntry?
         (Informal.PreviewCache.statementKey (Lean.Name.mkSimple "def:used.target"))
       | return false
@@ -87,8 +90,9 @@ private def sourceLocationOkWithPath
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (out, st) ← renderManualDocHtmlStringAndState manualImpls leanCodeLinkPreviewDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let (out, st) ← renderManualDocHtmlStringAndState manualImpls leanCodeLinkPreviewDoc (model := model)
     let inlineJs? := findInlinePreviewJs? st
     let previewKey := Informal.TraversalIndex.LeanCodePreviews.lookupKey `Nat.add
     pure (
@@ -108,8 +112,9 @@ private def sourceLocationOkWithPath
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let out ← renderManualDocHtmlString manualImpls shortExternalNamePreviewDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let out ← renderManualDocHtmlString manualImpls shortExternalNamePreviewDoc (model := model)
     let canonicalKey := Informal.TraversalIndex.LeanCodePreviews.lookupKey
       `Verso.VersoBlueprintTests.BlueprintPreviewWiring.Shared.ShortExternalPreview.openedSummaryDecl
     let shortKey := Informal.TraversalIndex.LeanCodePreviews.lookupKey
@@ -123,8 +128,9 @@ private def sourceLocationOkWithPath
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (out, st) ← renderManualDocHtmlStringAndState manualImpls externalDocstringDedupDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let (out, st) ← renderManualDocHtmlStringAndState manualImpls externalDocstringDedupDoc (model := model)
     let declName := `Verso.VersoBlueprintTests.BlueprintPreviewWiring.Shared.externalDocstringDedupDecl
     let previewKey := Informal.TraversalIndex.LeanCodePreviews.lookupKey declName
     let previewEntries := Informal.TraversalIndex.LeanCodePreviews.entries st
@@ -145,8 +151,9 @@ private def sourceLocationOkWithPath
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let out ← renderManualDocHtmlString manualImpls proofFallbackSummaryDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let out ← renderManualDocHtmlString manualImpls proofFallbackSummaryDoc (model := model)
     let label := Lean.Name.mkSimple "thm:preview.proof_fallback"
     let proofKey := PreviewCache.proofKey label
     let statementKey := PreviewCache.statementKey label

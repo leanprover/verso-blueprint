@@ -72,8 +72,8 @@ def typedCode : Nat := 0
 
 /-- Generate the preview data of a whole site, with sections and their tags, as
 `vbp build` does. Any traversal or generation error fails the test. -/
-private def buildSiteFiles (doc : Doc.VersoDoc Genre.Manual) : IO PreviewManifest.Files := do
-  let model : RenderModel := blueprint_render_model%
+private def buildSiteFiles (model : RenderModel) (doc : Doc.VersoDoc Genre.Manual) :
+    IO PreviewManifest.Files := do
   let impls := model.withExtensions extension_impls%
   let logger : Verso.Logger IO := { (default : Verso.Logger IO) with
     log := fun severity text _ => if severity == .error then throw (IO.userError text) else pure () }
@@ -117,8 +117,8 @@ private def openingTag (attrs : Array (String × String)) : String :=
 
 /-- info: ok -/
 #guard_msgs in
-#eval show IO Unit from do
-  let files ← buildSiteFiles typedBodyDoc
+#eval withCapturedModel fun model => do
+  let files ← buildSiteFiles model typedBodyDoc
   let source := statementKey "lem:typed.source"
   let target := statementKey "lem:typed.target"
   let typed := files.manifest.previews.filter (·.typedBody.isSome) |>.map (·.key)
@@ -159,8 +159,8 @@ private def openingTag (attrs : Array (String × String)) : String :=
 -- A resolved Verso section reference keeps the link Verso's own HTML renders.
 /-- info: ok -/
 #guard_msgs in
-#eval show IO Unit from do
-  let files ← buildSiteFiles typedBodyDoc
+#eval withCapturedModel fun model => do
+  let files ← buildSiteFiles model typedBodyDoc
   let key := statementKey "lem:typed.section"
   let #[chunk] := files.bodyChunks | throw <| IO.userError "Expected one body chunk"
   let json ← IO.ofExcept (Json.parse chunk.json)
@@ -219,16 +219,16 @@ private def checkBodyLocators (files : PreviewManifest.Files) : IO Unit := do
 
 /-- info: ok -/
 #guard_msgs in
-#eval show IO Unit from do
-  checkBodyLocators (← buildSiteFiles typedBodyDoc)
+#eval withCapturedModel fun model => do
+  checkBodyLocators (← buildSiteFiles model typedBodyDoc)
   IO.println "ok"
 
 -- The native decoder reads back exactly what the generator wrote, so native readers
 -- (grafts, slides) render the same typed bodies the browser does.
 /-- info: ok -/
 #guard_msgs in
-#eval show IO Unit from do
-  let files ← buildSiteFiles typedBodyDoc
+#eval withCapturedModel fun model => do
+  let files ← buildSiteFiles model typedBodyDoc
   for chunk in files.bodyChunks do
     let json ← IO.ofExcept (Json.parse chunk.json)
     let decoded ← IO.ofExcept (PreviewBody.readChunk json)
@@ -256,8 +256,8 @@ private def checkBodyLocators (files : PreviewManifest.Files) : IO Unit := do
 -- resolves it and native readers render it, math with the project's TeX prelude.
 /-- info: ok -/
 #guard_msgs in
-#eval show IO Unit from do
-  let files ← buildSiteFiles typedBodyDoc
+#eval withCapturedModel fun model => do
+  let files ← buildSiteFiles model typedBodyDoc
   let resources := PreviewManifest.PreviewArtifactIndex.ofFiles files
   for entry in files.manifest.previews.filter (·.typedBody.isSome) do
     if (files.htmlCache.findHtml? entry.key).isSome then
@@ -278,8 +278,8 @@ private def checkBodyLocators (files : PreviewManifest.Files) : IO Unit := do
 
 /-- info: ok -/
 #guard_msgs in
-#eval show IO Unit from do
-  let files ← buildSiteFiles codeAndProseDoc
+#eval withCapturedModel fun model => do
+  let files ← buildSiteFiles model codeAndProseDoc
   unless files.bodyChunks.size == 2 do
     throw <| IO.userError "Expected separate prose and inline code chunks"
   checkBodyLocators files

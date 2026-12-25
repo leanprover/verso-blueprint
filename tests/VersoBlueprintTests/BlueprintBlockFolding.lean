@@ -122,8 +122,9 @@ set_option verso.blueprint.foldCodeBlocks false
 
 /-- info: true -/
 #guard_msgs in
-#eval! do
-  let out ← renderManualDocHtmlString manualImpls defaultProofBlockDoc
+#eval show Lean.Elab.Term.TermElabM Bool from do
+  let model ← Informal.captureRenderModel
+  let out ← renderManualDocHtmlString manualImpls defaultProofBlockDoc (model := model)
   pure <|
     hasSubstr out "<div class=\"bp_wrapper bp_kind_proof_wrapper" &&
     !hasSubstr out "<details class=\"bp_wrapper bp_kind_proof_wrapper" &&
@@ -131,8 +132,9 @@ set_option verso.blueprint.foldCodeBlocks false
 
 /-- info: true -/
 #guard_msgs in
-#eval! do
-  let out ← renderManualDocHtmlString manualImpls proofTargetTitleDoc
+#eval show Lean.Elab.Term.TermElabM Bool from do
+  let model ← Informal.captureRenderModel
+  let out ← renderManualDocHtmlString manualImpls proofTargetTitleDoc (model := model)
   pure <|
     -- "Proof", then "of Lemma 1", which hides when the proof joins its statement.
     hasSubstr out ">Proof<span class=\"bp_proof_of\"> of Lemma" &&
@@ -140,16 +142,18 @@ set_option verso.blueprint.foldCodeBlocks false
 
 /-- info: true -/
 #guard_msgs in
-#eval! do
-  let out ← renderManualDocHtmlString manualImpls blockKindDisplayDoc
+#eval show Lean.Elab.Term.TermElabM Bool from do
+  let model ← Informal.captureRenderModel
+  let out ← renderManualDocHtmlString manualImpls blockKindDisplayDoc (model := model)
   pure <|
     hasSubstr out "bp_kind_proposition_wrapper" &&
     hasSubstr out "Proposition"
 
 /-- info: true -/
 #guard_msgs in
-#eval! do
-  let out ← renderManualDocHtmlString manualImpls foldedProofBlockDoc
+#eval show Lean.Elab.Term.TermElabM Bool from do
+  let model ← Informal.captureRenderModel
+  let out ← renderManualDocHtmlString manualImpls foldedProofBlockDoc (model := model)
   pure <|
     countSubstr out "<details class=\"bp_wrapper bp_kind_proof_wrapper" == 2 &&
     hasSubstr out "class=\"bp_graft_node_blueprint\"" &&
@@ -158,8 +162,9 @@ set_option verso.blueprint.foldCodeBlocks false
 
 /-- info: true -/
 #guard_msgs in
-#eval! do
-  let out ← renderManualDocHtmlString manualImpls defaultCodeBlockDoc
+#eval show Lean.Elab.Term.TermElabM Bool from do
+  let model ← Informal.captureRenderModel
+  let out ← renderManualDocHtmlString manualImpls defaultCodeBlockDoc (model := model)
   pure <|
     hasSubstr out "class=\"bp_code_block bp_code_panel\"" &&
     hasSubstr out "data-bp-proof-fold=\"on\"" &&
@@ -167,8 +172,9 @@ set_option verso.blueprint.foldCodeBlocks false
 
 /-- info: true -/
 #guard_msgs in
-#eval! do
-  let out ← renderManualDocHtmlString manualImpls openCodeBlockDoc
+#eval show Lean.Elab.Term.TermElabM Bool from do
+  let model ← Informal.captureRenderModel
+  let out ← renderManualDocHtmlString manualImpls openCodeBlockDoc (model := model)
   pure <|
     countSubstr out "class=\"bp_code_block bp_code_panel\"" == 2 &&
     countSubstr out "open=\"open\"" == 2 &&
@@ -177,8 +183,9 @@ set_option verso.blueprint.foldCodeBlocks false
 
 /-- info: true -/
 #guard_msgs in
-#eval! do
-  let out ← renderManualDocHtmlString manualImpls foldedCodeBlockDoc
+#eval show Lean.Elab.Term.TermElabM Bool from do
+  let model ← Informal.captureRenderModel
+  let out ← renderManualDocHtmlString manualImpls foldedCodeBlockDoc (model := model)
   pure <|
     hasSubstr out "class=\"bp_code_block bp_code_panel\"" &&
     hasSubstr out "foldedCodeBlockWitness" &&
@@ -188,9 +195,10 @@ set_option verso.blueprint.foldCodeBlocks false
 -- chip and the used-by chip follow the option in effect where the block is written.
 /-- info: true -/
 #guard_msgs in
-#eval! do
-  let click ← renderManualDocHtmlString manualImpls clickRelationDoc
-  let hover ← renderManualDocHtmlString manualImpls hoverRelationDoc
+#eval show Lean.Elab.Term.TermElabM Bool from do
+  let model ← Informal.captureRenderModel
+  let click ← renderManualDocHtmlString manualImpls clickRelationDoc (model := model)
+  let hover ← renderManualDocHtmlString manualImpls hoverRelationDoc (model := model)
   pure <|
     countSubstr click "data-bp-preview-mode=\"pinned\"" == 2 &&
     !hasSubstr click "data-bp-preview-mode=\"hover\"" &&

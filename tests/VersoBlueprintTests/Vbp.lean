@@ -4867,11 +4867,8 @@ Its only selected declaration is missing.
 :::
 :::::::
 
-open Informal VersoBlueprintTests.Blueprint.Support in
-private def nativeEvidenceModel : RenderModel := default_formalization_model%
-
 open Verso Genre Manual Informal VersoBlueprintTests.Blueprint.Support in
-#eval show IO Unit from do
+#eval withDefaultFormalizationModel fun nativeEvidenceModel => do
   let plain := nativeEvidenceDoc.toPart
   let graphed := { plain with subParts := plain.subParts ++ catalogGraphDoc.toPart.subParts }
   for doc in #[plain, graphed] do
@@ -4984,11 +4981,8 @@ Plain identifier label.
 :::
 :::::::
 
-open Informal in
-private def labelAddressModel : RenderModel := blueprint_render_model%
-
-open Verso Genre Manual Informal in
-#eval show IO Unit from do
+open Verso Genre Manual Informal VersoBlueprintTests.Blueprint.Support in
+#eval withCapturedModel fun labelAddressModel => do
   let site ← freshVbpFixtureRoot
   let config : RenderConfig := { destination := site, emitHtmlSingle := .no, features := {} }
   let (messages, code) ← IO.FS.withIsolatedStreams <|

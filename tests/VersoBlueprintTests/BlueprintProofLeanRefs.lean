@@ -308,8 +308,8 @@ run_meta do
       throwError "Inline/external provider snapshots were not preserved independently"
 
 /- Page HTML, cached proof previews, manifest facets, and node queries retain the same proof refs. -/
-#eval show IO Unit from do
-  let (html, state) ← renderManualDocHtmlStringAndState extension_impls% proofReferencesDoc
+#eval withCapturedModel fun model => do
+  let (html, state) ← renderManualDocHtmlStringAndState extension_impls% proofReferencesDoc (model := model)
   unless hasSubstr html "Lean declarations attached to this proof" do
     throw <| IO.userError "Proof declaration panel missing from page HTML"
   let files ← PreviewManifest.buildPreviewDataFiles extension_impls%

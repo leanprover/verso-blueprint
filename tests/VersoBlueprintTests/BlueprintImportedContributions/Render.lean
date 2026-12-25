@@ -19,8 +19,9 @@ private def manualImpls : ExtensionImpls := extension_impls%
 -- Check the generated preview artifacts, not just successful elaboration.
 /-- info: true -/
 #guard_msgs in
-#eval show IO Bool from do
-  let files ← buildManualPreviewDataFiles manualImpls splitDoc
+#eval show Lean.Elab.Term.TermElabM Bool from do
+  let model ← Informal.captureRenderModel
+  let files ← buildManualPreviewDataFiles manualImpls splitDoc (model := model)
   let some statement := files.manifest.findEntry? "key_theorem--statement" | return false
   let some proof := files.manifest.findEntry? "key_theorem--proof" | return false
   let some statementHtml := (← previewBodyHtml? files statement.key) | return false

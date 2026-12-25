@@ -123,9 +123,10 @@ private def hasLabel (labels : Array Informal.Data.Label) (label : String) : Boo
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let extInlineOut ← renderManualDocHtmlString manualImpls conflictExternalThenInline
-    let inlineExtOut ← renderManualDocHtmlString manualImpls conflictInlineThenExternal
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let extInlineOut ← renderManualDocHtmlString manualImpls conflictExternalThenInline (model := model)
+    let inlineExtOut ← renderManualDocHtmlString manualImpls conflictInlineThenExternal (model := model)
     pure <|
       hasSubstr extInlineOut "bp_external_decl_rendered" &&
       hasSubstr extInlineOut "Nat.add" &&

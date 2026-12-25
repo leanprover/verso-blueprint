@@ -29,8 +29,8 @@ private def manualImpls : ExtensionImpls := extension_impls%
   unless node.hasAttributeAssociations do
     throwError "Accepted attribute support did not project to the assembled node"
 
-#eval show IO Unit from do
-  let html ← renderManualDocHtmlString manualImpls consumerDocument
+#eval withCapturedModel fun model => do
+  let html ← renderManualDocHtmlString manualImpls consumerDocument (model := model)
   unless hasSubstr html "projectionWitness" && hasSubstr html "data-bp-blueprint-node=\"true\"" do
     throw <| IO.userError "Graft did not materialize the imported attribute association"
 

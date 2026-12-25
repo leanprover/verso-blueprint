@@ -34,7 +34,4 @@ set_option verso.blueprint.numbering "global"
 {blueprint_graph}
 :::::::
 
--- An explicitly captured document must remain isolated from later imports.
-def frozen : Informal.BlueprintDocument := .capture includedDoc.toPart
-
 end Verso.VersoBlueprintTests.BlueprintAttribute.LatePlacement

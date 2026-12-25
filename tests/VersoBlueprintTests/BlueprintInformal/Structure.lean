@@ -43,8 +43,9 @@ probe
 
 /-- info: true -/
 #guard_msgs in
-#eval! do
-  let out ← renderManualDocHtmlString manualImpls retainedBodyDoc
+#eval show Lean.Elab.Term.TermElabM Bool from do
+  let model ← Informal.captureRenderModel
+  let out ← renderManualDocHtmlString manualImpls retainedBodyDoc (model := model)
   pure <| hasSubstr out "Retained body output."
 
 #docs (Manual) groupHeaderDoc "Group Header" :=

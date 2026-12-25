@@ -54,8 +54,9 @@ run_cmd liftTermElabM do
   liftM (m := TermElabM) (α := Unit) <| Authoring.stage `approvals {
     reviews, reviewSelections := reviews.map fun r => { requirement := r.requirement, judgment := some r.id } }
 
-#eval show IO Unit from IO.FS.withTempDir fun output => do
-  let model : RenderModel := blueprint_render_model%
+#eval show Lean.Elab.Term.TermElabM Unit from do
+  let model ← Informal.captureRenderModel
+  liftM (m := IO) <| IO.FS.withTempDir fun output => do
   let excerpt := { book.toPart with content := book.toPart.content.extract 0 1 }
   for (part, rendered) in #[(book.toPart, true), (excerpt, false)] do
     let config : RenderConfig := {

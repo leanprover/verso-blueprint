@@ -152,8 +152,9 @@ private def substringsInOrder (text : String) : List String → Bool
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (html, state) ← renderManualDocHtmlStringAndState manualImpls placedAttributeDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let (html, state) ← renderManualDocHtmlStringAndState manualImpls placedAttributeDoc (model := model)
     let theoremKey := Informal.PreviewCache.statementKey (Name.mkSimple "attr.exported.theorem")
     let undocumentedKey :=
       Informal.PreviewCache.statementKey (Name.mkSimple "attr.exported.undocumented")
@@ -174,8 +175,9 @@ private def substringsInOrder (text : String) : List String → Bool
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (html, state) ← renderManualDocHtmlStringAndState manualImpls includedAttributeModuleDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let (html, state) ← renderManualDocHtmlStringAndState manualImpls includedAttributeModuleDoc (model := model)
     let hasIncludedTitle :=
       includedAttributeModuleDoc.toPart.subParts.any
         (·.titleString == "Imported attribute declarations")
@@ -201,9 +203,10 @@ private def substringsInOrder (text : String) : List String → Bool
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
     let (_html, state) ←
-      renderManualDocHtmlStringAndState manualImpls globallyNumberedAttributeModuleDoc
+      renderManualDocHtmlStringAndState manualImpls globallyNumberedAttributeModuleDoc (model := model)
     let theoremLabel := Name.mkSimple "attr.exported.theorem"
     let definitionLabel := Name.mkSimple "attr.exported.definition"
     let some theoremData := Informal.TraversalIndex.Nodes.renderedData? state theoremLabel
@@ -224,9 +227,10 @@ private def substringsInOrder (text : String) : List String → Bool
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
     let (html, state) ←
-      renderManualDocHtmlStringAndState manualImpls repeatedAttributePlacementDoc
+      renderManualDocHtmlStringAndState manualImpls repeatedAttributePlacementDoc (model := model)
     let label := Name.mkSimple "attr.exported.theorem"
     let previewKey := Informal.PreviewCache.statementKey label
     let some data := Informal.TraversalIndex.Nodes.renderedData? state label
@@ -249,9 +253,10 @@ private def substringsInOrder (text : String) : List String → Bool
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
     let (_html, state) ←
-      renderManualDocHtmlStringAndState manualImpls interleavedLocalAttributePlacementDoc
+      renderManualDocHtmlStringAndState manualImpls interleavedLocalAttributePlacementDoc (model := model)
     let some beforeData :=
         Informal.TraversalIndex.Nodes.renderedData? state (Name.mkSimple "attr.consumer.before.placement")
       | return false
@@ -275,9 +280,10 @@ private def substringsInOrder (text : String) : List String → Bool
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
     let (_html, state) ←
-      renderManualDocHtmlStringAndState manualImpls locallyNumberedHybridAttributeModuleDoc
+      renderManualDocHtmlStringAndState manualImpls locallyNumberedHybridAttributeModuleDoc (model := model)
     let some consumerData :=
         Informal.TraversalIndex.Nodes.renderedData? state (Name.mkSimple "attr.consumer.before.module")
       | return false
@@ -306,8 +312,9 @@ private def substringsInOrder (text : String) : List String → Bool
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (html, state) ← renderManualDocHtmlStringAndState manualImpls includedHybridAttributeModuleDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let (html, state) ← renderManualDocHtmlStringAndState manualImpls includedHybridAttributeModuleDoc (model := model)
     let labels := #[
       "attr.hybrid.body",
       "attr.hybrid.verso_docstring",
@@ -355,8 +362,9 @@ private def substringsInOrder (text : String) : List String → Bool
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let files ← buildManualPreviewDataFiles manualImpls includedHybridAttributeModuleDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let files ← buildManualPreviewDataFiles manualImpls includedHybridAttributeModuleDoc (model := model)
     let ctx ←
       Informal.Graft.RenderContext.ofFiles files
     let node :=
@@ -375,13 +383,14 @@ private def substringsInOrder (text : String) : List String → Bool
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
     let label := Name.mkSimple
       "Verso.VersoBlueprintTests.BlueprintAttribute.DefaultLabelProvider.qualifiedDefaultLabel"
     let (placedHtml, placedState) ←
-      renderManualDocHtmlStringAndState manualImpls placedDefaultLabelDoc
+      renderManualDocHtmlStringAndState manualImpls placedDefaultLabelDoc (model := model)
     let (moduleHtml, moduleState) ←
-      renderManualDocHtmlStringAndState manualImpls includedDefaultLabelModuleDoc
+      renderManualDocHtmlStringAndState manualImpls includedDefaultLabelModuleDoc (model := model)
     let key := Informal.PreviewCache.statementKey label
     -- Verso v4.36 also renders each docstring into the code hovers. The hover copy keeps
     -- links, emphasis and quotations, but not Blueprint math classes or subsection titles.
@@ -428,9 +437,10 @@ private def hasCodeOnlyAttributePreview
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let placedFiles ← buildManualPreviewDataFiles manualImpls placedAttributeDoc
-    let moduleFiles ← buildManualPreviewDataFiles manualImpls includedAttributeModuleDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let placedFiles ← buildManualPreviewDataFiles manualImpls placedAttributeDoc (model := model)
+    let moduleFiles ← buildManualPreviewDataFiles manualImpls includedAttributeModuleDoc (model := model)
     pure <|
       hasCodeOnlyAttributePreview placedFiles
         "attr.exported.undocumented" "exportedUndocumentedDefinition" &&
@@ -466,15 +476,11 @@ Final authored Verso statement (separate doc) with $`x + 1`.
 :::
 :::::::
 
-private def modelAfterPlacementOverrides : RenderModel := blueprint_render_model%
-
-/- `{blueprint_node}` placed before a later manual statement on an attributed
-   theorem resolves both chapter prose and statement preview cache against the
-   final authored Verso statement, whether in the same document or a later one. -/
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
+  show Lean.Elab.Term.TermElabM Bool from do
+    let modelAfterPlacementOverrides ← Informal.captureRenderModel
     let sameLabel := Name.mkSimple "attr.placement.before.manual.sameDoc"
     let (sameHtml, _) ← renderManualDocHtmlAndState manualImpls placementBeforeManualSameDoc
       (model := modelAfterPlacementOverrides)

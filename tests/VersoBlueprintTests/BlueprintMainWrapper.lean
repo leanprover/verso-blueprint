@@ -610,10 +610,9 @@ This statement has a pending native proof.
 :::
 :::::::
 
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let cfg : RenderConfig := { features := {}, emitHtmlSingle := .no }
   let text := pendingNativeDoc.toPart
-  let model : RenderModel := blueprint_render_model%
   let label := Lean.Name.mkSimple "native.pending"
   let (some document, errors) ← runHtmlCheck (HtmlDocument.traverse .multi cfg text)
     (model.withExtensions extension_impls%)

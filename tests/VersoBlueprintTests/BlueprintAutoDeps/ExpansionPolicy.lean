@@ -140,10 +140,10 @@ end
 
 private def impls : ExtensionImpls := extension_impls%
 
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   for (doc, policyName, expands) in #[(defaultDoc, "default", true), (noneDoc, "none", false),
       (allDoc, "all", true)] do
-    let files ← buildManualPreviewDataFiles impls doc
+    let files ← buildManualPreviewDataFiles impls doc (model := model)
     for suffix in #["external", "inline"] do
       let text := s!"policy.{policyName}.{suffix}"
       let some entry := files.manifest.previews.find? (fun entry =>

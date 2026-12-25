@@ -126,9 +126,9 @@ private partial def freshSlidesSmokeRoot : IO System.FilePath := do
   else
     pure root
 
-private def buildPreviewDataFor
+private def buildPreviewDataFor (model : RenderModel)
     (doc : Doc.VersoDoc Genre.Manual) : IO Informal.PreviewManifest.Files :=
-  buildManualPreviewDataFiles manualImpls doc
+  buildManualPreviewDataFiles manualImpls doc (model := model)
 
 private def writeSlidesPreviewDataFiles
     (root : System.FilePath)
@@ -138,8 +138,8 @@ private def writeSlidesPreviewDataFiles
 
 -- A deck owns its whole marked folder. Refuse even an empty unmarked folder.
 -- On a rebuild remove all added paths, without following a link to outside data.
-#eval show IO Unit from do
-  let files ← buildPreviewDataFor leanCodeLinkPreviewDoc
+#eval withCapturedModel fun model => do
+  let files ← buildPreviewDataFor model leanCodeLinkPreviewDoc
   let root ← freshSlidesSmokeRoot
   let manifestPath ← writeSlidesPreviewDataFiles root files
   let deck := root / "slides"
@@ -173,9 +173,8 @@ private def writeSlidesPreviewDataFiles
 -- and drops them when the site genuinely has no store of that kind.
 /-- info: true -/
 #guard_msgs in
-#eval
-  show IO Bool from do
-    let files ← buildPreviewDataFor leanCodeLinkPreviewDoc
+#eval withCapturedModel fun model => do
+    let files ← buildPreviewDataFor model leanCodeLinkPreviewDoc
     let root ← freshSlidesSmokeRoot
     let outDir := root / "slides"
     let manifestPath ← writeSlidesPreviewDataFiles root files
@@ -198,7 +197,7 @@ private def writeSlidesPreviewDataFiles
       catch error => pure (hasSubstr error.toString "not a plain directory")
     let kept := (← deckChunks.allM (·.pathExists)) &&
       (← IO.FS.readFile (outDir / "index.html")) == "previous deck"
-    let prose ← buildPreviewDataFor slideGraftSourceDoc
+    let prose ← buildPreviewDataFor model slideGraftSourceDoc
     let newManifest ← writeSlidesPreviewDataFiles (root / "prose") prose
     let rc ← Informal.Slides.slidesMainWithBlueprintPreviews
       { outputDir := outDir } (previewManifest? := some newManifest)
@@ -355,9 +354,8 @@ private def writeSlidesPreviewDataFiles
 
 /-- info: true -/
 #guard_msgs in
-#eval
-  show IO Bool from do
-    let files ← buildPreviewDataFor leanCodeLinkPreviewDoc
+#eval withCapturedModel fun model => do
+    let files ← buildPreviewDataFor model leanCodeLinkPreviewDoc
     let file := files.manifest
     let cache := files.htmlCache
     let blockKey := Informal.PreviewCache.statementKey (Lean.Name.mkSimple "def:code.preview")
@@ -391,9 +389,8 @@ private def writeSlidesPreviewDataFiles
 
 /-- info: true -/
 #guard_msgs in
-#eval
-  show IO Bool from do
-    let files ← buildPreviewDataFor usedByPreviewDoc
+#eval withCapturedModel fun model => do
+    let files ← buildPreviewDataFor model usedByPreviewDoc
     let cache := files.htmlCache
     let some owner := files.manifest.findEntry?
         (Informal.PreviewCache.statementKey (Lean.Name.mkSimple "def:used.target"))
@@ -418,9 +415,8 @@ private def writeSlidesPreviewDataFiles
 
 /-- info: true -/
 #guard_msgs in
-#eval
-  show IO Bool from do
-    let files ← buildPreviewDataFor usedByPreviewDoc
+#eval withCapturedModel fun model => do
+    let files ← buildPreviewDataFor model usedByPreviewDoc
     let file := files.manifest
     let blockKey := Informal.PreviewCache.statementKey (Lean.Name.mkSimple "def:used.target")
     let some owner := files.manifest.findEntry?
@@ -439,9 +435,8 @@ private def writeSlidesPreviewDataFiles
 
 /-- info: true -/
 #guard_msgs in
-#eval
-  show IO Bool from do
-    let files ← buildPreviewDataFor leanCodeLinkPreviewDoc
+#eval withCapturedModel fun model => do
+    let files ← buildPreviewDataFor model leanCodeLinkPreviewDoc
     let key := Informal.PreviewCache.statementKey (Lean.Name.mkSimple "def:code.preview")
     let ctx ← Informal.Graft.RenderContext.ofFiles files
     let renderedHtml ← Informal.Slides.renderBlueprintSlideNode ctx
@@ -458,9 +453,8 @@ private def writeSlidesPreviewDataFiles
 
 /-- info: true -/
 #guard_msgs in
-#eval
-  show IO Bool from do
-    let files ← buildPreviewDataFor slideMetadataPanelDoc
+#eval withCapturedModel fun model => do
+    let files ← buildPreviewDataFor model slideMetadataPanelDoc
     let key := Informal.PreviewCache.statementKey (Lean.Name.mkSimple "def:slide.meta.panel")
     let ctx ← Informal.Graft.RenderContext.ofFiles files
     let renderedHtml ← Informal.Slides.renderBlueprintSlideNode ctx
@@ -479,9 +473,8 @@ private def writeSlidesPreviewDataFiles
 -- assessment: a proved block and an unfinished one must not share a mark.
 /-- info: true -/
 #guard_msgs in
-#eval
-  show IO Bool from do
-    let files ← buildPreviewDataFor slideRelationStatusDoc
+#eval withCapturedModel fun model => do
+    let files ← buildPreviewDataFor model slideRelationStatusDoc
     let key := Informal.PreviewCache.statementKey (Lean.Name.mkSimple "thm:slide.status.user")
     let ctx ← Informal.Graft.RenderContext.ofFiles files
     let renderedHtml ← Informal.Slides.renderBlueprintSlideNode ctx
@@ -514,9 +507,8 @@ private def writeSlidesPreviewDataFiles
 
 /-- info: true -/
 #guard_msgs in
-#eval
-  show IO Bool from do
-    let files ← buildPreviewDataFor groupPreviewDoc
+#eval withCapturedModel fun model => do
+    let files ← buildPreviewDataFor model groupPreviewDoc
     let file := files.manifest
     let key := Informal.PreviewCache.statementKey (Lean.Name.mkSimple "def:group.target")
     let some entry := file.previews.find? (fun entry => entry.key == key)
@@ -560,9 +552,8 @@ private def writeSlidesPreviewDataFiles
 
 /-- info: true -/
 #guard_msgs in
-#eval
-  show IO Bool from do
-    let files ← buildPreviewDataFor missingGroupPreviewDoc
+#eval withCapturedModel fun model => do
+    let files ← buildPreviewDataFor model missingGroupPreviewDoc
     let file := files.manifest
     let key := Informal.PreviewCache.statementKey (Lean.Name.mkSimple "def:group.missing.target")
     let some entry := file.previews.find? (fun entry => entry.key == key)
@@ -584,9 +575,8 @@ private def writeSlidesPreviewDataFiles
 
 /-- info: true -/
 #guard_msgs in
-#eval
-  show IO Bool from do
-    let files ← buildPreviewDataFor leanCodeLinkPreviewDoc
+#eval withCapturedModel fun model => do
+    let files ← buildPreviewDataFor model leanCodeLinkPreviewDoc
     let root ← freshSlidesSmokeRoot
     let outDir := root / "slides"
     let manifestPath ← writeSlidesPreviewDataFiles root files
@@ -623,9 +613,8 @@ private def writeSlidesPreviewDataFiles
 
 /-- info: true -/
 #guard_msgs in
-#eval
-  show IO Bool from do
-    let files ← buildPreviewDataFor slideGraftSourceDoc
+#eval withCapturedModel fun model => do
+    let files ← buildPreviewDataFor model slideGraftSourceDoc
     let root ← freshSlidesSmokeRoot
     let outDir := root / "slides"
     let manifestPath ← writeSlidesPreviewDataFiles root files
@@ -653,10 +642,8 @@ private def writeSlidesPreviewDataFiles
 -- `<` escaped as `\u003c` so a prelude cannot terminate the inline `<script>` tag.
 /-- info: true -/
 #guard_msgs in
-#eval
-  show IO Bool from do
+#eval withCapturedModel fun model => do
     let customPrelude := "\\def\\slidemacro{SlideRendered}</script><script>"
-    let model : RenderModel := blueprint_render_model%
     let files ← buildManualPreviewDataFiles manualImpls slideGraftSourceDoc
       (model := { model with projectTexPreludeChunks := #[customPrelude] })
     let root ← freshSlidesSmokeRoot

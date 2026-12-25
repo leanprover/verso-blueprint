@@ -14,8 +14,9 @@ open Verso.VersoBlueprintTests.BlueprintSummaryLinks.Shared
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let out ← renderManualDocHtmlString manualImpls externalSummaryLinksDoc
+  show Lean.Elab.Term.TermElabM Bool from do
+    let model ← Informal.captureRenderModel
+    let out ← renderManualDocHtmlString manualImpls externalSummaryLinksDoc (model := model)
     pure (
       hasSubstr out "class=\"bp_summary_decl_list\"" &&
       hasSubstr out "class=\"bp_inline_preview_ref\" data-bp-preview-id=\"bp-lean-code-Informal-002ELeanCodePreview-002ENat-002Eadd\"" &&

@@ -168,6 +168,20 @@ elab "default_formalization_model%" : term =>
   Lean.withOptions (·.erase `verso.blueprint.policies) do
     Lean.Elab.Term.elabTerm (← `(blueprint_render_model%)) none
 
+/-- Capture a typed `RenderModel` using the implicit formalization policy despite
+the test library's empty policy option. -/
+def captureDefaultFormalizationModel : Lean.Elab.Term.TermElabM Informal.RenderModel :=
+  Lean.withOptions (·.erase `verso.blueprint.policies) Informal.captureRenderModel
+
+/-- Capture a typed `RenderModel` at the call site and run an `IO` test body with it. -/
+def withCapturedModel (k : Informal.RenderModel → IO α) : Lean.Elab.Term.TermElabM α := do
+  liftM (k (← Informal.captureRenderModel))
+
+/-- Capture a typed `RenderModel` under the implicit formalization policy and run an `IO`
+test body with it. -/
+def withDefaultFormalizationModel (k : Informal.RenderModel → IO α) : Lean.Elab.Term.TermElabM α := do
+  liftM (k (← captureDefaultFormalizationModel))
+
 def renderManualBlocksHtml (impls : ExtensionImpls)
     (blocks : Array (Doc.Block Genre.Manual))
     (model : Informal.RenderModel) : IO Output.Html := do
