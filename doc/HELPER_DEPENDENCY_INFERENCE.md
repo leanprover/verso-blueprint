@@ -42,7 +42,7 @@ a filter on the result, not an instruction to expand that tagged declaration.
 | Precedence | Preserve references on both axes when both apply. Apply additions and exclusions on their own axis. The merged relationship display prefers authored metadata on that axis. |
 | Status | Do not collect axioms as graph nodes or replace existing status analysis. |
 | Recursion | Iterative worklist, per-walk visited names, reserved root, and regular Lean interruption checks. |
-| Caching | Each walk keeps a local visited set. The extension stores no derived edges or invalidation index. Consumers with a snapshot reuse its selected uses. |
+| Caching | Within one inventory resolution, expanding walks share only the names of helpers proved to reach no association. The extension stores no derived edges or invalidation index. Consumers with a snapshot reuse its selected uses. |
 
 For Lean callers, `Environment.informalExt.getState` supplies authoring inputs.
 Use `Environment.getNodeInventory?` for one label or `Environment.resolvedState`
@@ -51,6 +51,14 @@ them with `liftCoreM`. Call `Environment.resolveInventory.run` to handle a
 structured diagnostic directly. Pass a resolved inventory to
 `Realizations.Capture.Raw.ofState`. The capture pipeline rejects pending
 inference inputs to prevent silently dropping dependencies.
+
+`DependencyAnalysis.makeResolver` binds the lookup to one Lean environment and
+one set of associations. A walk cuts off at the root and at labelled declarations.
+It records every parent, including both arms of a diamond, then follows those
+edges backwards from each cutoff. Only the remaining names are known to reach
+no label. A direct-only walk cannot establish this fact. A fresh inventory or
+standalone read starts with an empty set, so later registrations take effect
+without invalidation.
 
 When the same theorem occurs in both the
 type and proof of a declaration, both walks reach it and the two uses select
@@ -90,6 +98,10 @@ nested section/namespace scopes, command-local and document-local overrides,
 import isolation, independent inference activation, direct-only inductive roots,
 and manifest projections for default, disabled, and explicitly enabled expansion
 across the three authoring setups.
+
+`BlueprintAutoDeps.SharedHelpers` checks a constructor cycle back to the root,
+both arms of a diamond, direct-only and expanding walks in the same resolution,
+and new associations between consecutive resolutions.
 
 The end-user contract and migration guidance live in the
 [Manual](guides/lean-integration.md#automatic-dependency-inference).
