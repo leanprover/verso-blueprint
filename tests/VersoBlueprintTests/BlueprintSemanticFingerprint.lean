@@ -613,7 +613,7 @@ private unsafe def withExportedPrivateProvider (action : CoreM Unit) : CoreM Uni
           projected.sourceDiagnostics.nodes.any (fun (label, issue) =>
             label == node && issue.subject == hiddenName.toString && issue.code == "semantic-context-unavailable") do
         throwError "Rendering omitted a hidden imported dependency diagnostic"
-      return mkConst ``Unit.unit
+      return ({} : Informal.RenderModel)
     pure ()
   let session ← Semantic.newSession
   let .ok _ ← session.context project #[warmBase] .implementation

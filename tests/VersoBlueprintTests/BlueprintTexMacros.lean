@@ -117,7 +117,8 @@ def widgetPreviewDocBlueprint : Informal.BlueprintDocument := .capture widgetPre
     let label := Name.mkSimple "widget_preview"
     let some selection := PreviewSource.capturedSelection? (← getEnv) label snapshot
       | return false
-    let previewHtml := (← PreviewSource.renderSelectionHtml (some selection) (some snapshot)).render
+    let model ← Informal.captureRenderModel
+    let previewHtml := (← renderManualSelectionHtml extension_impls% (some selection) model).render
     let assessment := snapshot.assessmentFor label
     pure (
       selection.facet == .statement &&
@@ -327,13 +328,13 @@ checkRawMathInput(root => renderBlueprintMath(root, {
   let .ok snapshot ← Informal.Realizations.Assessment.run
     | throwError "Capture failed for TeX macro preview tests"
   let env ← getEnv
+  let model := widgetPreviewDocBlueprint.model
   let renderLabel (name : String) := do
     let sel? := PreviewSource.capturedSelection? env (Name.mkSimple name) snapshot
-    return (← PreviewSource.renderSelectionHtml sel? (some snapshot)).render
+    return (← renderManualSelectionHtml extension_impls% sel? model).render
   let imageHtml ← renderLabel "widget_image"
   let rowHtml ← renderLabel "widget_row"
   let markdownHtml ← renderLabel "widget_markdown"
-  let model := widgetPreviewDocBlueprint.model
   let (chapterHtml, state) ← renderManualDocHtmlStringAndState extension_impls% chapterA (model := model)
   let previewFiles ← PreviewManifest.buildPreviewDataFiles extension_impls%
     (fun msg => throw <| IO.userError msg) (PreviewManifest.PreparedPreviewState.prepare state)

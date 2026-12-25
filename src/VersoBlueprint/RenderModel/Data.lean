@@ -11,7 +11,7 @@ public import VersoBlueprint.Commands.Summary.Sections
 public import VersoBlueprint.ExternalRefSnapshot.Data
 public import VersoBlueprint.Informal.OpenWork
 public import VersoBlueprint.Math.Data
-public import VersoBlueprint.Realizations.Assessment
+public import VersoBlueprint.Realizations.Elaboration
 public import VersoBlueprint.TraversalIndex
 
 public section

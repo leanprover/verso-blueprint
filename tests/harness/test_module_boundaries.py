@@ -166,6 +166,25 @@ class ModuleBoundaryTests(unittest.TestCase):
             "project_template/ProjectTemplateMain.lean must stay non-module for capture visibility",
         )
 
+    def test_elab_projection_only_called_by_assessment(self) -> None:
+        allowed = {
+            "src/VersoBlueprint/Realizations/Capture.lean",
+            "src/VersoBlueprint/Realizations/Assessment.lean",
+        }
+        violations: list[str] = []
+        for root in (SRC_ROOT, REPO_ROOT / "tests"):
+            for path in sorted(root.rglob("*.lean")):
+                rel = path.relative_to(REPO_ROOT).as_posix()
+                if rel in allowed:
+                    continue
+                if re.search(r"\belabProjection\b", path.read_text(encoding="utf-8")):
+                    violations.append(rel)
+        self.assertEqual(
+            violations,
+            [],
+            f"`elabProjection` may only be referenced by Assessment: {violations}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

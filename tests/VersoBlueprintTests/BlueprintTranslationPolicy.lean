@@ -581,7 +581,7 @@ run_cmd liftTermElabM do
         let some #[row] := evidence projected | throwError "Missing selected review"
         verify (row.current == (old == binding) && (row.current || row.mismatch == DiagnosticCode.staleContent))
           "The published review did not follow the selected body"
-      return mkConst ``Unit.unit
+      return ({} : Informal.RenderModel)
     return binding
   withOptions (·.set `verso.blueprint.policies (toJson #[policy]).compress) do
     let original ← evaluate 1 none

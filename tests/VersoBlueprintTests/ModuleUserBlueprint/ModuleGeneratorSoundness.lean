@@ -48,12 +48,36 @@ open Verso.VersoBlueprintTests.ModuleUserBlueprint.Formalization
     axiomStatus?.any (·.isAxiomLike) &&
     inlineSorryPreservesDirect
 
--- `blueprint_render_model%` must fail loudly inside a `module` file rather than
--- silently capturing exported-only unverified statuses.
+-- `blueprint_render_model%`, `captureRenderModel`, and `RenderModel.ofSnapshot`
+-- (both directly and through `Assessment.elabRender`) must fail loudly inside a
+-- `module` file rather than silently capturing exported-only unverified statuses.
 /--
-error: `blueprint_render_model%` cannot capture from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Keep the Blueprint generator entry point (e.g. `*Main.lean`) non-module (omit `module`); see `doc/GETTING_STARTED.md`.
+error: Blueprint capture cannot run from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Keep the Blueprint generator entry point (e.g. `*Main.lean`) non-module (omit `module`); see `doc/GETTING_STARTED.md`.
 -/
 #guard_msgs in
 #check (blueprint_render_model% : Informal.RenderModel)
+
+/--
+error: Blueprint capture cannot run from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Keep the Blueprint generator entry point (e.g. `*Main.lean`) non-module (omit `module`); see `doc/GETTING_STARTED.md`.
+-/
+#guard_msgs in
+#eval show TermElabM Unit from do
+  discard Informal.captureRenderModel
+
+/--
+error: Blueprint capture cannot run from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Keep the Blueprint generator entry point (e.g. `*Main.lean`) non-module (omit `module`); see `doc/GETTING_STARTED.md`.
+-/
+#guard_msgs in
+#eval show TermElabM Unit from do
+  discard <| Informal.Realizations.Assessment.elabRender Informal.RenderModel.ofSnapshot
+
+/--
+error: Blueprint capture cannot run from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Keep the Blueprint generator entry point (e.g. `*Main.lean`) non-module (omit `module`); see `doc/GETTING_STARTED.md`.
+-/
+#guard_msgs in
+#eval show TermElabM Unit from do
+  let .ok snapshot ← Informal.Realizations.Assessment.run
+    | throwError "unexpected assessment failure"
+  discard <| Informal.RenderModel.ofSnapshot snapshot
 
 end

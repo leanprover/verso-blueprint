@@ -13,15 +13,7 @@ public import VersoBlueprint.Data
 public import VersoBlueprint.Docstring.Manual
 public import VersoBlueprint.Environment
 public import VersoBlueprint.PreviewCache
-public import VersoBlueprint.PreviewRender
-public meta import VersoBlueprint.ExternalRefSnapshot
-public meta import VersoBlueprint.Graph
-public meta import VersoBlueprint.Macros.Data
-public meta import VersoBlueprint.PreviewRender
-public meta import VersoBlueprint.Realizations.Snapshot
-public meta import VersoBlueprint.TraversalIndex
 public import VersoBlueprint.Lib.PreviewKey
-public import VersoBlueprint.Resolve
 public import VersoBlueprint.TraversalIndex
 
 public section
@@ -145,98 +137,5 @@ def capturedSelection? (env : Environment) (label : Name)
     Option Selection :=
   selection? env label facet? fun source =>
     (snapshot.verifiedDocstringBlocks? source.selectedDocumentKey).map (·.blocks)
-
-end Informal.PreviewSource
-
-end
-
-public meta section
-
-namespace Informal
-
-open Verso
-open Verso.Genre (Manual)
-
-private unsafe def getExtensionImpls : Lean.Elab.Term.TermElabM Verso.Genre.Manual.ExtensionImpls := do
-  let tyExpr ← Lean.Elab.Term.elabType (← `(Verso.Genre.Manual.ExtensionImpls))
-  let implExpr ← Lean.Elab.Term.elabTermAndSynthesize (← `(extension_impls%)) (some tyExpr)
-  Lean.Meta.evalExpr Verso.Genre.Manual.ExtensionImpls tyExpr implExpr
-
-private unsafe def renderPreviewBlocksHtmlUsingCaptureUnsafe
-    (blocks : Array (Verso.Doc.Block Verso.Genre.Manual))
-    (snapshot? : Option Realizations.Assessment.Snapshot) :
-    Lean.Elab.Term.TermElabM Verso.Output.Html := do
-  let impls ← getExtensionImpls
-  let env ← Lean.getEnv
-  let state ← if snapshot?.isSome then
-      pure (Informal.Environment.informalExt.getState env)
-    else
-      liftM Informal.Environment.resolvedState
-  let assessments := (snapshot?.map (·.assessmentMap)).getD {}
-  let projectOpts ← Lean.getOptions
-  let root ← workspaceRoot
-  let nodes ← (TraversalIndex.Nodes.capture state snapshot? assessments.get?).mapM fun node => do
-    let externalRefs ← liftM <| node.externalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
-    let proofExternalRefs ← liftM <| node.proofExternalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
-    pure { node with externalRefs, proofExternalRefs }
-  let docstringBlocks := (snapshot?.map (·.renderDocstringBlocks)).getD {}
-  let externalDeclSnippets ← checkedExternalDeclSnippetStore (state.inventory.toArray.map (·.2))
-  let projectPreludeChunks := Macros.texPreludeChunksOfEnv env
-  let impls := TraversalIndex.withInitializer impls fun traverseState =>
-    TraversalIndex.installRenderSources traverseState nodes docstringBlocks
-      projectPreludeChunks externalDeclSnippets
-  monadLift <| do
-    let (rendered, traversal) ← traverseManualBlocks blocks impls discardRenderError
-    -- Graph blocks register during traversal, including graphs introduced by grafts.
-    -- Every graph, including a selection, is resolved against the project model.
-    let needsGraph := (TraversalIndex.Graphs.entries traversal).any (·.isOk)
-    let traversal := match snapshot?, needsGraph with
-      | some snapshot, true =>
-        let roots := snapshot.registry.nodes.map Realizations.Node.label
-        let graph := Graph.buildModel snapshot roots (groupTitles := state.groups.toArray)
-          (assessmentFor := fun label =>
-            match assessments.get? label with
-            | some assessment => assessment
-            | none => snapshot.assessmentFor label)
-        TraversalIndex.RenderOverviews.saveData traversal `graph graph
-      | _, _ => traversal
-    renderManualBlocksHtmlWithState rendered impls traversal
-
-@[implemented_by renderPreviewBlocksHtmlUsingCaptureUnsafe]
-private opaque renderPreviewBlocksHtmlUsingCapture
-    (blocks : Array (Verso.Doc.Block Verso.Genre.Manual))
-    (snapshot? : Option Realizations.Assessment.Snapshot) :
-    Lean.Elab.Term.TermElabM Verso.Output.Html
-
-/-- Source-only producer previews do not capture or infer validation. -/
-def renderPreviewBlocksHtml
-    (blocks : Array (Verso.Doc.Block Verso.Genre.Manual)) : Lean.Elab.Term.TermElabM Verso.Output.Html :=
-  renderPreviewBlocksHtmlUsingCapture blocks none
-
-/-- Render a producer preview from an already-captured assessment snapshot. -/
-def renderPreviewBlocksHtmlWithSnapshot
-    (blocks : Array (Verso.Doc.Block Verso.Genre.Manual))
-    (snapshot : Realizations.Assessment.Snapshot) : Lean.Elab.Term.TermElabM Verso.Output.Html :=
-  renderPreviewBlocksHtmlUsingCapture blocks (some snapshot)
-
-end Informal
-
-namespace Informal.PreviewSource
-
-open Lean
-
-def renderBlocksHtml (blocks? : Option (Array ManualBlock))
-    (snapshot? : Option Realizations.Assessment.Snapshot := none) :
-    Lean.Elab.Term.TermElabM Verso.Output.Html := do
-  let some blocks := blocks? | return .empty
-  if blocks.isEmpty then return .empty
-  match snapshot? with
-  | none => Informal.renderPreviewBlocksHtml blocks
-  | some snapshot => Informal.renderPreviewBlocksHtmlWithSnapshot blocks snapshot
-
-def renderSelectionHtml (selection? : Option Selection)
-    (snapshot? : Option Realizations.Assessment.Snapshot := none) :
-    Lean.Elab.Term.TermElabM Verso.Output.Html :=
-  renderBlocksHtml (selection?.map (·.blocks)) snapshot?
 
 end Informal.PreviewSource
