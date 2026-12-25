@@ -182,7 +182,7 @@ def bindTemplatePreviewRoot
   if (← readTemplateAttr root "keyboard" "") == "true" then
     scope.on root "keydown" fun ev => do
       let some trigger ← ctx.resolveTrigger ev | return ()
-      let some kb ← KeyboardEvent.fromEvent ev | return ()
+      let some kb ← ev.as? KeyboardEvent | return ()
       let key ← JsValue.toString (← kb.getKey)
       unless key == "ArrowDown" || (key == "Enter" && (← getAttr trigger "role") == "button") do return ()
       if ← isHidden panel then ctx.showTrigger trigger

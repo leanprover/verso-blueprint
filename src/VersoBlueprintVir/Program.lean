@@ -48,7 +48,7 @@ public def VersoBlueprint.PageUi.createPreviewPanel
     (parent : @& Lean.Vir.Js.Any)
     (append : Bool) :
     Lean.Vir.Browser.DomM Lean.Vir.Browser.Element := do
-  let parent? ← Lean.Vir.Browser.Element.fromAny parent
+  let parent? ← Js.cast? (target := Lean.Vir.Browser.Element) parent
   VersoBlueprint.Vir.PageUi.createPreviewPanel id roleClass eyebrowText closeLabel mode placement parent? append
 
 /-- Compute and apply anchored panel placement directly in `DomM`. -/
@@ -101,11 +101,11 @@ public def VersoBlueprint.PageUi.mountPage
     Lean.Vir.Browser.DomM Lean.Vir.Js.Object := do
   let ctrl ← VersoBlueprint.Vir.PageUi.mountPageController bridge
   let hideAllFn ← VersoBlueprint.Vir.PageUi.domFn1Void fun rootVal => do
-    ctrl.hideAllPopups (← Lean.Vir.Browser.Element.fromAny rootVal)
+    ctrl.hideAllPopups (← Js.cast? (target := Lean.Vir.Browser.Element) rootVal)
   let refreshTemplatesFn ← VersoBlueprint.Vir.PageUi.domFn1Void fun rootVal => do
-    let _ ← ctrl.refreshTemplates (← Lean.Vir.Browser.Element.fromAny rootVal)
+    let _ ← ctrl.refreshTemplates (← Js.cast? (target := Lean.Vir.Browser.Element) rootVal)
   let placeFn ← VersoBlueprint.Vir.PageUi.domFn3 fun panelVal anchorVal optsVal => do
-    let some panel ← Lean.Vir.Browser.Element.fromAny panelVal
+    let some panel ← Js.cast? (target := Lean.Vir.Browser.Element) panelVal
       | return ← VersoBlueprint.Vir.PageUi.jsNull
     let (opts, boundary?) ← VersoBlueprint.Vir.PageUi.readPlacementOptions optsVal
     match ← ctrl.tracker.placeAnchoredPanel panel anchorVal opts boundary? with

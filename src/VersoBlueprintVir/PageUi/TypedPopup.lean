@@ -213,7 +213,7 @@ private def withPreviewHydrators (bridge : HostBridge) (isCurrent : DomM Bool)
     DomM (Lean.Vir.React.ReactM Lean.Vir.React.Node) := do
   let onCommit ← domFn1Void fun (element : Js.Any) => do
     -- React passes `null` when it detaches the element.
-    if let some element ← Element.fromAny element then
+    if let some element ← Js.cast? (target := Element) element then
       -- React can commit after the user has selected another preview.
       if !(← isCurrent) then return ()
       bridge.hydrate.callVoid element (← jsNull)

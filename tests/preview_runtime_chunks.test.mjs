@@ -133,6 +133,19 @@ test("createChunkCache deduplicates in-flight fetches, reports LRU eviction, and
   assert.deepEqual(evicted.map((v) => v.handle).sort(), ["H0", "H1", "H2", "H3"]);
 });
 
+test("a decoder throwing an opaque value leaves the chunk retryable", async () => {
+  const cache = createChunkCache({ directory: "snippets" });
+  const loc = { chunkName: "decls-r1.json", revision: "r1", recordKey: "A" };
+  const fetchJson = async () => ({ records: [] });
+  for (const value of [undefined, null, Object.create(null), { get message() { throw Error("getter"); } }]) {
+    const result = await cache.load(loc, { fetchJson, decode() { throw value; } });
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "Unknown error");
+    assert.equal(cache.size(), 0);
+  }
+  assert.equal((await cache.load(loc, { fetchJson, decode: data => data })).ok, true);
+});
+
 test("createChunkCache drops stale pre-clear in-flight loads without decoding or overwriting fresh entries", async () => {
   const cache = createChunkCache({ directory: "snippets", maxEntries: 8 });
   const loc = { chunkName: "decls-race-r1.json", revision: "r1", recordKey: "Race" };

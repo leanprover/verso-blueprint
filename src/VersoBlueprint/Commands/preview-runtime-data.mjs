@@ -1,5 +1,5 @@
 import { dataUrl as coreDataUrl, htmlCacheUrl as coreHtmlCacheUrl, manifestUrl as coreManifestUrl } from "../blueprint-preview-core.mjs";
-import { escapeHtml, previewDebug } from "./preview-runtime-base.mjs";
+import { escapeHtml, failureMessage, previewDebug } from "./preview-runtime-base.mjs";
 import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
 
   function createBlueprintStore(fields) {
@@ -129,7 +129,7 @@ import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
         store.status = {state: "ready", attempts, url, lastError: "", entryCount: map.size};
         return map;
       }).catch(error => {
-        const lastError = error instanceof Error ? error.message : String(error);
+        const lastError = failureMessage(error);
         store.status = {state: "error", attempts, url, lastError, entryCount: 0};
         previewDebug(store.debugLabel, {url, attempts, error: lastError});
         console.error("[bp-preview] " + store.consoleLabel + " load failed", {url, error: lastError});

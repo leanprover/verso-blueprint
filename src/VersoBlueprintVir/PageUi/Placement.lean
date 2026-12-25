@@ -61,7 +61,7 @@ private def placementOrigin (win : @& Window) (panel : @& Element) :
   let computed ← win.getComputedStyle panel
   if (← getStyleProp computed "position") == "fixed" then
     return (zero, zero)
-  let some htmlPanel ← HTMLElement.fromElement panel
+  let some htmlPanel ← panel.as? HTMLElement
     | return (zero, zero)
   match Js.Nullable.toOption (← htmlPanel.getOffsetParent) with
   | none => return (zero, zero)
@@ -77,7 +77,7 @@ private def placementOrigin (win : @& Window) (panel : @& Element) :
 def readAnchorRect (anchor : Js.Any) : DomM (Option Rect) := do
   if !(← jsIsPresent anchor) then
     return none
-  match ← Element.fromAny anchor with
+  match ← Js.cast? (target := Element) anchor with
   | some el => return some (← readElementRect el)
   | none =>
     match ← jsFloatField? anchor "left", ← jsFloatField? anchor "top",
@@ -94,7 +94,7 @@ def computeAndApplyPlacementRect
     (previousSide : String) : DomM (Option PlacementResult) := do
   let some anchorRect ← readAnchorRect anchor
     | return none
-  let some inlineStyleTarget ← ElementCSSInlineStyle.fromElement panel
+  let some inlineStyleTarget ← panel.as? ElementCSSInlineStyle
     | return none
   let style ← inlineStyleTarget.getStyle
   let win ← Window.current
@@ -128,7 +128,7 @@ def computeAndApplyPlacementRect
 
 /-- Clear inline placement styles and size caps from a panel (RAII-safe via `MonadFinally`). -/
 def clearPlacement (panel : @& Element) : DomM Unit := do
-  let some inlineStyleTarget ← ElementCSSInlineStyle.fromElement panel
+  let some inlineStyleTarget ← panel.as? ElementCSSInlineStyle
     | return ()
   let style ← inlineStyleTarget.getStyle
   try
@@ -365,7 +365,7 @@ def bindDismissHandlers (scope : DomScope) (opts : Js.Any)
           if !(← elContains root target) then runClose (toAny ev)
   if bindEscape then
     scope.on doc "keydown" fun ev => do
-      if let some kb ← KeyboardEvent.fromEvent ev then
+      if let some kb ← ev.as? KeyboardEvent then
         if (← JsValue.toString (← kb.getKey)) == "Escape" then
           if ← runIsOpen then runClose (toAny ev)
   return ctrl
@@ -407,7 +407,7 @@ def bindAnchoredPopover (scope : DomScope) (opts : Js.Any) : DomM Js.Any := do
       let rootRect ← readElementRect root
       let triggerRect ← readElementRect trigger
       let (top, right) := anchoredPopoverOffsets rootRect triggerRect offset
-      if let some htmlPanel ← HTMLElement.fromElement panel then
+      if let some htmlPanel ← panel.as? HTMLElement then
         let style ← htmlPanel.getStyle
         setStyleProp style "top" (formatPx top)
         if responsive && rootRect.width <= (720 : Float) then
@@ -544,7 +544,7 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
   jsSet controls "scheduleHide" (← domFn0Void scheduleHide)
   jsSet controls "hide" (← domFn0Void hideNow)
   jsSet controls "showTrigger" (← domFn3Void fun t ev force => do
-    if let some el ← Element.fromAny t then
+    if let some el ← Js.cast? (target := Element) t then
       showTrigger el ev (← jsTruthy force))
   jsSet controls "refresh" (← domFn0Void (pure ()))
   if let some fn := getBehaviorCb? then jsSet controls "behavior" fn
@@ -559,7 +559,7 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
           let (isHover, _) ← readBehavior
           if !isHover then return ()
           let active? ← match getActiveCb? with
-            | some fn => Element.fromAny (← fn.call)
+            | some fn => Js.cast? (target := Element) (← fn.call)
             | none => pure none
           if ← shouldKeepOpen (← eventRelatedTarget? ev) active? (some panel) then return ()
           scheduleHide
@@ -582,7 +582,7 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
           if let some t ← resolveTrig ev then activateTrigger t ev
       if activateOnKeydown then
         scope.on root "keydown" fun ev => do
-          if let some kb ← KeyboardEvent.fromEvent ev then
+          if let some kb ← ev.as? KeyboardEvent then
             let key ← JsValue.toString (← kb.getKey)
             if key == "Enter" || key == " " then
               if let some t ← resolveTrig ev then activateTrigger t ev
@@ -590,7 +590,7 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
   if bindEscape then
     let doc ← Document.current
     scope.on doc "keydown" fun ev => do
-      if let some kb ← KeyboardEvent.fromEvent ev then
+      if let some kb ← ev.as? KeyboardEvent then
         if (← JsValue.toString (← kb.getKey)) == "Escape" then hideNow
 
   scope.addDisposer cancelHide

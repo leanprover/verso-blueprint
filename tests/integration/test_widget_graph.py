@@ -27,6 +27,29 @@ def mount_widget(page):
     page.add_script_tag(content=widget_script())
 
 
+def test_widget_recovers_from_arbitrary_thrown_values(page):
+    mount_widget(page)
+    page.evaluate("""() => {
+        sessionStorage.setItem("vbp.view", "graph");
+        ide.manual = true;
+        ide.failures = [null, undefined, false, 0, "", Object.create(null),
+            { get message() { throw Error("bad getter"); } }, Error("ordinary failure")];
+        ide.graphFailure = ide.failures.shift();
+        return ide.move(22);
+    }""")
+    alert = page.get_by_role("alert")
+    for message in ("Unknown error", "Unknown error", "false", "0", "Unknown error",
+                    "Unknown error", "Unknown error", "ordinary failure"):
+        expect(alert).to_contain_text("Blueprint graph: " + message)
+        page.evaluate("""() => {
+            if (ide.failures.length) ide.graphFailure = ide.failures.shift();
+            else delete ide.graphFailure;
+        }""")
+        alert.get_by_role("button", name="Retry").click()
+    expect(page.locator("#graph")).to_be_visible()
+    expect(alert).to_have_count(0)
+
+
 def test_saved_graph_and_cold_link(page):
     mount_widget(page)
     run = page.evaluate
