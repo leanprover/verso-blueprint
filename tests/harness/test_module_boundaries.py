@@ -132,7 +132,7 @@ class ModuleBoundaryTests(unittest.TestCase):
             "`package VersoBlueprint` must not warn on non-module Blueprint generators",
         )
 
-    def test_project_template_uses_module_system_for_library_and_non_module_generator(self) -> None:
+    def test_project_template_uses_module_system(self) -> None:
         template_root = REPO_ROOT / "project_template"
         template_lakefile = (template_root / "lakefile.lean").read_text(encoding="utf-8")
         self.assertRegex(
@@ -140,11 +140,19 @@ class ModuleBoundaryTests(unittest.TestCase):
             r"`experimental\.module,\s*true",
             "`project_template/lakefile.lean` must enable `experimental.module`",
         )
+        self.assertFalse(
+            (template_root / "ProjectTemplateMain.lean").exists(),
+            "project_template must not keep a legacy ProjectTemplateMain.lean generator",
+        )
+        self.assertTrue(
+            (template_root / "ProjectTemplate" / "Site.lean").is_file(),
+            "project_template must declare ProjectTemplate/Site.lean",
+        )
         non_modules: list[str] = []
         lib_files = [
             path
             for path in sorted(template_root.rglob("*.lean"))
-            if ".lake" not in path.parts and path.name not in ("lakefile.lean", "ProjectTemplateMain.lean")
+            if ".lake" not in path.parts and path.name != "lakefile.lean"
         ]
         self.assertGreater(len(lib_files), 0)
         for path in lib_files:
@@ -154,16 +162,7 @@ class ModuleBoundaryTests(unittest.TestCase):
         self.assertEqual(
             non_modules,
             [],
-            f"All library/chapter Lean files under project_template/ must declare `module`: {non_modules}",
-        )
-        # The standalone generator entry point stays non-module so
-        # `blueprint_render_model%` sees transitive `.olean.private`/`.olean.server`.
-        main_rest = strip_leading_comments(
-            (template_root / "ProjectTemplateMain.lean").read_text(encoding="utf-8")
-        )
-        self.assertIsNone(
-            re.match(r"^module(?:\s|$)", main_rest),
-            "project_template/ProjectTemplateMain.lean must stay non-module for capture visibility",
+            f"All Lean modules under project_template/ must declare `module`: {non_modules}",
         )
 
     def test_elab_projection_only_called_by_assessment(self) -> None:

@@ -15,9 +15,9 @@ private def resolverFor (part : Part Verso.Genre.Manual) : IO VersoRosetta.Sourc
 
 private def requests : IO (Array Request) := do
   let plainResolve ← resolverFor RosettaDocs.plain.toPart
-  let blueprintResolve ← resolverFor RosettaDocs.blueprintDocument.text
+  let blueprintResolve ← resolverFor RosettaDocs.blueprintPart
   let plain ← IO.ofExcept <| VersoRosetta.collect plainResolve RosettaDocs.plain.toPart
-  let blueprint ← IO.ofExcept <| collectRosettaRequests blueprintResolve RosettaDocs.blueprintDocument.text
+  let blueprint ← IO.ofExcept <| collectRosettaRequests blueprintResolve RosettaDocs.blueprintPart
   unless plain == blueprint do throw <| IO.userError "Blueprint changed the compiled analysis requests"
   return plain
 
@@ -57,18 +57,12 @@ private def profiles (root : System.FilePath) (rust rocq : String) : IO (Array C
 private def render (bundlePath output kind : String) : IO UInt32 := do
   let arguments := ["--output", output, "--with-html-single", "--without-html-multi", "--with-tex"]
   match kind with
-  | "blueprint" | "grafted" =>
-    let doc := if kind == "blueprint" then RosettaDocs.blueprintDocument else RosettaDocs.graftedBlueprintDocument
-    Informal.PreviewManifest.blueprintMainWithPreviewData doc.text
-      (arguments ++ ["--rosetta-bundle", bundlePath])
-      (extensionImpls := by exact extension_impls%) (model := doc.model)
-      (rosettaSourceDirs := #["tests"])
   | "plain" =>
     let bundle ← IO.ofExcept (← loadRosettaBundle bundlePath)
     let resolve ← resolverFor RosettaDocs.plain.toPart
     let text ← IO.ofExcept <| VersoRosetta.enrich resolve bundle RosettaDocs.plain.toPart
     manualMain text (extensionImpls := by exact extension_impls%) arguments
-  | _ => throw <| IO.userError "expected plain, blueprint, or grafted"
+  | _ => throw <| IO.userError "expected plain (use `lake exe vbp build --site RosettaDocs` for blueprint/grafted)"
 
 def main (args : List String) : IO UInt32 := do
   match args with
@@ -81,11 +75,6 @@ def main (args : List String) : IO UInt32 := do
     IO.println s!"Analyzed {bundle.requests.size} requests in {bundle.contexts.size} contexts"
     return 0
   | ["render", bundle, output, kind] => render bundle output kind
-  | ["baseline", output] =>
-    let document := RosettaDocs.blueprintDocument
-    Informal.PreviewManifest.blueprintMainWithPreviewData document.text
-      ["--output", output, "--with-html-single", "--without-html-multi", "--with-tex"]
-      (extensionImpls := by exact extension_impls%) (model := document.model)
   | ["check", bundlePath] =>
     let bundle ← IO.ofExcept (← loadRosettaBundle bundlePath)
     let requestPlan ← requests
@@ -102,4 +91,4 @@ def main (args : List String) : IO UInt32 := do
     unless toJson once == toJson twice do throw <| IO.userError "snapshot replay is not idempotent"
     IO.println "Compiled plans agree, snapshot replay matches, and changed source is rejected"
     return 0
-  | _ => throw <| IO.userError "usage: rosetta-docs plan FILE | analyze FILE RUNTIME_ROOT RUST ROCQ | render BUNDLE OUTPUT plain|blueprint|grafted | check BUNDLE | baseline OUTPUT"
+  | _ => throw <| IO.userError "usage: rosetta-docs plan FILE | analyze FILE RUNTIME_ROOT RUST ROCQ | render BUNDLE OUTPUT plain | check BUNDLE"

@@ -6,6 +6,8 @@ Author: Emilio J. Gallego Arias
 
 import VersoBlueprint
 import ReplayFixture.Blueprint
+import ReplayFixture.ForeignPanels
+import ReplayFixture.ForeignOnly
 
 open Lean Rosetta
 open Verso.Genre.Manual
@@ -69,28 +71,28 @@ private def withCppLanguageId (bundle : Bundle) (langId : String) : Bundle :=
     contexts := bundle.contexts.map fun c =>
       if c.key.startsWith "cpp" then { c with languageId := langId } else c }
 
-private def runDoc (doc : Informal.BlueprintDocument) (args : List String) : IO UInt32 :=
-  Informal.PreviewManifest.blueprintMainWithPreviewData doc.text args
+private def runReplayCheck (part : Verso.Doc.Part Verso.Genre.Manual) (args : List String) : IO UInt32 :=
+  Informal.PreviewManifest.blueprintMainWithPreviewData { model := {} } part args
     (extensionImpls := by exact extension_impls%)
-    (config := { emitTeX := true }) (model := doc.model)
+    (config := { emitTeX := true })
     (rosettaPackageSrcDirs := #[("RosettaReplayFixture", ".")])
 
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["fixture-bundle", path] =>
-    IO.FS.writeFile path (toJson (← fixtureBundleFor ReplayFixture.blueprintDocument.text)).compress
+    IO.FS.writeFile path (toJson (← fixtureBundleFor ReplayFixture.blueprintPart)).compress
     return 0
   | ["fixture-bundle", path, srcDir] =>
-    IO.FS.writeFile path (toJson (← fixtureBundleFor ReplayFixture.blueprintDocument.text srcDir)).compress
+    IO.FS.writeFile path (toJson (← fixtureBundleFor ReplayFixture.blueprintPart srcDir)).compress
     return 0
   | ["foreign-panels-plan", path] =>
-    let part := ReplayFixture.foreignPanelsDocument.text
+    let part := ReplayFixture.foreignPanelsPart
     let resolve ← resolveFixtureSources part
     let requests ← IO.ofExcept (collectRosettaRequests resolve part)
     IO.FS.writeFile path (toJson requests).compress
     return 0
   | ["foreign-panels-bundle", path] =>
-    let part := ReplayFixture.foreignPanelsDocument.text
+    let part := ReplayFixture.foreignPanelsPart
     let resolve ← resolveFixtureSources part
     let bundle ← fixtureBundleFor part
     let once ← IO.ofExcept (enrichWithRosetta resolve bundle part)
@@ -109,13 +111,13 @@ def main (args : List String) : IO UInt32 := do
     IO.FS.writeFile path (toJson bundle).compress
     return 0
   | ["foreign-only-bundle", path] =>
-    let part := ReplayFixture.foreignOnlyDocument.text
+    let part := ReplayFixture.foreignOnlyPart
     let resolve ← resolveFixtureSources part
     let bundle ← fixtureBundleFor part
     let _ ← IO.ofExcept (enrichWithRosetta resolve bundle part)
     IO.FS.writeFile path (toJson bundle).compress
     return 0
-  | "foreign-only" :: rest => runDoc ReplayFixture.foreignOnlyDocument rest
-  | "foreign-panels" :: rest => runDoc ReplayFixture.foreignPanelsDocument rest
-  | "grafted" :: rest => runDoc ReplayFixture.graftedBlueprintDocument rest
-  | _ => runDoc ReplayFixture.blueprintDocument args
+  | "foreign-only" :: rest => runReplayCheck ReplayFixture.foreignOnlyPart rest
+  | "foreign-panels" :: rest => runReplayCheck ReplayFixture.foreignPanelsPart rest
+  | "grafted" :: rest => runReplayCheck ReplayFixture.graftedBlueprintPart rest
+  | _ => runReplayCheck ReplayFixture.blueprintPart args

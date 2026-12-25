@@ -20,12 +20,13 @@ MISSING_IMPORT_LAKEFILE = """import Lake
 open Lake DSL
 
 package MissingImportBlueprint
+
+lean_lib MissingImportBlueprint
 """
 
-MISSING_IMPORT_GENERATOR = """import MissingBlueprintDependency
+MISSING_IMPORT_SITE = """import MissingBlueprintDependency
 
-def blueprintMain : IO Unit := pure ()
-def main : IO Unit := blueprintMain
+def MissingImportBlueprint.site : IO Unit := pure ()
 """
 
 MISSING_NEED_LAKEFILE = """import Lake
@@ -38,17 +39,16 @@ input_file missingGeneratorInput where
   text := true
 
 lean_lib MissingInputBlueprint where
-  roots := #[`MissingInputBlueprint]
+  roots := #[`MissingInputBlueprint, `MissingInputBlueprint.Site]
   needs := #[missingGeneratorInput]
 """
 
 MISSING_NEED_MODULE = """def witness : Nat := 1
 """
 
-MISSING_NEED_GENERATOR = """import MissingInputBlueprint
+MISSING_NEED_SITE = """import MissingInputBlueprint
 
-def blueprintMain : IO Unit := pure ()
-def main : IO Unit := blueprintMain
+def MissingInputBlueprint.site : IO Unit := pure ()
 """
 
 
@@ -77,7 +77,9 @@ def write_project(
     (project / "lean-toolchain").write_text(LEAN_TOOLCHAIN, encoding="utf-8")
     (project / "lakefile.lean").write_text(lakefile, encoding="utf-8")
     for path, contents in files.items():
-        (project / path).write_text(contents, encoding="utf-8")
+        target = project / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(contents, encoding="utf-8")
     return project
 
 
@@ -212,41 +214,54 @@ def main() -> int:
         if json.loads(result.stdout).get("apiStability") != "unstable":
             raise SystemExit("selector query did not return the normal JSON protocol")
 
-        # An invalid import reaches Lean, which returns a nonzero process exit code.
+        # An invalid import fails dependency build when preparing the site module.
         missing_import = write_project(
             root,
             "missing-import",
             MISSING_IMPORT_LAKEFILE,
-            {"MissingImportBlueprintMain.lean": MISSING_IMPORT_GENERATOR},
+            {"MissingImportBlueprint/Site.lean": MISSING_IMPORT_SITE},
         )
         assert_build_failure(
             missing_import,
-            expected_protocol="vbp build: generator run failed with exit code 1",
+            expected_protocol="vbp build: site build failed:",
             expected_diagnostic="MissingBlueprintDependency",
         )
 
-        # A missing Lake input fails dependency preparation, so evalLeanFile throws.
+        # A missing Lake input fails dependency preparation when building the site module.
         missing_need = write_project(
             root,
             "missing-need",
             MISSING_NEED_LAKEFILE,
             {
                 "MissingInputBlueprint.lean": MISSING_NEED_MODULE,
-                "MissingInputBlueprintMain.lean": MISSING_NEED_GENERATOR,
+                "MissingInputBlueprint/Site.lean": MISSING_NEED_SITE,
             },
         )
         assert_build_failure(
             missing_need,
-            expected_protocol="vbp build: generator run failed:",
+            expected_protocol="vbp build: site build failed:",
             expected_diagnostic="missing-generator-input.txt",
         )
 
-        # End-to-end post-render failure handoff: if a generator renders a revised
+        # Legacy `*Main.lean` without `<Lib>/Site.lean` gives a clear migration error.
+        legacy_main = write_project(
+            root,
+            "legacy-main",
+            MISSING_IMPORT_LAKEFILE,
+            {"LegacyMain.lean": "def main := blueprintMain\n"},
+        )
+        assert_build_failure(
+            legacy_main,
+            expected_protocol="found legacy Blueprint Main file(s)",
+            expected_diagnostic="Site.lean",
+        )
+
+        # End-to-end post-render failure handoff: if a site renders a revised
         # manual with `blueprintMainWithPreviewData` and then fails in a post-render
-        # step (exit 17), `vbp build` must keep the published tree byte-for-byte
-        # until a subsequent full build exits 0. Also verify
-        # canonical `new-parent/../site` resolution and `TMPDIR`/shadowed-`id` lock
-        # stability.
+        # step (returns 17), `#blueprint_build` exits 1 with `site build failed with exit code 17`
+        # and `vbp build` keeps the published tree byte-for-byte until a subsequent
+        # full build exits 0. Also verify canonical `new-parent/../site` resolution and
+        # `TMPDIR`/shadowed-`id` lock stability.
         if (PACKAGE_ROOT / ".lake" / "packages").is_dir():
             post_fail = root / "post-render-failure"
             post_fail.mkdir()
@@ -255,13 +270,16 @@ def main() -> int:
                 'name = "PostRenderFailureBlueprint"\n'
                 f'packagesDir = {json.dumps(str(PACKAGE_ROOT / ".lake" / "packages"), ensure_ascii=False)}\n'
                 '[[require]]\nname = "VersoBlueprint"\n'
-                f'path = {json.dumps(str(PACKAGE_ROOT), ensure_ascii=False)}\n',
+                f'path = {json.dumps(str(PACKAGE_ROOT), ensure_ascii=False)}\n'
+                '[[lean_lib]]\nname = "PostRender"\n'
+                '[lean_lib.leanOptions]\n'
+                'weak.verso.blueprint.project = "PostRenderFixture"\n'
+                'weak.verso.blueprint.policies = "[{\\"kind\\":\\"formalization\\",\\"sourceOrigin\\":\\"PostRenderFixture\\",\\"sourceFormat\\":\\"verso\\",\\"targetOrigin\\":\\"PostRenderFixture\\",\\"targetFormat\\":\\"lean\\"}]"\n',
                 encoding="utf-8",
             )
-            (post_fail / "PostRenderMain.lean").write_text(
+            (post_fail / "PostRender").mkdir()
+            (post_fail / "PostRender/Site.lean").write_text(
                 "import VersoBlueprint\n"
-                "set_option verso.blueprint.project \"PostRenderFixture\"\n"
-                "set_option verso.blueprint.policies \"[{\\\"kind\\\":\\\"formalization\\\",\\\"sourceOrigin\\\":\\\"PostRenderFixture\\\",\\\"sourceFormat\\\":\\\"verso\\\",\\\"targetOrigin\\\":\\\"PostRenderFixture\\\",\\\"targetFormat\\\":\\\"lean\\\"}]\"\n"
                 "open Verso Genre Manual in\n"
                 "#docs (Manual) docV1 \"Doc V1\" :=\n"
                 ":::::::\n# Old Chapter\nOld body.\n:::::::\n"
@@ -272,8 +290,7 @@ def main() -> int:
                 ":::theorem \"def:showcase.ready\" (uses := \"def:showcase.base\")\nReady theorem.\n:::\n"
                 ":::definition \"plain\"\nPlain definition.\n:::\n"
                 ":::::::\n"
-                "def model : Informal.RenderModel := blueprint_render_model%\n"
-                "def main (args : List String) : IO UInt32 := do\n"
+                "def PostRender.site : Informal.SiteBuild := fun capture args => do\n"
                 "  let mode := (← IO.FS.readFile \"mode.txt\").trimAscii.toString\n"
                 "  let doc := if mode == \"v1\" then docV1.toPart else docV2.toPart\n"
                 "  let cfg : Verso.Genre.Manual.RenderConfig :=\n"
@@ -285,8 +302,8 @@ def main() -> int:
                 "    if mode == \"wrong-dest\" then [\"--output\", \"other-site\"]\n"
                 "    else if mode == \"wrong-case-dest\" then [\"--output\", \"Site\"]\n"
                 "    else args\n"
-                "  let code ← Informal.PreviewManifest.blueprintMainWithPreviewData doc renderArgs\n"
-                "    (by exact extension_impls%) (config := cfg) (model := model)\n"
+                "  let code ← Informal.PreviewManifest.blueprintMainWithPreviewData capture doc renderArgs\n"
+                "    (by exact extension_impls%) (config := cfg)\n"
                 "  if code != 0 then return code\n"
                 # Observe provenance while the staging tree and handoff still exist.
                 '  let status ← IO.Process.run { cmd := "git", args := #["status", "--porcelain"] }\n'
@@ -312,7 +329,7 @@ def main() -> int:
             exclude.parent.mkdir(parents=True, exist_ok=True)
             exclude.write_text(
                 "/.lake/\n/lakefile.toml\n/lean-toolchain\n/lake-manifest.json\n"
-                "/PostRenderMain.lean\n/mode.txt\n/_out/\n/site/\n/single-site/\n",
+                "/PostRender/\n/mode.txt\n/_out/\n/site/\n/single-site/\n",
                 encoding="utf-8",
             )
 
@@ -335,15 +352,20 @@ def main() -> int:
                     capture_output=True,
                 )
                 expected_line = f"git-status={json.dumps(expected_status)}"
-                if result.returncode in (0, 17) and expected_line not in result.stdout.splitlines():
-                    raise SystemExit(f"unexpected generator Git status for {mode}: {result.stdout}")
+                if (result.returncode == 0 or "site build failed with exit code 17" in result.stdout + result.stderr) and expected_line not in result.stdout.splitlines():
+                    raise SystemExit(f"unexpected site Git status for {mode}: {result.stdout}")
                 return result
 
             # First build stages above the ignored, missing _out/ parent.
             # A failed attempt must leave neither output nor its missing parent.
             failed = run_vbp_build("v2-fail-post")
-            if failed.returncode != 17 or (post_fail / "_out").exists() or list(post_fail.glob(".vbp-build-*")):
-                raise SystemExit(f"failed first build left output or failed unexpectedly: {failed.stderr}")
+            if (
+                failed.returncode != 1
+                or "site build failed with exit code 17" not in failed.stdout + failed.stderr
+                or (post_fail / "_out").exists()
+                or list(post_fail.glob(".vbp-build-*"))
+            ):
+                raise SystemExit(f"failed first build left output or failed unexpectedly: {failed.stdout}\n{failed.stderr}")
             for _ in range(2):
                 default = run_vbp_build("v1")
                 if default.returncode or not (post_fail / "_out/site/html-multi/index.html").is_file():
@@ -382,8 +404,8 @@ def main() -> int:
             proof.write_text("def exampleValue := 0\n", encoding="utf-8")
             r2 = run_vbp_build("v2-fail-post", "site", expected_status="?? new-proof.lean\n")
             proof.unlink()
-            if r2.returncode != 17:
-                raise SystemExit(f"expected exit 17 from post-render failure, got {r2.returncode}: {r2.stderr}")
+            if r2.returncode != 1 or "site build failed with exit code 17" not in r2.stdout + r2.stderr:
+                raise SystemExit(f"expected exit 1 with code 17 diagnostic from post-render failure, got {r2.returncode}: {r2.stdout}\n{r2.stderr}")
             if published_files() != previous or list(post_fail.glob(".vbp-build-*")):
                 raise SystemExit("post-render failure changed the published tree or leaked staging files")
             if "custom/added.txt" in r2.stderr:
@@ -452,7 +474,7 @@ def main() -> int:
                 '[[require]]\nname = "VersoBlueprint"\n'
                 f'path = {json.dumps(str(PACKAGE_ROOT), ensure_ascii=False)}\n'
                 '[[lean_lib]]\nname = "ColdLockHelper"\n'
-                '[[lean_exe]]\nname = "blueprint-site"\nroot = "ColdLockMain"\n',
+                '[[lean_lib]]\nname = "ColdLock"\n',
                 encoding="utf-8",
             )
             (cold_lock_project / "ColdLockHelper.lean").write_text(
@@ -468,7 +490,8 @@ def main() -> int:
             )
             # Both a direct renderer and a vbp child can start a second
             # build while the outer writer holds the exclusive Unicode barrier.
-            (cold_lock_project / "ColdLockMain.lean").write_text(
+            (cold_lock_project / "ColdLock").mkdir()
+            (cold_lock_project / "ColdLock/Site.lean").write_text(
                 """import ColdLockHelper
 import VersoBlueprint
 import VersoBlueprint.Slides
@@ -498,21 +521,22 @@ def expectConflict : IO Unit := do
     throw e
   throw <| IO.userError "Nested deck bypassed the site lock"
 
-def main (args : List String) : IO UInt32 := do
-  if args == ["--direct"] then
-    let site ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath "École"
-    discard <| VersoBlueprint.OutputTransaction.run site fun _ => pure do
-      expectConflict
-      return 0
-    -- Independent ASCII outputs can still nest under the shared barrier.
-    let ascii ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath "site"
-    if ascii.toString.toList.all (·.val < 128) then
-      let rc ← VersoBlueprint.OutputTransaction.run ascii fun _ => pure buildDeck
-      if rc != 0 then return rc
-    -- A standalone deck still succeeds after the outer lock is released.
-    return ← buildDeck
+def ColdLock.direct : Informal.SiteBuild := fun _ _ => do
+  let site ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath "École"
+  discard <| VersoBlueprint.OutputTransaction.run site fun _ => pure do
+    expectConflict
+    return 0
+  -- Independent ASCII outputs can still nest under the shared barrier.
+  let ascii ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath "site"
+  if ascii.toString.toList.all (·.val < 128) then
+    let rc ← VersoBlueprint.OutputTransaction.run ascii fun _ => pure buildDeck
+    if rc != 0 then return rc
+  -- A standalone deck still succeeds after the outer lock is released.
+  return ← buildDeck
+
+def ColdLock.site : Informal.SiteBuild := fun capture args => do
   expectConflict
-  Informal.PreviewManifest.blueprintMainWithPreviewData doc.toPart args
+  Informal.PreviewManifest.blueprintMainWithPreviewData capture doc.toPart args
     (by exact extension_impls%) (config := { htmlDepth := 2, emitHtmlSingle := .no, features := {} })
 """,
                 encoding="utf-8",
@@ -524,7 +548,7 @@ def main (args : List String) : IO UInt32 := do
                 check=False,
                 text=True,
                 capture_output=True,
-                timeout=90,
+                timeout=180,
             )
             if (
                 r_cold_lock.returncode != 0
@@ -539,14 +563,20 @@ def main (args : List String) : IO UInt32 := do
                     f"stdout:\n{r_cold_lock.stdout}\nstderr:\n{r_cold_lock.stderr}"
                 )
 
+            direct_wrapper = root / "ColdLockDirect.lean"
+            direct_wrapper.write_text(
+                "import VersoBlueprint.SiteBuild\n"
+                "import ColdLock.Site\n"
+                "#blueprint_build ColdLock.direct\n",
+                encoding="utf-8",
+            )
             direct = subprocess.run(
-                [str(LEAN_LOW_PRIORITY), "lake", "lean", "ColdLockMain.lean",
-                 "--", "--run", "ColdLockMain.lean", "--direct"],
+                [str(LEAN_LOW_PRIORITY), "lake", "lean", str(direct_wrapper)],
                 cwd=cold_lock_project,
                 env=fixture_env(),
                 text=True,
                 capture_output=True,
-                timeout=90,
+                timeout=180,
             )
             if direct.returncode or not (cold_lock_project / "deck/index.html").is_file():
                 raise SystemExit(f"nested deck lock regression: {direct.stdout}\n{direct.stderr}")
@@ -555,6 +585,13 @@ def main (args : List String) : IO UInt32 := do
             # fail promptly with a diagnostic instead of falling back to standalone locking
             # and deadlocking while the parent holds the output lock.
             resolved_site = (post_fail / "site").resolve()
+            handoff_wrapper = root / "PostRenderHandoffWrapper.lean"
+            handoff_wrapper.write_text(
+                "import VersoBlueprint.SiteBuild\n"
+                "import PostRender.Site\n"
+                f"#blueprint_build PostRender.site \"--output\" {json.dumps(str(resolved_site))}\n",
+                encoding="utf-8",
+            )
             parts = [p for p in str(resolved_site).split("/") if p]
             norm_parts = [s.lower() for s in parts]
             lock_key = hashlib.sha256(("/\x00" + "\x00".join(norm_parts)).encode("utf-8")).hexdigest()
@@ -578,10 +615,7 @@ def main (args : List String) : IO UInt32 := do
                         env = fixture_env()
                         env["VBP_ROUTE_HANDOFF_FILE"] = str(handoff_target)
                         res = subprocess.run(
-                            [
-                                str(LEAN_LOW_PRIORITY), "lake", "lean", "PostRenderMain.lean",
-                                "--", "--run", "PostRenderMain.lean", "--output", str(resolved_site),
-                            ],
+                            [str(LEAN_LOW_PRIORITY), "lake", "lean", str(handoff_wrapper)],
                             cwd=post_fail,
                             env=env,
                             check=False,
@@ -598,6 +632,314 @@ def main (args : List String) : IO UInt32 := do
                     if not has_non_ascii:
                         fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
                     fcntl.flock(barrier_fh.fileno(), fcntl.LOCK_UN)
+
+            # Capture-worker cutover contract: library-level leanOptions beat
+            # package-level leanOptions, multi-site ambiguity and --site selection,
+            # pre-capture warning/error/limit locations point to Site.lean (never the
+            # disposable wrapper), wrong site type / unknown name / thrown exception
+            # fail cleanly, `#blueprint_build` refuses to run inside Elab.inServer,
+            # duplicate `<Lib>.Site` across two libraries reports ambiguity, and
+            # rendering runs outside elaboration heartbeats with live streams.
+            worker_proj = root / "capture-worker-contracts"
+            worker_proj.mkdir()
+            (worker_proj / "lean-toolchain").write_text(LEAN_TOOLCHAIN, encoding="utf-8")
+            lib_policy = json.dumps([{
+                "kind": "formalization",
+                "sourceOrigin": "LibProject",
+                "sourceFormat": "verso",
+                "targetOrigin": "LibProject",
+                "targetFormat": "lean",
+            }])
+            (worker_proj / "lakefile.toml").write_text(
+                'name = "CaptureWorkerContracts"\n'
+                f'packagesDir = {json.dumps(str(PACKAGE_ROOT / ".lake" / "packages"), ensure_ascii=False)}\n'
+                '[leanOptions]\n'
+                'weak.verso.blueprint.project = "PkgProject"\n'
+                'weak.verso.blueprint.policies = "[]"\n'
+                'maxHeartbeats = 50000\n'
+                '[[require]]\nname = "VersoBlueprint"\n'
+                f'path = {json.dumps(str(PACKAGE_ROOT), ensure_ascii=False)}\n'
+                '[[lean_lib]]\nname = "LibA"\n'
+                '[lean_lib.leanOptions]\n'
+                'weak.verso.blueprint.project = "LibProject"\n'
+                f'weak.verso.blueprint.policies = {json.dumps(lib_policy)}\n'
+                'maxHeartbeats = 2000\n'
+                '[[lean_lib]]\nname = "LibBadPolicy"\n'
+                '[lean_lib.leanOptions]\n'
+                'weak.verso.blueprint.project = "BadPolicyProject"\n'
+                'weak.verso.blueprint.policies = "{not-json"\n'
+                '[[lean_lib]]\nname = "LibLowBudget"\n'
+                '[lean_lib.leanOptions]\n'
+                'weak.verso.blueprint.project = "LowBudgetProject"\n'
+                'weak.verso.blueprint.policies = "[]"\n'
+                'maxHeartbeats = 1\n',
+                encoding="utf-8",
+            )
+            for subdir in ("LibA", "LibBadPolicy", "LibLowBudget"):
+                (worker_proj / subdir).mkdir()
+            (worker_proj / "LibA/Site.lean").write_text(
+                "import VersoBlueprint\n"
+                "set_option maxHeartbeats 200000\n"
+                "open Verso Genre Manual Informal\n"
+                "#docs (Manual) docA \"Lib A\" :=\n"
+                ":::::::\n"
+                ":::theorem \"liba.thm\"\nA theorem.\n:::\n"
+                ":::::::\n"
+                "def LibA.wrongType : Nat := 42\n"
+                "def LibA.throws : Informal.SiteBuild := fun _ _ =>\n"
+                "  throw <| IO.userError \"intentional site exception\"\n"
+                "def LibA.site : Informal.SiteBuild := fun capture args => do\n"
+                "  IO.println \"LIVE_STDOUT_MARKER\"\n"
+                "  IO.eprintln \"LIVE_STDERR_MARKER\"\n"
+                "  -- Exceed LibA's 2,000-heartbeat budget (2,000,000 raw heartbeats) via real heap\n"
+                "  -- allocations during site execution to prove rendering runs outside elaboration limits.\n"
+                "  let before ← IO.getNumHeartbeats\n"
+                "  let mut xs : List Nat := []\n"
+                "  for i in [:2500000] do\n"
+                "    xs := (i + 1) :: xs\n"
+                "  let after ← IO.getNumHeartbeats\n"
+                "  IO.println s!\"RENDER_HEARTBEATS_DELTA={after - before}\"\n"
+                "  if xs.length != 2500000 then return 1\n"
+                "  Informal.PreviewManifest.blueprintMainWithPreviewData capture docA.toPart args\n"
+                "    (config := { emitHtmlSingle := .no, features := {} })\n",
+                encoding="utf-8",
+            )
+            (worker_proj / "LibBadPolicy/Site.lean").write_text(
+                "import VersoBlueprint\n"
+                "open Verso Genre Manual Informal\n"
+                "#docs (Manual) docBad \"Lib Bad\" :=\n"
+                ":::::::\n"
+                ":::theorem \"libbad.thm\"\nA theorem.\n:::\n"
+                ":::::::\n"
+                "def LibBadPolicy.site : Informal.SiteBuild := fun capture args =>\n"
+                "  Informal.PreviewManifest.blueprintMainWithPreviewData capture docBad.toPart args\n"
+                "    (config := { emitHtmlSingle := .no, features := {} })\n",
+                encoding="utf-8",
+            )
+            (worker_proj / "LibLowBudget/Site.lean").write_text(
+                "import VersoBlueprint\n"
+                "set_option maxHeartbeats 200000\n"
+                "open Verso Genre Manual Informal\n"
+                "#docs (Manual) docLow \"Lib Low Budget\" :=\n"
+                ":::::::\n"
+                ":::theorem \"liblow.thm\" (lean := \"Nat.add_assoc\")\nA theorem.\n:::\n"
+                ":::::::\n"
+                "def LibLowBudget.site : Informal.SiteBuild := fun capture args =>\n"
+                "  Informal.PreviewManifest.blueprintMainWithPreviewData capture docLow.toPart args\n"
+                "    (config := { emitHtmlSingle := .no, features := {} })\n",
+                encoding="utf-8",
+            )
+
+            def run_worker(*args: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [str(LEAN_LOW_PRIORITY), "lake", "env", str(VBP), "build", *args],
+                    cwd=worker_proj,
+                    env=fixture_env(),
+                    check=False,
+                    text=True,
+                    capture_output=True,
+                    timeout=180,
+                )
+
+            # 1. Multiple sites without --site must report ambiguity listing discovered sites.
+            r_ambig = run_worker()
+            if r_ambig.returncode != 1 or "found multiple Blueprint site modules" not in r_ambig.stderr or "LibA.Site" not in r_ambig.stderr:
+                raise SystemExit(f"expected multiple-site ambiguity diagnostic: {r_ambig!r}")
+
+            # 2. Unknown --site fails listing discovered sites.
+            r_unknown = run_worker("--site", "NoSuchSite")
+            if r_unknown.returncode != 1 or "could not resolve Blueprint site 'NoSuchSite'" not in r_unknown.stderr:
+                raise SystemExit(f"expected unknown-site diagnostic: {r_unknown!r}")
+
+            # 3. Library leanOptions beat package leanOptions, live stdout/stderr stream,
+            #    and rendering succeeds even after consuming real heap heartbeats.
+            r_liba = run_worker("--site", "LibA", "--output", "out-a")
+            if (
+                r_liba.returncode != 0
+                or "LIVE_STDOUT_MARKER" not in r_liba.stdout
+                or "LIVE_STDERR_MARKER" not in r_liba.stderr
+            ):
+                raise SystemExit(f"LibA build failed or missed live streams: {r_liba!r}")
+            hb_lines = [l for l in r_liba.stdout.splitlines() if l.startswith("RENDER_HEARTBEATS_DELTA=")]
+            if not hb_lines or int(hb_lines[0].split("=", 1)[1]) <= 2_000_000:
+                raise SystemExit(f"LibA site did not exceed its 2000-heartbeat budget during render: {r_liba.stdout!r}")
+            manifest_a = json.loads((worker_proj / "out-a/html-multi/-verso-data/blueprint-manifest.json").read_text())
+            actions_a = manifest_a.get("frontier", {}).get("actions", [])
+            if not any(
+                a.get("action", {}).get("createTarget", {}).get("target", {}).get("origin") == "LibProject"
+                for a in actions_a
+            ):
+                raise SystemExit(f"library leanOptions did not override package leanOptions: {actions_a!r}")
+
+            # 4. Wrong site type and unknown declaration both point at Site.lean, never the wrapper.
+            r_wrong_type = run_worker("--site", "LibA.Site:LibA.wrongType", "--output", "out-wrong")
+            wrong_out = r_wrong_type.stdout + r_wrong_type.stderr
+            if (
+                r_wrong_type.returncode != 1
+                or "Informal.SiteBuild" not in wrong_out
+                or "LibA/Site.lean" not in wrong_out
+                or "VbpBuildWrapper.lean" in wrong_out
+                or (worker_proj / "out-wrong").exists()
+            ):
+                raise SystemExit(f"wrong site type diagnostic leaked wrapper or missed Site.lean: {r_wrong_type!r}")
+
+            r_unknown_decl = run_worker("--site", "LibA.Site:LibA.nope", "--output", "out-nope")
+            nope_out = r_unknown_decl.stdout + r_unknown_decl.stderr
+            if (
+                r_unknown_decl.returncode != 1
+                or "LibA/Site.lean" not in nope_out
+                or "VbpBuildWrapper.lean" in nope_out
+                or (worker_proj / "out-nope").exists()
+            ):
+                raise SystemExit(f"unknown site decl diagnostic leaked wrapper or missed Site.lean: {r_unknown_decl!r}")
+
+            # 5. Thrown exception fails cleanly without publishing output.
+            r_throws = run_worker("--site", "LibA.Site:LibA.throws", "--output", "out-throws")
+            throws_out = r_throws.stdout + r_throws.stderr
+            if (
+                r_throws.returncode != 1
+                or "intentional site exception" not in throws_out
+                or "LibA/Site.lean" not in throws_out
+                or "VbpBuildWrapper.lean" in throws_out
+                or (worker_proj / "out-throws").exists()
+            ):
+                raise SystemExit(f"thrown site exception did not fail cleanly: {r_throws!r}")
+
+            # 6. Pre-capture malformed policy error points to LibBadPolicy/Site.lean, not wrapper.
+            r_bad_pol = run_worker("--site", "LibBadPolicy", "--output", "out-bad-pol")
+            bad_out = r_bad_pol.stdout + r_bad_pol.stderr
+            if (
+                r_bad_pol.returncode != 1
+                or "LibBadPolicy/Site.lean" not in bad_out
+                or "VbpBuildWrapper.lean" in bad_out
+                or (worker_proj / "out-bad-pol").exists()
+            ):
+                raise SystemExit(f"malformed policy diagnostic leaked wrapper or missed Site.lean: {r_bad_pol!r}")
+
+            # 7. Pre-capture warning (in a project without explicit `verso.blueprint.policies`)
+            #    exists, appears exactly once, points to LibWarn/Site.lean, and never names wrapper.
+            warn_proj = root / "capture-worker-warn"
+            warn_proj.mkdir()
+            (warn_proj / "lean-toolchain").write_text(LEAN_TOOLCHAIN, encoding="utf-8")
+            (warn_proj / "lakefile.toml").write_text(
+                'name = "CaptureWorkerWarn"\n'
+                f'packagesDir = {json.dumps(str(PACKAGE_ROOT / ".lake" / "packages"), ensure_ascii=False)}\n'
+                '[[require]]\nname = "VersoBlueprint"\n'
+                f'path = {json.dumps(str(PACKAGE_ROOT), ensure_ascii=False)}\n'
+                '[[lean_lib]]\nname = "LibWarn"\n'
+                '[lean_lib.leanOptions]\n'
+                'weak.verso.blueprint.project = "WarnProject"\n',
+                encoding="utf-8",
+            )
+            (warn_proj / "LibWarn").mkdir()
+            (warn_proj / "LibWarn/Site.lean").write_text(
+                "import VersoBlueprint\n"
+                "open Verso Genre Manual Informal\n"
+                "#docs (Manual) docWarn \"Lib Warn\" :=\n"
+                ":::::::\n"
+                ":::theorem \"libwarn.thm\"\nA theorem.\n:::\n"
+                ":::::::\n"
+                "def LibWarn.site : Informal.SiteBuild := fun capture args =>\n"
+                "  Informal.PreviewManifest.blueprintMainWithPreviewData capture docWarn.toPart args\n"
+                "    (config := { emitHtmlSingle := .no, features := {} })\n",
+                encoding="utf-8",
+            )
+            r_warn = subprocess.run(
+                [str(LEAN_LOW_PRIORITY), "lake", "env", str(VBP), "build", "--output", "out-warn"],
+                cwd=warn_proj,
+                env=fixture_env(),
+                check=False,
+                text=True,
+                capture_output=True,
+                timeout=180,
+            )
+            warn_out = r_warn.stdout + r_warn.stderr
+            implicit_msg = "Blueprint selected the implicit Verso-to-Lean policy for 'WarnProject'"
+            if r_warn.returncode != 0:
+                raise SystemExit(f"LibWarn build unexpectedly failed: {r_warn!r}")
+            if (
+                warn_out.count(implicit_msg) != 1
+                or "LibWarn/Site.lean" not in warn_out
+                or "warning:" not in warn_out
+                or "VbpBuildWrapper.lean" in warn_out
+            ):
+                raise SystemExit(f"LibWarn pre-capture warning failed location/count checks: {warn_out!r}")
+
+            # 8. Capture hitting maxHeartbeats is caught by tryCatchRuntimeEx, points at Site.lean,
+            #    never leaks the wrapper, and hints to raise the limit in the site library's leanOptions.
+            r_low_hb = run_worker("--site", "LibLowBudget", "--output", "out-low-hb")
+            low_hb_out = r_low_hb.stdout + r_low_hb.stderr
+            if (
+                r_low_hb.returncode != 1
+                or "LibLowBudget/Site.lean" not in low_hb_out
+                or "VbpBuildWrapper.lean" in low_hb_out
+                or "leanOptions" not in low_hb_out
+                or (worker_proj / "out-low-hb").exists()
+            ):
+                raise SystemExit(f"low-heartbeat capture failure leaked wrapper or missed hint: {r_low_hb!r}")
+
+            # 9. `#blueprint_build` refuses to execute when Elab.inServer is true.
+            in_server_wrapper = root / "InServerWrapper.lean"
+            in_server_wrapper.write_text(
+                "import VersoBlueprint.SiteBuild\n"
+                "import LibA.Site\n"
+                "set_option Elab.inServer true in\n"
+                "#blueprint_build LibA.site \"--output\" \"out-in-server\"\n",
+                encoding="utf-8",
+            )
+            r_in_server = subprocess.run(
+                [str(LEAN_LOW_PRIORITY), "lake", "lean", str(in_server_wrapper)],
+                cwd=worker_proj,
+                env=fixture_env(),
+                check=False,
+                text=True,
+                capture_output=True,
+                timeout=90,
+            )
+            in_server_out = r_in_server.stdout + r_in_server.stderr
+            if (
+                r_in_server.returncode == 0
+                or "language server" not in in_server_out
+                or "LIVE_STDOUT_MARKER" in in_server_out
+                or (worker_proj / "out-in-server").exists()
+            ):
+                raise SystemExit(f"#blueprint_build did not refuse Elab.inServer: {r_in_server!r}")
+
+            # 10. Two libraries owning the same `Twin.Site` module must report ambiguity on default `vbp build`.
+            twin_proj = root / "twin-site-ambiguity"
+            twin_proj.mkdir()
+            (twin_proj / "lean-toolchain").write_text(LEAN_TOOLCHAIN, encoding="utf-8")
+            (twin_proj / "lakefile.toml").write_text(
+                'name = "TwinSiteAmbiguity"\n'
+                f'packagesDir = {json.dumps(str(PACKAGE_ROOT / ".lake" / "packages"), ensure_ascii=False)}\n'
+                '[[require]]\nname = "VersoBlueprint"\n'
+                f'path = {json.dumps(str(PACKAGE_ROOT), ensure_ascii=False)}\n'
+                '[[lean_lib]]\nname = "TwinOne"\nsrcDir = "one"\nroots = ["Twin"]\n'
+                '[[lean_lib]]\nname = "TwinTwo"\nsrcDir = "two"\nroots = ["Twin"]\n',
+                encoding="utf-8",
+            )
+            for sub in ("one/Twin", "two/Twin"):
+                (twin_proj / sub).mkdir(parents=True)
+                (twin_proj / sub / "Site.lean").write_text(
+                    "import VersoBlueprint\ndef Twin.site : Informal.SiteBuild := fun _ _ => pure 0\n",
+                    encoding="utf-8",
+                )
+            r_twin = subprocess.run(
+                [str(LEAN_LOW_PRIORITY), "lake", "env", str(VBP), "build"],
+                cwd=twin_proj,
+                env=fixture_env(),
+                check=False,
+                text=True,
+                capture_output=True,
+                timeout=90,
+            )
+            if (
+                r_twin.returncode != 1
+                or "found multiple Blueprint site modules" not in r_twin.stderr
+                or "TwinOne" not in r_twin.stderr
+                or "TwinTwo" not in r_twin.stderr
+            ):
+                raise SystemExit(f"default vbp build did not report ambiguity for duplicate Twin.Site: {r_twin!r}")
     return 0
 
 

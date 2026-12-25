@@ -6,7 +6,7 @@ A standard project has:
 
 - chapter modules with `#doc (Manual) ...` content
 - a top-level Blueprint module that includes chapters and overview pages
-- a generator entry point, usually `<Project>Main.lean`
+- a site module `<Lib>/Site.lean` exporting `def <Lib>.site : Informal.SiteBuild`
 
 Keep this structure unless the user asks for a project reorganization.
 

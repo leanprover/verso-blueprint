@@ -69,14 +69,15 @@ run_cmd liftCoreM do
   Realizations.Authoring.expectNative `requestedProof `requested ``Requested
   Realizations.Authoring.expectNative `checkedProof `checked ``Requested
 
-def withPolicies : RenderModel := blueprint_render_model%
+def buildSite : Informal.SiteBuild := fun capture args => do
+  let envVar := match args with
+    | ["off"] => "VBP_FRONTIER_OFF"
+    | _ => "VBP_FRONTIER_ON"
+  let some out ← IO.getEnv envVar
+    | throw <| IO.userError s!"Missing {envVar} environment variable"
+  Informal.PreviewManifest.blueprintMainWithPreviewData capture frontierDoc.toPart ["--output", out]
+
+#blueprint_build buildSite "on"
 
 set_option verso.blueprint.policies "[]" in
-def withoutPolicies : RenderModel := blueprint_render_model%
-
-/-- Pass `--policies-off` to render the same document without translation policies. -/
-def main (args : List String) : IO UInt32 :=
-  let off := args.contains "--policies-off"
-  Informal.PreviewManifest.blueprintMainWithPreviewData
-    frontierDoc.toPart (args.filter (· != "--policies-off")) (extensionImpls := by exact extension_impls%)
-    (model := if off then withoutPolicies else withPolicies)
+#blueprint_build buildSite "off"

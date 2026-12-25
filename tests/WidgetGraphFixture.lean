@@ -46,8 +46,8 @@ Addition combines two natural numbers.
 
 /-- Render a real site and read the selected occurrences and resolved references
 from its published manifest and typed chunks, just as a site consumer would. -/
-private def sitePanels (destination : System.FilePath) : IO (Array Json) := do
-  let code ← PreviewManifest.blueprintMainWithPreviewData facetDoc.toPart
+private def sitePanels (capture : BlueprintCapture) (destination : System.FilePath) : IO (Array Json) := do
+  let code ← PreviewManifest.blueprintMainWithPreviewData capture facetDoc.toPart
     ["--external-markup-render", "none"] extension_impls%
     (config := { destination, emitTeX := false, emitHtmlSingle := .immediately, emitHtmlMulti := .no })
   unless code == 0 do throw (IO.userError s!"Failed to generate statement site ({code})")
@@ -78,8 +78,10 @@ private def sitePanels (destination : System.FilePath) : IO (Array Json) := do
     PreviewCache.statementKey `neutral_element].mapM panel
 
 /-- Exercise the same Lean JSON encoders as the Infoview RPCs. -/
-def main (args : List String) : IO Unit := do
-  let path :: rest := args | throw (IO.userError "Expected an output path")
+def exportWidgetFixture : Informal.SiteBuild := fun capture _ => do
+  let some path ← IO.getEnv "VBP_WIDGET_OUTPUT"
+    | throw (IO.userError "Expected VBP_WIDGET_OUTPUT environment variable")
+  let siteDir? ← IO.getEnv "VBP_WIDGET_SITE_DIR"
   let bundle ← IO.ofExcept (buildEmbeddedVirWidgetBundle ())
   let previewBundle ← IO.ofExcept (buildVirWidgetBundleOf VersoBlueprintVir.previewResources)
   let statement : StatementData := {
@@ -109,10 +111,9 @@ def main (args : List String) : IO Unit := do
   }
   let empty : GraphPanelData := { warnings := panel.warnings }
   let full : GraphPanelData := { panel with shownNodes := 10, focus := none }
-  let facets ← match rest with
-    | [] => pure #[]
-    | [dir] => sitePanels dir
-    | _ => throw (IO.userError "Expected an output path and optional site directory")
+  let facets ← match siteDir? with
+    | none => pure #[]
+    | some dir => sitePanels capture dir
   IO.FS.writeFile path (Json.mkObj [
     ("facets", Json.arr facets),
     ("bundle", toJson bundle),
@@ -127,3 +128,6 @@ def main (args : List String) : IO Unit := do
     ("empty", writeGraphPanelJson empty),
     ("full", writeGraphPanelJson full)
   ]).compress
+  return 0
+
+#blueprint_build exportWidgetFixture

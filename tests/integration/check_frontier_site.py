@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -150,11 +151,15 @@ def check_policies_off(output: Path) -> None:
     check_creation_endpoints(cli, output)
 
 
-def generate(output: Path, *args: str) -> None:
+def generate_both(on_dir: Path, off_dir: Path) -> None:
     source = "tests/FrontierSite.lean"
+    env = os.environ.copy()
+    env["VBP_FRONTIER_ON"] = str(on_dir)
+    env["VBP_FRONTIER_OFF"] = str(off_dir)
     subprocess.run(
-        [LOW_PRIORITY, "lake", "lean", source, "--", "--run", source, "--output", output, *args],
+        [LOW_PRIORITY, "lake", "lean", source],
         cwd=PACKAGE_ROOT,
+        env=env,
         check=True,
     )
 
@@ -162,9 +167,8 @@ def generate(output: Path, *args: str) -> None:
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="vbp-frontier-") as tmp:
         on, off = Path(tmp) / "on", Path(tmp) / "off"
-        generate(on)
+        generate_both(on, off)
         check_policies_on(on)
-        generate(off, "--policies-off")
         check_policies_off(off)
     print("Saved frontier actions, proof citations, cycles and explicit requests passed with and without policies")
     return 0

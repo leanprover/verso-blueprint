@@ -30,16 +30,16 @@ class VersoBlueprintSkillTests(unittest.TestCase):
     def test_vbp_reference_documents_public_surface(self) -> None:
         text = (SKILL_ROOT / "references" / "vbp.md").read_text(encoding="utf-8")
         self.assertIn(
-            "lake exe vbp build [--output <dir>] [--pdf] [--verbose] [--serve] [--port <n>] [--rosetta-bundle <file>]",
+            "lake exe vbp build [--site <name>] [--output <dir>] [--pdf] [--verbose] [--serve] [--port <n>] [--rosetta-bundle <file>]",
             text,
         )
         self.assertIn("lake exe vbp serve [--site <dir>] [--port <n>]", text)
         self.assertIn("lake exe vbp <subcommand> --help", text)
         self.assertIn("labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]", text)
         self.assertIn("Pass `--pdf` to build `_out/site/pdf/main.pdf` from the generated TeX.", text)
-        self.assertIn("`build --verbose` passes `--verbose` through to the generator run", text)
+        self.assertIn("`build --verbose` passes `--verbose` through to the site build", text)
         self.assertIn("lake exe vbp query [--site <dir>] <selector>", text)
-        self.assertIn("lake lean <GeneratorMain>.lean -- --run <GeneratorMain>.lean --output <output>", text)
+        self.assertIn("#blueprint_build <Lib>.site", text)
         self.assertIn("selectors`: query selector forms", text)
         self.assertIn("does not require generated Blueprint data", text)
         self.assertIn("node <label>", text)
@@ -68,7 +68,7 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn("print compact JSON to stdout on success", text)
         self.assertIn(".lake/packages/VersoBlueprint/.lake/build/bin/vbp", text)
         self.assertNotIn("lake --no-build -q exe vbp", text)
-        self.assertIn("writes `vbp build: generator run failed ...` to stderr", text)
+        self.assertIn("writes `vbp build: site build failed ...` to stderr", text)
         self.assertIn("fully unstable", text)
         self.assertIn("Fallback Without `vbp`", text)
         skill = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
@@ -131,7 +131,7 @@ class VersoBlueprintSkillTests(unittest.TestCase):
     def test_vbp_reference_documents_adoption_boundary(self) -> None:
         text = (SKILL_ROOT / "references" / "vbp.md").read_text(encoding="utf-8")
         self.assertIn("lake exe vbp discover", text)
-        self.assertIn("lake lean <GeneratorMain>.lean -- --run <GeneratorMain>.lean", text)
+        self.assertIn("#blueprint_build <Lib>.site", text)
         self.assertIn("fully unstable", text)
 
     def test_readme_marks_vbp_json_unstable(self) -> None:

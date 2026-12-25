@@ -219,8 +219,8 @@ private def facetProjectionGroup : Informal.PreviewManifest.GroupRelation :=
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let files ← buildManualPreviewDataFiles manualImpls facetCodeProjectionDoc
+  withCapturedModel fun model => do
+    let files ← buildManualPreviewDataFiles manualImpls facetCodeProjectionDoc (model := model)
     let label := Lean.Name.mkSimple "thm:graft.facet.code"
     let statementKey := Informal.PreviewCache.statementKey label
     let proofKey := Informal.PreviewCache.proofKey label
@@ -271,8 +271,8 @@ private def renderAuditNode
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (html, _st) ← renderManualDocHtmlStringAndState manualImpls manualGraftDoc
+  withCapturedModel fun model => do
+    let (html, _st) ← renderManualDocHtmlStringAndState manualImpls manualGraftDoc (model := model)
     pure <|
       hasSubstr html "bp_graft_node" &&
         countSubstr html "Manual graft body." == 2 &&
@@ -282,8 +282,8 @@ private def renderAuditNode
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let (html, _st) ← renderManualDocHtmlStringAndState manualImpls manualMultiNodeGraftDoc
+  withCapturedModel fun model => do
+    let (html, _st) ← renderManualDocHtmlStringAndState manualImpls manualMultiNodeGraftDoc (model := model)
     pure <|
       hasSubstr html "bp_graft_manifest_node" &&
         countSubstr html "data-bp-blueprint-node=\"true\"" == 4 &&
@@ -303,8 +303,8 @@ private def renderAuditNode
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let files ← buildManualPreviewDataFiles manualImpls manualMultiNodeGraftDoc
+  withCapturedModel fun model => do
+    let files ← buildManualPreviewDataFiles manualImpls manualMultiNodeGraftDoc (model := model)
     let ctx ← Informal.Graft.RenderContext.ofFiles files
     let node := { graftNode "def:graft.manual.left" with displayLabel? := some "API view" }
     let renderedHtml ← Informal.Graft.renderNodeFromManifestCache
@@ -327,8 +327,8 @@ private def renderAuditNode
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let files ← buildManualPreviewDataFiles manualImpls manualMultiNodeGraftDoc
+  withCapturedModel fun model => do
+    let files ← buildManualPreviewDataFiles manualImpls manualMultiNodeGraftDoc (model := model)
     let renderedHtml ← renderAuditNode files "def:graft.manual.left"
     let rendered := renderedHtml.render
     pure <|
@@ -374,8 +374,8 @@ private def renderAuditNode
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let files ← buildManualPreviewDataFiles manualImpls manualMultiNodeGraftDoc
+  withCapturedModel fun model => do
+    let files ← buildManualPreviewDataFiles manualImpls manualMultiNodeGraftDoc (model := model)
     let node := graftNode "def:graft.manual.missing"
     let ctx ← Informal.Graft.RenderContext.ofFiles files
     let renderedHtml ← Informal.Graft.renderNodeFromManifestCache
@@ -393,10 +393,10 @@ private def renderAuditNode
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
+  withCapturedModel fun model => do
     let logs ← IO.mkRef #[]
     let logError (msg : String) : IO Unit := logs.modify (·.push msg)
-    let files ← buildManualPreviewDataFiles manualImpls manualMultiNodeGraftDoc
+    let files ← buildManualPreviewDataFiles manualImpls manualMultiNodeGraftDoc (model := model)
     let node := graftNode "def:graft.manual.left"
     let ctx := Informal.Graft.RenderContext.ofPreviewData? (some files.manifest) (some {}) (logError := logError)
     let renderedHtml ← Informal.Graft.renderNodeFromManifestCache
@@ -413,8 +413,8 @@ private def renderAuditNode
 
 -- A required selected facet cannot degrade into a plausible metadata shell when
 -- either its cached content or captured semantics are malformed.
-#eval show IO Unit from do
-  let (blocks, state) ← traverseManualDocBlocksAndState manualImpls manualMultiNodeGraftDoc
+#eval withCapturedModel fun model => do
+  let (blocks, state) ← traverseManualDocBlocksAndState manualImpls manualMultiNodeGraftDoc (model := model)
   let label := LabelNameParsing.parse "def:graft.manual.left"
   let key := PreviewCache.statementKey label
   let .ok (some selected) := RenderingResolution.facetByKey? state key
@@ -463,8 +463,8 @@ private def renderAuditNode
 
 -- Included inline content requires the matching metadata, even when its preview
 -- payload is otherwise valid. Exercise both live rendering and export.
-#eval show IO Unit from do
-  let (blocks, state) ← traverseManualDocBlocksAndState manualImpls facetCodeProjectionDoc
+#eval withCapturedModel fun model => do
+  let (blocks, state) ← traverseManualDocBlocksAndState manualImpls facetCodeProjectionDoc (model := model)
   let label := Lean.Name.mkSimple "thm:graft.facet.code"
   let some block := (TraversalIndex.InlineCode.blocks state label)[0]?
     | throw <| IO.userError "Missing inline code fixture"
@@ -537,7 +537,7 @@ private def renderAuditNode
   unless (← errors.get).any (fun message =>
       hasSubstr message s!"stored under '{key}' but its canonical name is 'elsewhere'") do
     throw <| IO.userError s!"Export accepted a misfiled Lean-code panel: {← errors.get}"
-  let (_, externalState) ← traverseManualDocBlocksAndState manualImpls manualMultiNodeGraftDoc
+  let (_, externalState) ← traverseManualDocBlocksAndState manualImpls manualMultiNodeGraftDoc (model := model)
   let externalKey := TraversalIndex.LeanCodePreviews.lookupKey ``graftManualLeftValue
   let .ok external := RenderingResolution.codePanelByKey externalState externalKey
     | throw <| IO.userError "Valid external panel was rejected"
@@ -565,8 +565,8 @@ private def exportInBothModes (state : TraverseState) :
 
 -- A code preview may carry an older declaration snapshot. Both grafts use
 -- the captured facet's checks for their panel summaries.
-#eval show IO Unit from do
-  let (blocks, initial) ← traverseManualDocBlocksAndState manualImpls manualMultiNodeGraftDoc
+#eval withCapturedModel fun model => do
+  let (blocks, initial) ← traverseManualDocBlocksAndState manualImpls manualMultiNodeGraftDoc (model := model)
   let node := graftNode "def:graft.manual.left"
   let name := ``graftManualLeftValue
   let codeKey := TraversalIndex.LeanCodePreviews.lookupKey name
@@ -616,8 +616,8 @@ private def exportInBothModes (state : TraverseState) :
 -- Panel identity, rather than rendered text, determines uniqueness. Distinct
 -- panels retain their own facts even when they render identical HTML. Empty
 -- and Unicode-whitespace-only bodies contribute no facts.
-#eval show IO Unit from do
-  let (blocks, initial) ← traverseManualDocBlocksAndState manualImpls manualMultiNodeGraftDoc
+#eval withCapturedModel fun model => do
+  let (blocks, initial) ← traverseManualDocBlocksAndState manualImpls manualMultiNodeGraftDoc (model := model)
   let label := Lean.Name.mkSimple "def:graft.manual.left"
   let facetKey := PreviewCache.statementKey label
   let .ok (some facet) := RenderingResolution.facetByKey? initial facetKey
@@ -680,8 +680,8 @@ private def exportInBothModes (state : TraverseState) :
 
 -- All export adapters share the same checked inputs. A malformed facet gets one
 -- diagnostic, and verbose instrumentation cannot affect exported data or errors.
-#eval show IO Unit from do
-  let (_, initial) ← traverseManualDocBlocksAndState manualImpls manualMultiNodeGraftDoc
+#eval withCapturedModel fun model => do
+  let (_, initial) ← traverseManualDocBlocksAndState manualImpls manualMultiNodeGraftDoc (model := model)
   let label := Lean.Name.mkSimple "def:graft.manual.left"
   let key := PreviewCache.statementKey label
   let .ok (some facet) := RenderingResolution.facetByKey? initial key
@@ -730,9 +730,7 @@ Qualified `List.map` reference.
 {blueprint_node "def:graft.list_map.short"}
 :::::::
 
-private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
-
-#eval show IO Unit from do
+#eval withCapturedModel fun graftListMapModel => do
   let (blocksA, stateA) ← traverseManualDocBlocksAndState manualImpls graftBothListMapDoc
     (model := graftListMapModel)
   let qualifiedKey := PreviewCache.statementKey (Lean.Name.mkSimple "def:graft.list_map.qualified")
@@ -1058,7 +1056,7 @@ end CanonicalSpellingFixture
 -- internal ID references (including popovertarget, aria-details, and
 -- ASCII-whitespace-separated ARIA lists) while preserving canonical hrefs and
 -- external ID references.
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let sample : Html :=
     .element "div" #[] <| .seq #[
       .element "section" #[("id", "item-1"), ("aria-labelledby", "item-1\texternal-title")] <|
@@ -1080,7 +1078,7 @@ end CanonicalSpellingFixture
       hasSubstr scopedHtml "popovertarget=\"external-popover\"" &&
       hasSubstr scopedHtml "href=\"#item-1\"" do
     throw <| IO.userError s!"Unexpected scoped HTML: {scopedHtml}"
-  let (blocks, state) ← traverseManualDocBlocksAndState manualImpls manualGraftAnchoredDoc
+  let (blocks, state) ← traverseManualDocBlocksAndState manualImpls manualGraftAnchoredDoc (model := model)
   let rendered := (← renderManualBlocksHtmlWithState blocks manualImpls state).render
   unless (rendered.splitOn "id=\"canonical-anchor\"").length == 2 &&
       (rendered.splitOn "href=\"#canonical-anchor\"").length == 3 &&
@@ -1094,7 +1092,9 @@ end CanonicalSpellingFixture
 -- one chapter and grafted into a second chapter must rewrite id, popovertarget,
 -- and aria-details consistently in the grafted chapter while leaving the source
 -- chapter's canonical margin note intact.
-#eval show IO Unit from do
+#eval show Lean.Elab.Term.TermElabM Unit from do
+  let capture ← Informal.captureBlueprint
+  liftM (m := IO) do
   let pid ← IO.Process.getPID
   let stamp ← IO.monoNanosNow
   let outDir : System.FilePath := s!"/tmp/vbp-graft-margin-test-{pid}-{stamp}"
@@ -1103,7 +1103,7 @@ end CanonicalSpellingFixture
       destination := outDir, emitHtmlSingle := .no, features := {} }
     let (output, code) ← IO.FS.withIsolatedStreams <|
       Informal.PreviewManifest.blueprintMainWithPreviewData
-        manualGraftMarginChaptersDoc.toPart [] manualImpls (config := config)
+        capture manualGraftMarginChaptersDoc.toPart [] manualImpls (config := config)
     unless code == 0 do
       throw <| IO.userError s!"Failed to render two-chapter margin graft fixture: {output}"
     let sourceHtml ← IO.FS.readFile (outDir / "html-multi" / "Source-Chapter" / "index.html")

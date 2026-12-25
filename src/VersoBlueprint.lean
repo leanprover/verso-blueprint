@@ -54,6 +54,7 @@ public import VersoBlueprint.LabelNameParsing
 public import VersoBlueprint.LeanNameParsing
 public import VersoBlueprint.PreviewCache
 public import VersoBlueprint.PreviewManifest
+public import VersoBlueprint.SiteBuild
 public import VersoBlueprint.Graft
 public import VersoBlueprint.ModuleInclude
 public import VersoBlueprint.Resolve

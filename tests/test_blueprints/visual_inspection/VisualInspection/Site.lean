@@ -5,8 +5,8 @@ import VisualInspection.Blueprint
 open Verso Doc
 open Verso.Genre Manual
 
-def main (args : List String) : IO UInt32 :=
+def VisualInspection.site : Informal.SiteBuild := fun capture args =>
   Informal.PreviewManifest.blueprintMainWithPreviewData
+    capture
     (%doc VisualInspection.Blueprint)
     args
-    (extensionImpls := by exact extension_impls%)

@@ -164,12 +164,14 @@ def main() -> int:
         check_bundle(bundle)
         run([
             str(REPO / "scripts/lean-low-priority"),
-            "lake", "exe", "isabelle-blueprint-docs", "baseline", str(out_dir / "baseline"),
+            "lake", "exe", "vbp", "build", "--site", "IsabelleBlueprint",
+            "--output", str(out_dir / "baseline"),
         ])
         run([
             str(REPO / "scripts/lean-low-priority"),
-            "lake", "exe", "isabelle-blueprint-docs", "render",
-            str(bundle_path), str(out_dir / "enriched"),
+            "lake", "exe", "vbp", "build", "--site", "IsabelleBlueprint",
+            "--rosetta-bundle", str(bundle_path),
+            "--output", str(out_dir / "enriched"),
         ])
         check_rendered_html(out_dir)
 

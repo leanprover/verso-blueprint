@@ -124,7 +124,8 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
     # Grafted copies on the same page must have distinct occurrence IDs while
     # keeping definition links aimed at the single canonical occurrence.
     grafted = "grafted"
-    replay_exe(project, "grafted", "--output", grafted, "--rosetta-bundle", bundle_path)
+    lake(project, "exe", "vbp", "build", "--site", "ReplayFixture.Site:ReplayFixture.graftedSite",
+         "--output", grafted, "--rosetta-bundle", bundle_path)
     grafted_site = f"{grafted}/html-multi"
     audit = GraftHtmlAudit()
     audit.feed((project / grafted_site / "index.html").read_text())
@@ -157,13 +158,17 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
         assert "origins" not in snap and "request" not in snap, snap
     panels_plan_data = json.loads((project / panels_plan).read_text())
     assert len(panels_plan_data) == 5, len(panels_plan_data)
-    expected_project_uri = (project / "ReplayFixture/Blueprint.lean").resolve().as_uri()
+    expected_project_uri = (project / "ReplayFixture/ForeignPanels.lean").resolve().as_uri()
     for req in panels_plan_data:
         for origin in req["origins"]:
             assert origin["uri"] == expected_project_uri, (req["kind"], origin["uri"], expected_project_uri)
     panels_base, panels_replay = "panels-baseline", "panels-replay"
-    replay_exe(project, "foreign-panels", "--output", panels_base)
-    replay_exe(project, "foreign-panels", "--output", panels_replay, "--rosetta-bundle", panels_bundle)
+    lake(project, "exe", "vbp", "build",
+         "--site", "ReplayFixture.ForeignPanelsSite:ReplayFixture.foreignPanelsSite",
+         "--output", panels_base)
+    lake(project, "exe", "vbp", "build",
+         "--site", "ReplayFixture.ForeignPanelsSite:ReplayFixture.foreignPanelsSite",
+         "--output", panels_replay, "--rosetta-bundle", panels_bundle)
     panels_base_html = (project / panels_base / "html-multi/index.html").read_text()
     panels_replay_html = (project / panels_replay / "html-multi/index.html").read_text()
     assert MARKER not in panels_base_html
@@ -227,24 +232,27 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
     lake(second_project, "build", "replay-main")
     shutil.copy(project / panels_bundle, second_project / "from-first-panels.json")
     shutil.copy(project / foreign_only_bundle, second_project / "from-first-only.json")
-    replay_exe(second_project, "foreign-panels", "--output", "portable-mixed",
-               "--rosetta-bundle", "from-first-panels.json")
+    lake(second_project, "exe", "vbp", "build",
+         "--site", "ReplayFixture.ForeignPanelsSite:ReplayFixture.foreignPanelsSite",
+         "--output", "portable-mixed", "--rosetta-bundle", "from-first-panels.json")
     assert MARKER in (second_project / "portable-mixed/html-multi/index.html").read_text()
     replay_exe(second_project, "foreign-panels-plan", "second-panels-plan.json")
     replay_exe(second_project, "foreign-panels-bundle", "second-panels.json")
     second_panels_plan = json.loads((second_project / "second-panels-plan.json").read_text())
-    expected_second_uri = (second_project / "ReplayFixture/Blueprint.lean").resolve().as_uri()
+    expected_second_uri = (second_project / "ReplayFixture/ForeignPanels.lean").resolve().as_uri()
     assert expected_second_uri != expected_project_uri
     assert len(second_panels_plan) == 5, len(second_panels_plan)
     for req in second_panels_plan:
         for origin in req["origins"]:
             assert origin["uri"] == expected_second_uri, (origin["uri"], expected_second_uri)
-    replay_exe(second_project, "foreign-panels", "--output", "second-panels-replay",
-               "--rosetta-bundle", "second-panels.json")
+    lake(second_project, "exe", "vbp", "build",
+         "--site", "ReplayFixture.ForeignPanelsSite:ReplayFixture.foreignPanelsSite",
+         "--output", "second-panels-replay", "--rosetta-bundle", "second-panels.json")
     assert MARKER in (second_project / "second-panels-replay/html-multi/index.html").read_text()
 
-    replay_exe(second_project, "foreign-only", "--output", "portable-only",
-               "--rosetta-bundle", "from-first-only.json")
+    lake(second_project, "exe", "vbp", "build",
+         "--site", "ReplayFixture.ForeignOnlySite:ReplayFixture.foreignOnlySite",
+         "--output", "portable-only", "--rosetta-bundle", "from-first-only.json")
     second_html = (second_project / "portable-only/html-multi/index.html").read_text()
     assert MARKER in second_html
     assert "Isabelle code for" in second_html
@@ -264,17 +272,17 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
     shutil.copy(project / "lake-manifest.json", manual_dir_project / "lake-manifest.json")
     (manual_dir_project / "ReplayFixture").mkdir(parents=True)
     shutil.copy(
-        manual_dir_project / "manual/ReplayFixture/Blueprint.lean",
-        manual_dir_project / "ReplayFixture/Blueprint.lean",
+        manual_dir_project / "manual/ReplayFixture/ForeignOnly.lean",
+        manual_dir_project / "ReplayFixture/ForeignOnly.lean",
     )
     (manual_dir_project / "aux/ReplayFixture").mkdir(parents=True)
     (manual_dir_project / "aux/Aux.lean").write_text("def auxHelper : Nat := 1\n")
     shutil.copy(
-        manual_dir_project / "manual/ReplayFixture/Blueprint.lean",
-        manual_dir_project / "aux/ReplayFixture/Blueprint.lean",
+        manual_dir_project / "manual/ReplayFixture/ForeignOnly.lean",
+        manual_dir_project / "aux/ReplayFixture/ForeignOnly.lean",
     )
     (manual_dir_project / "cli/ReplayFixture").mkdir(parents=True)
-    (manual_dir_project / "cli/ReplayFixture/Blueprint.lean").write_text("-- unrelated cli decoy\n")
+    (manual_dir_project / "cli/ReplayFixture/ForeignOnly.lean").write_text("-- unrelated cli decoy\n")
     (manual_dir_project / "cli/ExecChapter.lean").write_text(
         'import VersoBlueprint\n'
         'import VersoBlueprint.Rosetta.Analysis\n'
@@ -300,7 +308,7 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
     (manual_dir_project / "lakefile.toml").write_text(
         (manual_dir_project / "lakefile.toml").read_text()
         + '[[lean_lib]]\nname = "Aux"\nsrcDir = "aux"\nroots = ["ReplayFixture", "Aux"]\nglobs = ["Aux"]\n'
-        + '[[lean_exe]]\nname = "cli-decoy"\nsrcDir = "cli"\nroot = "ReplayFixture.Blueprint"\n'
+        + '[[lean_exe]]\nname = "cli-decoy"\nsrcDir = "cli"\nroot = "ReplayFixture.ForeignOnly"\n'
         + '[[lean_exe]]\nname = "exec-chapter"\nsrcDir = "cli"\nroot = "ExecChapter"\nsupportInterpreter = true\n'
     )
     # Build bundle resolving from `manual`.
@@ -309,41 +317,40 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
     lake(manual_dir_project, "exe", "vbp", "build",
          "--rosetta-bundle", "manual-bundle.json", "--output", "manual-site")
     assert MARKER in (manual_dir_project / "manual-site/html-multi/index.html").read_text()
-    # Verify `vbp build` disambiguates via the active generator executable
-    # (`BlueprintMain.lean`), ignoring unrelated `cli-decoy`, while
+    # Verify `vbp build` ignores unrelated `lean_exe cli-decoy` (`cli/`), while
     # `resolveSourceForPart` without an active build target reports ambiguity
     # when BOTH `lean_lib ReplayFixture` (`manual/`) and `lean_exe cli-decoy`
-    # (`cli/`) claim `ReplayFixture.Blueprint` and both files exist on disk.
+    # (`cli/`) claim `ReplayFixture.ForeignOnly` and both files exist on disk.
     (manual_dir_project / "CheckManualActiveTarget.lean").write_text(
         'import VersoBlueprint\n'
         'import VersoBlueprint.Rosetta.Analysis\n'
-        'import ReplayFixture.Blueprint\n'
+        'import ReplayFixture.ForeignOnly\n'
         'open Lean Informal.RosettaReplay Informal.RosettaAnalysis\n'
         'def main : IO UInt32 := do\n'
-        '  let resolve ← IO.ofExcept (← resolveSourceForPart ReplayFixture.foreignOnlyDocument.text)\n'
-        '  let reqs ← IO.ofExcept (collectRosettaRequests resolve ReplayFixture.foreignOnlyDocument.text)\n'
+        '  let resolve ← IO.ofExcept (← resolveSourceForPart ReplayFixture.foreignOnlyPart)\n'
+        '  let reqs ← IO.ofExcept (collectRosettaRequests resolve ReplayFixture.foreignOnlyPart)\n'
         '  IO.println (toJson reqs).compress\n'
         '  return 0\n'
     )
     lake(manual_dir_project, "lean", "CheckManualActiveTarget.lean", "--", "--run",
          "CheckManualActiveTarget.lean", expected=1, error="ambiguous authored source")
-    # Once `cli/ReplayFixture/Blueprint.lean` is absent, automatic discovery
-    # resolves `foreignOnlyDocument` strictly to `manual/ReplayFixture/Blueprint.lean`,
-    # ignoring BOTH the inactive root copy AND `aux/ReplayFixture/Blueprint.lean`
+    # Once `cli/ReplayFixture/ForeignOnly.lean` is absent, automatic discovery
+    # resolves `foreignOnlyPart` strictly to `manual/ReplayFixture/ForeignOnly.lean`,
+    # ignoring BOTH the inactive root copy AND `aux/ReplayFixture/ForeignOnly.lean`
     # (whose `Aux` library has `roots = ["ReplayFixture", "Aux"]`, `globs = ["Aux"]`).
-    (manual_dir_project / "cli/ReplayFixture/Blueprint.lean").unlink()
+    (manual_dir_project / "cli/ReplayFixture/ForeignOnly.lean").unlink()
     active_out = lake(manual_dir_project, "lean", "CheckManualActiveTarget.lean", "--", "--run",
                       "CheckManualActiveTarget.lean")
     active_reqs = json.loads(active_out.strip().splitlines()[-1])
-    expected_manual_uri = (manual_dir_project / "manual/ReplayFixture/Blueprint.lean").resolve().as_uri()
+    expected_manual_uri = (manual_dir_project / "manual/ReplayFixture/ForeignOnly.lean").resolve().as_uri()
     assert len(active_reqs) == 4, active_reqs
     for req in active_reqs:
         for origin in req["origins"]:
             assert origin["uri"] == expected_manual_uri, (origin["uri"], expected_manual_uri)
     # Also verify an executable-root chapter (`cli/ExecChapter.lean`) resolves
     # automatically through LakeWorkspace target ownership, and that `vbp build`
-    # disambiguates its own selected generator (`BlueprintMain.lean`) even when
-    # a library also owns a byte-identical `manual/BlueprintMain.lean`.
+    # disambiguates its own selected site library (`manual/ManualLib/Site.lean`)
+    # even when a decoy executable owns a byte-identical `cli/ManualLib/Site.lean`.
     lake(manual_dir_project, "build", "exec-chapter")
     exec_out = run_cmd(manual_dir_project, [str(manual_dir_project / ".lake/build/bin/exec-chapter")])
     exec_reqs = json.loads(exec_out.strip().splitlines()[-1])
@@ -352,7 +359,8 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
     for origin in exec_reqs[0]["origins"]:
         assert origin["uri"] == expected_exec_uri, (origin["uri"], expected_exec_uri)
     gen_collision_dir = manual_dir_project / "gen-collision"
-    (gen_collision_dir / "manual").mkdir(parents=True)
+    (gen_collision_dir / "manual/ManualLib").mkdir(parents=True)
+    (gen_collision_dir / "cli/ManualLib").mkdir(parents=True)
     shutil.copy(REPO / "lean-toolchain", gen_collision_dir)
     shutil.copy(project / "lake-manifest.json", gen_collision_dir / "lake-manifest.json")
     gen_src = (
@@ -363,28 +371,25 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
         '#docs (Genre.Manual) genDoc "Generator Chapter" :=\n'
         ':::::::\n'
         ':::definition "gen.panel"\n'
-        'Tagged panel inside the active generator itself.\n'
+        'Tagged panel inside the active site module itself.\n'
         ':::\n'
         '```rust "gen.panel" (context := "rust-values") (key := "gen-rust")\n'
         'pub fn gen_step(x: u64) -> u64 { x }\n'
         '```\n'
         ':::::::\n'
-        'def genModel : Informal.RenderModel := blueprint_render_model%\n'
-        'def main (args : List String) : IO UInt32 :=\n'
-        '  Informal.PreviewManifest.blueprintMainWithPreviewData genDoc.toPart args\n'
-        '    (extensionImpls := by exact extension_impls%)\n'
-        '    (model := genModel)\n'
+        'def ManualLib.site : Informal.SiteBuild := fun capture args =>\n'
+        '  Informal.PreviewManifest.blueprintMainWithPreviewData capture genDoc.toPart args\n'
         f'-- replay-run: {run_tag}\n'
     )
-    (gen_collision_dir / "BlueprintMain.lean").write_text(gen_src)
-    (gen_collision_dir / "manual/BlueprintMain.lean").write_text(gen_src)
+    (gen_collision_dir / "manual/ManualLib/Site.lean").write_text(gen_src)
+    (gen_collision_dir / "cli/ManualLib/Site.lean").write_text(gen_src)
     (gen_collision_dir / "lakefile.toml").write_text(
         'name = "GenCollision"\n'
         f'packagesDir = {json.dumps(str(packages_dir), ensure_ascii=False)}\n'
         '[[require]]\nname = "VersoBlueprint"\n'
         f'path = {json.dumps(str(REPO), ensure_ascii=False)}\n'
-        '[[lean_lib]]\nname = "ManualLib"\nsrcDir = "manual"\nroots = ["BlueprintMain"]\n'
-        '[[lean_exe]]\nname = "docs"\nroot = "BlueprintMain"\n'
+        '[[lean_lib]]\nname = "ManualLib"\nsrcDir = "manual"\n'
+        '[[lean_exe]]\nname = "docs-decoy"\nsrcDir = "cli"\nroot = "ManualLib.Site"\n'
     )
     gen_bundle = {
         "formatRevision": 3,
@@ -406,14 +411,14 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
     (gen_collision_dir / "gen-bundle.json").write_text(json.dumps(gen_bundle))
     lake(gen_collision_dir, "exe", "vbp", "build", "--rosetta-bundle", "gen-bundle.json", "--output", "gen-site")
     assert MARKER in (gen_collision_dir / "gen-site/html-multi/index.html").read_text()
-    # Loose generator script without a declared `lean_exe` importing a library
-    # module with the same filename stem (`manual/BlueprintMain.lean`) must not
-    # claim the library module's identity.
+    # A site module that imports a separate library chapter module with custom
+    # `srcDir = "manual"` resolves the imported chapter cleanly without needing
+    # a top-level Main file.
     loose_dir = manual_dir_project / "loose-driver"
-    (loose_dir / "manual").mkdir(parents=True)
+    (loose_dir / "manual/ManualLib").mkdir(parents=True)
     shutil.copy(REPO / "lean-toolchain", loose_dir)
     shutil.copy(project / "lake-manifest.json", loose_dir / "lake-manifest.json")
-    (loose_dir / "manual/BlueprintMain.lean").write_text(
+    (loose_dir / "manual/ManualLib/Chapter.lean").write_text(
         'import VersoBlueprint\n'
         'open Verso Verso.Genre.Manual Informal\n'
         'set_option doc.verso true\n'
@@ -421,37 +426,34 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
         '#docs (Genre.Manual) looseDoc "Library Chapter" :=\n'
         ':::::::\n'
         ':::definition "loose.panel"\n'
-        'Tagged panel inside library module manual/BlueprintMain.lean.\n'
+        'Tagged panel inside library module manual/ManualLib/Chapter.lean.\n'
         ':::\n'
         '```rust "loose.panel" (context := "rust-values") (key := "gen-rust")\n'
         'pub fn gen_step(x: u64) -> u64 { x }\n'
         '```\n'
         ':::::::\n'
-        'def looseModel : Informal.RenderModel := blueprint_render_model%\n'
         f'-- replay-run: {run_tag}\n'
     )
-    (loose_dir / "BlueprintMain.lean").write_text(
-        'import BlueprintMain\n'
-        'def main (args : List String) : IO UInt32 :=\n'
-        '  Informal.PreviewManifest.blueprintMainWithPreviewData looseDoc.toPart args\n'
-        '    (extensionImpls := by exact extension_impls%)\n'
-        '    (model := looseModel)\n'
+    (loose_dir / "manual/ManualLib/Site.lean").write_text(
+        'import ManualLib.Chapter\n'
+        'def ManualLib.site : Informal.SiteBuild := fun capture args =>\n'
+        '  Informal.PreviewManifest.blueprintMainWithPreviewData capture looseDoc.toPart args\n'
     )
     (loose_dir / "lakefile.toml").write_text(
         'name = "LooseDriver"\n'
         f'packagesDir = {json.dumps(str(packages_dir), ensure_ascii=False)}\n'
         '[[require]]\nname = "VersoBlueprint"\n'
         f'path = {json.dumps(str(REPO), ensure_ascii=False)}\n'
-        '[[lean_lib]]\nname = "ManualLib"\nsrcDir = "manual"\nroots = ["BlueprintMain"]\n'
+        '[[lean_lib]]\nname = "ManualLib"\nsrcDir = "manual"\n'
     )
     shutil.copy(gen_collision_dir / "gen-bundle.json", loose_dir / "gen-bundle.json")
     lake(loose_dir, "exe", "vbp", "build", "--rosetta-bundle", "gen-bundle.json", "--output", "loose-site")
     assert MARKER in (loose_dir / "loose-site/html-multi/index.html").read_text()
     shutil.copy(project / foreign_only_bundle, manual_dir_project / "manual-foreign-only.json")
-    replay_exe(manual_dir_project, "foreign-only", "--output", "manual-foreign-only-site",
-               "--rosetta-bundle", "manual-foreign-only.json",
-               "--rosetta-source-dir", "manual",
-               "--rosetta-package-src-dir", f"RosettaReplayFixture={manual_dir_project / 'manual'}")
+    lake(manual_dir_project, "exe", "vbp", "build",
+         "--site", "ReplayFixture.ForeignOnlySite:ReplayFixture.foreignOnlySite",
+         "--output", "manual-foreign-only-site",
+         "--rosetta-bundle", "manual-foreign-only.json")
     assert MARKER in (manual_dir_project / "manual-foreign-only-site/html-multi/index.html").read_text()
     # Remove the inactive root copy before running standalone stale-source tests below.
     shutil.rmtree(manual_dir_project / "ReplayFixture")
@@ -583,15 +585,16 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
     # Negative control: changing a tagged fence's declared language in the same
     # file (rust -> rocq, identical text/key/context/source offsets) must reject
     # replay of the saved Rust bundle before writing output.
-    blueprint_src = project / "ReplayFixture/Blueprint.lean"
-    original_src = blueprint_src.read_text()
+    panels_src = project / "ReplayFixture/ForeignPanels.lean"
+    original_src = panels_src.read_text()
     rust_fence = '```rust "lsp.foreign.panel" (context := "rust-values") (key := "rust-panel")'
     rocq_fence = '```rocq "lsp.foreign.panel" (context := "rust-values") (key := "rust-panel")'
     assert rust_fence in original_src
-    blueprint_src.write_text(original_src.replace(rust_fence, rocq_fence, 1))
-    lake(project, "build", "replay-main")
-    replay_exe(project, "foreign-panels", "--output", "rejected-lang", "--rosetta-bundle", panels_bundle,
-               expected=1, error="does not match Rosetta analysis languageId")
+    panels_src.write_text(original_src.replace(rust_fence, rocq_fence, 1))
+    lake(project, "exe", "vbp", "build",
+         "--site", "ReplayFixture.ForeignPanelsSite:ReplayFixture.foreignPanelsSite",
+         "--output", "rejected-lang", "--rosetta-bundle", panels_bundle,
+         expected=1, error="does not match Rosetta analysis languageId")
     assert not (project / "rejected-lang").exists()
 
 
