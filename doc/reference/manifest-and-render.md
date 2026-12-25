@@ -273,9 +273,10 @@ Verso exposes convergence in its result.
 Both Blueprint generators accept `.immediately` and `.no` for `emitHtmlSingle`
 and `emitHtmlMulti`. Direct generator flags override these defaults.
 `Informal.PreviewManifest.parseRenderConfigOptions` returns
-`Except String RenderConfig`. Both site generation and the preview data dumps
-reject invalid options with exit code 2 before reading a Rosetta bundle or
-emitting any format. `--help` and `--dump-schema` return immediately.
+`Except String RenderConfig`. Invalid options make the generator
+return 2 before reading a Rosetta bundle or emitting any format. `vbp build`
+reports the generator's return code and exits 1. The generator's inspection
+modes print output without publishing a site. Keep them out of `Site.lean`.
 Request both layouts with `--with-html-single --with-html-multi`. For a single
 page alone, use `--with-html-single --without-html-multi`.
 Each requested layout runs its own traversal in memory.
