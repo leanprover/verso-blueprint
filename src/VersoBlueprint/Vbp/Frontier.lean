@@ -637,9 +637,9 @@ def proseBacklogJson (site : ManifestIndex) (opts : ProseBacklogOptions := {}) :
           [("outstanding", Json.arr (outstanding.map compactRealizationRef))])
     let summaryFields :=
       if opts.full then
-        nodeSummaryFields site node (site.primaryEntry? row)
+        nodeSummaryFields site node (site.primaryEntry? row) (href? := site.canonicalHref? row)
       else
-        compactNodeSummaryFields site node (site.primaryEntry? row)
+        compactNodeSummaryFields site node (site.primaryEntry? row) (href? := site.canonicalHref? row)
     entries := entries.push <| Json.mkObj (summaryFields ++ [("readyForFormalization", toJson isReady)] ++
       (if inCycle then [("inCycle", Json.bool true)] else []) ++ [("targetCandidates", toJson candidates)])
   let mut unresolvedReferenceCount : Nat := 0

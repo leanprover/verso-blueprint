@@ -139,7 +139,8 @@ reviews), full `UseEdge` `selection` objects, and full relation records
 `vbp query diagnostics [--full]` default to compact summaries (with multi-node
 list selectors `labels`, `work-queue`, default `prose-backlog`, `metadata`,
 `search`, and `code` omitting unset triage fields, redundant `authoredLabel`,
-`key`, `href`, and `leanCodePreviewKeys`, and default `prose-backlog` emitting
+`key`, and `leanCodePreviewKeys` while exposing canonical relative `href` when
+present, and default `prose-backlog` emitting
 compact `[node, origin, format, role]` `target` tuples matching `outstanding`)
 and expose full node summary,
 `RealizationKey`, `citations`, and `selection` payloads under `--full`. Pass

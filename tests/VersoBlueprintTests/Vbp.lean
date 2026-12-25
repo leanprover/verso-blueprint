@@ -862,10 +862,57 @@ private def queryExamples : List (String × List String) := [
               jsonStringField? entry "facet" == some "proof" &&
               jsonStringField? entry "kind" == some "lemma" &&
               (jsonField? entry "key").isNone &&
-              (jsonField? entry "href").isNone &&
+              jsonStringField? entry "href" == some "sect0001.html#alias_proof" &&
               (jsonField? entry "leanCodePreviewKeys").isNone
         | _ => false
     | .error _ => false
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  show Bool from
+    let manifest : ManifestFile := {
+      nodes := #[
+        {
+          label := label "override_facet"
+          primaryKey := some "override_facet--statement"
+          reference? := some (.facet .proof)
+          assessment := none
+        },
+        {
+          label := label "override_anchor"
+          primaryKey := some "override_anchor--statement"
+          reference? := some (.anchor "Anchor Title" (some "sect0002.html#custom_anchor"))
+          assessment := none
+        }
+      ]
+      previews := #[
+        {
+          key := "override_facet--statement", targetKind := .block, label := label "override_facet"
+          facet := .statement, kind := some .theorem, title := "Theorem 1", href := some "sect0001.html#stmt"
+        },
+        {
+          key := "override_facet--proof", targetKind := .block, label := label "override_facet"
+          facet := .proof, kind := some .theorem, title := "Proof of Theorem 1", href := some "sect0001.html#prf"
+        },
+        {
+          key := "override_anchor--statement", targetKind := .block, label := label "override_anchor"
+          facet := .statement, kind := some .lemma, title := "Lemma 2", href := some "sect0002.html#stmt"
+        }
+      ]
+    }
+    match executeQuery manifest ["labels"],
+          executeQuery manifest ["node", "override_facet"],
+          executeQuery manifest ["node-compact", "override_anchor"] with
+    | .ok labelsJson, .ok facetNode, .ok anchorCompact =>
+        let rows := (jsonArrayField? labelsJson "labels").getD #[]
+        let facetRow? := rows.find? (fun j => jsonStringField? j "label" == some "override_facet")
+        let anchorRow? := rows.find? (fun j => jsonStringField? j "label" == some "override_anchor")
+        jsonStringField? facetNode "href" == some "sect0001.html#prf" &&
+          facetRow?.any (fun j => jsonStringField? j "href" == some "sect0001.html#prf") &&
+          jsonStringField? anchorCompact "href" == some "sect0002.html#custom_anchor" &&
+          anchorRow?.any (fun j => jsonStringField? j "href" == some "sect0002.html#custom_anchor")
+    | _, _, _ => false
 
 /-- info: true -/
 #guard_msgs in
@@ -3212,7 +3259,7 @@ run_cmd liftTermElabM do
           let compactCand := compactEntry >>= (jsonArrayField? · "targetCandidates") >>= (·[0]?)
           let fullCand := fullEntry >>= (jsonArrayField? · "targetCandidates") >>= (·[0]?)
           unless compactEntry.any (fun e =>
-              (jsonField? e "key").isNone && (jsonField? e "href").isNone &&
+              (jsonField? e "key").isNone &&
               (jsonField? e "leanCodePreviewKeys").isNone && (jsonField? e "owner").isNone) &&
               fullEntry.any (fun e => (jsonField? e "key").isSome && (jsonField? e "leanCodePreviewKeys").isSome) &&
               compactCand.any (fun c =>
