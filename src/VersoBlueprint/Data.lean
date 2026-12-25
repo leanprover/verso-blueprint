@@ -23,6 +23,7 @@ This is not an admitted validation registry: source facts and rendered snapshots
 cannot establish proof completion. Destinations and scopes remain explicit. -/
 structure NodeInventory extends NodeMetadata where
   sources : Array SourceData.SourceSelection := #[]
+  originals : Array ExternalMarkup := #[]
   /-- The extension stores authored uses. A resolved view also includes inferred uses. -/
   uses : Array Realizations.AuthoredUse := #[]
   /-- Pending per-site inputs, consumed when producing a resolved view. -/

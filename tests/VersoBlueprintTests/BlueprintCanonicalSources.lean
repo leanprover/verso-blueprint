@@ -293,33 +293,19 @@ private def proofModel : Realization := {
   | .error _ => pure ()
   | .ok _ => throw <| IO.userError "An empty text payload and a second payload shared one exact raw slot"
 
-  -- Markup slot identity is scoped to the exact raw source destination, independent
-  -- of document path. Different slots coexist; the same slot is a conflict.
-  let texContext : Context := ⟨none, `canonicalProject⟩
-  let texDocument (path : String) : DocumentKey := ⟨texContext, path⟩
-  let markupSource (path slot raw : String) : SourceSelection := {
-    destination := ⟨⟨node, `blueprintFixtures, `tex⟩, some `statement⟩
-    document := texDocument path
-    source := .unavailable "Raw markup fixture; no source lookup"
-    payload := .markup { language := .tex, slot, raw } }
-  let texMain := markupSource "paper-a.tex" "statement" "\\forall x, P(x)"
-  let texProof := markupSource "paper-a.tex" "proof" "by induction"
-  let texMainElsewhere := markupSource "paper-b.tex" "statement" "\\forall x, Q(x)"
+  -- An original occupies a node/language/slot, never a source destination.
+  let texMain : Data.ExternalMarkup := { language := .tex, slot := "statement", raw := "\\forall x, P(x)" }
+  let texProof := { texMain with slot := "proof", raw := "by induction" }
   let markupNode ← match ({} : Data.NodeInventory).applyRegistrations node #[{
-      sources := #[texMain, texProof] }] with
+      originals := #[texMain, texProof] }] with
     | .ok stored => pure stored
     | .error issues => throw <| IO.userError s!"Distinct markup slots were rejected: {repr issues}"
-  let markupFacts := markupNode.sources.filterMap fun source =>
-    match source.payload with
-    | .markup markup _ => some (source.document.path, markup.slot, markup.raw)
-    | _ => none
-  ensure (markupFacts == #[
-      ("paper-a.tex", "statement", "\\forall x, P(x)"),
-      ("paper-a.tex", "proof", "by induction")])
-    "Distinct markup slots retain their source documents and bytes"
-  match ({} : Data.NodeInventory).applyRegistrations node #[{ sources := #[texMain, texMainElsewhere] }] with
-  | .error _ => pure ()
-  | .ok _ => throw <| IO.userError "The same markup key at one destination was accepted from two documents"
+  ensure (markupNode.sources.isEmpty && markupNode.originals == #[texProof, texMain])
+    "Distinct originals must keep their bytes without adding source selections"
+  for duplicate in #[texMain, { texMain with raw := "other" }] do
+    match markupNode.applyRegistrations node #[{ originals := #[duplicate] }] with
+    | .error _ => pure ()
+    | .ok _ => throw <| IO.userError "A repeated original was accepted"
 
   -- Intent disagreement conflicts only for one exact scope/source-slot/target/origin.
   let scopedIntentUse : AuthoredUse := {

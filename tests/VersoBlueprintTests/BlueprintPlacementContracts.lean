@@ -221,10 +221,9 @@ private partial def proseParagraphs : Doc.Block Genre.Manual → Array (Doc.Bloc
         some ({ language := .markdown, slot := "statement", raw := "**Witness marker**" } : Data.ExternalMarkup),
         some { language := .tex, slot := "statement", raw := "Witness marker" },
         some { language := .markdown, slot := "statement", raw := "   " }] do
-      let state := match witness with
-        | none => baseline
-        | some markup => TraversalIndex.ExternalMarkup.saveData baseline label
-            (toJson ({ label, markup := ({} : Data.ExternalMarkupSet).insert markup } : Data.ExternalMarkupData))
+      let some captured := TraversalIndex.Nodes.node? baseline label
+        | throw <| IO.userError "Missing placed node"
+      let state := TraversalIndex.Nodes.saveNode baseline { captured with originals := witness.toArray }
       let direct ← renderManualBlocksHtmlWithState blocks impls state
       unless PreviewSource.traversalPreviewCandidateKey? state label == PreviewKey.ofString? node.key &&
           (PreviewSource.traversalEntry? state label).isNone do

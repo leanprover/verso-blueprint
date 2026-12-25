@@ -655,25 +655,17 @@ def spec : StoreSpec := {
   name := Resolve.externalMarkupDomainName
   kind := .semanticDomain
   key := "informal label"
-  value := "ExternalMarkupData plus markup block anchor ids"
-  summary := "Semantic index for raw external markup attachments keyed by informal label."
+  value := "Original block anchor ids"
+  summary := "Labels with an original in this traversal. RenderNode owns the attachments."
 }
 
 def domainName : Name := spec.name
 
-def data? (state : TraverseState) (label : Name) : Option Informal.Data.ExternalMarkupData :=
-  objectData? state domainName label.toString
+def hasAnchor (state : TraverseState) (label : Name) : Bool :=
+  (state.getDomainObject? domainName label.toString).any (! ·.ids.isEmpty)
 
 def saveId (state : TraverseState) (label : Name) (id : Verso.Multi.InternalId) : TraverseState :=
   saveObjectId state domainName label.toString id
-
-def saveData (state : TraverseState) (label : Name) (data : Json) : TraverseState :=
-  saveObjectData state domainName label.toString data
-
-/-- Decode every external-markup store entry, preserving per-entry decode errors. -/
-def entries (state : TraverseState) :
-    Array (Except DecodeError (StoredEntry Informal.Data.ExternalMarkupData)) :=
-  decodeStoreEntries state domainName
 
 end ExternalMarkup
 

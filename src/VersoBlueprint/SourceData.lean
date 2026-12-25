@@ -65,8 +65,6 @@ inductive ProviderPayload where
   | namedDocstring (selection : AdoptedDocstring)
   | leanInline (code : Data.Code)
   | text (raw : String) (sourceText : Option String := none)
-  /-- Raw markup and its authored external location. -/
-  | markup (value : Data.ExternalMarkup) (sourceText : Option String := none)
   deriving Repr, Inhabited
 
 structure SourceSelection where
@@ -151,7 +149,6 @@ def SourceSelection.selectedText (source : SourceSelection) : Except Diagnostic 
       code := "source-selection-unavailable", subject := source.destination.address
       message := "Docstring content comes from compiled declaration metadata" }
   | .text raw text => .ok (interpretedOrPhysical raw text)
-  | .markup markup text => .ok (interpretedOrPhysical markup.raw text)
   | .leanInline _ => .error {
       code := "source-selection-unavailable", subject := source.destination.address
       message := "Inline Lean content is a compiled declaration" }
@@ -265,6 +262,8 @@ structure Registration extends Data.NodeContribution where
   /-- The configured project at this producer, independent of foreign attachment origins. -/
   configuredProject : Option Name := none
   sources : Array SourceSelection := #[]
+  /-- Attachments introduce a label, independently of any selected source. -/
+  originals : Array Data.ExternalMarkup := #[]
   uses : Array AuthoredUse := #[]
   /-- Persisted automatic-dependency inference requests from this producer. -/
   autoDeps : Array AutoDepSpec := #[]
@@ -363,9 +362,6 @@ def SourceSelection.rawIssues (source : SourceSelection) (node : Name) : Array D
   | .ownDocstring _ | .attachedDocstring _ | .namedDocstring _ =>
     if source.context.system.isSome || !isDocstringFormat source.format then
       issues := issues.push (issue "source-payload-context" subject "Compiled docstrings require a docstring format")
-  | .markup value _ =>
-    if source.context.system.isSome || source.format != Name.mkSimple value.language.key then
-      issues := issues.push (issue "source-payload-context" subject "Markup language must agree with its source context")
   | .text .. => pure ()
   if let some owner := source.ownDocstring then
     unless source.destination.role == some `statement && hasDocstringOwner owner.moduleName owner.canonical do

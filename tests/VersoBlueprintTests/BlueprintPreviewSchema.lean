@@ -164,7 +164,7 @@ private def checkObjectSchema (name : String) (fields : Array (String Ã— (Json â
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 45 &&
+        manifestInternalSchemaVersion == 46 &&
         fileProps.contains "nodes" && fileProps.contains "completion" &&
         nodeRowProps?.any (Â·.contains "completion") &&
         fileProps.contains "frontier" && fileRequired.contains "frontier" &&
@@ -205,7 +205,7 @@ private def checkObjectSchema (name : String) (fields : Array (String Ã— (Json â
         (entryProps.get? "declPopupItems").any (arrayOfRef "#/$defs/VersoBlueprint.DeclSnippet.DeclPopupItem") &&
         entryProps.contains "foldProofBlock" &&
         entryProps.contains "foldCodeBlock" &&
-        entryProps.contains "externalMarkup" &&
+        !entryProps.contains "externalMarkup" && !entryProps.contains "originals" &&
         entryProps.contains "sources" &&
         !entryProps.contains "assessment" &&
         !entryProps.contains "source" &&
@@ -276,6 +276,7 @@ private def checkObjectSchema (name : String) (fields : Array (String Ã— (Json â
 #guard_msgs in
 #eval checkObjectSchema "Informal.PreviewManifest.NodeRow" #[
   ("label", stringSchema),
+  ("originals", arrayOfRef "#/$defs/Informal.Data.ExternalMarkup"),
   ("primaryKey", schemaHasStringNull),
   ("reference", refSchema "#/$defs/Informal.PreviewManifest.ReferenceOverride"),
   ("bodyless", schemaHasRefNull "#/$defs/Informal.PreviewManifest.NodeOccurrenceMetadata"),

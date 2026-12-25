@@ -641,7 +641,7 @@ def manifestFilename : String := "blueprint-manifest.json"
 def htmlCacheFilename : String := "blueprint-html-cache.json"
 
 /-- Internal format marker for generated manifests. -/
-def manifestInternalSchemaVersion : Nat := 45
+def manifestInternalSchemaVersion : Nat := 46
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -859,8 +859,6 @@ structure Entry extends NodeOccurrenceMetadata where
   foldCodeBlock : Bool := false
   /-- Whether this entry's relation popups open on hover rather than on click. -/
   relationPanelsOpenOnHover : Bool := false
-  /-- Raw external markup attachments keyed by language and slot. -/
-  externalMarkup : Array Informal.Data.ExternalMarkup := #[]
   /-- Original-source provenance attached to this entry. Lean entries may aggregate several nodes. -/
   sources : Array Informal.Source.Ref := #[]
 deriving Inhabited, Repr, ToJson, FromJson
@@ -922,6 +920,8 @@ supplies its display metadata when present; an occurrence without a resource
 retains its own metadata and has no preview key. -/
 structure NodeRow where
   label : Name
+  /-- Raw originals are owned by the node, independently of the selected preview. -/
+  originals : Array Data.ExternalMarkup := #[]
   primaryKey : Option String := none
   /-- Only present when the ordinary occurrence differs from its primary resource. -/
   reference? : Option ReferenceOverride := none
@@ -2164,10 +2164,6 @@ without modifying Verso's page or its content security policy. -/
 def emitPublicXref (outDir : System.FilePath) (state : TraverseState) : IO Unit :=
   IO.FS.writeFile (outDir / "xref.json") (buildPublicXrefJson state).compress
 
-private def externalMarkupArray (state : TraverseState) (label : Name) :
-    Array Informal.Data.ExternalMarkup :=
-  (Informal.TraversalIndex.ExternalMarkup.data? state label).map (·.markup.toArray) |>.getD #[]
-
 private def externalDeclsFromLeanPreviewKeys
     (state : TraverseState)
     (keys : Array String) : Array Informal.Data.ExternalRef :=
@@ -2198,7 +2194,6 @@ private def blockCodeData?
 external markup keeps its distinct resource key. -/
 private structure SiteInput where
   canonical : BlockData
-  markup : Array Data.ExternalMarkup
   statement? : Option (EntryKind × RenderingResolution.Facet)
   proof? : Option RenderingResolution.Facet
 
@@ -2247,17 +2242,6 @@ private def prepareSiteInputs (state : TraverseState) (logError : String → IO 
       | .ok () =>
         facets := facets.insert stored.canonicalName (some stored.data)
         requested := requested.insert stored.data.label
-  let mut markupByLabel : Lean.NameMap (Array Data.ExternalMarkup) := {}
-  for decoded in TraversalIndex.ExternalMarkup.entries state do
-    match decoded with
-    | .error error =>
-      logError s!"Blueprint manifest: malformed external-markup entry {error.canonicalName}: {error.message}"
-    | .ok stored =>
-      if stored.canonicalName != stored.data.label.toString then
-        logError s!"Blueprint manifest: external-markup key {stored.canonicalName} disagrees with its label {stored.data.label}"
-      else unless stored.data.markup.isEmpty do
-        requested := requested.insert stored.data.label
-        markupByLabel := markupByLabel.insert stored.data.label stored.data.markup.toArray
   let mut inputs := #[]
   for decoded in TraversalIndex.Nodes.allEntries state do
     match decoded with
@@ -2268,17 +2252,17 @@ private def prepareSiteInputs (state : TraverseState) (logError : String → IO 
       if stored.canonicalName != label.toString then
         logError s!"Blueprint manifest: node key {stored.canonicalName} disagrees with its label {label}"
         continue
-      unless requested.contains label || TraversalIndex.Nodes.hasRenderedOccurrence state label do continue
+      unless requested.contains label || TraversalIndex.Nodes.hasRenderedOccurrence state label ||
+          TraversalIndex.ExternalMarkup.hasAnchor state label do continue
       requested := requested.erase label
       let canonical := (TraversalIndex.Nodes.resolveCanonical state node).withResolvedNumbering state
       let resolve := RenderingResolution.Facet.ofNode node canonical
-      let markup := (markupByLabel.get? label).getD #[]
       let statement? := match facets[PreviewCache.statementKey label]? with
         | some stored => stored.map fun preview => (EntryKind.block, resolve preview)
-        | none => if markup.isEmpty then none else
+        | none => if node.originals.isEmpty then none else
             some (.externalMarkup, resolve (PreviewCache.Entry.ofBlocks label .statement #[]))
       let proof? := (facets[PreviewCache.proofKey label]?).join.map resolve
-      inputs := inputs.push { canonical, markup, statement?, proof? }
+      inputs := inputs.push { canonical, statement?, proof? }
   for label in requested do
     logError s!"Blueprint manifest: missing rendering node for '{label}'"
   return inputs.qsort fun a b => a.canonical.traversalOrderLess b.canonical
@@ -2337,7 +2321,7 @@ def traversalPanels (state : TraverseState) (entry : Entry) : Panels :=
 private def blockSemanticManifestEntry
     (state : TraverseState)
     (resolved : RenderingResolution.Facet)
-    (externalMarkup : Array Informal.Data.ExternalMarkup) (codeKeys : Array String) : Entry :=
+    (codeKeys : Array String) : Entry :=
   let preview := resolved.preview
   let blockData := resolved.data
   let reference := RenderingResolution.referenceOfData state resolved.data (some preview.facet)
@@ -2360,7 +2344,6 @@ private def blockSemanticManifestEntry
     foldProofBlock := preview.foldProofBlock
     foldCodeBlock := preview.foldCodeBlock
     relationPanelsOpenOnHover := preview.relationPanelsOpenOnHover
-    externalMarkup
     sources := match preview.sourceRef with
       | some sourceRef => if sourceRef.validationErrors.isEmpty then #[sourceRef] else #[]
       | none => #[]
@@ -2368,7 +2351,7 @@ private def blockSemanticManifestEntry
 
 /-- Project a resolved facet into the manifest shell without repeating semantic lookup. -/
 def blockEntryOfFacet (state : TraverseState) (resolved : RenderingResolution.Facet) : Entry :=
-  blockSemanticManifestEntry state resolved (externalMarkup := externalMarkupArray state resolved.preview.label)
+  blockSemanticManifestEntry state resolved
     (codeKeys := RenderingResolution.codePreviewKeys state resolved)
 
 /-- Rendered resources stay structured until their nested presentation decisions
@@ -2400,7 +2383,7 @@ private def SiteNode.row (state : TraverseState) (node : SiteNode) : NodeRow := 
       toBlockMetadata := data.toBlockMetadata
       kind := some data.kind, title := reference.title, href := reference.href }
   return {
-    label := data.label, assessment := data.assessment, completion := data.completion
+    label := data.label, originals := data.originals, assessment := data.assessment, completion := data.completion
     primaryKey := primary.map (·.1.key), bodyless
     reference? := primary.bind fun (entry, _) =>
       let ref := RenderingResolution.referenceOfData state data
@@ -2487,10 +2470,11 @@ private def panelOverrides? (snippets : DeclSnippet.Lookup) (entry : Entry)
 private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO Unit)
     (workspaceRoot : System.FilePath)
     (state : TraverseState) (snippets : DeclSnippet.Lookup)
-    (markupConfig : ExternalMarkupRender.Config) (markup : Array Data.ExternalMarkup)
+    (markupConfig : ExternalMarkupRender.Config)
     (codeEntries : Std.HashMap String Entry) (kind : EntryKind) (facet : RenderingResolution.Facet)
     (hovers : Verso.Code.Hover.State Output.Html) : IO (Option SiteEntry × Verso.Code.Hover.State Output.Html) := do
   let preview := facet.preview
+  let markup := facet.data.originals
   -- `buildLeanCodeEntries` owns every stored panel: it reports invalid ones and
   -- omits blank ones by design. Only inline code panels can be blank: a
   -- declaration panel always renders a row. A required key with no stored panel
@@ -2507,7 +2491,7 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
     Informal.Data.SourceLocationResult.reconcileForModule workspaceRoot preview.sourceModule?
       preview.sourceLocation
   let entry := {
-    blockSemanticManifestEntry state facet (externalMarkup := markup) (codeKeys := code) with
+    blockSemanticManifestEntry state facet (codeKeys := code) with
     sourceLocation
   }
   let mut hovers := hovers
@@ -2555,7 +2539,7 @@ private def buildSiteNodes (impls : ExtensionImpls) (logError : String → IO Un
   let mut nodes := #[]
   let mut hovers := hovers
   for input in inputs do
-    let render := renderSiteFacet impls logError workspaceRoot state snippets config input.markup codeEntries
+    let render := renderSiteFacet impls logError workspaceRoot state snippets config codeEntries
     let (statement?, next) ← match input.statement? with
       | some (kind, facet) => render kind facet hovers
       | none => pure (none, hovers)

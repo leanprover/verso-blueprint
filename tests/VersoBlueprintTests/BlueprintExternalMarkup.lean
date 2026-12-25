@@ -20,22 +20,16 @@ private def preparePreviewState (state : TraverseState) :
   Informal.PreviewManifest.PreparedPreviewState.prepare state
 
 private def externalMarkupRaw?
-    (sources : Informal.Data.ExternalMarkupSet)
+    (sources : Array Informal.Data.ExternalMarkup)
     (language : Informal.Data.ExternalMarkupLanguage)
     (slot : String) : Option String :=
-  sources.find? language slot |>.map (·.raw.trimAscii.toString)
+  (Data.ExternalMarkupKey.mk language slot).find? sources |>.map (·.raw.trimAscii.toString)
 
 private def externalMarkupLocation?
-    (sources : Informal.Data.ExternalMarkupSet)
+    (sources : Array Informal.Data.ExternalMarkup)
     (language : Informal.Data.ExternalMarkupLanguage)
     (slot : String) : Option Informal.Data.ExternalMarkupLocation :=
-  sources.find? language slot |>.bind (·.location)
-
-private def nodeExternalMarkup (node : Informal.Data.NodeInventory) : Informal.Data.ExternalMarkupSet :=
-  node.sources.foldl (init := {}) fun entries source =>
-    match source.payload with
-    | .markup markup _ => entries.insert markup
-    | _ => entries
+  (Data.ExternalMarkupKey.mk language slot).find? sources |>.bind (·.location)
 
 private def previewEntry?
     (manifest : Informal.PreviewManifest.File) (key : String) :
@@ -47,12 +41,13 @@ private def entryExternalDeclNames (entry : Informal.PreviewManifest.Entry) : Ar
   | some code => code.externalDecls.map (·.canonical)
   | _ => #[]
 
-private def entryHasExternalMarkup
-    (entry : Informal.PreviewManifest.Entry)
-    (language : Informal.Data.ExternalMarkupLanguage)
-    (slot : String) : Bool :=
-  entry.externalMarkup.any fun markup =>
-    markup.language == language && markup.slot == slot
+private def originals (manifest : PreviewManifest.File) (entry : PreviewManifest.Entry) :
+    Array Data.ExternalMarkup :=
+  (manifest.findNodeRow? entry.label.toString).map (·.originals) |>.getD #[]
+
+private def hasOriginal (manifest : PreviewManifest.File) (entry : PreviewManifest.Entry)
+    (language : Data.ExternalMarkupLanguage) (slot : String) : Bool :=
+  ((Data.ExternalMarkupKey.mk language slot).find? (originals manifest entry)).isSome
 
 private def entryHasSourcePage
     (entry : Informal.PreviewManifest.Entry) (document page : String) : Bool :=
@@ -215,7 +210,7 @@ Markdown statement witness.
 :::::::
 
 /--
-error: Label «external.duplicate»: duplicate-source: realization '«external.duplicate»/blueprintFixtures.proof/tex' already has a statement source
+error: Label «external.duplicate» already has associated tex external markup in slot 'proof'
 -/
 #guard_msgs in
 #docs (Manual) duplicateExternalMarkupSlotDoc "Duplicate External Markup Slot" :=
@@ -628,7 +623,7 @@ external markup.
     let selectedMarkup? :=
       Informal.ExternalMarkupRender.selected?
         ({} : Informal.ExternalMarkupRender.Config)
-        selectedMarkdownEntry.externalMarkup
+        (originals manifest selectedMarkdownEntry)
     let narrativeChecks : Array (String × Bool) := #[
       ("visible intro", hasSubstr showcaseHtml "This showcase models a Blueprint that is being migrated"),
       ("native scenario text", hasSubstr showcaseHtml "The source witnesses are review data"),
@@ -650,8 +645,8 @@ external markup.
     let nativeChecks : Array (String × Bool) := #[
       ("native entry is block", nativeEntry.targetKind == .block),
       ("native authored label", nativeEntry.authoredLabel == "showcase.visible.attachments"),
-      ("native markdown attachment", entryHasExternalMarkup nativeEntry .markdown "statement"),
-      ("native tex attachment", entryHasExternalMarkup nativeEntry .tex "proof"),
+      ("native markdown attachment", hasOriginal manifest nativeEntry .markdown "statement"),
+      ("native tex attachment", hasOriginal manifest nativeEntry .tex "proof"),
       ("native Lean preview", nativeEntry.leanCodePreviewKeys.any (hasSubstr · "Nat.add")),
       ("page markdown badge", hasSubstr showcaseHtml "bp_external_markup_badge_markdown"),
       ("page tex badge", hasSubstr showcaseHtml "bp_external_markup_badge_tex"),
@@ -660,7 +655,7 @@ external markup.
     let theorem21Checks : Array (String × Bool) := #[
       ("theorem 2.1 sole placed statement", isSolePlacedStatement showcaseFiles theorem21Entry),
       ("theorem 2.1 authored label", theorem21Entry.authoredLabel == "ImportedPaper:Theorem2.1"),
-      ("theorem 2.1 markdown attachment", entryHasExternalMarkup theorem21Entry .markdown "statement"),
+      ("theorem 2.1 markdown attachment", hasOriginal manifest theorem21Entry .markdown "statement"),
       ("theorem 2.1 Nat.add key", theorem21Entry.leanCodePreviewKeys.any (hasSubstr · "Nat.add")),
       ("theorem 2.1 Nat.mul key", theorem21Entry.leanCodePreviewKeys.any (hasSubstr · "Nat.mul")),
       ("theorem 2.1 Nat.add data", theorem21Refs.contains `Nat.add),
@@ -680,8 +675,8 @@ external markup.
     let selectedMarkdownChecks : Array (String × Bool) := #[
       ("selected Markdown sole placed statement", isSolePlacedStatement showcaseFiles selectedMarkdownEntry),
       ("selected Markdown authored label", selectedMarkdownEntry.authoredLabel == "ImportedPaper:Theorem2.1.SelectedMarkdown"),
-      ("selected Markdown markdown attachment", entryHasExternalMarkup selectedMarkdownEntry .markdown "statement"),
-      ("selected Markdown tex attachment", entryHasExternalMarkup selectedMarkdownEntry .tex "statement"),
+      ("selected Markdown markdown attachment", hasOriginal manifest selectedMarkdownEntry .markdown "statement"),
+      ("selected Markdown tex attachment", hasOriginal manifest selectedMarkdownEntry .tex "statement"),
       ("selected Markdown selected by preference",
         selectedMarkup?.any fun markup =>
           markup.language == .markdown &&
@@ -705,7 +700,7 @@ external markup.
       ("definition 2.3 sole placed statement", isSolePlacedStatement showcaseFiles definition23Entry),
       ("definition 2.3 kind", definition23Entry.kind == some .definition),
       ("definition 2.3 authored label", definition23Entry.authoredLabel == "ImportedPaper:Definition2.3"),
-      ("definition 2.3 tex attachment", entryHasExternalMarkup definition23Entry .tex "statement"),
+      ("definition 2.3 tex attachment", hasOriginal manifest definition23Entry .tex "statement"),
       ("definition 2.3 Nat.mul data", definition23Refs.contains `Nat.mul),
       ("definition 2.3 source page", entryHasSourcePage definition23Entry "imported-paper" "14"),
       ("definition 2.3 tex badge", hasSubstr definition23Shell "bp_external_markup_badge_tex"),
@@ -714,7 +709,7 @@ external markup.
     let proposition24Checks : Array (String × Bool) := #[
       ("proposition 2.4 sole placed statement", isSolePlacedStatement showcaseFiles proposition24Entry),
       ("proposition 2.4 authored label", proposition24Entry.authoredLabel == "ImportedPaper:Proposition2.4"),
-      ("proposition 2.4 markdown attachment", entryHasExternalMarkup proposition24Entry .markdown "statement"),
+      ("proposition 2.4 markdown attachment", hasOriginal manifest proposition24Entry .markdown "statement"),
       ("proposition 2.4 Nat.add data", proposition24Refs.contains `Nat.add),
       ("proposition 2.4 Nat.mul data", proposition24Refs.contains `Nat.mul),
       ("proposition 2.4 source page 15", entryHasSourcePage proposition24Entry "imported-paper" "15"),
@@ -730,7 +725,7 @@ external markup.
     let rewriteChecks : Array (String × Bool) := #[
       ("rewrite entry is block", rewriteEntry.targetKind == .block),
       ("rewrite authored label", rewriteEntry.authoredLabel == "showcase.native.rewrite"),
-      ("rewrite markdown attachment", entryHasExternalMarkup rewriteEntry .markdown "statement"),
+      ("rewrite markdown attachment", hasOriginal manifest rewriteEntry .markdown "statement"),
       ("rewrite Nat.add data", rewriteRefs.contains `Nat.add),
       ("rewrite source page", entryHasSourcePage rewriteEntry "imported-paper" "17"),
       ("rewrite source preview", htmlHasSourcePreview showcaseHtml "imported-paper" "p. 17"),
@@ -772,8 +767,8 @@ external markup.
       ("theorem 2.1 sole placed statement", isSolePlacedStatement showcaseFiles theorem21Entry),
       ("proposition 2.4 sole placed statement", isSolePlacedStatement showcaseFiles proposition24Entry),
       ("unrendered attachments retained as metadata",
-        entryHasExternalMarkup theorem21Entry .markdown "statement" &&
-          entryHasExternalMarkup proposition24Entry .markdown "statement"),
+        hasOriginal showcaseFiles.manifest theorem21Entry .markdown "statement" &&
+          hasOriginal showcaseFiles.manifest proposition24Entry .markdown "statement"),
       ("code-backed statements retain only their code previews",
         theorem21Entry.codeOnlyPreview && proposition24Entry.codeOnlyPreview &&
           #[theorem21Key, proposition24Key].all (fun key =>
@@ -809,9 +804,9 @@ external markup.
       | pure false
     let some multi := state.inventory.get? (Name.mkSimple "external.multi")
       | pure false
-    let nodeMarkup := nodeExternalMarkup node
-    let witnessMarkup := nodeExternalMarkup witness
-    let multiMarkup := nodeExternalMarkup multi
+    let nodeMarkup := node.originals
+    let witnessMarkup := witness.originals
+    let multiMarkup := multi.originals
     let texStatement := externalMarkupRaw? nodeMarkup .tex "statement" |>.getD ""
     let mdProof := externalMarkupRaw? nodeMarkup .markdown "proof" |>.getD ""
     let witnessSource := externalMarkupRaw? witnessMarkup .tex Informal.Data.defaultExternalMarkupSlot |>.getD ""
@@ -832,7 +827,7 @@ external markup.
       loc.range.«end».character == 0 &&
       unlabeledAnchor.kind == .theorem &&
       (unlabeledAnchor.proseView `blueprintFixtures `verso `statement).isSome &&
-      !(unlabeledAnchor.sources.any fun source => match source.payload with | .markup _ _ => true | _ => false) &&
+      unlabeledAnchor.originals.isEmpty && witness.sources.isEmpty && multi.sources.isEmpty &&
       (witness.proseView `blueprintFixtures `verso `statement).isNone &&
       (witness.proseView `blueprintFixtures `verso `proof).isNone &&
       hasSubstr witnessSource "\\begin{theorem}" &&
@@ -852,9 +847,8 @@ external markup.
     let multiOut ← renderManualDocHtmlString extension_impls% externalMarkupMultiLanguageDoc (model := model)
     let summaryOut ← renderManualDocHtmlString extension_impls% externalMarkupSummaryDisplayDoc (model := model)
     let sourceOut ← renderManualDocHtmlString extension_impls% externalMarkupSourceDisplayDoc (model := model)
-    let traversed := (Informal.TraversalIndex.ExternalMarkup.data? externalState (Name.mkSimple "external.markup")).map (·.markup) |>.getD {}
-    let traversedTex := externalMarkupRaw? traversed .tex "statement" |>.getD ""
-    let traversedMd := externalMarkupRaw? traversed .markdown "proof" |>.getD ""
+    let some anchors := externalState.getDomainObject? TraversalIndex.ExternalMarkup.domainName
+        (Name.mkSimple "external.markup").toString | return false
     let externalFiles ← Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ())
       (preparePreviewState externalState)
     let externalBlockKey := Informal.PreviewCache.statementKey (Name.mkSimple "external.markup")
@@ -926,14 +920,13 @@ external markup.
       | return false
     let sourcedWitnessShell ← renderCachedStatement sourcedWitnessFiles sourcedWitnessEntry
     pure <|
-      hasSubstr traversedTex "\\begin{theorem}" &&
-      hasSubstr traversedMd "Imported **Markdown** proof witness." &&
-      externalBlockEntry.externalMarkup.size == 2 &&
+      !anchors.ids.isEmpty && anchors.data == .null &&
+      (originals externalFiles.manifest externalBlockEntry).size == 2 &&
       !externalFiles.manifest.previews.any (fun entry => entry.key == externalMarkupOnlyKey) &&
       entryIsExternalMarkup witnessEntry &&
       witnessEntry.label == Name.mkSimple "external.witness" &&
       witnessEntry.authoredLabel == "external.witness" &&
-      witnessEntry.externalMarkup.size == 1 &&
+      (originals witnessFiles.manifest witnessEntry).size == 1 &&
       hasSubstr witnessHtml "bp_external_markup_notice" &&
       hasSubstr witnessHtml "Rendered from external TeX source" &&
       hasSubstr witnessHtml "bp_extra_slot_markup" &&
@@ -942,7 +935,7 @@ external markup.
       hasSubstr witnessHtml "External TeX source markup attached" &&
       hasSubstr witnessHtml "\\begin{theorem}" &&
       entryIsExternalMarkup witnessMetadata &&
-      entryHasExternalMarkup witnessMetadata .tex Informal.Data.defaultExternalMarkupSlot &&
+      hasOriginal witnessFilesNoRender.manifest witnessMetadata .tex Informal.Data.defaultExternalMarkupSlot &&
       !witnessMetadata.defaultPreview &&
       (witnessFilesNoRender.htmlCache.findHtml? witnessKey).isNone &&
       !hasSubstr witnessHtmlNoNotice "bp_external_markup_notice" &&
@@ -958,14 +951,14 @@ external markup.
       hasSubstr markdownHtml "&lt;span&gt;raw HTML stays text&lt;/span&gt;" &&
       hasSubstr markdownHtml "For every $n$" &&
       isSolePlacedStatement bodylessFiles bodylessEntry &&
-      entryHasExternalMarkup bodylessEntry .markdown "statement" &&
+      hasOriginal bodylessFiles.manifest bodylessEntry .markdown "statement" &&
       bodylessEntry.authoredLabel == "external.bodyless.lean" &&
       bodylessEntry.leanCodePreviewKeys.any (hasSubstr · "Nat.add") &&
       bodylessEntry.leanCodePreviewKeys.any (hasSubstr · "Nat.mul") &&
       bodylessExternalRefs.contains `Nat.add &&
       bodylessExternalRefs.contains `Nat.mul &&
       isSolePlacedStatement punctuationFiles punctuationEntry &&
-      entryHasExternalMarkup punctuationEntry .markdown "statement" &&
+      hasOriginal punctuationFiles.manifest punctuationEntry .markdown "statement" &&
       punctuationEntry.label == punctuationLabel &&
       punctuationEntry.authoredLabel == "Chapter4:Theorem4.2.1" &&
       punctuationEntry.leanCodePreviewKeys.any (hasSubstr · "Nat.add") &&
@@ -975,7 +968,7 @@ external markup.
       hasSubstr bodylessHtml "Bodyless Lean-backed witness" &&
       hasSubstr bodylessShell "bp_external_markup_badge_markdown" &&
       isSolePlacedStatement sourcedWitnessFiles sourcedWitnessEntry &&
-      sourcedWitnessEntry.externalMarkup.size == 1 &&
+      (originals sourcedWitnessFiles.manifest sourcedWitnessEntry).size == 1 &&
       sourcedWitnessEntry.sources.any (fun sourceRef =>
         sourceRef.document == "external-paper" &&
           sourceRef.spans.size == 1 &&

@@ -377,6 +377,7 @@ def test_data_api_large_manifest_stays_instant_with_zero_copy_handles(page, vir_
                 standing: 'unassessed', required: [], issues: [], witnesses: [],
             });
             nodes.push({
+                originals: [{language: 'markdown', slot: 'statement', raw: heavyBlob}],
                 label,
                 completion: { satisfied: 2, total: 2 },
                 assessment: {
@@ -393,7 +394,6 @@ def test_data_api_large_manifest_stays_instant_with_zero_copy_handles(page, vir_
                 href: `Chapter/#${label}`,
                 sourceLocation: {ok: true, location: {path: 'Blueprint.lean', range: {start: {line: i, character: 0}, end: {line: i, character: 5}}}},
                 codeData: {highlighted: heavyBlob},
-                externalMarkup: [{language: 'markdown', slot: 'statement', raw: heavyBlob}],
                 sources: [{document: 'paper', spans: [{page: String(i)}]}],
             });
             previews.push({

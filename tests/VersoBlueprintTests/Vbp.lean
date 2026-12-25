@@ -672,7 +672,7 @@ private def writeRawManifestOnlySite (site : System.FilePath) (manifestJson : Js
 private def queryExamples : List (String × List String) := [
   ("selectors", ["selectors"]),
   ("labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]", ["labels"]),
-  ("node <label>", ["node", "addition_assoc"]),
+  ("node <label> [--full]", ["node", "addition_assoc"]),
   ("node-compact <label>", ["node-compact", "addition_assoc"]),
   ("status <label>", ["status", "addition_assoc"]),
   ("frontier <label> [--full]", ["frontier", "addition_assoc"]),
@@ -709,7 +709,7 @@ private def queryExamples : List (String × List String) := [
        | .ok _ => false) &&
       (match VersoBlueprint.Vbp.parseQueryPlan ["node"] with
        | .error err =>
-           err == "invalid arguments for query selector 'node'; expected 'node <label>'"
+           err == "invalid arguments for query selector 'node'; expected 'node <label> [--full]'"
        | .ok _ => false)
 
 /-- info: true -/
@@ -741,7 +741,7 @@ private def queryExamples : List (String × List String) := [
         | some selectors =>
             jsonHasApiStability json &&
               jsonArrayContainsString selectors "selectors" &&
-              jsonArrayContainsString selectors "node <label>" &&
+              jsonArrayContainsString selectors "node <label> [--full]" &&
               !jsonArrayContainsString selectors "all <label>" &&
               jsonArrayContainsString selectors "work-queue" &&
               jsonArrayContainsString selectors "metadata" &&
@@ -4314,10 +4314,10 @@ end TypedFrontier
       let (.error message, _) ← run ["realizations", "--full", "--", "--site"] (· != digest)
         | throw <| IO.userError "A text that the store lacks must fail the query"
       unless message.contains digest do throw <| IO.userError s!"The failure must name the document: {message}"
-    -- A literal `--` is a node label here. Quoting protects a label named `--site`.
+    -- The separator or canonical spelling protects a flag-like label.
     for (nodeArgs, expectedLabel) in [
-      (["query", "--site", siteDir.toString, "node", "--"], "--"),
-      (["query", "node", "--", "--site", siteDir.toString], "--"),
+      (["query", "--site", siteDir.toString, "node", "--", "--"], "--"),
+      (["query", "node", "«--»", "--site", siteDir.toString], "--"),
       (["query", "status", "«--site»", "--site", siteDir.toString], "--site")
     ] do
       let (out, code) ← IO.FS.withIsolatedStreams (VersoBlueprint.Vbp.Main.main nodeArgs)
@@ -5046,14 +5046,16 @@ open Verso Genre Manual Informal VersoBlueprintTests.Blueprint.Support in
     (baseDep.getObjVal? "realization" >>= (·.getObjVal? "key") >>= (·.getObjValAs? String "node")).toOption
   unless depStructNode == some "«def:showcase.base»" do
     throw <| IO.userError s!"frontier --full lost canonical RealizationKey.node: {repr depStructNode}"
-  -- Exercise all nine node selectors (+ frontier --full) via pure query plans on the single loaded manifest.
+  -- Exercise node selectors in both spellings on one loaded manifest.
   let nodeSelectors : Array (String → List String) := #[
     fun l => ["node", l],
+    fun l => ["node", l, "--full"],
     fun l => ["node-compact", l],
     fun l => ["status", l],
     fun l => ["frontier", l],
     fun l => ["frontier", l, "--full"],
     fun l => ["realizations", l],
+    fun l => ["realizations", l, "--full"],
     fun l => ["why-not-complete", l],
     fun l => ["uses", l],
     fun l => ["used-by", l],

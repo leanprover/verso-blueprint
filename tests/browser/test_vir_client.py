@@ -176,11 +176,11 @@ def test_vir_selector_is_lazy_shared_and_disposed(page, vir_client_site):
         const selector = await import('./selector.mjs');
         const client = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
         const entry = {key: 'external--statement', label: 'external', targetKind: 'externalMarkup',
-            defaultPreview: true, externalMarkup: [{language: 'markdown', slot: 'original', raw: 'Source'}]};
+            defaultPreview: true, originals: [{language: 'markdown', slot: 'original', raw: 'Source'}]};
         const preference = {display: 'source'};
         const inputs = await Promise.all(Array.from({length: 8}, () =>
             selector.selectExternalMarkup(entry, [preference])));
-        const identities = inputs.every(result => result.ok && result.markup === entry.externalMarkup[0] &&
+        const identities = inputs.every(result => result.ok && result.markup === entry.originals[0] &&
             result.preference === preference);
         window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}));
         const retained = (await selector.selectExternalMarkup(entry, [preference])).ok;
@@ -242,7 +242,7 @@ def test_shared_program_encodes_graph_keys_and_creates_controls(page, vir_client
         }));
         const scalarPrefixes = ids.every(id => id.startsWith('bp-runtime-graph-' + encoded + '--'));
         ready.program = originalProgram;
-        const selection = await selectExternalMarkup({externalMarkup: [{language: 'markdown', slot: '', raw: 'Body'}]}, [{display: 'source'}]);
+        const selection = await selectExternalMarkup({originals: [{language: 'markdown', slot: '', raw: 'Body'}]}, [{display: 'source'}]);
         const same = ready === await getBlueprintProgram();
         const malformed = [];
         for (const key of [17, '\\ud800', '\\udc00', 'a\\ud800b']) {
@@ -307,7 +307,7 @@ def test_vir_selector_reports_missing_assets(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async () => {
         const { selectExternalMarkup } = await import('./selector.mjs');
-        const entry = {externalMarkup: [{language: 'markdown', slot: '', raw: 'Do not bypass Lean'}]};
+        const entry = {originals: [{language: 'markdown', slot: '', raw: 'Do not bypass Lean'}]};
         try { await selectExternalMarkup(entry, [{display: 'source'}]); }
         catch (error) { return error.message; }
         return "unexpected fallback";
@@ -330,7 +330,7 @@ def test_vir_external_markup_matches_native_and_expected(page, vir_client_site):
         const select = createExternalMarkupSelector(program, config.entries.externalMarkup);
         const summarize = (result, entry, preferences) => ({
             ok: result.ok, reason: result.reason || '',
-            markupIndex: result.markup === null ? null : entry.externalMarkup.indexOf(result.markup),
+            markupIndex: result.markup === null ? null : entry.originals.indexOf(result.markup),
             preferenceIndex: result.preference === null ? null : preferences.indexOf(result.preference),
         });
         const compare = (entry, preferences, expected, facet = '') => {
@@ -341,7 +341,7 @@ def test_vir_external_markup_matches_native_and_expected(page, vir_client_site):
                     throw new Error('VIR/expected selection differs: ' + JSON.stringify(summary));
                 }
             }
-            if (actual.markup !== (expected.markupIndex === null ? null : entry.externalMarkup[expected.markupIndex]) ||
+            if (actual.markup !== (expected.markupIndex === null ? null : entry.originals[expected.markupIndex]) ||
                 actual.preference !== (expected.preferenceIndex === null ? null : preferences[expected.preferenceIndex])) {
                 throw new Error('Selection did not preserve object/callback identity');
             }
@@ -351,7 +351,7 @@ def test_vir_external_markup_matches_native_and_expected(page, vir_client_site):
         let malformed, callbackIdentity, descriptorSize, disposed, badResults, providerIdentity;
         try {
             for (const test of client.selectionCases) {
-                const entry = {externalMarkup: test.input.markups.map((markup, i) => ({
+                const entry = {originals: test.input.markups.map((markup, i) => ({
                     language: markup.language, slot: markup.slot,
                     raw: markup.hasContent ? 'Body ' + i : '',
                 }))};
@@ -382,7 +382,7 @@ def test_vir_external_markup_matches_native_and_expected(page, vir_client_site):
             const callbackError = new Error('callback error identity');
             const callback = () => { throw callbackError; };
             const opaque = {}; opaque.self = opaque;
-            const entry = {externalMarkup: [null, {
+            const entry = {originals: [null, {
                 language: '\\u00a0MARKDOWN\\ufeff', slot: ' δοκιμή 🦀 ',
                 raw: '\\u0000' + 'x'.repeat(100000), opaque,
             }]};
@@ -396,17 +396,17 @@ def test_vir_external_markup_matches_native_and_expected(page, vir_client_site):
             try {
                 selection.preference.render(selection.markup, document.createElement('div'));
             } catch (error) { callbackIdentity = error === callbackError; }
-            compare({externalMarkup: [{language: 'markdown', slot: 7, raw: ' '}]},
+            compare({originals: [{language: 'markdown', slot: 7, raw: ' '}]},
                     [{language: 'Markdown', slot: '7', display: ' SOURCE '}],
                     {ok: true, reason: '', markupIndex: 0, preferenceIndex: 0});
-            compare({externalMarkup: [{language: 'Σ', slot: '', raw: 'x'}]},
+            compare({originals: [{language: 'Σ', slot: '', raw: 'x'}]},
                     [{language: 'σ', display: 'source'}],
                     {ok: true, reason: '', markupIndex: 0, preferenceIndex: 0});
             const sparseMarkups = [];
             sparseMarkups[2] = {language: 'markdown', slot: '', raw: 'Body'};
             const sparsePreferences = [];
             sparsePreferences[3] = {display: 'source'};
-            compare({externalMarkup: sparseMarkups}, sparsePreferences,
+            compare({originals: sparseMarkups}, sparsePreferences,
                     {ok: true, reason: '', markupIndex: 2, preferenceIndex: 3});
             malformed = [null, {}, {markups: [], preferences: 17}].every(input => {
                 try { program.call(config.entries.externalMarkup, input); return false; }
@@ -429,7 +429,7 @@ def test_vir_external_markup_matches_native_and_expected(page, vir_client_site):
             // Errors must not poison the retained program.
             compare(entry, preferences, expected);
         } finally { program.dispose(); }
-        try { select({externalMarkup: []}, []); disposed = false; }
+        try { select({originals: []}, []); disposed = false; }
         catch { disposed = true; }
         return {results, malformed, callbackIdentity, descriptorSize, disposed, badResults, providerIdentity};
     }""")
@@ -463,11 +463,13 @@ def test_vir_external_markup_live_example(page, vir_client_site):
     page.get_by_role("button", name="Preview", exact=True).click()
     expect(page.locator("#status")).to_have_text("external-markup-missing")
     # Loading another manifest must use the same retained program and host path.
-    manifest = {"previews": [{
-        "key": "externalMarkup:uploaded", "authoredLabel": "uploaded",
-        "title": "Uploaded Blueprint", "facet": "statement",
-        "externalMarkup": [{"language": "markdown", "slot": "proof", "raw": "<b>Source, not HTML</b>"}],
-    }]}
+    manifest = {
+        "previews": [{"key": "externalMarkup:uploaded", "label": "uploaded",
+                      "title": "Uploaded Blueprint", "facet": "statement"}],
+        "nodes": [{"label": "uploaded", "originals": [
+            {"language": "markdown", "slot": "proof", "raw": "<b>Source, not HTML</b>"},
+        ]}],
+    }
     page.select_option("#language", "markdown")
     page.select_option("#display", "source")
     page.set_input_files("#manifest", {
@@ -530,8 +532,10 @@ def test_vir_external_markup_name_navigation(page, vir_client_site):
 def test_vir_external_markup_generated_manifest(page, vir_client_site, external_markup_manifest):
     manifest = json.loads(external_markup_manifest.read_text())
     entries = manifest["previews"]
-    selected = next(entry for entry in entries if any(
-        markup["language"] == "markdown" for markup in entry["externalMarkup"]
+    assert all("externalMarkup" not in entry for entry in entries)
+    by_label = {node["label"]: node["originals"] for node in manifest["nodes"]}
+    selected = next(entry for entry in entries if entry["facet"] == "statement" and any(
+        markup["language"] == "markdown" for markup in by_label.get(entry["label"], [])
     ))
     page.goto(vir_client_site)
     expect(page.locator("#status")).to_have_text("VIR selected markdown · statement")
@@ -541,7 +545,7 @@ def test_vir_external_markup_generated_manifest(page, vir_client_site, external_
     page.select_option("#node", str(entries.index(selected)))
     page.get_by_role("button", name="Preview", exact=True).click()
     expect(page.locator("#status")).to_contain_text("VIR selected markdown")
-    expected_source = next(markup["raw"] for markup in selected["externalMarkup"]
+    expected_source = next(markup["raw"] for markup in by_label[selected["label"]]
                            if markup["language"] == "markdown" and markup["raw"])
     expect(page.locator("#preview code")).to_have_text(expected_source)
     expect(page.locator("#node-info")).to_contain_text(selected["key"])

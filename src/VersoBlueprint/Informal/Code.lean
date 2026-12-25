@@ -222,18 +222,12 @@ private def externalMarkupImpl
     }
     match cfg.label? with
     | some label =>
-      let fenceRef ← getRef
-      let sourceText := SourceData.originalCodeBlockText? contents
-      let project ← liftM <| Environment.sourceProject
-      let origin := if cfg.slot == "statement" then project else Name.str project cfg.slot
-      let source ← liftM <| Environment.sourceAt label origin (some `statement) none (Name.mkSimple language.key)
-        (.markup markup sourceText) fenceRef
-      let some _ ← Environment.contribute label { introduces := true, sources := #[source] }
+      let some _ ← Environment.contribute label { introduces := true, originals := #[markup] }
         | ``(Block.concat #[])
       let display := cfg.display.getD <| ExternalMarkupDisplayMode.fromOptions (← getOptions)
       let data : ExternalMarkupBlockData := {
         label
-        markup
+        key := markup.key
         display
       }
       ``(Block.other (Block.externalMarkup $(quote data)) #[])

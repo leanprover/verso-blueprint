@@ -143,34 +143,12 @@ block_extension Block.informalCode (data : InlineCodeData) where
       pure <| mkCodePanel panelHeader panelSummary.summaryTitle panelSummary.indicator panelBody panelAttrs
         (folded := foldCodeBlock) (partJoin := Informal.TraversalIndex.BlockPartJoins.joinOf s id)
 
-inductive ExternalMarkupDisplayMode where
-  | hidden
-  | summary
-  | source
-deriving Repr, Inhabited, BEq, ToJson, FromJson, Quote
-
-def ExternalMarkupDisplayMode.parse? (raw : String) : Option ExternalMarkupDisplayMode :=
-  match raw.trimAscii.toString.toLower with
-  | "hidden" | "hide" | "none" => some .hidden
-  | "summary" | "metadata" => some .summary
-  | "source" | "raw" => some .source
-  | _ => none
-
-register_option verso.blueprint.externalMarkup.display : String := {
-  defValue := "hidden"
-  descr := "Default display mode for external markup blocks: `hidden` (default), `summary`, or `source`"
-}
-
-def ExternalMarkupDisplayMode.fromOptions (opts : Lean.Options) : ExternalMarkupDisplayMode :=
-  match ExternalMarkupDisplayMode.parse? (verso.blueprint.externalMarkup.display.get opts) with
-  | some mode => mode
-  | none => .hidden
-
-structure ExternalMarkupBlockData where
-  label : Data.Label
-  markup : Data.ExternalMarkup
-  display : ExternalMarkupDisplayMode := .hidden
-deriving Repr, Inhabited, FromJson, ToJson, Quote
+private def ExternalMarkupBlockData.resolve (data : ExternalMarkupBlockData) (state : TraverseState) :
+    Except String Data.ExternalMarkup := do
+  let node ← TraversalIndex.Nodes.required state data.label
+  let some original := data.key.find? node.originals
+    | throw s!"Missing {data.key.language} original in slot '{data.key.slot}' for {data.label}"
+  return original
 
 block_extension Block.externalMarkup (data : ExternalMarkupBlockData) where
   data := toJson data
@@ -179,22 +157,7 @@ block_extension Block.externalMarkup (data : ExternalMarkupBlockData) where
     let some cdata ← ExtensionDecode.decode? (α := ExternalMarkupBlockData) data
         (fun _ => s!"Malformed external markup data: {data}")
       | pure none
-    let existingData := (Informal.TraversalIndex.ExternalMarkup.data? (← get) cdata.label).getD {
-      label := cdata.label
-    }
-    let existing := existingData.markup
-    match existing.find? cdata.markup.language cdata.markup.slot with
-    | some value =>
-        unless value == cdata.markup.value do
-          Verso.reportError s!"Label {cdata.label} already has associated {cdata.markup.language} external markup in slot '{cdata.markup.slot}'"
-    | none =>
-      let updated : Data.ExternalMarkupData := {
-        existingData with
-        label := cdata.label
-        markup := existing.insert cdata.markup
-      }
-      modify fun s => Informal.TraversalIndex.ExternalMarkup.saveId s cdata.label id
-      modify fun s => Informal.TraversalIndex.ExternalMarkup.saveData s cdata.label (toJson updated)
+    modify fun s => TraversalIndex.ExternalMarkup.saveId s cdata.label id
     pure none
   toTeX :=
     open Verso.Output.TeX in
@@ -202,12 +165,14 @@ block_extension Block.externalMarkup (data : ExternalMarkupBlockData) where
       let .ok cdata := fromJson? (α := ExternalMarkupBlockData) data
         | Verso.reportError s!"Malformed external markup data in Block.externalMarkup.toTeX: {data}"
           pure .empty
-      let summary := ExternalMarkupView.displaySummary cdata.markup
+      let some markup ← ExtensionDecode.report? (cdata.resolve (← Verso.Doc.TeX.state))
+        | pure .empty
+      let summary := ExternalMarkupView.displaySummary markup
       match cdata.display with
       | .hidden => pure .empty
       | .summary => pure <| .text summary
       | .source =>
-        pure <| Informal.TeX.verbatimBlock summary cdata.markup.raw
+        pure <| Informal.TeX.verbatimBlock summary markup.raw
   extraCss := ({} : Std.HashSet CSS)
   extraJs := ([] : List String)
   toHtml :=
@@ -216,10 +181,12 @@ block_extension Block.externalMarkup (data : ExternalMarkupBlockData) where
       let some cdata ← ExtensionDecode.decode? (α := ExternalMarkupBlockData) data
           (fun _ => s!"Malformed external markup data: {data}")
         | pure .empty
+      let some markup ← ExtensionDecode.report? (cdata.resolve (← HtmlT.state))
+        | pure .empty
       pure <|
         match cdata.display with
         | .hidden => .empty
-        | .summary => ExternalMarkupView.summaryHtml (ExternalMarkupView.displaySummary cdata.markup)
-        | .source => ExternalMarkupView.sourceDetailsHtml cdata.markup
+        | .summary => ExternalMarkupView.summaryHtml (ExternalMarkupView.displaySummary markup)
+        | .source => ExternalMarkupView.sourceDetailsHtml markup
 
 end Informal

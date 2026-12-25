@@ -188,8 +188,7 @@ run_cmd do
       (.leanInline {}) (project := `otherProject)] }
   discard <| Environment.contribute `atomic_standalone_markup {
     introduces := true
-    sources := #[← liftCoreM <| Environment.sourceAt `atomic_standalone_markup `blueprintFixtures.default (some `statement) none `markdown
-      (.markup { language := .markdown, slot := Data.defaultExternalMarkupSlot, raw := "Accepted markup" }) (← getRef)] }
+    originals := #[{ language := .markdown, slot := Data.defaultExternalMarkupSlot, raw := "Accepted markup" }] }
   discard <| Environment.contribute `atomic_standalone_rust {
     introduces := true
     sources := #[← liftCoreM <| Environment.sourceAt `atomic_standalone_rust `blueprintFixtures (some `implementation) (some `rust) `rust
@@ -213,7 +212,7 @@ theorem rejectedStandaloneWitness : True := atomicDependency
 ```
 :::::::
 
-/-- error: Label atomic_standalone_markup: duplicate-source: realization 'atomic_standalone_markup/blueprintFixtures.default/markdown' already has a statement source -/
+/-- error: Label atomic_standalone_markup already has associated markdown external markup in slot 'default' -/
 #guard_msgs in
 #check_blueprint_atomic
 #docs (Manual) rejectedStandaloneMarkup "Rejected standalone markup" :=

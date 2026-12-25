@@ -11,6 +11,42 @@ public import VersoBlueprint.Html
 
 public section
 
+namespace Informal
+
+open Lean
+
+inductive ExternalMarkupDisplayMode where
+  | hidden
+  | summary
+  | source
+deriving Repr, Inhabited, BEq, ToJson, FromJson, Quote
+
+def ExternalMarkupDisplayMode.parse? (raw : String) : Option ExternalMarkupDisplayMode :=
+  match raw.trimAscii.toString.toLower with
+  | "hidden" | "hide" | "none" => some .hidden
+  | "summary" | "metadata" => some .summary
+  | "source" | "raw" => some .source
+  | _ => none
+
+register_option verso.blueprint.externalMarkup.display : String := {
+  defValue := "hidden"
+  descr := "Default display mode for external markup blocks: `hidden` (default), `summary`, or `source`"
+}
+
+def ExternalMarkupDisplayMode.fromOptions (opts : Lean.Options) : ExternalMarkupDisplayMode :=
+  match ExternalMarkupDisplayMode.parse? (verso.blueprint.externalMarkup.display.get opts) with
+  | some mode => mode
+  | none => .hidden
+
+/-- The block carries the address and presentation only. -/
+structure ExternalMarkupBlockData where
+  label : Data.Label
+  key : Data.ExternalMarkupKey
+  display : ExternalMarkupDisplayMode := .hidden
+deriving Repr, Inhabited, FromJson, ToJson, Quote
+
+end Informal
+
 namespace Informal.ExternalMarkupView
 
 /-- Compact source-range text for external markup locations. -/

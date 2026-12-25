@@ -11,6 +11,8 @@ declare const entry: import("../../src/VersoBlueprint/blueprint-api-types.mjs").
 if (entry) {
   // @ts-expect-error The semantic assessment belongs to the manifest node row.
   void entry.assessment;
+  // @ts-expect-error Look up originals by the preview's label in the node table.
+  void entry.externalMarkup;
 }
 if (entry?.codeOnlyPreview) {
   const composed: boolean = entry.codeOnlyPreview;
@@ -98,6 +100,7 @@ const visual: BlueprintGraphNodeVisual = {
   penwidth: "1", fontcolor: "#000", peripheries: 1,
 };
 const row: BlueprintManifestNode = {
+  originals: [{language: "markdown", slot: "original", raw: "An attached statement."}],
   label: "code-only", primaryKey: "code-only--statement", bodyless: null, assessment: null, completion: null,
 };
 const proseKey = { node: "thm", origin: "P", format: "verso", role: "statement" };
@@ -128,7 +131,7 @@ if ("authored" in realizedLink.spec) {
   void [invalidRole, invalidStanding];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 45, offsiteOrder: [], completion: null,
+  vbpInternalSchemaVersion: 46, offsiteOrder: [], completion: null,
   nodes: [row], previews: [], groups: [], realizationDocuments: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{

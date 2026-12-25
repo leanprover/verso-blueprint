@@ -81,6 +81,7 @@ consumers can first render stored Manual blocks through the regular Manual/VBP
 path and then pass the result through this same assembly path.
 -/
 structure RenderedContent where
+  originals : Array Informal.Data.ExternalMarkup := #[]
   assessment : Option Validation.NodeAssessment := none
   completion : Option Realizations.Assessment.Completion.Counts := none
   body : Html
@@ -150,7 +151,7 @@ private def renderHeaderExtras
     group? := renderGroupExtra? cfg entry panels.group? statusOf
     code? := some (renderCodeExtra entry blockData openWork)
     usedBy? := some (renderUsedByExtra cfg entry panels statusOf)
-    markup? := Informal.renderExternalMarkupHeaderExtra? entry.externalMarkup
+    markup? := Informal.renderExternalMarkupHeaderExtra? blockData.originals
   }
 
 private def renderCodePanel
@@ -206,7 +207,7 @@ def renderWithRenderedContent
     (opts : RenderOptions := {})
     (statusOf : Informal.RelatedPanel.StatusLookup := fun _ => none) :
     Html :=
-    let blockData := entry.blockData content.assessment content.completion
+    let blockData := { entry.blockData content.assessment content.completion with originals := content.originals }
     let heading := entry.heading opts.displayLabelOverride?
     let codePanel :=
       if opts.compact || (entry.facet == .proof &&

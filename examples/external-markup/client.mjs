@@ -1,4 +1,4 @@
-import { selectExternalMarkup } from "./selector.mjs";
+import { originalsOf, selectExternalMarkup } from "./selector.mjs";
 
 const status = document.querySelector("#status");
 const preview = document.querySelector("#preview");
@@ -8,7 +8,8 @@ let entries = [];
 let manifestRead = 0;
 let previewRevision = 0;
 
-const attachments = entry => Array.isArray(entry?.externalMarkup) ? entry.externalMarkup : [];
+let byLabel = new Map();
+const attachments = entry => originalsOf(byLabel.get(entry?.label));
 const nodeName = entry => entry.authoredLabel || entry.label || entry.key || "(unnamed entry)";
 const selectedEntry = () => nodes.value === "" ? null : entries[Number(nodes.value)];
 
@@ -52,6 +53,8 @@ function showNodeInfo(entry) {
 
 function setManifest(manifest) {
   if (!Array.isArray(manifest?.previews)) throw new Error("Expected a Blueprint manifest previews array");
+  if (!Array.isArray(manifest.nodes)) throw new Error("Expected a Blueprint manifest nodes array");
+  byLabel = new Map(manifest.nodes.map(node => [node.label, node]));
   entries = manifest.previews.filter(entry => entry && typeof entry === "object" && !Array.isArray(entry));
   filter.value = "";
   // Keep every name visible, but initially select an entry this example can show.
@@ -86,7 +89,7 @@ try {
           target.replaceChildren(title, body);
         } } : {}),
       };
-      const selection = await selectExternalMarkup(entry, [preference], entry.facet || "");
+      const selection = await selectExternalMarkup(byLabel.get(entry.label), [preference], entry.facet || "");
       if (revision !== previewRevision) return;
       if (!selection.ok) { status.textContent = selection.reason; return; }
       if (selection.preference.render) {

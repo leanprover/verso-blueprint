@@ -363,6 +363,7 @@ The shared node record used by capture, traversal, and manifest construction.
 Traversal supplies the canonical occurrence; semantic metadata is captured once.
 -/
 structure RenderNode extends BlockMetadata where
+  originals : Array Data.ExternalMarkup := #[]
   /-- Current captured realization assessment. `none` means this rendering
   projection has no captured snapshot; consumers must never infer completion
   from the legacy declaration display payload in that case. -/
@@ -385,6 +386,7 @@ deriving FromJson, ToJson
 
 /-- A resolved rendering view, assembled from a node and a document occurrence. -/
 structure BlockData extends BlockMetadata, BlockPresentation where
+  originals : Array Data.ExternalMarkup := #[]
   /-- Current captured realization assessment. `none` means this rendering
   projection has no captured snapshot; consumers must never infer completion
   from the legacy declaration display payload in that case. -/
@@ -526,6 +528,7 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
   {
     label
     kind := node.kind
+    originals := node.originals
     hasAuthoredStatement := node.hasAuthoredStatementBody
     defaultStatement := selectDefaultStatement node verifiedDocstring
     adoptedStatement := adoption.bind fun source => do
@@ -559,6 +562,7 @@ def BlockData.toOccurrence (data : BlockData) : BlockOccurrence := {
 }
 
 def RenderNode.resolve (node : RenderNode) (occurrence : BlockOccurrence) : BlockData := {
+  originals := node.originals
   assessment := node.assessment
   completion := node.completion
   toBlockMetadata := node.toBlockMetadata
@@ -594,6 +598,7 @@ def BlockData.foldInformalShell (data : BlockData) : Bool :=
 
 /-- Build a synthetic rendering node explicitly, without requiring a Lean environment. -/
 def RenderNode.ofBlockData (data : BlockData) : RenderNode := {
+  originals := data.originals
   assessment := data.assessment
   completion := data.completion
   toBlockMetadata := data.toBlockMetadata

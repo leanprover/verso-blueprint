@@ -62,11 +62,8 @@ def externalMarkupKey (label : Name) : String :=
 
 def traversalExternalMarkupLookupKey?
     (s : Verso.Genre.Manual.TraverseState) (label : Name) : Option String := do
-  let data ← Informal.TraversalIndex.ExternalMarkup.data? s label
-  if data.markup.isEmpty then
-    none
-  else
-    some (externalMarkupKey label)
+  guard (TraversalIndex.ExternalMarkup.hasAnchor s label)
+  return externalMarkupKey label
 
 /--
 Preview candidates for a Blueprint label in finished traversal state.

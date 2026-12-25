@@ -212,19 +212,25 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     throwError "Expected the live theorem and its adjacent proof"
   let mark (label : Name) (role : OccurrenceRole) : PreviewSource.ManualBlock :=
     .other (Informal.Block.informal { label, role, count := 0, foldProofBlock := true }) #[]
-  let external (language : Data.ExternalMarkupLanguage) (display : ExternalMarkupDisplayMode)
-      (raw : String) : PreviewSource.ManualBlock :=
-    .other (Informal.Block.externalMarkup {
-      label := formalLabel, display, markup := { language, slot := "paper", raw } }) #[]
-  let hidden := external .tex .hidden "private markup"
+  let original (language : Data.ExternalMarkupLanguage) (slot raw : String) : Data.ExternalMarkup :=
+    { language, slot, raw }
+  let hiddenSource := original .tex "hidden" "private markup"
+  let tex := original .tex "paper" "summary payload"
+  let md := original .markdown "paper" "summary payload"
+  let visible := original .tex "visible" "visible source"
+  let some owner := state.inventory.get? formalLabel | throwError "Missing widget fixture"
+  let originals := owner.originals ++ #[hiddenSource, tex, md, visible]
+  let env := Environment.informalExt.setState env (state.installNode formalLabel { owner with originals })
+  let external (markup : Data.ExternalMarkup) (display : ExternalMarkupDisplayMode) : PreviewSource.ManualBlock :=
+    .other (Informal.Block.externalMarkup { label := formalLabel, display, key := markup.key }) #[]
+  let hidden := external hiddenSource .hidden
   let proof := mark formalLabel .proof
   let cite : Doc.Inline Manual := .other {
     name := `Informal.Cite.Inline.bpCite
     data := toJson ({ kind := some .page, index := some "12" } : Informal.Cite.CiteInlineData) } #[]
   let blocks := #[.concat #[mark formalLabel .authoredStatement, hidden], proof,
     .para #[.text "Later"], proof, proof, .dl #[⟨#[cite], #[]⟩],
-    external .tex .summary "summary payload", external .markdown .summary "summary payload",
-    external .tex .source "visible source"]
+    external tex .summary, external md .summary, external visible .source]
   let (doc, targets) ← Widget.documentView env "file:///Widget.lean" { page with content := blocks }
     (some snapshot) false
   unless doc.headings.map (·.title) == #["Theorem", "Proof", "Proof of widget.test.formal", "Proof"] &&

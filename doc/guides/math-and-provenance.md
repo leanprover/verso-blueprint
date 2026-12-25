@@ -87,31 +87,31 @@ For every natural number $n$, adding zero on the right leaves it unchanged.
 ```
 ````
 
-A bodyless Markdown-backed node can still keep Lean links by pairing a bodyless
-Blueprint directive with a labeled Markdown witness. The directive contributes
-the semantic Blueprint node and `(lean := ...)` declarations; the Markdown block
-contributes the source-backed preview body:
+A standalone original introduces a readable node. It supplies no statement
+for a citation and creates no realization of its own. To use the imported
+text as the statement, put a nonblank, same-label fence **inside** the
+directive. For example, to keep the Lean association as well, write
 
 ````md
 :::theorem "raw_addition_right_identity" (lean := "Nat.add_zero")
-:::
-
 ```md "raw_addition_right_identity" (slot := statement)
 # Addition right identity
 
 For every natural number `n`, adding zero on the right leaves it unchanged.
 ```
+:::
 ````
 
-The generated manifest entry is `targetKind: "externalMarkup"` with key
-`externalMarkup:raw_addition_right_identity`. Its external-markup data records
-the Markdown source, and its Lean preview keys and `codeData` still refer to
-`Nat.add_zero`. Because the directive has no authored Verso body, rendered pages
-and the HTML cache use a source-backed Markdown fragment for the visible body;
-when invoking the Lean generator directly (`lake lean <GeneratorMain>.lean -- --run ...`),
-pass `--external-markup-render source` to force escaped source or
-`--external-markup-render none` to disable that fragment (these flags belong to
-the direct generator, not `lake exe vbp build`).
+This creates one `verso` statement. An explicit `proof` slot cannot supply a
+statement, and a `statement` slot cannot supply a `:::proof`. Other slots,
+including `original`, take the enclosing part. The rule ignores `display`.
+When the directive has its own prose, that prose remains primary. When it
+adopts a docstring with `leanDocstring` and has no prose, the docstring
+remains primary even alongside a matching original.
+
+Run `lake exe vbp query node raw_addition_right_identity` to list the
+originals and add `--full` to include their text. A review of the directive
+binds its full source, including any fences.
 
 If a label needs more than one external span, give each block a separate slot.
 Common slots are `statement` and `proof`; importer-specific slots are also
@@ -160,9 +160,9 @@ Current behavior:
   parsing Lean pretty-name quoting
 - source-backed rendered fragments choose Markdown `statement`, Markdown
   `default`, TeX `statement`, then TeX `default` when multiple source slots are
-  available; Markdown is rendered by MD4Lean with raw HTML disabled and falls
-  back to escaped source if MD4Lean cannot render the fragment, while TeX
-  sources are escaped
+  available. A statement preview skips entries in the `proof` slot. MD4Lean
+  renders Markdown with raw HTML disabled. If rendering fails, the preview
+  shows escaped source, as it does for TeX
 - if a bodyless directive for the same label carried `(lean := ...)`, the
   external-markup manifest entry keeps the corresponding Lean preview keys and
   `codeData`
@@ -174,9 +174,8 @@ Current behavior:
   `--external-markup-render none` to keep source-backed entries manifest-only with
   no HTML cache body. An unknown or missing mode stops generation with exit
   code 2 and preserves the previous output.
-- if the same label also has a rendered statement or proof, the external markup
-  is attached to that block's manifest entry instead of creating a separate
-  external-markup entry
+- the manifest stores originals once in `nodes[].originals`. Join a preview
+  to its node by the canonical `label`, including for standalone witnesses
 - uniqueness is by label, language, and slot, so `tex`/`statement` and
   `md`/`statement` can coexist
 - repeating the same label/language/slot key is an error

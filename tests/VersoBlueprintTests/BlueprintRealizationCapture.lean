@@ -538,47 +538,36 @@ run_cmd liftTermElabM do
   let label := Name.mkSimple "storage.source"
   let state ← Environment.resolvedState
   let some registered := state.inventory.get? label | throwError "Missing fenced source fixture"
-  let sources := registered.sources.filter fun source =>
-    source.format == `tex || source.context.system == some `rust
-  let texSources := sources.filter (·.format == `tex)
-  let some firstTex := texSources[0]? | throwError "Missing first TeX fence"
-  let some secondTex := texSources[1]? | throwError "Missing second TeX fence"
-  let some rust := sources.find? (·.context.system == some `rust) | throwError "Missing Rust fence"
-  ensure (firstTex.document == secondTex.document && firstTex.selectedDocumentKey != secondTex.selectedDocumentKey)
-    "Two TeX fences in a shared source file must own distinct documents"
-  let review (source : SourceData.SourceSelection) : RequirementKey := .named (.realization (source.destination.keyFor (source.destination.role.getD .anonymous))) `review
+  let originals := registered.originals
+  let tex (slot : String) := (Data.ExternalMarkupKey.mk .tex slot).find? originals |>.map (·.raw)
+  ensure (tex "body.with.dot" == some "\\forall x,\\;𝒫(x)\n" &&
+    tex "indented" == some "A second TeX source in the same file.\n")
+    "Distinct TeX originals must keep their own text"
+  let some rust := registered.sources.find? (·.context.system == some `rust)
+    | throwError "Missing Rust fence"
   let raw : Capture.Raw := {
-    nodes := #[(label, { registered with sources, uses := #[], nativeAssociations := #[] })]
-    registered := ({} : NameSet).insert label, facts := [], initialIssues := #[]
-    authored := #[{
-      provenance := { id := `fenceReview, moduleName := ← getMainModule, source := ← getFileName }
-      project := `blueprintFixtures
-      authored := { requirements := sources.map fun source =>
-        { key := review source, expected := .review `statementCorrespondence `MockReviewer } } }] }
-  let captureWith (raw : Capture.Raw) (reader : System.FilePath → IO String) : TermElabM Assessment.Snapshot := do
-    let plan := Capture.plan raw
-    let observations ← obtain (← Capture.observe plan reader)
-    obtain (Assessment.evaluate plan observations)
-  let selectedText (snapshot : Assessment.Snapshot) (source : SourceData.SourceSelection) : Option String :=
-    (snapshot.registry.documents.find? (·.key == source.selectedDocumentKey)).map (·.text)
-  let real ← captureWith raw IO.FS.readFile
-  ensure (real.diagnostics.isEmpty && real.registry.documents.size == sources.size &&
-    selectedText real firstTex == some "\\forall x,\\;𝒫(x)\n" &&
-    selectedText real secondTex == some "A second TeX source in the same file.\n" &&
-    selectedText real rust == some "fn example() -> &'static str { \"𝒫::bad»name\" }\n")
-    s!"Fenced selections did not retain their exact authored bytes: {repr real.registry.documents}"
+    nodes := #[(label, { registered with sources := #[rust], uses := #[], nativeAssociations := #[] })]
+    registered := ({} : NameSet).insert label, facts := [], initialIssues := #[], authored := #[] }
+  let plan := Capture.plan raw
+  let observations ← obtain (← Capture.observe plan IO.FS.readFile)
+  let real ← obtain (Assessment.evaluate plan observations)
+  ensure (real.diagnostics.isEmpty && real.registry.documents.size == 1 &&
+    (real.registry.document? rust.selectedDocumentKey).any
+      (·.text == "fn example() -> &'static str { \"𝒫::bad»name\" }\n"))
+    "Only the formal fence should own a document in this projection"
 
--- Indented vs column-0 fenced Markdown/Rust blocks with identical unindented
--- first lines must bind their parser-interpreted per-line indentation so a
--- saved approval cannot survive a prose-to-code meaning change.
+-- A supplying original keeps its interpreted indentation. Its review binds the
+-- enclosing Verso source. Rust still binds the interpreted formal fence.
 set_option doc.verso true in
 open Verso.Genre in
 #docs (Manual) fenceIndentIndentedDoc "Indented Fence Fixture" :=
 :::::::
+:::theorem "capture.fence.indent.indented"
   ```md "capture.fence.indent.indented"
   # Heading
     second
   ```
+:::
 
   ```rust "capture.fence.indent.indented"
   fn example() {
@@ -591,10 +580,12 @@ set_option doc.verso true in
 open Verso.Genre in
 #docs (Manual) fenceIndentColumnZeroDoc "Column-Zero Fence Fixture" :=
 :::::::
+:::theorem "capture.fence.indent.colzero"
 ```md "capture.fence.indent.colzero"
 # Heading
     second
 ```
+:::
 
 ```rust "capture.fence.indent.colzero"
 fn example() {
@@ -615,11 +606,19 @@ run_cmd liftTermElabM do
   let rebase (node : Data.NodeInventory) : Data.NodeInventory :=
     { node with
       sources := node.sources.map fun source =>
-        { source with
-          destination := { source.destination with
+        -- Compare the same label even in the physical opening fence.
+        let payload : SourceData.ProviderPayload := match source.payload with
+          | .prose body =>
+            let sourceText := body.sourceText.map fun text =>
+              text.replace (Data.Label.publicString source.destination.realization.node)
+                (Data.Label.publicString sharedLabel)
+            .prose { body with sourceText }
+          | other => other
+        { source with payload, destination := { source.destination with
             realization := { source.destination.realization with node := sharedLabel } } }
       uses := #[]
       nativeAssociations := #[] }
+  let markdown (node : Data.NodeInventory) := node.originals[0]?.map (·.raw)
   let build1 := rebase indentedNode
   let build2 := rebase colZeroNode
   let review (source : SourceData.SourceSelection) : RequirementKey :=
@@ -646,11 +645,12 @@ run_cmd liftTermElabM do
   let selectedText (snapshot : Assessment.Snapshot) (source : SourceData.SourceSelection) : Option String :=
     (snapshot.registry.documents.find? (·.key == source.selectedDocumentKey)).map (·.text)
   let snap1 ← captureBuild build1
-  let some md1 := build1.sources.find? (·.format == `markdown) | throwError "Missing build 1 md source"
+  let some md1 := build1.sources.find? (·.format == `verso) | throwError "Missing build 1 directive"
   let some rust1 := build1.sources.find? (·.context.system == some `rust) | throwError "Missing build 1 rust source"
-  let some md2 := build2.sources.find? (·.format == `markdown) | throwError "Missing build 2 md source"
+  let some md2 := build2.sources.find? (·.format == `verso) | throwError "Missing build 2 directive"
   let some rust2 := build2.sources.find? (·.context.system == some `rust) | throwError "Missing build 2 rust source"
-  ensure (selectedText snap1 md1 == some "# Heading\n  second\n" &&
+  ensure (markdown build1 == some "# Heading\n  second\n" &&
+    selectedText snap1 md1 == some "```md \"capture.fence.indent.shared\"\n  # Heading\n    second\n  ```" &&
     selectedText snap1 rust1 == some "fn example() {\n  let x = 1;\n}\n")
     s!"Indented fence build selected wrong body: {repr snap1.registry.documents}"
   let mut approvals : Array Validation.ReviewJudgment := #[]
@@ -673,7 +673,8 @@ run_cmd liftTermElabM do
     let res := approved1.registry.localResult (review source)
     ensure res.complete s!"Saved approval did not complete indented fence build: {repr res}"
   let snap2 ← captureBuild build2 approvals selections
-  ensure (selectedText snap2 md2 == some "# Heading\n    second\n" &&
+  ensure (markdown build2 == some "# Heading\n    second\n" &&
+    selectedText snap2 md2 == some "```md \"capture.fence.indent.shared\"\n# Heading\n    second\n```" &&
     selectedText snap2 rust2 == some "fn example() {\n    let x = 1;\n}\n")
     s!"Column-zero fence build selected wrong body: {repr snap2.registry.documents}"
   for (s1, s2) in #[(md1, md2), (rust1, rust2)] do

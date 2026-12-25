@@ -59,15 +59,20 @@ def mergeUses (label : Label) (current incoming : Array Realizations.AuthoredUse
 /-- Pure registration reducer step, public for specification and law proofs. -/
 def mergeContribution (label : Label) (node : NodeInventory)
     (incoming : SourceData.Registration) : StateM (Array String) NodeInventory := do
+  let mut originals := node.originals
+  for original in incoming.originals do
+    if (original.key.find? originals).isSome then
+      conflict s!"Label {label} already has associated {original.language} external markup in slot '{original.slot}'"
+    else
+      originals := originals.push original
+  if !incoming.originals.isEmpty && originals.size > 1 then
+    originals := originals.qsort fun a b => compare a.key b.key == .lt
   -- Keep every raw source and use; conflicts are scoped to their actual keys.
   let mut sources := node.sources
   for source in incoming.sources do
     for previous in sources do
       if previous.destination == source.destination then
-        let occupied := match previous.payload, source.payload with
-          | .markup first _, .markup second _ => first.key == second.key
-          | first, second => occupiesProseOrText first && occupiesProseOrText second
-        if occupied then
+        if occupiesProseOrText previous.payload && occupiesProseOrText source.payload then
           let role := source.destination.role.map toString |>.getD "compiled Lean"
           let article := if "aeiou".contains role.front then "an" else "a"
           conflict s!"Label {label}: duplicate-source: realization '{source.destination.realization.address}' already has {article} {role} source"
@@ -91,7 +96,7 @@ def mergeContribution (label : Label) (node : NodeInventory)
   return { node with
     kind, kindIsExplicit
     count := if node.count == 0 then incoming.count else node.count
-    sources, uses, autoDeps, planning, parent, owner, effort, prUrl, issueUrl
+    sources, originals, uses, autoDeps, planning, parent, owner, effort, prUrl, issueUrl
     tags := incoming.tags.foldl pushUnique node.tags
     policyOptOuts := Realizations.canonical (node.policyOptOuts ++ incoming.policyOptOuts) }
 
