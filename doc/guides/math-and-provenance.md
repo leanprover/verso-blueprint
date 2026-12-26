@@ -153,8 +153,6 @@ Current behavior:
   manifest as `targetKind: "externalMarkup"` with key `externalMarkup:<label>`;
   by default the generated HTML cache also gets a source-backed rendered
   fragment for that key
-- a bodyless statement directive with external markup uses the same
-  source-backed rendering path for the ordinary generated page body
 - manifest entries include `authoredLabel` alongside the canonical `label` so
   clients can display and round-trip punctuation-heavy authored labels without
   parsing Lean pretty-name quoting
@@ -181,9 +179,15 @@ Current behavior:
 - repeating the same label/language/slot key is an error
 - locations are all-or-nothing: provide `path`, `start_line`,
   `start_character`, `end_line`, and `end_character`, or omit the location
-- the block is not displayed in the rendered output unless `(display := summary)`
-  or `(display := source)` is provided, or the file sets
+- the block shows nothing in place unless `(display := summary)` or
+  `(display := source)` is provided, or the file sets
   `set_option verso.blueprint.externalMarkup.display "summary"` or `"source"`
+- a card, placement or popup with nothing else to show uses an original as its
+  body. An original inside a directive belongs to that statement or proof, and a
+  standalone one to the statement, unless its slot names the other part
+- to keep an original off the cards, write `(display := hidden)`, or set the
+  option to `"hidden"` for the file or project. Popups still show it
+- `$...$` and `$$...$$` in rendered Markdown are typeset like the page's own math
 - display and source-backed cache rendering are intentionally a preview path:
   Markdown cache fragments use MD4Lean with escaped-source fallback, while
   richer converters can still replace this path when projects need TeX or

@@ -13,6 +13,7 @@ public import VersoBlueprint.Math
 public import VersoBlueprint.Realizations.Snapshot
 public import VersoBlueprint.Informal.GroupData
 public import VersoBlueprint.Informal.RealizationDisplay
+public import VersoBlueprint.Informal.ExternalMarkupView
 public import VersoBlueprint.Informal.LeanCodePreviewKey
 public import VersoBlueprint.Graph
 public import VersoBlueprint.PreviewCache
@@ -656,7 +657,7 @@ def spec : StoreSpec := {
   name := Resolve.externalMarkupDomainName
   kind := .semanticDomain
   key := "informal label"
-  value := "Original block anchor ids and visited language/slot keys"
+  value := "Original block anchor ids and the visited blocks' `ExternalMarkupBlockData`"
   summary := "Originals visited in this traversal. RenderNode owns the attachments."
 }
 
@@ -665,20 +666,28 @@ def domainName : Name := spec.name
 def hasAnchor (state : TraverseState) (label : Name) : Bool :=
   (state.getDomainObject? domainName label.toString).any (! ·.ids.isEmpty)
 
-private def keys (state : TraverseState) (label : Name) : Array Data.ExternalMarkupKey :=
+private def blocks (state : TraverseState) (label : Name) : Array ExternalMarkupBlockData :=
   (objectData? state domainName label.toString).getD #[]
 
-def saveAnchor (state : TraverseState) (label : Name) (key : Data.ExternalMarkupKey)
+def saveAnchor (state : TraverseState) (block : ExternalMarkupBlockData)
     (id : Verso.Multi.InternalId) : TraverseState :=
-  let state := saveObjectId state domainName label.toString id
-  saveObjectData state domainName label.toString (toJson (pushUnique (keys state label) key))
+  let state := saveObjectId state domainName block.label.toString id
+  saveObjectData state domainName block.label.toString (toJson (pushUnique (blocks state block.label) block))
 
-/-- Restrict body selection to this site before applying language preferences.
-The captured node can also own originals from omitted chapters. -/
-def visited (state : TraverseState) (data : BlockData) : Array Data.ExternalMarkup :=
+/-- The originals that can be the body of one part when it renders nothing else.
+Only those visited on this site qualify: the captured node can also own originals
+from omitted chapters. A card leaves out those the author chose to hide. A popup
+shows them. -/
+def bodiesFor (state : TraverseState) (data : BlockData) (facet : PreviewCache.Facet)
+    (card : Bool) : Array Data.ExternalMarkup :=
   if data.originals.isEmpty then #[] else
-    let seen := keys state data.label
-    data.originals.filter (seen.contains ·.key)
+    let part := match facet with
+      | .statement => `statement
+      | .proof => `proof
+    let keys := (blocks state data.label).filterMap fun block => do
+      guard (block.supplies? == some part && !(card && block.display? == some .hidden))
+      return block.key
+    data.originals.filter (keys.contains ·.key)
 
 end ExternalMarkup
 

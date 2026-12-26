@@ -164,17 +164,20 @@ private def renderManualGraftNode
         foldCodeBlock := placement.foldCodeBlock.getD entry.foldCodeBlock
         relationPanelsOpenOnHover :=
           placement.relationPanelsOpenOnHover.getD entry.relationPanelsOpenOnHover }
-      let externalBody? := if preview.facet == .statement then
-        Informal.ExternalMarkupRender.previewBody? {}
-          (Informal.TraversalIndex.ExternalMarkup.visited state resolved.data) else none
-      if !preview.hasRenderedBody && entry.leanCodePreviewKeys.isEmpty && externalBody?.isNone then
+      let originals (card : Bool) :=
+        Informal.TraversalIndex.ExternalMarkup.bodiesFor state resolved.data preview.facet card
+      let externalBody? := Informal.ExternalMarkupRender.previewBody? .card (originals true)
+      -- An original the author keeps off the cards is content: its card is empty by choice.
+      if !preview.hasRenderedBody && entry.leanCodePreviewKeys.isEmpty &&
+          (Informal.ExternalMarkupRender.selected? .card (originals false)).isNone then
         pure <| Lean.Html.element "div" (manualNodeAttrs node) <|
           renderNotice "bp_graft_node_notice" "error"
             "Blueprint node has no cached content" node.key
       else
         let body ← if preview.hasRenderedBody then
             let rendered ← renderManualBlocks goB preview.blocks
-            pure <| if preview.target == some id then rendered
+            pure <| if PreviewResources.htmlIsBlank rendered then externalBody?.getD rendered
+              else if preview.target == some id then rendered
               else VersoBlueprint.Html.scopeIds (graftIdPrefix id) rendered
           else pure (externalBody?.getD .empty)
         let (codeBodies, codeData) ←

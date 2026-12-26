@@ -305,6 +305,12 @@ def ExternalMarkupKey.part? (key : ExternalMarkupKey) : Option Name :=
   | "proof" => some `proof
   | _ => none
 
+/-- The part an original can supply: that of the directive around it, or the statement
+when it stands alone. `none` when its slot names another part. -/
+def ExternalMarkupKey.supplies? (key : ExternalMarkupKey) (enclosing? : Option Name) : Option Name :=
+  let part := enclosing?.getD `statement
+  if key.part?.all (· == part) then some part else none
+
 /-- Default slot for labeled external-markup witness blocks that omit `(slot := ...)`. -/
 def defaultExternalMarkupSlot : String := "default"
 

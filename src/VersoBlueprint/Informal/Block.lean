@@ -97,19 +97,6 @@ private def informalBlockToHtml
         let ctxt ← HtmlT.context
         let some data ← ExtensionDecode.report? (RenderingResolution.occurrence s occurrence (some ctxt))
           | pure .empty
-        let selectedMarkupAndContent? :=
-          match data.isProof with
-          | false =>
-              if blocks.isEmpty then
-                Informal.ExternalMarkupRender.selectedContent? {} (TraversalIndex.ExternalMarkup.visited s data)
-              else
-                none
-          | true => none
-        let sourceBackedAttrs :=
-          match selectedMarkupAndContent? with
-          | some (selectedMarkup, _) => Informal.ExternalMarkupRender.sourceBackedAttrs selectedMarkup
-          | none => #[]
-        let attrs := s.htmlId id ++ sourceBackedAttrs
         let hasSnippet := Informal.TraversalIndex.ExternalDeclSnippets.hasSnippet s
         let lookupSnippet := Informal.TraversalIndex.ExternalDeclSnippets.lookupSnippet? s
         let codeHint? := data.codeData.map fun code =>
@@ -150,10 +137,15 @@ private def informalBlockToHtml
               getDeclAnchorAttrs
               (folded := data.foldCodeBlock)
               (adoptedDocstring? := data.shownAdoptedDocstring?)
-        let content ←
-          match selectedMarkupAndContent? with
-          | some (_, selectedContent) => pure selectedContent
-          | none => blocks.mapM goB
+        let authored ← blocks.mapM goB
+        let original? := do
+          guard (authored.all PreviewResources.htmlIsBlank)
+          ExternalMarkupRender.selectedContent? .card <|
+            TraversalIndex.ExternalMarkup.bodiesFor s data (if data.isProof then .proof else .statement) (card := true)
+        let (sourceBackedAttrs, content) := match original? with
+          | some (original, content) => (ExternalMarkupRender.sourceBackedAttrs original, content)
+          | none => (#[], authored)
+        let attrs := s.htmlId id ++ sourceBackedAttrs
         let codeEntry := (headingParts?.map (·.codeEntry)).getD .empty
         let usesEntry := RelatedPanel.renderUsesExtra s data renderPreview
         -- Only top-level (or built-in container) blocks can reliably claim a page's
@@ -319,7 +311,7 @@ private partial def suppliesBody (cfg : Config) (isProof : Bool)
       if ext.name != `Informal.Block.externalMarkup then return true
       let .ok data := fromJson? (α := ExternalMarkupBlockData) ext.data
         | throwError "Invalid original markup reference"
-      if cfg.leanDocstring.isSome || data.label != cfg.label || !data.key.part?.all (· == part) then
+      if cfg.leanDocstring.isSome || data.label != cfg.label || data.supplies? != some part then
         continue
       let state := Environment.informalExt.getState (← getEnv)
       let some value := (state.inventory.get? cfg.label).bind

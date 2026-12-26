@@ -63,7 +63,7 @@ structure DirectiveBodyOutput (α : Type) where
   blocks : Array (Verso.Doc.Block Verso.Genre.Manual) := #[]
   sourceText : Option String := none
 
-private def DirectiveDraft.role (draft : DirectiveDraft) : Name :=
+def DirectiveDraft.role (draft : DirectiveDraft) : Name :=
   if draft.kind.isSome then `statement else `proof
 
 inductive ImportedConflictKind where

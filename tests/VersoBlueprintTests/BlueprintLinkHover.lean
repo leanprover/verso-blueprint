@@ -493,7 +493,8 @@ The target is elaborated after the reference.
         throw <| IO.userError "Live relation and manifest label fallbacks disagree"
   let markupState := TraversalIndex.Nodes.saveNode qualifiedState {
     label := qualified, originals := #[{ language := .markdown, slot := "default", raw := "A source-backed statement." }] }
-  let markupState := TraversalIndex.ExternalMarkup.saveAnchor markupState qualified ⟨.markdown, "default"⟩ default
+  let markupState := TraversalIndex.ExternalMarkup.saveAnchor markupState
+    { label := qualified, key := ⟨.markdown, "default"⟩, supplies? := some `statement } default
   let .ok statement := RenderingResolution.reference markupState qualified (some .statement)
     | throw <| IO.userError "Could not resolve source-backed statement"
   let .ok proof := RenderingResolution.reference markupState qualified (some .proof)

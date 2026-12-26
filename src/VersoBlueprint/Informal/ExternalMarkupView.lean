@@ -33,17 +33,23 @@ register_option verso.blueprint.externalMarkup.display : String := {
   descr := "Default display mode for external markup blocks: `hidden` (default), `summary`, or `source`"
 }
 
-def ExternalMarkupDisplayMode.fromOptions (opts : Lean.Options) : ExternalMarkupDisplayMode :=
-  match ExternalMarkupDisplayMode.parse? (verso.blueprint.externalMarkup.display.get opts) with
-  | some mode => mode
-  | none => .hidden
+/-- The mode the project or file sets. The option's default is not a choice. -/
+def ExternalMarkupDisplayMode.fromOptions? (opts : Lean.Options) : Option ExternalMarkupDisplayMode :=
+  verso.blueprint.externalMarkup.display.get? opts >>= ExternalMarkupDisplayMode.parse?
 
 /-- The block carries the address and presentation only. -/
 structure ExternalMarkupBlockData where
   label : Data.Label
   key : Data.ExternalMarkupKey
-  display : ExternalMarkupDisplayMode := .hidden
-deriving Repr, Inhabited, FromJson, ToJson, Quote
+  /-- `ExternalMarkupKey.supplies?` where the block was written. -/
+  supplies? : Option Name := none
+  /-- The mode the author chose, if any. An original without one is hidden in place, but
+  can be the body of a card that has nothing else. -/
+  display? : Option ExternalMarkupDisplayMode := none
+deriving Repr, Inhabited, BEq, FromJson, ToJson, Quote
+
+def ExternalMarkupBlockData.display (data : ExternalMarkupBlockData) : ExternalMarkupDisplayMode :=
+  data.display?.getD .hidden
 
 end Informal
 

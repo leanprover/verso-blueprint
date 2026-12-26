@@ -222,7 +222,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   let originals := owner.originals ++ #[hiddenSource, tex, md, visible]
   let env := Environment.informalExt.setState env (state.installNode formalLabel { owner with originals })
   let external (markup : Data.ExternalMarkup) (display : ExternalMarkupDisplayMode) : PreviewSource.ManualBlock :=
-    .other (Informal.Block.externalMarkup { label := formalLabel, display, key := markup.key }) #[]
+    .other (Informal.Block.externalMarkup { label := formalLabel, display? := some display, key := markup.key }) #[]
   let hidden := external hiddenSource .hidden
   let proof := mark formalLabel .proof
   let cite : Doc.Inline Manual := .other {
