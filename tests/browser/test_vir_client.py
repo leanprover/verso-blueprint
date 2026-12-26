@@ -224,10 +224,11 @@ def test_shared_program_encodes_graph_keys_and_creates_controls(page, vir_client
         const {createGraphBlock} = await import('./-verso-data/Commands/graph.mjs');
         const {getBlueprintProgram, disposeBlueprintProgram} = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
         const {selectExternalMarkup} = await import('./selector.mjs');
-        const graph = {schemaVersion: 12, key: 'graph:α-🦀', nodes: [], edges: [], groups: [],
+        const graph = {schemaVersion: 13, key: 'graph:α-🦀', nodes: [], edges: [], groups: [],
             legends: [{kind: 'full', note: '', groups: [{key: 'status', title: 'Status', items: [{label: 'Node'}]}]}],
             variants: [{key: 'full', label: 'Full graph', dot: 'digraph {}', selectOnNodeId: [],
-                hoverOnNodeId: [], previewKeyByNodeId: [], options: {direction: 'TB', pack: false}}]};
+                hoverOnNodeId: [], previewKeyByNodeId: [],
+                options: {direction: 'TB', pack: false, cluster: true, transitiveReduction: false}}]};
         const invalid = await createGraphBlock({...graph, key: ''});
         const before = performance.getEntriesByType('resource').filter(entry => entry.name.includes('/vir/')).length;
         const cases = [];
@@ -268,7 +269,7 @@ def test_shared_program_encodes_graph_keys_and_creates_controls(page, vir_client
     assert len(result["cases"]) == 10
     for case in result["cases"]:
         assert case["actual"] == case["expected"], case
-    assert len(result["ids"]) == len(set(result["ids"])) == 14
+    assert len(result["ids"]) == len(set(result["ids"])) == 18
     assert result["associations"] and result["scalarPrefixes"]
     assert result["idCalls"] == 2
     assert result["selection"] and result["same"]

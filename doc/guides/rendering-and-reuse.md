@@ -149,6 +149,7 @@ or with explicit graph layout options:
 ```lean
 {blueprint_graph (direction := LR)}
 {blueprint_graph (direction := LR) (pack := true)}
+{blueprint_graph (cluster := false) (transitiveReduction := true)}
 {blueprint_graph (preview := hover)}
 {blueprint_graph (preview := hover) (previewPlacement := anchored)}
 ```
@@ -159,6 +160,14 @@ is omitted, the command falls back to the
 The `(pack := true | false)` option controls component packing in the bundled
 Graphviz layout engine for disconnected graph components. It defaults to
 `verso.blueprint.graph.defaultPack`, which is `false`.
+The `(cluster := true | false)` option controls whether multi-child parent
+groups are wrapped in Graphviz cluster subgraphs (`true` by default; falls back
+to `verso.blueprint.graph.defaultCluster`). Setting `(cluster := false)` renders
+a flat full-graph layout without cluster boxes.
+The `(transitiveReduction := true | false)` option hides transitively redundant
+shortcut edges in rendered DOT output while keeping semantic `GraphData.edges`
+complete (`false` by default; falls back to
+`verso.blueprint.graph.defaultTransitiveReduction`).
 The `(preview := pinned | hover)` option chooses the initial graph-node preview
 behavior. The default is `pinned`: clicking a node opens a persistent preview
 panel that stays open until closed. `hover` opens a transient preview that
@@ -183,8 +192,9 @@ The command-side options and the runtime graph controls are compatible:
 - `(direction := ...)` chooses the initial graph direction when the page first
   loads
 - the rendered `Graph options` control lets readers switch among the supported
-  directions, toggle component packing, and choose between pinned and
-  hover previews and docked or anchored placement without regenerating the site
+  directions, toggle component packing, toggle group clustering and transitive
+  reduction, and choose between pinned and hover previews and docked or
+  anchored placement without regenerating the site
 
 Group metadata may be used to organize the presentation, but grouping does not
 change dependency edges.

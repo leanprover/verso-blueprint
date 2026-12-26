@@ -28,15 +28,27 @@
     return "TB";
   }
 
-  function normalizeGraphPack(rawPack) {
-    if (rawPack === false) return false;
-    if (rawPack === true) return true;
-    const pack = rawPack === null || typeof rawPack === "undefined" ? "" : String(rawPack).trim().toLowerCase();
-    if (pack === "") return false;
-    if (pack === "false" || pack === "0" || pack === "no" || pack === "off") {
+  function normalizeGraphBool(rawValue, fallback) {
+    if (rawValue === false) return false;
+    if (rawValue === true) return true;
+    const text = rawValue === null || typeof rawValue === "undefined" ? "" : String(rawValue).trim().toLowerCase();
+    if (text === "") return fallback;
+    if (text === "false" || text === "0" || text === "no" || text === "off") {
       return false;
     }
     return true;
+  }
+
+  function normalizeGraphPack(rawPack) {
+    return normalizeGraphBool(rawPack, false);
+  }
+
+  function normalizeGraphCluster(rawCluster) {
+    return normalizeGraphBool(rawCluster, true);
+  }
+
+  function normalizeGraphTransitiveReduction(rawValue) {
+    return normalizeGraphBool(rawValue, false);
   }
 
   function normalizeGraphLayout(rawLayout) {
@@ -50,17 +62,33 @@
     const options = rawOptions && typeof rawOptions === "object" ? rawOptions : {};
     return {
       direction: normalizeGraphDirection(options.direction),
-      pack: normalizeGraphPack(Object.prototype.hasOwnProperty.call(options, "pack") ? options.pack : false)
+      pack: normalizeGraphPack(Object.prototype.hasOwnProperty.call(options, "pack") ? options.pack : false),
+      cluster: normalizeGraphCluster(Object.prototype.hasOwnProperty.call(options, "cluster") ? options.cluster : true),
+      transitiveReduction: normalizeGraphTransitiveReduction(
+        Object.prototype.hasOwnProperty.call(options, "transitiveReduction") ? options.transitiveReduction : false
+      )
     };
   }
 
+  export function graphBoolAttr(value, fallback) {
+    return normalizeGraphBool(value, fallback) ? "true" : "false";
+  }
+
   export function graphPackAttr(pack) {
-    return normalizeGraphPack(pack) ? "true" : "false";
+    return graphBoolAttr(pack, false);
   }
 
   export function graphOptionsKey(options) {
     const normalized = normalizeGraphOptions(options);
-    return normalized.direction + "|" + graphPackAttr(normalized.pack);
+    return (
+      normalized.direction +
+      "|" +
+      graphPackAttr(normalized.pack) +
+      "|" +
+      graphBoolAttr(normalized.cluster, true) +
+      "|" +
+      graphBoolAttr(normalized.transitiveReduction, false)
+    );
   }
 
   export function graphLayoutMode(graphRoot, options) {
@@ -322,6 +350,7 @@
   export const graphRuntimeCore = {
     debounce,
     normalizeGraphOptions,
+    graphBoolAttr,
     graphPackAttr,
     graphOptionsKey,
     graphLayoutMode,

@@ -187,13 +187,17 @@
   cursor: pointer;
 }
 
-.bp_graph_pack_input {
+.bp_graph_pack_input,
+.bp_graph_cluster_input,
+.bp_graph_transitive_reduction_input {
   width: 1rem;
   height: 1rem;
   accent-color: var(--bp-color-accent, #0f766e);
 }
 
-.bp_graph_pack_input:focus-visible {
+.bp_graph_pack_input:focus-visible,
+.bp_graph_cluster_input:focus-visible,
+.bp_graph_transitive_reduction_input:focus-visible {
   outline: 2px solid var(--bp-color-accent, #0f766e);
   outline-offset: 2px;
 }
