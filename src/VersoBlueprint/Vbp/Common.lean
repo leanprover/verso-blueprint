@@ -22,6 +22,7 @@ abbrev Entry := Informal.PreviewManifest.Entry
 abbrev RelatedEntry := Informal.PreviewManifest.RelatedEntry
 abbrev GroupRelation := Informal.PreviewManifest.GroupRelation
 abbrev NodeRow := Informal.PreviewManifest.NodeRow
+abbrev ResolvedNode := Informal.PreviewManifest.ResolvedNode
 abbrev NodeOccurrenceMetadata := Informal.PreviewManifest.NodeOccurrenceMetadata
 abbrev ManifestIndex := Informal.PreviewManifest.Index
 
@@ -150,29 +151,16 @@ def jsonArrayField? (json : Json) (field : String) : Option (Array Json) :=
   | some (.arr values) => some values
   | _ => none
 
-/-- One manifest node row paired with its resolved occurrence metadata and optional
-primary entry, constructed once from `(index, row)` so summary builders cannot receive
-mismatched metadata or stale override fields. -/
-structure ResolvedNode where
-  private mk ::
-  row : NodeRow
-  node : NodeOccurrenceMetadata
-  entry : Option Entry
-
-def resolveNode? (index : ManifestIndex) (row : NodeRow) : Option ResolvedNode := do
-  let node ← index.nodeMetadata? row
-  return { row, node, entry := index.primaryEntry? row }
-
 private def occurrenceSummaryFields (index : ManifestIndex) (node : NodeOccurrenceMetadata)
-    (entry : Option Entry) (title : String) (href? : Option String) :
+    (entry : Option Entry) :
     List (String × Json) := [
     ("key", optionStringJson (entry.map (·.key))),
     ("label", nameJson node.label),
     ("authoredLabel", Json.str node.authoredLabel),
-    ("title", Json.str title),
+    ("title", Json.str node.title),
     ("kind", toJson node.kind),
     ("facet", toJson (entry.map (·.facet))),
-    ("href", optionStringJson href?),
+    ("href", optionStringJson node.href),
     ("parent", optionNameJson node.parent),
     ("parentTitle", optionStringJson (index.parentTitle? node)),
     ("owner", optionNameJson node.owner),
@@ -186,17 +174,15 @@ private def occurrenceSummaryFields (index : ManifestIndex) (node : NodeOccurren
     ("leanCodePreviewKeys", stringArrayJson ((entry.map (·.leanCodePreviewKeys)).getD #[]))
   ]
 
-/-- Full node summary for a resolved catalog row, resolving canonical `title` and `href`
-from `resolved.row.reference?` internally so callers cannot supply mismatched inputs. -/
+/-- Summarize the ordinary reference to a catalog node. -/
 def nodeSummaryFields (index : ManifestIndex) (resolved : ResolvedNode) :
     List (String × Json) :=
-  let (title, href?) := index.canonicalReferenceOf resolved.row resolved.node
-  occurrenceSummaryFields index resolved.node resolved.entry title href?
+  occurrenceSummaryFields index resolved.node resolved.entry
 
 /-- Full summary for an explicit facet `Entry` (such as `node.proof`), retaining
 that facet resource's own title and anchor `href`. -/
 def entrySummaryFields (index : ManifestIndex) (entry : Entry) : List (String × Json) :=
-  occurrenceSummaryFields index entry.toNodeOccurrenceMetadata (some entry) entry.title entry.href
+  occurrenceSummaryFields index entry.toNodeOccurrenceMetadata (some entry)
 
 /-- Compact node summary for multi-node list queries (`labels`, `work-queue`,
 `prose-backlog`, `metadata`, `search`, `code`), omitting unset triage fields,
@@ -206,7 +192,6 @@ def compactNodeSummaryFields (index : ManifestIndex) (resolved : ResolvedNode) :
     List (String × Json) :=
   let node := resolved.node
   let entry := resolved.entry
-  let (title, href?) := index.canonicalReferenceOf resolved.row node
   let labelStr := Informal.PreviewManifest.labelString node.label
   let optField {α : Type} [ToJson α] (name : String) : Option α → List (String × Json)
     | some value => [(name, toJson value)]
@@ -217,12 +202,12 @@ def compactNodeSummaryFields (index : ManifestIndex) (resolved : ResolvedNode) :
   [("label", nameJson node.label)] ++
   (if !node.authoredLabel.isEmpty && node.authoredLabel != labelStr then
     [("authoredLabel", Json.str node.authoredLabel)] else []) ++
-  [("title", Json.str title)] ++
+  [("title", Json.str node.title)] ++
   optField "kind" node.kind ++
   (match entry with
    | some e => if e.facet == .statement then [] else [("facet", toJson e.facet)]
    | none => []) ++
-  optField "href" href? ++
+  optField "href" node.href ++
   optNameField "parent" node.parent ++
   optField "parentTitle" (index.parentTitle? node) ++
   optNameField "owner" node.owner ++

@@ -867,10 +867,8 @@ private def queryExamples : List (String × List String) := [
         | _ => false
     | .error _ => false
 
-/-- info: true -/
-#guard_msgs in
-#eval
-  show Bool from
+-- Ordinary navigation, the explicit proof and the default popup are independent.
+#eval show IO Unit from do
     let anchorProofKey : Informal.Realizations.RealizationKey := ⟨label "override_anchor", `Proj, `lean, `proof⟩
     let anchorReqKey : Informal.Realizations.RequirementKey :=
       .named (.declaration anchorProofKey ⟨⟨some `lean, `Proj⟩, "Foo"⟩) `proof
@@ -939,85 +937,52 @@ private def queryExamples : List (String × List String) := [
         }
       ]
     }
-    let graphModel := manifest.toGraphModel
-    let graphFacet? := graphModel.nodes.find? (·.label == label "override_facet")
-    let graphAnchor? := graphModel.nodes.find? (·.label == label "override_anchor")
-    let graphNoHref? := graphModel.nodes.find? (·.label == label "override_anchor_none")
-    match executeQuery manifest ["labels"],
-          executeQuery manifest ["node", "override_facet"],
-          executeQuery manifest ["node", "override_anchor"],
-          executeQuery manifest ["node-compact", "override_anchor"],
-          executeQuery manifest ["frontier", "override_anchor"],
-          executeQuery manifest ["frontier", "override_anchor", "--full"],
-          executeQuery manifest ["frontier", "override_anchor_none"],
-          executeQuery manifest ["work-queue"],
-          executeQuery manifest ["prose-backlog"],
-          executeQuery manifest ["prose-backlog", "--full"],
-          executeQuery manifest ["search", "Anchor Title"],
-          executeQuery manifest ["search", "Lemma 2"] with
-    | .ok labelsJson, .ok facetNode, .ok anchorNode, .ok anchorCompact,
-      .ok anchorFrontier, .ok anchorFrontierFull, .ok noHrefFrontier,
-      .ok workQueueJson, .ok backlogJson, .ok backlogFullJson, .ok searchJson, .ok staleSearchJson =>
-        let rows := (jsonArrayField? labelsJson "labels").getD #[]
-        let findRow (name : String) := rows.find? (fun j => jsonStringField? j "label" == some name)
-        let facetRow? := findRow "override_facet"
-        let anchorRow? := findRow "override_anchor"
-        let noHrefRow? := findRow "override_anchor_none"
-        let bodylessRow? := findRow "bodyless_with_href"
-        let queueRows := (jsonArrayField? workQueueJson "entries").getD #[]
-        let queueAnchor? := queueRows.find? (fun j => jsonStringField? j "label" == some "override_anchor")
-        let backlogRows := (jsonArrayField? backlogJson "entries").getD #[]
-        let backlogFacet? := backlogRows.find? (fun j => jsonStringField? j "label" == some "override_facet")
-        let backlogFullRows := (jsonArrayField? backlogFullJson "entries").getD #[]
-        let backlogFullFacet? := backlogFullRows.find? (fun j => jsonStringField? j "label" == some "override_facet")
-        let searchRows := (jsonArrayField? searchJson "labels").getD #[]
-        let staleSearchRows := (jsonArrayField? staleSearchJson "labels").getD #[]
-        let anchorProof? := jsonField? anchorNode "proof"
-        let frontierTarget? := jsonField? anchorFrontier "target"
-        let frontierFullTarget? := jsonField? anchorFrontierFull "target"
-        let noHrefTarget? := jsonField? noHrefFrontier "target"
-        jsonStringField? facetNode "href" == some "sect0001.html#prf" &&
-          facetRow?.any (fun j => jsonStringField? j "href" == some "sect0001.html#prf") &&
-          jsonStringField? anchorNode "title" == some "Anchor Title" &&
-          jsonStringField? anchorNode "href" == some "sect0002.html#custom_anchor" &&
-          anchorProof?.any (fun p =>
-            jsonStringField? p "title" == some "Proof of Lemma 2" &&
-            jsonStringField? p "href" == some "sect0002.html#lemma_prf") &&
-          jsonStringField? anchorCompact "title" == some "Anchor Title" &&
-          jsonStringField? anchorCompact "href" == some "sect0002.html#custom_anchor" &&
-          anchorRow?.any (fun j =>
-            jsonStringField? j "title" == some "Anchor Title" &&
-            jsonStringField? j "href" == some "sect0002.html#custom_anchor") &&
-          noHrefRow?.any (fun j =>
-            jsonStringField? j "title" == some "Anchor Without Href" &&
-            (jsonField? j "href").isNone) &&
-          bodylessRow?.any (fun j => jsonStringField? j "href" == some "sect0003.html#bodyless") &&
-          frontierTarget?.any (fun t =>
-            jsonStringField? t "title" == some "Anchor Title" &&
-            jsonStringField? t "href" == some "sect0002.html#custom_anchor") &&
-          frontierFullTarget?.any (fun t =>
-            jsonStringField? t "title" == some "Anchor Title" &&
-            jsonStringField? t "href" == some "sect0002.html#custom_anchor") &&
-          noHrefTarget?.any (fun t =>
-            jsonStringField? t "title" == some "Anchor Without Href" &&
-            jsonField? t "href" == some .null) &&
-          queueAnchor?.any (fun j =>
-            jsonStringField? j "title" == some "Anchor Title" &&
-            jsonStringField? j "href" == some "sect0002.html#custom_anchor") &&
-          backlogFacet?.any (fun j => jsonStringField? j "href" == some "sect0001.html#prf") &&
-          backlogFullFacet?.any (fun j => jsonStringField? j "href" == some "sect0001.html#prf") &&
-          searchRows.any (fun j => jsonStringField? j "label" == some "override_anchor") &&
-          staleSearchRows.isEmpty &&
-          graphFacet?.any (fun n =>
-            n.title == "Theorem 1" && n.href == some "sect0001.html#prf" &&
-            n.previewKey.map (·.value) == some "override_facet--statement") &&
-          graphAnchor?.any (fun n =>
-            n.title == "Anchor Title" && n.href == some "sect0002.html#custom_anchor" &&
-            n.previewKey.map (·.value) == some "override_anchor--proof") &&
-          graphNoHref?.any (fun n =>
-            n.title == "Anchor Without Href" && n.href.isNone &&
-            n.previewKey.map (·.value) == some "override_anchor_none--statement")
-    | _, _, _, _, _, _, _, _, _, _, _, _ => false
+    let query (args : List String) := IO.ofExcept (executeQuery manifest args)
+    let listed (args : List String) (field name : String) : IO Json := do
+      let rows ← IO.ofExcept ((← query args).getObjValAs? (Array Json) field)
+      let some row := rows.find? (fun r => jsonStringField? r "label" == some name)
+        | throw <| IO.userError s!"{args} omitted {name}"
+      return row
+    let check (via : String) (row : Json) (title : String) (href : Option Json) : IO Unit := do
+      unless jsonStringField? row "title" == some title && jsonField? row "href" == href do
+        throw <| IO.userError s!"{via} selected the wrong title or destination: {row.compress}"
+    let anchor := "override_anchor"
+    let statement := "sect0002.html#custom_anchor"
+    let checkAnchor (via : String) (row : Json) := check via row "Anchor Title" (some (.str statement))
+    let node ← query ["node", anchor]
+    checkAnchor "node" node
+    check "node.proof" (← IO.ofExcept (node.getObjVal? "proof")) "Proof of Lemma 2"
+      (some (.str "sect0002.html#lemma_prf"))
+    checkAnchor "node-compact" (← query ["node-compact", anchor])
+    for (selector, field) in [("labels", "labels"), ("work-queue", "entries")] do
+      checkAnchor selector (← listed [selector] field anchor)
+    let facet := "override_facet"
+    let proof := "sect0001.html#prf"
+    let checkFacet (via : String) (row : Json) := check via row "Theorem 1" (some (.str proof))
+    checkFacet "node" (← query ["node", facet])
+    checkFacet "labels" (← listed ["labels"] "labels" facet)
+    for flags in [[], ["--full"]] do
+      let args := ["frontier", anchor] ++ flags
+      checkAnchor (toString args) (← IO.ofExcept ((← query args).getObjVal? "target"))
+      let backlog := "prose-backlog" :: flags
+      checkFacet (toString backlog) (← listed backlog "entries" facet)
+    let noHref := "override_anchor_none"
+    check "labels" (← listed ["labels"] "labels" noHref) "Anchor Without Href" none
+    let target ← IO.ofExcept ((← query ["frontier", noHref]).getObjVal? "target")
+    check "frontier" target "Anchor Without Href" (some .null)
+    check "bodyless" (← listed ["labels"] "labels" "bodyless_with_href") "Bodyless Lemma"
+      (some (.str "sect0003.html#bodyless"))
+    checkAnchor "search" (← listed ["search", "Anchor Title"] "labels" anchor)
+    unless jsonArrayField? (← query ["search", "Lemma 2"]) "labels" == some #[] do
+      throw <| IO.userError "Search matched a noncanonical title"
+    let graph := manifest.toGraphModel
+    for (name, title, href, popup) in [
+        (facet, "Theorem 1", some proof, "override_facet--statement"),
+        (anchor, "Anchor Title", some statement, "override_anchor--proof"),
+        (noHref, "Anchor Without Href", none, "override_anchor_none--statement")] do
+      unless graph.nodes.any (fun n => n.label == label name && n.title == title &&
+          n.href == href && n.previewKey.map (·.value) == some popup) do
+        throw <| IO.userError s!"Graph disagrees on the ordinary reference or popup for {name}"
 
 /-- info: true -/
 #guard_msgs in
@@ -2554,7 +2519,7 @@ open Informal.Realizations Informal.Translations
     let (_, frontier, _) := (Assessment.Snapshot.ofRegistry r).completionWithFrontier
     let manifest : ManifestFile := { nodes := #[row], frontier }
 
-    let some resolved := VersoBlueprint.Vbp.Internal.resolveNode? manifest.index row
+    let some resolved := manifest.index.resolveNode? row
       | throw <| IO.userError "expected resolved row for compact node test"
     let compact := VersoBlueprint.Vbp.Internal.nodeCompactJson manifest.index resolved
     let correspondence := jsonField? compact "status" >>= (jsonField? · "proseCorrespondence")
@@ -2576,7 +2541,7 @@ open Informal.Realizations Informal.Translations
   }
   let (_, frontier, _) := (Assessment.Snapshot.ofRegistry editedRegistry).completionWithFrontier
   let editedManifest : ManifestFile := { nodes := #[editedRow], frontier }
-  let some editedResolved := VersoBlueprint.Vbp.Internal.resolveNode? editedManifest.index editedRow
+  let some editedResolved := editedManifest.index.resolveNode? editedRow
     | throw <| IO.userError "expected resolved edited row for compact node test"
   let editedCompact := VersoBlueprint.Vbp.Internal.nodeCompactJson editedManifest.index editedResolved
 

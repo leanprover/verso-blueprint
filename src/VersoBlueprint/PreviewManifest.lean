@@ -1263,8 +1263,32 @@ private def primaryEntryWith?
 def Index.primaryEntry? (index : Index) (row : NodeRow) : Option Entry :=
   primaryEntryWith? index.findEntry? row
 
+private def Index.facetEntry? (index : Index) (label : Name) (facet : PreviewCache.Facet) :
+    Option Entry :=
+  (index.findEntry? (PreviewCache.key label facet))
+    |>.filter (fun e => e.label == label && e.facet == facet)
+
+/-- The ordinary occurrence and the optional primary resource selected for one catalog row.
+The occurrence supplies navigation. The entry retains its own facet title and destination. -/
+structure ResolvedNode where
+  private mk ::
+  row : NodeRow
+  node : NodeOccurrenceMetadata
+  entry : Option Entry
+
+/-- Join the catalog to its resource once. An anchor can deliberately have no URL. -/
+def Index.resolveNode? (index : Index) (row : NodeRow) : Option ResolvedNode := do
+  let entry := index.primaryEntry? row
+  let occurrence ← entry.map Entry.toNodeOccurrenceMetadata <|> row.bodyless
+  let node := match row.reference? with
+    | none => occurrence
+    | some (.anchor title href) => { occurrence with title, href }
+    | some (.facet facet) => { occurrence with href := (index.facetEntry? row.label facet).bind (·.href) }
+  return { row, node, entry }
+
+/-- Display metadata for the ordinary reference, including any title or URL override. -/
 def Index.nodeMetadata? (index : Index) (row : NodeRow) : Option NodeOccurrenceMetadata :=
-  (index.primaryEntry? row).map Entry.toNodeOccurrenceMetadata <|> row.bodyless
+  (index.resolveNode? row).map (·.node)
 
 def Index.panels (index : Index) (label : Name) : Panels :=
   let data := index.related.get
@@ -1339,39 +1363,6 @@ private def File.traversalRanks (file : File) : Std.HashMap Name Nat := Id.run d
   for (label, _) in outside do ranks := ranks.insert label ranks.size
   return ranks
 
-private def Index.facetEntry? (index : Index) (label : Name) (facet : PreviewCache.Facet) :
-    Option Entry :=
-  (index.findEntry? (PreviewCache.key label facet))
-    |>.filter (fun e => e.label == label && e.facet == facet)
-
-private def canonicalTitleOf (row : NodeRow) (occurrence : NodeOccurrenceMetadata) : String :=
-  match row.reference? with
-  | some (.anchor title _) => title
-  | _ => occurrence.title
-
-/-- Canonical display title and relative page URL for a node row given its
-occurrence metadata, respecting any ordinary-reference override (`row.reference?`). -/
-def Index.canonicalReferenceOf (index : Index) (row : NodeRow)
-    (occurrence : NodeOccurrenceMetadata) : String × Option String :=
-  let href := match row.reference? with
-    | none => occurrence.href
-    | some (.anchor _ href) => href
-    | some (.facet facet) => (index.facetEntry? row.label facet).bind (·.href)
-  (canonicalTitleOf row occurrence, href)
-
-/-- Canonical relative page URL for this node row, respecting any
-ordinary-reference override (`row.reference?`). -/
-def Index.canonicalHref? (index : Index) (row : NodeRow) : Option String :=
-  match row.reference? with
-  | none => (index.nodeMetadata? row).bind (·.href)
-  | some (.anchor _ href) => href
-  | some (.facet facet) => (index.facetEntry? row.label facet).bind (·.href)
-
-private def Index.destination (index : Index) (row : NodeRow)
-    (occurrence : NodeOccurrenceMetadata) (popup? : Option Entry) : RelatedEntry :=
-  let (title, href) := index.canonicalReferenceOf row occurrence
-  { label := row.label, title, href, previewKey := popup?.bind (PreviewKey.ofString? ·.key) }
-
 /-- Join the exact site edges to ordinary occurrences once, on first panel
 access. The reverse and group views follow source order, independently of
 forward target order. Graph-only and lookup-only callers avoid this work. -/
@@ -1381,16 +1372,18 @@ private def Index.panelIndex (index : Index) : PanelIndex := Id.run do
   let defaults := file.defaultEntries
   let mut targets : Std.HashMap Name RelatedEntry := {}
   let mut members : Std.HashMap Name (Array RelatedEntry) := {}
-  for row in file.nodes do
-    let some occurrence := index.nodeMetadata? row | continue
-    let target := index.destination row occurrence defaults[row.label]?
-    targets := targets.insert row.label target
-    if let some parent := occurrence.parent then
+  let (rows, _) := index.projectDependencies fun row meta? deps => (row.label, meta?, deps)
+  for (label, meta?, _) in rows do
+    let some node := meta? | continue
+    let target : RelatedEntry := {
+      label, title := node.title, href := node.href
+      previewKey := defaults[label]?.bind (PreviewKey.ofString? ·.key) }
+    targets := targets.insert label target
+    if let some parent := node.parent then
       members := members.alter parent fun prior => some ((prior.getD #[]).push target)
-  let (rows, _) := index.projectDependencies fun row _ deps => (row.label, deps)
   let mut uses : Std.HashMap Name (Array RelatedEntry) := {}
   let mut usedBy : Std.HashMap Name (Array RelatedEntry) := {}
-  for (source, deps) in rows do
+  for (source, _, deps) in rows do
     let some caller := targets[source]? | continue
     let sorted := deps.qsort fun a b =>
       let x := ranks.getD a.1 ranks.size
@@ -1444,18 +1437,13 @@ def Index.toGraphModel (index : Index) : Informal.Graph.GraphModel := Id.run do
   let defaultEntries := file.defaultEntries
   let (nodes, unknownTargets) := index.mapNodeUses fun row nodeMeta? statementUses proofUses =>
     let default? := defaultEntries[row.label]?
-    let (refTitle?, refHref?) := match nodeMeta? with
-      | some occurrence =>
-        let (title, href) := index.canonicalReferenceOf row occurrence
-        (some title, href)
-      | none => (none, index.canonicalHref? row)
-    let rawTitle := (refTitle?.getD "").trimAscii.toString
+    let rawTitle := ((nodeMeta?.map (·.title)).getD "").trimAscii.toString
     let title := if rawTitle.isEmpty then labelString row.label else rawTitle
     Informal.Graph.NodeData.ofMetadata row.label title
       (displayLabel := labelString row.label)
       (kind := nodeMeta?.bind (·.kind))
       (parent := nodeMeta?.bind (·.parent))
-      (href := refHref?)
+      (href := nodeMeta?.bind (·.href))
       (previewKey := default?.bind (PreviewKey.ofString? ·.key))
       (statementUses := statementUses)
       (proofUses := proofUses)
@@ -1610,6 +1598,10 @@ def Entry.isBlock (entry : Entry) : Bool :=
   | .block => true
   | _ => false
 
+/-- Look up a block by the same structural key the renderer uses for its facet. -/
+def Index.blockEntry? (index : Index) (label : Name) (facet : PreviewCache.Facet) : Option Entry :=
+  (index.facetEntry? label facet).filter (·.isBlock)
+
 /-- Whether this manifest entry represents an informal Blueprint node target. -/
 def Entry.isBlueprintNodeTarget (entry : Entry) : Bool :=
   entry.targetKind.isBlueprintNodeTarget
@@ -1719,11 +1711,11 @@ private def containsSearchText (text value : String) : Bool :=
 
 /-- Case-insensitive text search over a node's user-facing fields (using its
 canonical display title) and its group title. -/
-def Index.nodeMatchesText (index : Index) (row : NodeRow) (entry : NodeOccurrenceMetadata)
-    (query : String) : Bool :=
+def Index.nodeMatchesText (index : Index) (resolved : ResolvedNode) (query : String) : Bool :=
+  let entry := resolved.node
   let text := query.toLower
   containsSearchText text entry.authoredLabel ||
-    containsSearchText text (canonicalTitleOf row entry) ||
+    containsSearchText text entry.title ||
     (index.parentTitle? entry).any (containsSearchText text) ||
     entry.tags.any (containsSearchText text) ||
     entry.ownerDisplayName.any (containsSearchText text)

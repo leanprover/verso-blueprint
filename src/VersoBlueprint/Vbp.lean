@@ -21,7 +21,7 @@ open Internal
 private def nodeSummaries (index : ManifestIndex)
     (includeNode : ResolvedNode → Bool := fun _ => true) : Array Json :=
   index.file.nodes.filterMap fun row => do
-    let resolved ← resolveNode? index row
+    let resolved ← index.resolveNode? row
     guard (includeNode resolved)
     return Json.mkObj (compactNodeSummaryFields index resolved)
 
@@ -53,8 +53,7 @@ private def entryDetailFields (index : ManifestIndex) (entry : Entry)
 
 private def nodeResponseJson (index : ManifestIndex) (resolved : ResolvedNode) : Json :=
   let panels := index.panels resolved.row.label
-  let proof? := index.file.previews.find? fun e =>
-    e.isBlock && e.label == resolved.row.label && e.facet == .proof
+  let proof? := index.blockEntry? resolved.row.label .proof
   let proof := proof?.map fun resource =>
     Json.mkObj (entryDetailFields index resource panels .null)
   responseJson <| nodeDetailFields index resolved panels (nodeGroupJson panels resolved.row.label) ++
@@ -148,7 +147,7 @@ private def withNode (index : ManifestIndex) (label : String)
     Except MissingLabel α :=
   match (do
     let row ← index.findNodeRow? label
-    let resolved ← resolveNode? index row
+    let resolved ← index.resolveNode? row
     return answer resolved) with
   | some answer => .ok answer
   | none => .error { label }
@@ -463,7 +462,7 @@ private def querySelectors : List QuerySelector := [
     let stageMap := index.file.frontier.actionableStageMap
     let entries := index.file.nodes.filterMap fun row => do
       let (assessment, nextStep) ← workQueueAssessment? stageMap row
-      let resolved ← resolveNode? index row
+      let resolved ← index.resolveNode? row
       let (statementStatus, proofStatus) := Informal.Graph.statusesForAssessment assessment (some nextStep)
       return Json.mkObj <| compactNodeSummaryFields index resolved ++ [
         ("nextStep", Json.str nextStep),
@@ -486,14 +485,16 @@ private def querySelectors : List QuerySelector := [
   QuerySelector.oneArg "search" "text" fun text index =>
     .ok <| responseJson [
       ("query", Json.str text),
-      ("labels", Json.arr (nodeSummaries index fun resolved => index.nodeMatchesText resolved.row resolved.node text))
+      ("labels", Json.arr (nodeSummaries index fun resolved => index.nodeMatchesText resolved text))
     ],
   QuerySelector.oneArg "code" "decl" fun decl index =>
+    let matchingBlocks := index.file.previews.foldl (init := ({} : NameSet)) fun labels entry =>
+      if entry.isBlock && entry.matchesCode decl then labels.insert entry.label else labels
     .ok <| responseJson [
       ("query", Json.str decl),
       ("labels", Json.arr (nodeSummaries index fun resolved =>
-        resolved.entry.any (·.matchesCode decl) || (index.file.findBlockEntriesByLabel resolved.node.authoredLabel).any
-          (·.matchesCode decl)))
+        matchingBlocks.contains resolved.row.label ||
+          resolved.entry.any (fun entry => !entry.isBlock && entry.matchesCode decl)))
     ],
   QuerySelector.noArg "stats" statsJson
 ]

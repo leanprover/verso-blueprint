@@ -135,18 +135,22 @@ realization or requirement key, including hops through translation and claim
 reviews), full `UseEdge` `selection` objects, and full relation records
 (`RealizationDisplay.Link` for rendered relations, and a summary with
 `key`, `kind`, semantic `source` and `target` keys, `standing` and any
-`openRequests` for relations without a displayed endpoint). Similarly, `vbp query prose-backlog [--ready-only] [--full]` and
-`vbp query diagnostics [--full]` default to compact summaries (with multi-node
-list selectors `labels`, `work-queue`, default `prose-backlog`, `metadata`,
-`search`, and `code` omitting unset triage fields, redundant `authoredLabel`,
-`key`, and `leanCodePreviewKeys` while exposing canonical `title` and relative
-`href` when present, matching single-node summaries in `node`, `node-compact`,
-`frontier` `target`, and `prose-backlog --full` while `node.proof` retains the
-proof facet's own title and `href`; default `prose-backlog` also emits
-compact `[node, origin, format, role]` `target` tuples matching `outstanding`)
-and expose full node summary,
-`RealizationKey`, `citations`, and `selection` payloads under `--full`. Pass
-`--ready-only` to `prose-backlog` to return only ready entries with an empty
+`openRequests` for relations without a displayed endpoint).
+
+List queries (`labels`, `work-queue`, `prose-backlog`, `metadata`, `search` and
+`code`) omit unset triage fields, a redundant `authoredLabel`, `key` and
+`leanCodePreviewKeys`. The compact `prose-backlog` uses
+`[node, origin, format, role]` target tuples. As with `diagnostics`, pass
+`--full` for the full node summary, `RealizationKey`, citations and selections.
+
+`title` and `href` describe the ordinary link to a node throughout these lists,
+`node`, `node-compact` and the `frontier` target. Search matches this title.
+`key` and `facet`, when present, describe the primary preview resource. For
+example, a theorem with a blank statement may link to **Theorem 3** while
+its only preview is a proof. The explicit `node.proof` keeps the title
+**Proof of Theorem 3** and links directly to that proof.
+
+Pass `--ready-only` to `prose-backlog` to return only ready entries with an empty
 `unresolvedReferences` array while preserving site-wide `totalCount`,
 `readyCount`, `cyclicCount`, and `unresolvedReferenceCount`.
 A `create-target` action carries its exact `target`. A missing policy
@@ -165,13 +169,13 @@ least one target in a cycle.
 ```lean
 import VersoBlueprint.PreviewManifest
 
-def primaryNodeTitle?
+def nodeTitle?
     (manifest : Informal.PreviewManifest.File)
     (label : String) : Option String := do
   let index := manifest.index
   let row ← index.findNodeRow? label
   let meta ← index.nodeMetadata? row
-  return (index.canonicalReferenceOf row meta).1
+  return meta.title
 
 def workQueueNextSteps
     (manifest : Informal.PreviewManifest.File) : Array (String × String) :=

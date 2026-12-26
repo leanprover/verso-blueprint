@@ -613,7 +613,7 @@ def proseBacklogJson (site : ManifestIndex) (opts : ProseBacklogOptions := {}) :
   for row in manifest.nodes do
     let targets := work.targets[row.label]?.getD #[]
     unless !targets.isEmpty do continue
-    let some resolved := resolveNode? site row | continue
+    let some resolved := site.resolveNode? row | continue
     totalCount := totalCount + 1
     let isReady := targets.any work.ready.contains
     let inCycle := targets.any cycles.contains
