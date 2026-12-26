@@ -636,6 +636,36 @@ class TestBlueprintSlidesRuntime:
         assert_no_runtime_errors(errors)
 
 
+def test_slide_restart_uses_current_preview_context(slides_server, page: Page):
+    page.route("**/empty.html", lambda route: route.fulfill(
+        content_type="text/html", body="<!doctype html><body></body>",
+    ))
+    page.goto(f"{slides_server}/empty.html")
+    result = page.evaluate("""async () => {
+        const {start} = await import('./-verso-data/Slides/blueprint-slides.mjs');
+        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const {startPageUi, disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const listeners = [];
+        window.Reveal = {on(name, fn) { if (name === 'slidechanged') listeners.push(fn); }};
+        const links = [];
+        for (const site of ['first', 'second']) {
+            const preview = createPagePreview();
+            startPageUi(preview);
+            start(preview);
+            const card = document.createElement('div');
+            card.dataset.bpSiteBase = '/' + site;
+            card.innerHTML = '<a href="chapter/">Chapter</a>';
+            preview.hydrate(card);
+            links.push(card.firstElementChild.pathname);
+            // Hiding the previous slide must go through the live page owner.
+            for (const listener of listeners) listener({currentSlide: card});
+            disposePageUi();
+        }
+        return {listeners: listeners.length, links};
+    }""")
+    assert result == {"listeners": 1, "links": ["/first/chapter/", "/second/chapter/"]}
+
+
 def test_slide_hydration_propagates_graph_mount_failure(slides_server, page: Page):
     """Awaited hydration rejects. Reveal callbacks report failures locally."""
     errors = []

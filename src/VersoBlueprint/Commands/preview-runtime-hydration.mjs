@@ -1,15 +1,4 @@
-  // Runtime-local registries. Keep these private and expose behavior through
-  // the render API instead of growing new window globals.
-  const localPreviewHydrators = new Map();
-  let bindTemplatePreviewDescriptorsImpl = function (_root) { return []; };
-
   // Hydration extension points and math rendering.
-
-  export function setTemplatePreviewDescriptorBinder(fn) {
-    bindTemplatePreviewDescriptorsImpl = typeof fn === "function"
-      ? fn
-      : function (_root) { return []; };
-  }
 
   function isHydratableRoot(root) {
     const isElement =
@@ -78,21 +67,33 @@
     } catch (_err) {}
   }
 
-  export function hydrateRenderedPreview(root, options) {
-    const opts = options && typeof options === "object" ? options : {};
-    if (!isHydratableRoot(root)) return false;
-    if (opts.hydrate !== false) {
-      const bindTemplatePreviewDescriptors =
-        typeof opts.templateBinder === "function"
-          ? opts.templateBinder
-          : bindTemplatePreviewDescriptorsImpl;
-      bindTemplatePreviewDescriptors(root, opts);
-      runPreviewHydrators(root, opts);
+  // Slides may register before VIR mounts. Each site keeps its own extensions
+  // when it gives up the document and another site takes over.
+  export function createPreviewHydration(dataApi, bindTemplates) {
+    const registered = new Map();
+
+    function registerPreviewHydrator(name, fn) {
+      if (typeof name === "string" && name && typeof fn === "function") {
+        registered.set(name, fn);
+      }
     }
-    if (opts.renderMath !== false) {
-      renderBlueprintMath(root, opts);
+
+    function hydrate(root, options) {
+      if (!isHydratableRoot(root)) return false;
+      const opts = { ...options, dataApi };
+      if (opts.hydrate !== false) {
+        const bind = typeof opts.templateBinder === "function" ? opts.templateBinder : bindTemplates;
+        bind(root, opts);
+        if (opts.inheritPageHydrators !== false) {
+          registered.forEach((fn, name) => runPreviewHydratorEntry(root, { name, fn }, "registered"));
+        }
+        normalizePreviewHydrators(opts.hydrators).forEach(entry => runPreviewHydratorEntry(root, entry, "options"));
+      }
+      if (opts.renderMath !== false) renderBlueprintMath(root, opts);
+      return true;
     }
-    return true;
+
+    return { hydrate, registerPreviewHydrator };
   }
 
   // A loaded project can deliberately have no macros. Only an unloaded
@@ -143,23 +144,4 @@
     }
     renderAll(".bp_math.inline", false);
     renderAll(".bp_math.display", true);
-  }
-
-  export function registerPreviewHydrator(name, fn) {
-    if (typeof name !== "string" || name.length === 0) return;
-    if (typeof fn !== "function") return;
-    localPreviewHydrators.set(name, fn);
-  }
-
-  export function runPreviewHydrators(root, options) {
-    const opts = options && typeof options === "object" ? options : {};
-    if (!isHydratableRoot(root)) return;
-    if (opts.inheritPageHydrators !== false) {
-      localPreviewHydrators.forEach(function (fn, name) {
-        runPreviewHydratorEntry(root, { name: String(name || ""), fn }, "registered");
-      });
-    }
-    normalizePreviewHydrators(opts.hydrators).forEach(function (entry) {
-      runPreviewHydratorEntry(root, entry, "options");
-    });
   }

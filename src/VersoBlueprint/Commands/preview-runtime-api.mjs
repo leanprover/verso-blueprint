@@ -1,8 +1,9 @@
 import { createBlueprintDataApi } from "./preview-runtime-data.mjs";
-import { hydrateRenderedPreview, registerPreviewHydrator } from "./preview-runtime-hydration.mjs";
+import { createPreviewHydration } from "./preview-runtime-hydration.mjs";
 import {
   assertPageOwner,
   bindAnchoredPopoverViaVir,
+  bindTemplatePreviewDescriptorsViaVir,
   createPreviewPanelViaVir,
   createPreviewSurfaceViaVir,
   hidePreviewSurfacesViaVir,
@@ -14,6 +15,7 @@ import {
 // the site selected by startPageUi (or the first explicit mount).
 export function createPagePreview(options = {}) {
   const dataApi = createBlueprintDataApi(options);
+  const { hydrate, registerPreviewHydrator } = createPreviewHydration(dataApi, bindTemplatePreviewDescriptorsViaVir);
   const onPage = fn => (...args) => {
     assertPageOwner(preview);
     return fn(...args);
@@ -21,7 +23,7 @@ export function createPagePreview(options = {}) {
   const preview = Object.freeze({
     dataApi,
     mountPageUi: () => ensurePageUiMounted(preview),
-    hydrate: onPage((root, opts) => hydrateRenderedPreview(root, { ...opts, dataApi })),
+    hydrate: onPage(hydrate),
     registerPreviewHydrator: onPage(registerPreviewHydrator),
     createPreviewSurface: onPage(createPreviewSurfaceViaVir),
     createPreviewPanel: onPage(createPreviewPanelViaVir),

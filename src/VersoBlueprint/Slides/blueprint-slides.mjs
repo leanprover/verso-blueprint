@@ -113,6 +113,7 @@ export function registerPreviewHydrator(previewUtils) {
 export function start(previewUtils, options = {}) {
   const preview = ensurePreviewUtils(previewUtils);
   const runtime = currentSlideRuntime(options.globalScope);
+  registerPreviewHydrator(preview);
   runtime.hydrate = function (root) {
     return hydrate(root, preview, options);
   };
@@ -122,12 +123,17 @@ export function start(previewUtils, options = {}) {
       console.error("Blueprint slide hydration failed", error);
     });
   };
-  if (runtime.started) {
+  // Reveal retains its listeners for the deck. Dispatch to the current context
+  // even when a new site starts in the same document.
+  const started = !!runtime.onSlideChanged;
+  runtime.onSlideChanged = function (event) {
+    preview.hidePreviewSurfaces(document);
+    hydrateRoot(event.currentSlide);
+  };
+  if (started) {
     hydrateRoot(document);
     return runtime;
   }
-  runtime.started = true;
-  registerPreviewHydrator(preview);
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", function () {
       hydrateRoot(document);
@@ -136,10 +142,7 @@ export function start(previewUtils, options = {}) {
     hydrateRoot(document);
   }
   if (window.Reveal && typeof window.Reveal.on === "function") {
-    window.Reveal.on("slidechanged", function (event) {
-      preview.hidePreviewSurfaces(document);
-      hydrateRoot(event.currentSlide || document);
-    });
+    window.Reveal.on("slidechanged", event => runtime.onSlideChanged(event));
     window.Reveal.on("ready", function (event) {
       hydrateRoot(event.currentSlide || document);
     });
