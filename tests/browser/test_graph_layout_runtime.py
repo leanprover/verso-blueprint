@@ -1127,6 +1127,31 @@ class TestGraphLayoutRuntime:
             inner.dispatch_event("click")
         expect(body).to_contain_text("Nested inner preview definition.")
 
+    def test_graph_hover_survives_travel_to_panel_after_variant_switch(self, server: str, page: Page):
+        page.set_viewport_size({"width": 1400, "height": 900})
+        page.clock.install()
+        goto_graph_page(page, f"{server}/Dependency-Graph/")
+        wait_for_rendered_variant(page, "full")
+        page.locator(".bp_graph_options_button").first.click()
+        page.locator(".bp_graph_preview_mode_select").first.select_option("hover")
+        page.locator(".bp_graph_options_popover_close").first.click()
+
+        # Switching variants replaces the SVG but keeps the docked panel.
+        for variant in ("parent:preview_core", "full"):
+            page.locator(".bp_graph_view_select").first.select_option(variant)
+            wait_for_rendered_variant(page, variant)
+
+        first_preview_node(page).hover()
+        panel = page.locator(".bp_graph_preview").first
+        expect(panel).to_be_visible()
+        page.mouse.move(1390, 890)  # Cross the gap, starting the hide delay.
+        panel.hover()
+        page.clock.fast_forward(500)
+        expect(panel).to_be_visible()
+        page.mouse.move(1390, 890)
+        page.clock.fast_forward(500)
+        expect(panel).to_be_hidden()
+
     def test_graph_preview_can_switch_to_hover_autohide(self, server: str, page: Page):
         page.set_viewport_size({"width": 1400, "height": 900})
         goto_graph_page(page, f"{server}/Dependency-Graph/")

@@ -311,44 +311,39 @@ function graphPreviewHeading(graphData, label, previewKey) {
   return graphTitle || String(label || "").trim();
 }
 
-function attachPreviewHandlers(previewUtils, graphBlock, graphContainer, previewController, previewKeyByNodeId) {
-  if (!previewController) return;
-  const graphState = ensureGraphBlockState(graphBlock);
-  const previewKeys =
-    previewKeyByNodeId instanceof Map ? previewKeyByNodeId : new Map();
-  const svg = graphContainer.select("svg").node();
-  if (!svg || !(svg instanceof SVGElement)) {
-    previewController.hide();
-    return;
-  }
-  if (previewKeys.size === 0) {
-    previewController.hide();
-    return;
-  }
-  // The surface chooses the preview's typed content or rendered fragment, and drops
-  // a request that a later show or hide supersedes.
-  const show = function (label, anchorNode) {
-    const nodeId = anchorNode instanceof Element ? graphNodeId(anchorNode) : "";
-    const previewKey = nodeId ? (previewKeys.get(nodeId) || "") : "";
-    if (!previewKey) return;
-    const anchor = anchorNode instanceof Element ? anchorNode : null;
-    previewController.showPreview({
-      previewKey,
-      heading: graphPreviewHeading(graphState.graphData, label, previewKey),
-      headingHref: graphPreviewHref(graphState.graphData, anchor, label, previewKey),
-      headingTitle: graphPreviewLinkTitle(graphState.graphData, label, previewKey),
-      anchor,
-      onShown: function () { graphState.previewActiveNode = anchor; }
-    });
-  };
-  const canPreviewNode = function (node) {
-    if (!(node instanceof Element)) return false;
-    const nodeId = graphNodeId(node);
-    const previewKey = nodeId ? (previewKeys.get(nodeId) || "") : "";
-    return !!previewKey;
-  };
-  svg.querySelectorAll("g.node").forEach(function (node) {
-    if (!canPreviewNode(node)) return;
+// The canvas and the docked panel survive SVG replacement. Bind both once so
+// crossing from a new node to the panel cancels the same pending hide.
+function bindNodePreviews(graphRoot, graphState, previewController, previewKeyFor) {
+  return previewController.bindTriggers({
+    eventRoot: graphRoot,
+    triggerSelector: "g.node",
+    filterTrigger: node => !!previewKeyFor(node),
+    show: function (anchor) {
+      const previewKey = previewKeyFor(anchor);
+      if (!previewKey) return;
+      const label = graphNodeLabel(anchor);
+      // Reselecting the visible node must supersede any other pending preview.
+      previewController.showPreview({
+        previewKey,
+        heading: graphPreviewHeading(graphState.graphData, label, previewKey),
+        headingHref: graphPreviewHref(graphState.graphData, anchor, label, previewKey),
+        headingTitle: graphPreviewLinkTitle(graphState.graphData, label, previewKey),
+        anchor,
+        onShown: function () { graphState.previewActiveNode = anchor; }
+      });
+    },
+    hide: function () { previewController.hide(); },
+    getActiveTrigger: function () { return graphState.previewActiveNode; },
+    activateOnClick: true,
+    activateOnKeydown: true,
+    enterRequiresHover: true,
+    bindEscape: false
+  });
+}
+
+function preparePreviewNodes(graphRoot, previewKeyFor) {
+  graphRoot.querySelectorAll("svg g.node").forEach(function (node) {
+    if (!previewKeyFor(node)) return;
     node.style.cursor = "pointer";
     node.setAttribute("tabindex", "0");
     const titleNode = node.querySelector("title");
@@ -361,27 +356,6 @@ function attachPreviewHandlers(previewUtils, graphBlock, graphContainer, preview
         el.removeAttributeNS("http://www.w3.org/1999/xlink", "title");
       }
     });
-  });
-  const showFromNode = function (node) {
-    if (!(node instanceof Element) || !canPreviewNode(node)) return false;
-    // Reselecting the visible node must supersede any other pending preview.
-    const label = graphNodeLabel(node);
-    show(label, node);
-    return true;
-  };
-  previewController.bindTriggers({
-    eventRoot: svg,
-    eventRootBoundAttr: "data-bp-preview-bound",
-    triggerSelector: "g.node",
-    filterTrigger: canPreviewNode,
-    show: showFromNode,
-    hide: function () { previewController.hide(); },
-    getActiveTrigger: function () { return graphState.previewActiveNode; },
-    activateOnClick: true,
-    activateOnKeydown: true,
-    enterRequiresHover: true,
-    bindEscape: false,
-    bindWindow: false
   });
 }
 
@@ -689,6 +663,11 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
         return variantsByKey.get(activeKey) || fallback;
       };
 
+      const previewKeyFor = node => getActiveVariant().previewKeyByNodeId.get(graphNodeId(node));
+      const nodePreviewLifetime = previewController
+        ? bindNodePreviews(graphRoot, graphState, previewController, previewKeyFor)
+        : null;
+
       const getActiveOptions = function () {
         return normalizeGraphOptions(activeOptions);
       };
@@ -865,7 +844,7 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
         graphState.renderToken += 1;
         const renderToken = graphState.renderToken;
         syncLegend(graphBlock, activeVariant.key);
-        if (previewController) previewController.hide();
+        nodePreviewLifetime?.hide();
         if (groupHoverController) groupHoverController.hide();
         layoutGraphCanvas(graphRoot, graphState, opts);
         const width = graphRoot.clientWidth;
@@ -875,13 +854,7 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
           if (graphState.renderToken !== renderToken) return;
           if (graphState.renderFinalizedToken === renderToken) return;
           graphState.renderFinalizedToken = renderToken;
-          attachPreviewHandlers(
-            previewUtils,
-            graphBlock,
-            graphContainer,
-            previewController,
-            activeVariant.previewKeyByNodeId
-          );
+          if (previewController) preparePreviewNodes(graphRoot, previewKeyFor);
           attachVariantSelectors(
             graphContainer,
             variantsByKey,
