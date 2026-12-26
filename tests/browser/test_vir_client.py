@@ -129,6 +129,7 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
                 manifestEntry() { throw Error('unexpected group lookup'); },
                 ensureReactHost() { throw Error('unexpected React host load'); },
                 fetchChunk() { throw Error('unexpected chunk load'); },
+                reportChunkFailure() { throw Error('unexpected chunk failure'); },
                 hydrate(body) {
                     if (!body.textContent) throw Error('hydration ran before fragment insertion');
                     renders++;
@@ -1132,6 +1133,12 @@ def test_typed_chunk_cache_lifetime(page, vir_client_site, external_markup_manif
         const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
         const {disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
         const calls = [];
+        const diagnostics = [];
+        const log = console.log;
+        console.log = (tag, event, payload) => {
+            if (tag === '[bp-preview]' && event === 'chunk.loadFailed') diagnostics.push(payload);
+            else log(tag, event, payload);
+        };
         let fail, held, lastSignal;
         async function pause(request) {
             const started = Promise.withResolvers();
@@ -1180,6 +1187,10 @@ def test_typed_chunk_cache_lifetime(page, vir_client_site, external_markup_manif
         const first = await both.completed;
         for (const i of [1,2,3,4,5,6,7,0,8,0,1]) await show(i);
         const lru = calls.splice(0);
+        fail = 'decode';
+        const quiet = await show(9);
+        const hidden = diagnostics.length;
+        localStorage.setItem('bp-debug-preview', '1');
         fail = 'network';
         const network = await show(9);
         fail = 'decode';
@@ -1196,10 +1207,18 @@ def test_typed_chunk_cache_lifetime(page, vir_client_site, external_markup_manif
         pending.release({get records() { reads++; return []; }});
         await current(10);
         disposePageUi();
-        return {first, lru, network, malformed, retry, calls, aborted: old.aborted, fresh, reads};
+        localStorage.removeItem('bp-debug-preview');
+        console.log = log;
+        return {first, lru, network, malformed, retry, calls, aborted: old.aborted, fresh, reads,
+                quiet, hidden, diagnostics};
     }""", [entry, json.loads(chunk.read_text())])
+    network, decode = result.pop("diagnostics")
+    assert network["url"] == decode["url"] == f"/site/-verso-data/bodies/bodies-9-{entry['typedBody']['revision']}.json"
+    assert network["error"] == "Unknown error"
+    assert "must be an array" in decode["error"]
     assert result == {
         "first": [False, False], "lru": [*range(9), 1],
         "network": True, "malformed": True, "retry": False,
-        "calls": [9, 9, 9, 10, 10], "aborted": True, "fresh": False, "reads": 0,
+        "quiet": True, "hidden": 0,
+        "calls": [9, 9, 9, 9, 10, 10], "aborted": True, "fresh": False, "reads": 0,
     }

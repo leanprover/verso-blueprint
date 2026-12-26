@@ -62,6 +62,10 @@ function resolveMathComponentForPrelude(preview, explicitPrelude) {
 function buildHostBridge(preview, expectedGen) {
   const { dataApi } = preview;
 
+  function reportChunkFailure(path, error) {
+    previewDebug("chunk.loadFailed", { url: dataApi.dataUrl(path), error: failureMessage(error) });
+  }
+
   async function ensureReactHostReady() {
     if (expectedGen !== mountGeneration) {
       throw new Error("Blueprint PageUi generation superseded");
@@ -81,12 +85,13 @@ function buildHostBridge(preview, expectedGen) {
     readManifestStatus: dataApi.readManifestStatus,
     readHtmlCacheStatus: dataApi.readHtmlCacheStatus,
     loadFragment: dataApi.loadHtmlCacheEntry,
+    reportChunkFailure,
     async fetchChunk(path, signal) {
       const url = dataApi.dataUrl(path);
       try {
         return await dataApi.fetchJson(url, signal);
       } catch (error) {
-        if (!signal.aborted) previewDebug("chunk.loadFailed", { url, error: failureMessage(error) });
+        if (!signal.aborted) reportChunkFailure(path, error);
         throw error;
       }
     },

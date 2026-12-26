@@ -47,6 +47,7 @@ structure HostBridge where
   resolveLabel? : Option (Js.Function2 Js.String Js.Any (Js.Promise Js.Any)) := none
   /-- Transport a generated data path using the page's configured provider. -/
   fetchChunk : Js.Function2 Js.String AbortSignal (Js.Promise Js.Any)
+  reportChunkFailure : Js.Function2 Js.String Js.String Unit
   /-- Optional `resolveMathComponent(explicitPrelude?)` -> React `MathFormula` component or `null` -/
   resolveMathComponent? : Option (Js.Function1 Js.Any Js.Any) := none
 
@@ -198,6 +199,7 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
     manifestEntry := ← getFn "manifestEntry"
     resolveLabel? := ← getFnOpt "resolveLabel"
     fetchChunk := ← getFn "fetchChunk"
+    reportChunkFailure := ← getFn "reportChunkFailure"
     resolveMathComponent? := ← getFnOpt "resolveMathComponent"
   }
 

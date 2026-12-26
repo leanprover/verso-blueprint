@@ -61,6 +61,8 @@ def ChunkCache.clear (cache : ChunkCache α) : DomM Unit := do
   cache.pending.set []
   cache.recent.set []
 
+private def ChunkCache.capacity := 8
+
 def ChunkCache.load (cache : ChunkCache α) (bridge : HostBridge) (loc : ChunkLocator) :
     DomM (Request α) := do
   unless cache.store.isChunkName loc.chunkName && !loc.revision.isEmpty && !loc.recordKey.isEmpty do
@@ -71,14 +73,19 @@ def ChunkCache.load (cache : ChunkCache α) (bridge : HostBridge) (loc : ChunkLo
     cache.recent.set ((key, value) :: recent.filter (·.1 != key))
     return .done (some value)
   if let some request := (← cache.pending.get).lookup key then return request
-  let url ← jsStr (cache.store.directory ++ "/" ++ key)
-  let promise ← bridge.fetchChunk.call url (← bridge.lifetime.getSignal)
+  let path ← jsStr (cache.store.directory ++ "/" ++ key)
+  let promise ← bridge.fetchChunk.call path (← bridge.lifetime.getSignal)
   let request ← Request.start bridge promise
-    (fun raw => do return (← cache.decode raw).toOption)
+    (fun raw => do
+      match ← cache.decode raw with
+      | .ok chunk => return some chunk
+      | .error message =>
+        bridge.reportChunkFailure.callVoid path (← jsStr message)
+        return none)
     fun value => do
       cache.pending.modify (·.filter (·.1 != key))
       if let some chunk := value then
-        cache.recent.modify fun entries => ((key, chunk) :: entries).take 8
+        cache.recent.modify fun entries => ((key, chunk) :: entries).take ChunkCache.capacity
   cache.pending.modify ((key, request) :: ·)
   return request
 
