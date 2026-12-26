@@ -116,15 +116,13 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
             let settle, chain;
             let reads = 0, renders = 0;
             const promise = new Promise((resolve, reject) => {
-                settle = () => outcome === 'reject' ? reject(Error('load failed')) :
+                settle = () => outcome === 'reject' ? reject({get message() { reads++; return 'load failed'; }}) :
                     resolve(stage === 'manifest' ? null : {get html() { reads++; return 'ok'; }});
             });
             // Observe the actual chain returned by the native Promise binding.
             promise.then = (...args) => chain = Promise.prototype.then.call(promise, ...args);
             const controller = program.call('VersoBlueprint.PageUi.mountPage', {
                 loadManifestEntry: () => stage === 'manifest' ? promise : Promise.resolve({title: 'Example'}),
-                readManifestStatus() { reads++; return {state: 'ready'}; },
-                readHtmlCacheStatus() { throw Error('unexpected fragment miss'); },
                 loadFragment: () => promise,
                 manifestEntry() { throw Error('unexpected group lookup'); },
                 ensureReactHost() { throw Error('unexpected React host load'); },
@@ -159,7 +157,7 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
         return {disposedPage, live, retired};
     }""", [outcome, stage])
     assert result["disposedPage"] == result["retired"] == {"reads": 0, "renders": 0}
-    assert result["live"]["reads"] == (1 if outcome == "fulfill" else 0)
+    assert result["live"]["reads"] == int(outcome == "reject" or stage == "fragment")
     assert result["live"]["renders"] == 1
     assert result["live"]["sameValue"]
 
@@ -1046,6 +1044,43 @@ def test_surface_retries_manifest_only_on_new_demand(page, vir_client_site):
     assert result["beforeHit"] == ["manifest", "manifest"]
     assert result["calls"] == ["manifest", "manifest", "fragment"]
     assert result["body"] == "Native body"
+
+
+@pytest.mark.parametrize("stage", ["manifest", "fragment"])
+def test_shared_preview_failure_survives_a_retry_in_another_panel(page, vir_client_site, stage):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async stage => {
+        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const events = [];
+        const api = createPagePreview({fetchJson(url) {
+            const manifest = url.endsWith('blueprint-manifest.json');
+            if (manifest === (stage === 'manifest')) {
+                events.push('fetch');
+                if (events.length === 1) throw Error('offline');
+            }
+            if (manifest) return {previews: ['a', 'b'].map(key => ({
+                key, title: key, targetKind: 'block', sourceLocation: {ok: false}
+            }))};
+            return {entries: [{key: 'a', html: '<p>Recovered</p>'}]};
+        }});
+        await api.mountPageUi();
+        const retry = stage === 'manifest' ? api.dataApi.loadManifestEntry : api.dataApi.loadHtmlCacheEntry;
+        const show = previewKey => new Promise(resolve => {
+            const panel = api.createPreviewPanel({parent: document.body});
+            api.createPreviewSurface({panel}).showPreview({previewKey, onShown() {
+                events.push(previewKey);
+                // Retry before the second surface handles the shared failure.
+                if (previewKey === 'a') resolve(retry('a').then(entry => entry.key));
+                else resolve(panel.querySelector('.bp_preview_panel_body').textContent);
+            }});
+        });
+        const [key, message] = await Promise.all([show('a'), show('b')]);
+        return {events, key, message};
+    }""", stage)
+    assert result["events"] == ["fetch", "a", "fetch", "b"]
+    assert result["key"] == "a"
+    assert "Could not load b" in result["message"]
+    assert "offline" in result["message"]
 
 
 def test_html_surface_uses_its_site_prelude(page, vir_client_site):

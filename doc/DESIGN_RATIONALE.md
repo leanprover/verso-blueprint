@@ -1167,8 +1167,7 @@ features to drift apart if each one hand-rolls its own browser logic. The
 shared browser-side runtime therefore owns reusable operations such as:
 
 - template collection and decoding
-- manifest/cache URL resolution, loading, status readers, and preview-key
-  normalization
+- manifest and fragment loading, retry on new demand, and preview-key normalization
 - math rendering for inserted preview bodies
 - anchored-panel positioning
 - close-button policy

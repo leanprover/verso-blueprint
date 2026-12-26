@@ -82,8 +82,6 @@ function buildHostBridge(preview, expectedGen) {
     loadManifestEntry: dataApi.loadManifestEntry,
     manifestEntry: dataApi.manifestEntry,
     resolveLabel: dataApi.resolveLabel,
-    readManifestStatus: dataApi.readManifestStatus,
-    readHtmlCacheStatus: dataApi.readHtmlCacheStatus,
     loadFragment: dataApi.loadHtmlCacheEntry,
     reportChunkFailure,
     async fetchChunk(path, signal) {

@@ -204,7 +204,7 @@ def test_manifest_fetch_failure_uses_lean_misses_and_retries(page, vir_client_si
                 api.resolveLabel(' a ', {facet: ' proof '}),
                 api.resolveLabel('b'),
             ]);
-            const failed = attempts === 1 && api.readManifestStatus().state === 'error';
+            const failed = attempts === 1 && !api.manifestEntry(proof.key);
             const retried = await api.resolveLabel('a');
             return {
                 noFetch: noFetch && empty.reason === 'missing-label' && empty.facet === 'proof',
@@ -212,7 +212,7 @@ def test_manifest_fetch_failure_uses_lean_misses_and_retries(page, vir_client_si
                 label: !label.ok && label.key === 'a--proof' && label.reason === 'label-entry-missing',
                 shared: !other.ok && other.key === 'b--statement',
                 retried: retried.manifestEntry === proof && retried.facet === 'proof' &&
-                    attempts === 2 && api.readManifestStatus().state === 'ready'
+                    attempts === 2 && api.manifestEntry(proof.key) === proof
             };
         } finally {
             shared.disposeBlueprintProgram();
