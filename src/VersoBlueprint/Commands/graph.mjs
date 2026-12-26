@@ -6,7 +6,6 @@ import {
 } from "../blueprint-graph-core.mjs";
 
 const {
-  debounce,
   normalizeGraphOptions,
   graphPackAttr,
   graphOptionsKey,
@@ -461,7 +460,7 @@ function syncLegend(graphBlock, activeKey) {
   if (groupLegend) groupLegend.hidden = !showGroupLegend;
 }
 
-function bindGraphPopover(previewUtils, graphBlock, buttonSelector, panelSelector, closeSelector, boundAttr) {
+function bindGraphPopover(previewUtils, graphBlock, buttonSelector, panelSelector, closeSelector) {
   const triggerButton = graphBlock.querySelector(buttonSelector);
   const popoverPanel = graphBlock.querySelector(panelSelector);
   const popoverClose = popoverPanel
@@ -472,7 +471,6 @@ function bindGraphPopover(previewUtils, graphBlock, buttonSelector, panelSelecto
     trigger: triggerButton,
     panel: popoverPanel,
     close: popoverClose,
-    boundAttr: boundAttr,
     offset: 8,
     responsive: true
   });
@@ -484,8 +482,7 @@ function bindLegendPopover(previewUtils, graphBlock) {
     graphBlock,
     ".bp_graph_legend_button",
     ".bp_graph_legend_popover",
-    ".bp_graph_legend_popover_close",
-    "data-bp-legend-bound"
+    ".bp_graph_legend_popover_close"
   );
 }
 
@@ -495,8 +492,7 @@ function bindOptionsPopover(previewUtils, graphBlock) {
     graphBlock,
     ".bp_graph_options_button",
     ".bp_graph_options_popover",
-    ".bp_graph_options_popover_close",
-    "data-bp-options-bound"
+    ".bp_graph_options_popover_close"
   );
 }
 
@@ -520,7 +516,9 @@ function selectDefault(select, attr, fallback) {
   return select.getAttribute(attr) || select.value || fallback;
 }
 
-export function initGraphBlock(previewUtils, graphBlock, options) {
+// Only a mounted page can initialize a block. Repeated renders reuse its
+// controller until the page signal releases both JS and Lean bindings.
+function initGraphBlock(previewUtils, graphBlock, options, signal) {
       const opts = options && typeof options === "object" ? options : {};
       if (!(graphBlock instanceof Element)) return;
       const graphRoot = graphBlock.querySelector(".bp_graph_canvas");
@@ -532,22 +530,11 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
       }
       const graphContainer = d3.select(graphRoot);
       if (graphContainer.empty()) return;
-      const graphState = ensureGraphBlockState(graphBlock);
-      const existingController =
-        graphState.controller && graphState.controller.__bpGraphController
-          ? graphState.controller
-          : (
-            graphBlock.__bpGraphController &&
-              graphBlock.__bpGraphController.__bpGraphController
-              ? graphBlock.__bpGraphController
-              : null
-          );
-      if (existingController) return existingController;
+      if (graphBlock.__bpGraphController) return graphBlock.__bpGraphController;
       const graphApiData = getGraphData(graphBlock);
-      if (graphApiData) {
-        graphState.graphData = graphApiData;
-        graphBlock.__bpGraphData = graphApiData;
-      }
+      if (!graphApiData) return;
+      const graphState = ensureGraphBlockState(graphBlock);
+      graphState.graphData = graphApiData;
       const selector = graphBlock.querySelector(".bp_graph_view_select");
       const directionSelector = graphBlock.querySelector(".bp_graph_direction_select");
       const packInput = graphBlock.querySelector(".bp_graph_pack_input");
@@ -628,7 +615,6 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
       const variantsByKey = new Map(variants.map(function (variant) {
         return [variant.key, variant];
       }));
-      graphBlock.__bpGraphVariants = variants;
 
       if (selector && selector.options.length === 0) {
         variants.forEach(function (variant) {
@@ -710,13 +696,11 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
       graphState.groupHoverController = groupHoverController;
       const groupHoverLifetime = groupHoverController
         ? groupHoverController.bindTriggers({
-          panelBoundAttr: "data-bp-group-hover-bound",
           hide: function () {
             if (groupHoverController) groupHoverController.hide();
           },
           getActiveTrigger: function () { return graphState.groupHoverAnchorNode; },
-          bindEscape: false,
-          bindWindow: false
+          bindEscape: false
         })
         : {
           cancelHide: function () {},
@@ -724,8 +708,7 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
         };
 
       const lifecycleSurface = previewController || groupHoverController;
-      if (!graphState.windowHandlersBound && lifecycleSurface) {
-        graphState.windowHandlersBound = true;
+      if (lifecycleSurface) {
         // Anchored preview panels are kept in place by placeAnchoredPanel; the toolbar
         // popovers are positioned relative to the graph block and follow it here.
         const repositionPanels = function () {
@@ -737,8 +720,6 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
           }
         };
         lifecycleSurface.bindDismissal({
-          owner: graphBlock,
-          boundAttr: "data-bp-graph-panel-dismiss-bound",
           bindTrigger: false,
           bindOutside: false,
           bindEscape: true,
@@ -766,8 +747,6 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
           }
         });
         lifecycleSurface.bindRepositioner({
-          owner: graphBlock,
-          boundAttr: "data-bp-graph-panel-reposition-bound",
           reposition: repositionPanels
         });
       }
@@ -831,11 +810,16 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
         switchGraphOptions({ pack: nextPack });
       };
 
-      const scheduleRender = debounce(function () {
-        renderGraph();
-      }, 180);
+      let resizeTimer, finalizeTimer;
+      const scheduleRender = function () {
+        if (signal.aborted) return;
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(renderGraph, 180);
+      };
 
       function renderGraph() {
+        if (signal.aborted) return;
+        clearTimeout(finalizeTimer);
         const activeVariant = getActiveVariant();
         const options = getActiveOptions();
         const optionsKey = graphOptionsKey(options);
@@ -851,7 +835,7 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
         const height = graphRoot.clientHeight;
         rememberGraphLayoutMeasurements(graphBlock, graphRoot, graphState);
         const finalizeRender = function () {
-          if (graphState.renderToken !== renderToken) return;
+          if (signal.aborted || graphState.renderToken !== renderToken) return;
           if (graphState.renderFinalizedToken === renderToken) return;
           graphState.renderFinalizedToken = renderToken;
           if (previewController) preparePreviewNodes(graphRoot, previewKeyFor);
@@ -887,135 +871,102 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
           .height(height)
           .fit(true)
           .on("end", function () {
+            if (signal.aborted || graphState.renderToken !== renderToken) return;
             applyReadableInitialZoom(graphRoot, gv, graphState, activeVariant.key + "\n" + optionsKey);
             // Marks a finished render, its zoom applied, for tooling and tests.
             graphRoot.setAttribute("data-bp-graph-render", String(renderToken));
             finalizeRender();
           });
         gv.renderDot(dot);
-        setTimeout(function () {
-          finalizeRender();
-        }, 120);
+        finalizeTimer = setTimeout(finalizeRender, 120);
       }
 
-      if (selector) {
-        selector.addEventListener("change", function () {
-          switchVariant(selector.value);
-        });
-      }
-      if (directionSelector) {
-        directionSelector.addEventListener("change", function () {
-          switchDirection(directionSelector.value);
-          if (optionsPopover) optionsPopover.close();
-        });
-      }
-      if (packInput) {
-        packInput.addEventListener("change", function () {
-          switchPack(packInput.checked);
-        });
-      }
-      if (previewModeSelector) {
-        previewModeSelector.addEventListener("change", function () {
-          setPreviewBehavior(previewModeSelector.value, readPreviewPlacement());
-        });
-      }
-      if (previewPlacementSelector) {
-        previewPlacementSelector.addEventListener("change", function () {
-          setPreviewBehavior(readPreviewMode(), previewPlacementSelector.value);
-        });
-      }
+      const listen = (input, update) => input?.addEventListener("change", update, { signal });
+      listen(selector, () => switchVariant(selector.value));
+      listen(directionSelector, () => {
+        switchDirection(directionSelector.value);
+        optionsPopover?.close();
+      });
+      listen(packInput, () => switchPack(packInput.checked));
+      listen(previewModeSelector, () => setPreviewBehavior(previewModeSelector.value, readPreviewPlacement()));
+      listen(previewPlacementSelector, () => setPreviewBehavior(readPreviewMode(), previewPlacementSelector.value));
 
+      const action = update => (...args) => {
+        if (!signal.aborted) update(...args);
+        return controller;
+      };
       const controller = {
-        __bpGraphController: true,
         block: graphBlock,
         canvas: graphRoot,
         state: graphState,
-        variants: variants,
-        variantsByKey: variantsByKey,
-        getActiveVariant: getActiveVariant,
-        getActiveOptions: getActiveOptions,
-        layout: function (layoutOptions) {
-          layoutGraphCanvas(graphRoot, graphState, layoutOptions || opts);
-          return controller;
-        },
-        render: function () {
-          renderGraph();
-          return controller;
-        },
-        scheduleRender: function () {
-          scheduleRender();
-          return controller;
-        },
-        setView: function (nextKey) {
-          switchVariant(nextKey);
-          return controller;
-        },
-        setVariant: function (nextKey) {
-          switchVariant(nextKey);
-          return controller;
-        },
-        setOptions: function (nextOptions) {
-          switchGraphOptions(nextOptions);
-          return controller;
-        },
-        setDirection: function (nextDirection) {
-          switchDirection(nextDirection);
-          return controller;
-        },
-        setPack: function (nextPack) {
-          switchPack(nextPack);
-          return controller;
-        },
-        setPreviewBehavior: function (nextMode, nextPlacement, behaviorOptions) {
-          setPreviewBehavior(nextMode, nextPlacement, behaviorOptions);
-          return controller;
-        }
+        variants,
+        variantsByKey,
+        getActiveVariant,
+        getActiveOptions,
+        layout: action(layout => layoutGraphCanvas(graphRoot, graphState, layout || opts)),
+        render: action(renderGraph),
+        scheduleRender: action(scheduleRender),
+        setView: action(switchVariant),
+        setVariant: action(switchVariant),
+        setOptions: action(switchGraphOptions),
+        setDirection: action(switchDirection),
+        setPack: action(switchPack),
+        setPreviewBehavior: action(setPreviewBehavior)
       };
-      graphState.controller = controller;
       graphBlock.__bpGraphController = controller;
+      let observer;
+      signal.addEventListener("abort", () => {
+        clearTimeout(resizeTimer);
+        clearTimeout(finalizeTimer);
+        observer?.disconnect();
+        delete graphBlock.__bpGraphController;
+        delete graphBlock.__bpGraphState;
+        graphRoot.removeAttribute("data-bp-graph-render");
+        const toggle = graphBlock.querySelector(".bp_graph_zoom_toggle");
+        if (toggle) toggle.onclick = null;
+        resetGraphvizForVariant(graphRoot, graphState);
+        groupHoverGraphviz?.destroy?.();
+      }, { once: true });
 
       renderGraph();
-      if (!graphState.blockResizeBound) {
-        graphState.blockResizeBound = true;
-        window.addEventListener("resize", scheduleRender);
-        if (typeof ResizeObserver === "function") {
-          const observer = new ResizeObserver(function (entries) {
-            let shouldRender = false;
-            entries.forEach(function (entry) {
-              if (!entry || !entry.target || !entry.contentRect) return;
-              const nextWidth = Math.round(entry.contentRect.width);
-              const nextHeight = Math.round(entry.contentRect.height);
-              if (entry.target === graphBlock) {
-                if (Math.abs(nextWidth - graphState.lastBlockWidth) > 1) {
-                  graphState.lastBlockWidth = nextWidth;
-                  shouldRender = true;
-                }
+      window.addEventListener("resize", scheduleRender, { signal });
+      if (typeof ResizeObserver === "function") {
+        observer = new ResizeObserver(function (entries) {
+          if (signal.aborted) return;
+          let shouldRender = false;
+          entries.forEach(function (entry) {
+            if (!entry || !entry.target || !entry.contentRect) return;
+            const nextWidth = Math.round(entry.contentRect.width);
+            const nextHeight = Math.round(entry.contentRect.height);
+            if (entry.target === graphBlock) {
+              if (Math.abs(nextWidth - graphState.lastBlockWidth) > 1) {
+                graphState.lastBlockWidth = nextWidth;
+                shouldRender = true;
+              }
+              return;
+            }
+            if (entry.target === graphRoot) {
+              const widthChanged = Math.abs(nextWidth - graphState.lastCanvasWidth) > 1;
+              const heightChanged = Math.abs(nextHeight - graphState.lastCanvasHeight) > 1;
+              if (widthChanged) {
+                graphState.lastCanvasWidth = nextWidth;
+                graphState.lastCanvasHeight = nextHeight;
+                shouldRender = true;
                 return;
               }
-              if (entry.target === graphRoot) {
-                const widthChanged = Math.abs(nextWidth - graphState.lastCanvasWidth) > 1;
-                const heightChanged = Math.abs(nextHeight - graphState.lastCanvasHeight) > 1;
-                if (widthChanged) {
-                  graphState.lastCanvasWidth = nextWidth;
-                  graphState.lastCanvasHeight = nextHeight;
+              if (heightChanged) {
+                graphState.lastCanvasWidth = nextWidth;
+                graphState.lastCanvasHeight = nextHeight;
+                if (!resizeRenderedGraphToCanvas(graphRoot, graphState)) {
                   shouldRender = true;
-                  return;
-                }
-                if (heightChanged) {
-                  graphState.lastCanvasWidth = nextWidth;
-                  graphState.lastCanvasHeight = nextHeight;
-                  if (!resizeRenderedGraphToCanvas(graphRoot, graphState)) {
-                    shouldRender = true;
-                  }
                 }
               }
-            });
-            if (shouldRender) scheduleRender();
+            }
           });
-          observer.observe(graphBlock);
-          observer.observe(graphRoot);
-          graphState.resizeObserver = observer;
-        }
+          if (shouldRender) scheduleRender();
+        });
+        observer.observe(graphBlock);
+        observer.observe(graphRoot);
       }
       return controller;
     }
@@ -1235,32 +1186,34 @@ function normalizeGraphRenderArgs(root, options) {
   };
 }
 
-export async function renderGraphBlock(graphBlock, options) {
-  const opts = options && typeof options === "object" ? options : {};
-  const previewUtils = await getGraphRenderApi(opts);
-  await Promise.all([ensureGraphRuntimeLibraries(opts), previewUtils.mountPageUi()]);
-  const controller = initGraphBlock(previewUtils, graphBlock, opts);
-  if (opts.refresh && controller && typeof controller.render === "function") {
-    controller.render();
+async function renderBlocks(previewUtils, blocks, options) {
+  const libraries = ensureGraphRuntimeLibraries(options).catch(error => {
+    blocks.forEach(showGraphLoadError);
+    throw error;
+  });
+  const [, page] = await Promise.all([libraries, previewUtils.mountPageUi()]);
+  if (!page || page.signal.aborted) return [];
+  const controllers = [];
+  for (const block of blocks) {
+    const controller = initGraphBlock(previewUtils, block, options, page.signal);
+    if (!controller) continue;
+    if (options.refresh) controller.render();
+    controllers.push(controller);
   }
-  return controller || null;
+  return controllers;
+}
+
+export async function renderGraphBlock(graphBlock, options = {}) {
+  const previewUtils = await getGraphRenderApi(options);
+  const controllers = await renderBlocks(previewUtils, [graphBlock], options);
+  return controllers[0] || null;
 }
 
 export async function renderGraphs(root, options) {
   const args = normalizeGraphRenderArgs(root, options);
   const blocks = graphBlocksIn(args.root);
   if (blocks.length === 0) return [];
-  const previewUtils = await getGraphRenderApi(args.options);
-  await Promise.all([ensureGraphRuntimeLibraries(args.options), previewUtils.mountPageUi()]);
-  return blocks
-    .map(function (block) {
-      const controller = initGraphBlock(previewUtils, block, args.options);
-      if (args.options.refresh && controller && typeof controller.render === "function") {
-        controller.render();
-      }
-      return controller || null;
-    })
-    .filter(function (controller) { return !!controller; });
+  return renderBlocks(await getGraphRenderApi(args.options), blocks, args.options);
 }
 
 export async function renderGraphData(host, graphData, options) {
@@ -1277,21 +1230,9 @@ export async function renderGraphData(host, graphData, options) {
 }
 
 export function bindGraphs(previewUtils, options) {
-    const opts = options && typeof options === "object" ? options : {};
-    const root = isGraphSearchRoot(opts.root) ? opts.root : document;
-    const graphBlocks = graphBlocksIn(root);
-    if (graphBlocks.length === 0) return Promise.resolve([]);
-    return Promise.all([ensureGraphRuntimeLibraries(opts), previewUtils.mountPageUi()])
-      .then(function () {
-        return graphBlocks
-          .map(function (graphBlock) {
-            return initGraphBlock(previewUtils, graphBlock, opts) || null;
-          })
-          .filter(function (controller) { return !!controller; });
-      }, function (err) {
-        graphBlocks.forEach(showGraphLoadError);
-        throw err;
-      });
+  const opts = options && typeof options === "object" ? options : {};
+  const blocks = graphBlocksIn(opts.root);
+  return blocks.length ? renderBlocks(previewUtils, blocks, opts) : Promise.resolve([]);
 }
 
 export function startGraphRuntime(previewUtils, options) {
@@ -1310,7 +1251,6 @@ export const graphRuntime = {
   ensureGraphRuntimeLibraries,
   getGraphRenderApi,
   createGraphBlock,
-  initGraphBlock,
   renderGraphBlock,
   renderGraphs,
   renderGraphData,

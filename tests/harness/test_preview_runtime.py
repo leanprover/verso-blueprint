@@ -13,7 +13,6 @@ GRAPH_CORE_HELPERS = {
     "getGraphVariants",
 }
 GRAPH_RUNTIME_CORE_HELPERS = {
-    "debounce",
     "normalizeGraphOptions",
     "graphPackAttr",
     "graphOptionsKey",

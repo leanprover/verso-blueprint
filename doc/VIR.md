@@ -164,6 +164,12 @@ that registered them. They run again when that context reclaims the document.
 Treat the returned entries as immutable.
 Publish the manifest, HTML cache and program resources from the same build.
 
+A graph block can stay in the document when its page UI is disposed. Rendering
+it again on the same mount reuses the controller. After disposal, render it
+with the new context to bind the controls and draw a fresh SVG. The block's
+graph data must still belong to the site the new context reads. Replace the
+block too when switching to different graph data.
+
 Awaiting `VersoBlueprint.slides.hydrate(root)` waits for graph initialization.
 A failed mount rejects that promise. Startup and Reveal callbacks report
 failures to the console because the event dispatcher does not await them.

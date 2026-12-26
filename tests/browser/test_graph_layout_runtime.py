@@ -1127,6 +1127,69 @@ class TestGraphLayoutRuntime:
             inner.dispatch_event("click")
         expect(body).to_contain_text("Nested inner preview definition.")
 
+    def test_rejected_graph_mount_leaves_current_graph_untouched(self, server: str, page: Page):
+        goto_graph_page(page, f"{server}/Dependency-Graph/")
+        wait_for_rendered_variant(page, "full")
+        block = page.locator(".bp_graph_fullwidth").first
+        rejection = block.evaluate("""async root => {
+            const {createPagePreview} = await import('/-verso-data/Commands/preview-runtime-api.mjs');
+            const {bindGraphs} = await import('/-verso-data/Commands/graph.mjs');
+            try { await bindGraphs(createPagePreview(), {root}); }
+            catch (error) { return error.message; }
+        }""")
+        assert "another preview context" in rejection
+        expect(block.locator(".bp_graph_load_error")).to_have_count(0)
+        first_preview_node(page).press("Enter")
+        expect(block.locator(".bp_graph_preview")).to_be_visible()
+
+    def test_retained_graph_follows_page_mount(self, server: str, page: Page):
+        errors = record_runtime_errors(page)
+        page.set_viewport_size({"width": 1400, "height": 900})
+        goto_graph_page(page, f"{server}/Dependency-Graph/")
+        wait_for_rendered_variant(page, "full")
+        block = page.locator(".bp_graph_fullwidth").first
+        panel = block.locator(".bp_graph_preview")
+        first_preview_node(page).press("Enter")
+        expect(panel).to_be_visible()
+
+        # Reuse the actual block. Exercise both a new site context and a second
+        # mount of that context on the same document.
+        mounts = block.evaluate_handle("""async block => {
+            const {blueprintPageRuntime} = await import('/-verso-data/blueprint-page-runtime.mjs');
+            const {createPagePreview} = await import('/-verso-data/Commands/preview-runtime-api.mjs');
+            const {disposePageUi} = await import('/-verso-data/Commands/page-ui-vir.mjs');
+            const {renderGraphBlock} = await import('/-verso-data/Commands/graph.mjs');
+            const mount = previewUtils => renderGraphBlock(block, {previewUtils});
+            let graph = await mount(blueprintPageRuntime);
+            const next = createPagePreview({dataBaseUrl: new URL('/-verso-data/', location.href).href});
+            const retired = [];
+            for (let i = 0; i < 2; i++) {
+                retired.push({graph, token: graph.state.renderToken});
+                graph.scheduleRender();
+                disposePageUi();
+                graph = await mount(next);
+                if (graph !== await mount(next)) throw new Error("Duplicate graph controller");
+            }
+            return {retired, graph};
+        }""")
+        wait_for_rendered_variant(page, "full")
+        expect(panel).to_be_hidden()
+        first_preview_node(page).press("Enter")
+        expect(panel).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+        block.locator(".bp_graph_options_button").click()
+        expect(block.locator(".bp_graph_options_popover")).to_be_visible()
+        block.locator(".bp_graph_options_popover_close").click()
+        block.locator(".bp_graph_view_select").select_option("parent:preview_core")
+        wait_for_rendered_variant(page, "parent:preview_core")
+        # A real view change on the same controls must reach the live owner only.
+        assert mounts.evaluate("""({retired, graph}) => retired.every(old =>
+            old.graph !== graph && old.graph.getActiveVariant().key === "full" &&
+            old.graph.state.renderToken === old.token)""")
+        mounts.dispose()
+        assert not errors, errors
+
     def test_graph_hover_survives_travel_to_panel_after_variant_switch(self, server: str, page: Page):
         page.set_viewport_size({"width": 1400, "height": 900})
         page.clock.install()
