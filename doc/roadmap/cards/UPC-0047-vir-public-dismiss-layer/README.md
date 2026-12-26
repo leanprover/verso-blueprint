@@ -8,7 +8,7 @@ Last reviewed: 2026-12-26
 Owner: none
 Issue: none linked
 PR: https://github.com/leanprover/lean-vir/pull/413
-Upstream timing: draft PR #413 (`2429e4b2`, Lean-only on compat-26) in delta qualification
+Upstream timing: landed on lean-vir main (`557c8524`, compat-26, zero ABI changes); awaiting next `lean_vir` pin bump in `verso-blueprint`
 Removal target: `isDismissEscape`, Cast DOM attribute probing, and the four `document` `keydown` / outside-press dismiss listeners across `src/VersoBlueprintVir/PageUi/{Surface,Placement,InlinePreview,RelationPanel,Template}.lean`
 Related cards: UPC-0046
 
@@ -30,11 +30,13 @@ non-`KeyboardEvent` `"keydown"` on `document`.
 
 ## Roadmap Decision
 
-Track upstream via `lean-vir` PR #413 (`2429e4b2`, Lean-only on compat-26,
-migrating `React.useDismiss` onto `Document.addDismissLayer`). Once #413 lands
-and VBP delta qualification confirms Blueprint panels and `verso-cast` popups
-share one host dismiss stack, register each open panel via
-`Document.addDismissLayer` and delete the local Escape/outside-press plumbing.
+Upstream support landed in `lean-vir` PR #413 (`557c8524`, compat-26, zero ABI
+changes), exposing `UI.addDismissLayer`, `UI.DismissReason`, `UI.DismissLayer`,
+and `UI.observeGeometry` under opt-in `import Vir.UI` (with `UI.React.useDismiss`
+under `import Vir.UI.React` sharing the same per-document dismiss stack). Once
+`verso-blueprint` bumps its `lean_vir` pin past `557c8524` (with matched JS
+host bindings), register each open panel via `UI.addDismissLayer` and delete
+the local Escape/outside-press plumbing.
 
 ## Reproduction Status
 
@@ -61,7 +63,7 @@ listeners, timers, and promise settlement under `DomScope` (tracked in
 ## Expected Behavior
 
 - Each open Blueprint panel registers a dismiss layer tied to its
-  `AbortSignal` via `Document.addDismissLayer`.
+  `AbortSignal` via `UI.addDismissLayer` (`import Vir.UI`).
 - Escape goes to the topmost open layer only (whether a Blueprint panel or a
   `verso-cast` popup); outside press/focus walks top-down through synchronous
   removals and stops at the first layer that stays open. Disposing the panel's
