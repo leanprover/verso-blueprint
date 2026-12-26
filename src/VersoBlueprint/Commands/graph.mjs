@@ -1139,14 +1139,12 @@ export function ensureGraphRuntimeLibraries(options) {
   return graphRuntimeLibrariesPromise;
 }
 
-export function getGraphRenderApi(options) {
-  const opts = options && typeof options === "object" ? options : {};
-  if (opts.previewUtils && typeof opts.previewUtils === "object") {
-    return Promise.resolve(opts.previewUtils);
+// Claim the page before the first await so disposal also retires pending renders.
+function mountGraphPage(previewUtils) {
+  if (typeof previewUtils?.mountPageUi !== "function") {
+    throw new Error("Blueprint graph rendering requires the page preview context.");
   }
-  return Promise.reject(
-    new Error("Blueprint graph rendering requires the page preview context.")
-  );
+  return previewUtils.mountPageUi();
 }
 
 function isGraphSearchRoot(root) {
@@ -1186,13 +1184,17 @@ function normalizeGraphRenderArgs(root, options) {
   };
 }
 
-async function renderBlocks(previewUtils, blocks, options) {
-  const libraries = ensureGraphRuntimeLibraries(options).catch(error => {
-    blocks.forEach(showGraphLoadError);
-    throw error;
-  });
-  const [, page] = await Promise.all([libraries, previewUtils.mountPageUi()]);
+async function renderBlocks(previewUtils, blocks, options, pageReady = mountGraphPage(previewUtils)) {
+  // A rejected or retired mount cannot publish a warning on another page.
+  const [page, failure] = await Promise.all([
+    pageReady,
+    ensureGraphRuntimeLibraries(options).then(() => null, error => ({error}))
+  ]);
   if (!page || page.signal.aborted) return [];
+  if (failure) {
+    blocks.forEach(showGraphLoadError);
+    throw failure.error;
+  }
   const controllers = [];
   for (const block of blocks) {
     const controller = initGraphBlock(previewUtils, block, options, page.signal);
@@ -1204,8 +1206,7 @@ async function renderBlocks(previewUtils, blocks, options) {
 }
 
 export async function renderGraphBlock(graphBlock, options = {}) {
-  const previewUtils = await getGraphRenderApi(options);
-  const controllers = await renderBlocks(previewUtils, [graphBlock], options);
+  const controllers = await renderBlocks(options.previewUtils, [graphBlock], options);
   return controllers[0] || null;
 }
 
@@ -1213,20 +1214,24 @@ export async function renderGraphs(root, options) {
   const args = normalizeGraphRenderArgs(root, options);
   const blocks = graphBlocksIn(args.root);
   if (blocks.length === 0) return [];
-  return renderBlocks(await getGraphRenderApi(args.options), blocks, args.options);
+  return renderBlocks(args.options.previewUtils, blocks, args.options);
 }
 
 export async function renderGraphData(host, graphData, options) {
   const opts = options && typeof options === "object" ? options : {};
   if (!(host instanceof Element)) return null;
-  const block = await createGraphBlock(graphData, Object.assign({}, opts, { document: host.ownerDocument || document }));
-  if (!block) return null;
+  const [page, block] = await Promise.all([
+    mountGraphPage(opts.previewUtils),
+    createGraphBlock(graphData, { ...opts, document: host.ownerDocument || document })
+  ]);
+  if (!page || page.signal.aborted || !block) return null;
   if (opts.replace === false) {
     host.appendChild(block);
   } else {
     host.replaceChildren(block);
   }
-  return renderGraphBlock(block, opts);
+  const [controller] = await renderBlocks(opts.previewUtils, [block], opts, page);
+  return controller || null;
 }
 
 export function bindGraphs(previewUtils, options) {
@@ -1249,7 +1254,6 @@ export function startGraphRuntime(previewUtils, options) {
 
 export const graphRuntime = {
   ensureGraphRuntimeLibraries,
-  getGraphRenderApi,
   createGraphBlock,
   renderGraphBlock,
   renderGraphs,

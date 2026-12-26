@@ -1142,6 +1142,29 @@ class TestGraphLayoutRuntime:
         first_preview_node(page).press("Enter")
         expect(block.locator(".bp_graph_preview")).to_be_visible()
 
+    def test_disposal_retires_graph_renders_before_first_await(self, server: str, page: Page):
+        goto_graph_page(page, f"{server}/Dependency-Graph/")
+        wait_for_rendered_variant(page, "full")
+        block = page.locator(".bp_graph_fullwidth").first
+        result = block.evaluate("""async block => {
+            const {blueprintPageRuntime: previewUtils} = await import('/-verso-data/blueprint-page-runtime.mjs');
+            const {disposePageUi} = await import('/-verso-data/Commands/page-ui-vir.mjs');
+            const graph = await import('/-verso-data/Commands/graph.mjs');
+            const host = document.createElement('div');
+            host.textContent = 'Keep this content';
+            document.body.appendChild(host);
+            const pending = Promise.all([
+                graph.renderGraphBlock(block, {previewUtils}),
+                graph.renderGraphs(block, {previewUtils}),
+                graph.bindGraphs(previewUtils, {root: block}),
+                graph.renderGraphData(host, block.__bpGraphController.state.graphData, {previewUtils})
+            ]);
+            disposePageUi();
+            const [one, many, bound, created] = await pending;
+            return [one === null, many.length, bound.length, created === null, host.textContent];
+        }""")
+        assert result == [True, 0, 0, True, "Keep this content"]
+
     def test_retained_graph_follows_page_mount(self, server: str, page: Page):
         errors = record_runtime_errors(page)
         page.set_viewport_size({"width": 1400, "height": 900})
