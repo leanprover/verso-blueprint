@@ -117,8 +117,9 @@ private def readRelationScript (script : @& Element) : DomM RelationTable := do
   let text ← script.getTextContent
   let value ← try
     Js.JSON.parse text
-  catch _ : Js.Exception =>
-    return #[]
+  catch e =>
+    if (← e.name?) == some "SyntaxError" then return #[]
+    throw e
   let some rows ← jsAsArray? value | return #[]
   let mut table := #[]
   for entry in ← rows.toLeanArray do
@@ -291,7 +292,7 @@ private def copyRowLinkAttrs (label link : Element) : DomM Unit := do
 -- or pointer movement can supersede the initial selection before it loads.
 private def RelationCtx.fitHeight (ctx : RelationCtx) (v : RelationView) : DomM Unit := do
   if v.rows.size < 2 || !(← ctx.stateRef.get).isOpen then return ()
-  if let some htmlPanel ← HTMLElement.fromElement v.panel then
+  if let some htmlPanel ← v.panel.as? HTMLElement then
     let style ← htmlPanel.getStyle
     if !(← getStyleProp style "height").isEmpty then return ()
     let rect ← readElementRect v.panel
@@ -413,7 +414,7 @@ private def RelationCtx.focusPopup (v : RelationView) : DomM Unit := do
   ]
   for sel in selectors do
     if let some node ← querySel v.panel sel then
-      if let some htmlNode ← HTMLElement.fromElement node then
+      if let some htmlNode ← node.as? HTMLElement then
         if (← (← htmlNode.getClientRects).getLength) > (0 : Float) then
           htmlNode.focus
           return ()
@@ -445,7 +446,7 @@ private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit :
   ctx.openScope.on doc "keydown" fun ev => do
     if ← isDismissEscape ev #[v.panel] then ctx.closePopup
   if v.rows.size >= 2 then
-    if let some htmlPanel ← HTMLElement.fromElement v.panel then
+    if let some htmlPanel ← v.panel.as? HTMLElement then
       removeStyleProp (← htmlPanel.getStyle) "height"
   if let some row := selectedRow v.rows then
     ctx.activateRow v row

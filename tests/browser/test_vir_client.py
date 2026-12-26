@@ -110,6 +110,9 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
         document.body.append(panel);
 
         async function request() {
+            // A live callback propagates the precise value across VIR and the
+            // native promise chain, including a rejection with undefined.
+            const thrown = outcome === 'fulfill' ? Object.create(null) : undefined;
             let settle, chain;
             let reads = 0, renders = 0;
             const promise = new Promise((resolve, reject) => {
@@ -125,7 +128,7 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
                 manifestEntry() { throw Error('unexpected group lookup'); },
                 ensureReactHost() { throw Error('unexpected React host load'); },
                 loadChunk() { throw Error('unexpected chunk load'); },
-                renderHtmlInto() { renders++; throw Error('live render failure'); },
+                renderHtmlInto() { renders++; throw thrown; },
                 hydrate() {}
             });
             controller.createSurface({panel}).showPreview({previewKey: 'example'});
@@ -134,7 +137,7 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
             return {controller, async finish() {
                 settle();
                 try { await chain; return {reads, renders}; }
-                catch (error) { return {reads, renders, error: String(error)}; }
+                catch (error) { return {reads, renders, sameValue: error === thrown}; }
             }};
         }
 
@@ -153,7 +156,7 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
     assert result["disposedPage"] == result["retired"] == {"reads": 0, "renders": 0}
     assert result["live"]["reads"] == (1 if outcome == "fulfill" else 0)
     assert result["live"]["renders"] == 1
-    assert "live render failure" in result["live"]["error"]
+    assert result["live"]["sameValue"]
 
 
 def test_vir_selector_is_lazy_shared_and_disposed(page, vir_client_site):
@@ -583,18 +586,12 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
         if m == "Lean.Data.Json.Parser" or m.startswith("Std.Internal.Parsec")
     ]
     assert not forbidden, f"Production VIR program pulled forbidden JSON parser/Parsec modules: {forbidden}"
-    # Format v14 with Vir.React.Core and Vir.Js for typed event handling,
-    # PageUi, Cast declarations and typed prose, including floating token hovers,
-    # keyboard dismissal, reference decoding, diagnostics and hydration. Mixed
-    # groups share the existing body reader and Cast renderer for inline Lean.
-    # CodeGroup adds the shared member selector. The ordering helper is inlined.
-    # The manifest adapter shares one decoder across popup and resolver consumers.
-    # The document chunk decoder reuses the shared chunk handle. Heading popups add
-    # keyboard entry and close when their link is followed.
+    # VIR 26 adds checked DOM casts and updates React interactions. The program
+    # drops Vir.Browser.Types without adding a module. Keep the gzip limits.
     assert info["memberCount"] <= 89, info
-    assert info["totalIrBytes"] <= 1_515_000, info
+    assert info["totalIrBytes"] <= 1_535_000, info
     assert info["totalGzipBytes"] <= 570_000, info
-    assert info["packBytes"] <= 1_545_000, info
+    assert info["packBytes"] <= 1_565_000, info
     assert info["packGzipBytes"] <= 540_000, info
 
 

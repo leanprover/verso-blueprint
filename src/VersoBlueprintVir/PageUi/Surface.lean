@@ -146,7 +146,7 @@ def setPreviewTitleLabel (titleEl : @& Element) (source? : Option Element) : Dom
   let link ← doc.createElement (← js#"a")
   setAttr link "href" href
   setText link text
-  titleEl.replaceChildren (← js#[NodeOrText.ofNode link])
+  titleEl.replaceChildren (← js#[link])
 
 def setPreviewHeaderLink (label? : Option Element)
     (source? : Option Element) : DomM Unit := do
@@ -172,7 +172,7 @@ private def configureCloseButton (closeBtn? : Option Element) (behavior : PanelB
   let some btn := closeBtn? | return ()
   let pinned := behavior.isPinned
   setHidden btn (!pinned)
-  if let some htmlBtn ← HTMLElement.fromElement btn then
+  if let some htmlBtn ← btn.as? HTMLElement then
     let style ← htmlBtn.getStyle
     if pinned then removeStyleProp style "display"
     else setStyleProp style "display" "none"
@@ -203,7 +203,7 @@ and not owed to a Cast tooltip in one of them. Cast's document listener runs aft
 ours, so while a panel holds a tooltip, including a pointer hover's, the first Escape
 is Cast's. -/
 def isDismissEscape (ev : Event) (panels : Array Element) : DomM Bool := do
-  let some kb ← KeyboardEvent.fromEvent ev | return false
+  let some kb ← ev.as? KeyboardEvent | return false
   if (← JsValue.toString (← kb.getKey)) != "Escape" then return false
   let event := toAny ev
   if (← jsBoolField event "defaultPrevented") || (← jsBoolField event "isComposing") ||
@@ -335,7 +335,7 @@ private def PreviewSurface.setHeading (s : PreviewSurface) (heading : String)
   let tooltip := Informal.BrowserString.trim headingTitle
   if !tooltip.isEmpty then setAttr link "title" tooltip
   setText link heading
-  s.title.replaceChildren (← js#[NodeOrText.ofNode link])
+  s.title.replaceChildren (← js#[link])
 
 /-- Hide and empty the panel, superseding any pending request. Runs no owner callback. -/
 def PreviewSurface.hideContent (s : PreviewSurface) : DomM Unit := do
@@ -518,7 +518,7 @@ def createExternalSurface
     let heading ← match ← Js.cast? (target := Js.String) headingVal with
       | some h => JsValue.toString h
       | none => pure ""
-    let anchor? ← Element.fromAny anchorVal
+    let anchor? ← Js.cast? (target := Element) anchorVal
     match renderBody? with
     | some render =>
       let _ ← s.supersede
@@ -548,7 +548,7 @@ def createExternalSurface
   jsSet jsSurf "show" (← domFn3Void showFilled)
   jsSet jsSurf "showPreview" (← domFn1Void showPreview)
   jsSet jsSurf "hide" (← domFn0Void s.onClose)
-  jsSet jsSurf "position" (← domFn1Void fun a => do s.position (← Element.fromAny a))
+  jsSet jsSurf "position" (← domFn1Void fun a => do s.position (← Js.cast? (target := Element) a))
   jsSet jsSurf "bindTriggers" (← domFn1 fun rawOpts => do
     toAny <$> bindPreviewTriggers scope rawOpts (defaultPanel? := some panel)
       (defaultGetBehavior? := some getBehaviorFn))

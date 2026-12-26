@@ -1,5 +1,5 @@
 import { ensureBlueprintReactHost, getBlueprintProgram, registerBeforeProgramDispose } from "./blueprint-vir-client.mjs";
-import { previewDebug } from "./preview-runtime-base.mjs";
+import { failureMessage, previewDebug } from "./preview-runtime-base.mjs";
 import { hydrateRenderedPreview, pageTexPrelude, projectTexPrelude, setTemplatePreviewDescriptorBinder } from "./preview-runtime-hydration.mjs";
 import { renderHtmlInto, resolveBlueprintPreview } from "./preview-runtime-render.mjs";
 import { createChunkCache } from "./preview-runtime-chunks.mjs";
@@ -210,7 +210,7 @@ function installLazyBootstrap(preview) {
       if (ctrl) fn(ctrl);
     }).catch((error) => {
       previewDebug("pageUi.bootstrapFailed", {
-        error: error instanceof Error ? error.message : String(error)
+        error: failureMessage(error)
       });
     });
   };

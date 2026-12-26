@@ -69,6 +69,8 @@ export async function getBlueprintProgram() {
       const opened = await createProgram({
         runtimeManifestUrl: new URL(config.runtimeManifest, import.meta.url),
         programPackUrl: new URL(config.programPack, import.meta.url),
+        // Keep VIR's call-time check here. The React provider arrives only
+        // after the first typed preview is selected.
         hostBindings: dynamicHostBindings,
       });
       if (disposed) {

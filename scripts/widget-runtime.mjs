@@ -32,6 +32,8 @@ async function loadProgram(session, manifest, signal, preview) {
     runtimeManifest: { contentId: bundle.runtimeContentId, descriptor: bundle.runtimeDescriptor },
     expectedRuntimeContentId: manifest.runtimeContentId,
     signal,
+    // Widget bindings are complete at installation, including React.
+    requireHostBindings: true,
     defaultHostBindings: () => createBrowserHostBindings({
       reactHostBindings: createBrowserReactHostBindings,
     }),

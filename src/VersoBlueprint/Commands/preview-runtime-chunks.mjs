@@ -1,3 +1,4 @@
+import { failureMessage } from "./preview-runtime-base.mjs";
 import { dataUrl } from "../blueprint-preview-core.mjs";
 
 const DEFAULT_MAX_CHUNKS = 8;
@@ -172,11 +173,7 @@ export function createChunkCache(config) {
           value,
         });
       } catch (err) {
-        const message =
-          err instanceof Error && typeof err.message === "string" && err.message.length > 0
-            ? err.message
-            : String(err);
-        return /** @type {const} */ ({ ok: false, url, error: message });
+        return /** @type {const} */ ({ ok: false, url, error: failureMessage(err) });
       }
     })();
 

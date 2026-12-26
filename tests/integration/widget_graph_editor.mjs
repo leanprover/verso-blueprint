@@ -23,6 +23,7 @@ export function useEvent(name, fn) {
 export { useEvent as useClientNotificationEffect, useEvent as useServerNotificationEffect };
 
 export default function ProofWidgetsLeaf({ children, dot, onClickNode, centerOnVertex }) {
+  if (!children && "graphFailure" in state) throw state.graphFailure;
   return children ?? React.createElement("button", {
     id: "graph", "data-center": centerOnVertex,
     onClick: event => onClickNode(event, { key: "hit" }),

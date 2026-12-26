@@ -11,6 +11,16 @@ Infoview hosts use the React bindings from the same pinned VIR dependency.
 Run `lake build` before `npm run build:react-host` and `npm run build:widget-host`
 to make that dependency available locally.
 
+The Infoview installs its complete provider at program creation and checks
+every import with `requireHostBindings`. The page checks bindings on first
+use because its React provider loads on demand. Rebuild the page and widget
+programs and both JavaScript hosts together when updating VIR or Cast.
+
+A JavaScript callback can throw any value. Live page callbacks preserve that
+value through the native promise chain. The widget boundary and preview
+stores convert it to readable text only when reporting a failure. A disposed
+page ignores late callbacks before they enter Lean.
+
 The small example below calls a pure Lean function from JavaScript.
 Use the package's pinned Lean toolchain; VIR source and runtime compatibility
 must match. Lake acquires the exact precompiled runtime over HTTPS, requiring

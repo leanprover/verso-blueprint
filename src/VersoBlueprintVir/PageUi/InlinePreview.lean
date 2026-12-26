@@ -256,7 +256,7 @@ private def InlineCtx.handleTriggerEnter (ctx : InlineCtx) (ev : Event) : DomM U
   -- Hiding a panel under a stationary pointer can fire mouseover on the
   -- trigger underneath it. A real re-entry comes from a visible element.
   if let some previous ← eventRelatedTarget? ev then
-    if (← MouseEvent.fromEvent ev).isSome && (← isHiddenDismissalTransfer previous) then return ()
+    if (← ev.as? MouseEvent).isSome && (← isHiddenDismissalTransfer previous) then return ()
   if ← ctx.triggerInsidePanels trigger then
     ctx.cancelChildHide
     ctx.showChildFromTrigger trigger

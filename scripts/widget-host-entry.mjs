@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 // Infoview owns document events, RPC sessions and navigation. The VIR program
 // renders the graph and previews, using editor components and offline math supplied here.
 import * as React from "react";
+import { failureMessage } from "../src/VersoBlueprint/Commands/preview-runtime-base.mjs";
 import { renderFormula } from "../src/VersoBlueprint/Commands/preview-runtime-hydration.mjs";
 import {
   EditorContext, importWidgetModule, mapRpcError, useClientNotificationEffect, useEvent,
@@ -143,7 +144,7 @@ function useProjection(session, state, active, rpc, params, identity) {
     }, error => {
       if (!subscribed) return;
       pending.current = null;
-      setReply({ rpc, key, error: mapRpcError(error).message });
+      setReply({ rpc, key, error: rpcFailureMessage(error) });
     });
     return () => { subscribed = false; };
   }, [active, verified, key, reply?.key, recheck]);
@@ -152,17 +153,26 @@ function useProjection(session, state, active, rpc, params, identity) {
   return { view: reply?.view, error: reply?.error, busy: !verified || reply?.key !== key };
 }
 
+function rpcFailureMessage(error) {
+  try { return failureMessage(mapRpcError(error)); }
+  catch { return failureMessage(error); }
+}
+
 function Failure({ error, retry, title = "Blueprint graph" }) {
   return e("p", { role: "alert", style: { color: "var(--vscode-errorForeground, red)" } },
     title + ": " + error + " ", e("button", { onClick: retry }, "Retry"));
 }
 
 class PanelBoundary extends React.Component {
-  state = { error: null };
-  static getDerivedStateFromError(error) { return { error }; }
+  state = { failure: null };
+  static getDerivedStateFromError(error) { return { failure: { error } }; }
   render() {
-    if (!this.state.error) return this.props.children;
-    return e(Failure, { title: this.props.title, error: this.state.error.message ?? String(this.state.error), retry: () => this.setState({ error: null }) });
+    const { failure } = this.state;
+    if (failure === null) return this.props.children;
+    return e(Failure, {
+      title: this.props.title, error: failureMessage(failure.error),
+      retry: () => this.setState({ failure: null }),
+    });
   }
 }
 
@@ -198,7 +208,7 @@ function RuntimePanel({ session, preview, pos, ...props }) {
     ]).then(([shell, math]) => {
       if (!ac.signal.aborted) setRuntime({ shell, katex: math?.default });
     }).catch(error => {
-      if (!ac.signal.aborted) setRuntime({ error: mapRpcError(error).message });
+      if (!ac.signal.aborted) setRuntime({ error: rpcFailureMessage(error) });
     });
     return () => ac.abort();
   }, [attempt, preview]);

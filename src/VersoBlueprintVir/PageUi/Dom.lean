@@ -162,7 +162,7 @@ def jsBoolFieldD (obj : Js.Any) (name : String) (default : Bool) : RuntimeM Bool
 
 def jsElementField? (obj : Js.Any) (name : String) : DomM (Option Element) := do
   match ← jsFieldOpt obj name with
-  | some raw => Element.fromAny raw
+  | some raw => Js.cast? (target := Element) raw
   | none => return none
 
 def jsTruthy (v : Js.Any) : RuntimeM Bool := do
@@ -237,8 +237,8 @@ def getTextTrimmed (el : @& Element) : DomM String := do
   JsValue.toString (← raw.trim)
 
 def setHidden (el : @& Element) (hidden : Bool) : DomM Unit := do
-  if let some htmlEl ← HTMLElement.fromElement el then
-    htmlEl.setHidden (← HiddenState.ofBool hidden)
+  if let some htmlEl ← el.as? HTMLElement then
+    htmlEl.setHidden (← JsValue.ofBool hidden)
   else if hidden then
     setAttr el "hidden" ""
   else
@@ -304,24 +304,24 @@ def readElementRect (el : @& Element) : DomM Rect := do
 
 def eventRelatedTarget? (ev : @& Event) : DomM (Option Element) := do
   let target? ←
-    if let some me ← MouseEvent.fromEvent ev then
+    if let some me ← ev.as? MouseEvent then
       pure (Js.Nullable.toOption (← me.getRelatedTarget))
-    else if let some fe ← FocusEvent.fromEvent ev then
+    else if let some fe ← ev.as? FocusEvent then
       pure (Js.Nullable.toOption (← fe.getRelatedTarget))
     else
       pure none
   match target? with
-  | some t => t.asElement
+  | some t => t.as? Element
   | none => return none
 
 def eventDetail (ev : @& Event) : DomM Float := do
-  if let some me ← MouseEvent.fromEvent ev then
+  if let some me ← ev.as? MouseEvent then
     me.getDetail
   else
     return (0 : Float)
 
 def eventClientXY? (ev : @& Event) : DomM (Option (Float × Float)) := do
-  if let some me ← MouseEvent.fromEvent ev then
+  if let some me ← ev.as? MouseEvent then
     let x ← me.getClientX
     let y ← me.getClientY
     if x.isFinite && y.isFinite then return some (x, y)
@@ -392,7 +392,7 @@ def escapeHtml (text : String) : String := Id.run do
   return out
 
 def focusElement (el : @& Element) : DomM Unit := do
-  if let some htmlEl ← HTMLElement.fromElement el then
+  if let some htmlEl ← el.as? HTMLElement then
     htmlEl.focus
 
 /-- Lightweight RAII disposer stack for DOM listeners and observers.
@@ -426,7 +426,7 @@ def DomScope.on (scope : DomScope) (target : EventTarget) (eventType : String)
     (handler : Event → DomM Unit) (capture : Bool := false) : DomM Unit := do
   let listener ← EventListener.ofLean handler
   let evName ← jsStr eventType
-  EventTarget.addEventListener target evName listener capture
+  EventTarget.addEventListenerHandle target evName listener capture
   scope.addDisposer (EventTarget.removeEventListener target evName listener capture)
 
 end VersoBlueprint.Vir.PageUi
