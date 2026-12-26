@@ -689,14 +689,11 @@ private def virClientModuleMjs : String := include_str "Commands/blueprint-vir-c
 
 private def reactHostModuleMjs : String := include_str "Commands/blueprint-react-host.mjs"
 
-private def previewRuntimeChunksModuleMjs : String := include_str "Commands/preview-runtime-chunks.mjs"
-
 private def previewRuntimeModules : Array (String × String) := #[
   (previewRuntimeBaseModuleFilename, previewRuntimeBaseModuleMjs),
   (previewRuntimeDataModuleFilename, previewRuntimeDataModuleMjs),
   (previewRuntimeHydrationModuleFilename, previewRuntimeHydrationModuleMjs),
   (previewRuntimeApiModuleFilename, previewRuntimeApiModuleMjs),
-  ("preview-runtime-chunks.mjs", previewRuntimeChunksModuleMjs),
   ("page-ui-vir.mjs", pageUiVirModuleMjs),
   ("blueprint-vir-client.mjs", virClientModuleMjs),
   ("blueprint-react-host.mjs", reactHostModuleMjs)

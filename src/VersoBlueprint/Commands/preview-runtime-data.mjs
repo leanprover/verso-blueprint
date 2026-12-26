@@ -38,9 +38,13 @@ import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
     // A site owns one provider. No pending or warm lookup can switch providers.
     const { dataBaseUrl, fetchJson, fetchOptions } = options ?? {};
     const dataUrl = filename => coreDataUrl(filename, dataBaseUrl);
-    async function fetchData(url) {
-      if (fetchJson) return fetchJson(url);
-      const response = await fetch(url, fetchOptions);
+    async function fetchData(url, signal = undefined) {
+      if (fetchJson) return fetchJson(url, signal);
+      const options = signal ? {
+        ...fetchOptions,
+        signal: fetchOptions?.signal ? AbortSignal.any([fetchOptions.signal, signal]) : signal
+      } : fetchOptions;
+      const response = await fetch(url, options);
       if (!response.ok) throw new Error("HTTP " + response.status + " while loading " + url);
       return response.json();
     }
