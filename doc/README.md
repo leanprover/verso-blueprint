@@ -25,6 +25,9 @@ to work on `verso-blueprint` itself.
   - [Editor Infoview Graph and Previews](guides/editor-infoview.md)
 - [Migration guide (`v4.36` to `v4.37`)](MIGRATION_v437.md): upgrading an
   existing Blueprint project to the `v4.37` release line.
+- [Changelog](../CHANGES.md): released user-visible changes by release line
+  (unreleased entries are staged under
+  [doc/changelog/](changelog/README.md)).
 
 ## Integration, APIs, and Runtime
 
