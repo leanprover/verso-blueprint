@@ -121,7 +121,7 @@ Update or remove each row when the second implementation disappears (see
 
 | Remaining overlap | Where it lives | Removal criterion |
 | --- | --- | --- |
-| Manifest structural validation | VIR and the native oracle share `EntryKind`, label indexing and lookup policy. Native Lean checks canonical defaults. Key and source location checks still overlap in `preview-runtime-data.mjs` and `Runtime.ManifestResolver`. | Derive readers one record family at a time. Check pack size and keep direct-key lookups free of label scans. |
+| Manifest structural validation | VIR and the native oracle share `EntryKind`, label indexing and lookup policy. Native Lean checks canonical defaults. Key and source location checks still overlap in `preview-runtime-data.mjs` and the test oracle in `tests/ManifestResolverOracle.lean`. | Derive readers one record family at a time. Check pack size and keep direct-key lookups free of label scans. |
 | Declaration and reference markup | Native `DeclSnippet.renderDeclSnippetHtmlWithHovers` / `PreviewBody.resolvedReferenceDescr` vs VIR `DeclSnippet.renderDeclSnippet` / `Manual.renderResolvedReference` | Pilot the [shared renderer](DESIGN_RATIONALE.md#shared-rendering-plan) on one complete block with readable static HTML, matching links/labels, keyboard nav, and destination-local hovers before deleting native markup. |
 | Rich extensions separate delivery path | `PreviewManifest` fragments, `preview-runtime-render.mjs`, `DeclSnippet.renderDeclList`, `Graft.RenderContext` | Add typed renderers for remaining kinds; remove the HTML store and insertion paths together. |
 
