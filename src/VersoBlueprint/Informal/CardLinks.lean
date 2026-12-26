@@ -42,37 +42,24 @@ def CardList.of (state : TraverseState) (id : Verso.Multi.InternalId) (label : N
     let items := TraversalIndex.CardLinks.items state label
     if items.isEmpty then {} else { items, card := OpenWork.cardAddress state id }
 
-private structure StandingView where
-  symbol : String
-  phrase : String
-  tone : String
-
-/-- A standing as decorative glyph, accessible wording, and CSS tone suffix. -/
-private def standingView (standing : Validation.Standing) (reviewers : Array String := #[]) :
-    StandingView :=
-  let by_ := if reviewers.isEmpty then "" else s!" by {", ".intercalate reviewers.toList}"
-  match standing with
-  | .complete =>
-    { symbol := "✓", phrase := if reviewers.isEmpty then "complete" else s!"reviewed{by_}", tone := "complete" }
-  | .linked => { symbol := "✓", phrase := "complete through another link", tone := "complete" }
-  | .waiting => { symbol := "◐", phrase := "waits on other work", tone := "open" }
-  | .awaitingReview => { symbol := "◐", phrase := s!"awaits review{by_}", tone := "open" }
-  | .reviewOutOfDate =>
-    let phrase := if reviewers.size > 1 then s!"reviews{by_} are out of date"
-      else s!"review{by_} is out of date"
-    { symbol := "↻", phrase, tone := "open" }
-  | .unfinished => { symbol := "⚠", phrase := "unfinished", tone := "open" }
-  | .stub => { symbol := "⚠", phrase := "one end is a stub", tone := "open" }
-  | .missing => { symbol := "⚠", phrase := "missing", tone := "open" }
-  | .unassessed => { symbol := "?", phrase := "not assessed", tone := "unassessed" }
-
 private def standingHtml (standing : Validation.Standing) (reviewers : Array String := #[]) : Html :=
-  let view := standingView standing reviewers
-  html%{
-    <span class={s!"bp_card_link_standing bp_card_link_standing_{view.tone}"}>
-      <span class="bp_card_link_symbol" aria-hidden="true">{.text view.symbol}</span>{.text s!" {view.phrase}"}
+  let by_ := if reviewers.isEmpty then "" else s!" by {", ".intercalate reviewers.toList}"
+  let badge (symbol phrase tone : String) : Html := html%{
+    <span class={s!"bp_card_link_standing bp_card_link_standing_{tone}"}>
+      <span class="bp_card_link_symbol" aria-hidden="true">{.text symbol}</span>{.text s!" {phrase}"}
     </span>
   }
+  match standing with
+  | .complete => badge "✓" (if reviewers.isEmpty then "complete" else s!"reviewed{by_}") "complete"
+  | .linked => badge "✓" "complete through another link" "complete"
+  | .waiting => badge "◐" "waits on other work" "open"
+  | .awaitingReview => badge "◐" s!"awaits review{by_}" "open"
+  | .reviewOutOfDate =>
+    badge "↻" (if reviewers.size > 1 then s!"reviews{by_} are out of date" else s!"review{by_} is out of date") "open"
+  | .unfinished => badge "⚠" "unfinished" "open"
+  | .stub => badge "⚠" "one end is a stub" "open"
+  | .missing => badge "⚠" "missing" "open"
+  | .unassessed => badge "?" "not assessed" "unassessed"
 
 /-- A claim. Its own standing is shown when the link has multiple claims or the claim's
 standing/reviewers differ from the link's summary line. -/

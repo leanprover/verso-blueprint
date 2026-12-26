@@ -167,9 +167,11 @@ import VersoBlueprint.PreviewManifest
 
 def primaryNodeTitle?
     (manifest : Informal.PreviewManifest.File)
-    (label : String) : Option String :=
+    (label : String) : Option String := do
   let index := manifest.index
-  (index.findNodeRow? label).bind index.canonicalTitle?
+  let row ← index.findNodeRow? label
+  let meta ← index.nodeMetadata? row
+  return (index.canonicalReferenceOf row meta).1
 
 def workQueueNextSteps
     (manifest : Informal.PreviewManifest.File) : Array (String × String) :=

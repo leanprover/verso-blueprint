@@ -731,44 +731,29 @@ private structure TitledRow where
   project : String
   address : String
 
-/-- The titles of one list, given with the text shown before each and its identity (a
-project and an address). Those that would read the same add the first part of the identity
-that tells them apart without colliding with any other row's title in the same list. -/
-private def distinctTitles (rows : Array TitledRow) : Array String := Id.run do
-  let mut groups : Std.HashMap (String × String) (Array String) := {}
-  let mut occupied : Std.HashSet (String × String) := {}
-  for row in rows do
-    groups := groups.alter (row.before, row.title) fun found => some ((found.getD #[]).push row.project)
-    occupied := occupied.insert (row.before, row.title)
-  let mut candidates : Array String := Array.mkEmpty rows.size
-  for row in rows do
-    let projects := groups.getD (row.before, row.title) #[]
-    if projects.size < 2 then
-      candidates := candidates.push row.title
-    else
+/-- Disambiguate colliding titles by `[project]` (when unique and free in the list) or `[address]`. -/
+private def distinctTitles (rows : Array TitledRow) : Array String :=
+  let groups := rows.foldl (init := ({} : Std.HashMap (String × String) (Array String))) fun g r =>
+    g.alter (r.before, r.title) fun found => some ((found.getD #[]).push r.project)
+  let candidates := rows.map fun r =>
+    let projects := groups.getD (r.before, r.title) #[]
+    if projects.size < 2 then r.title else
       let byProject := projects.toList.eraseDups.length == projects.size &&
-        projects.all fun proj => !occupied.contains (row.before, s!"{row.title} [{proj}]")
-      candidates := candidates.push s!"{row.title} [{if byProject then row.project else row.address}]"
-  let mut finalCounts : Std.HashMap (String × String) Nat := {}
-  for row in rows, cand in candidates do
-    finalCounts := finalCounts.alter (row.before, cand) fun n => some (n.getD 0 + 1)
-  return rows.zipWith (fun row cand =>
-    if finalCounts.getD (row.before, cand) 0 < 2 then cand
-    else s!"{row.title} [{row.project}:{row.address}]") candidates
+        projects.all fun proj => !groups.contains (r.before, s!"{r.title} [{proj}]")
+      s!"{r.title} [{if byProject then r.project else r.address}]"
+  let counts := (rows.zip candidates).foldl (init := ({} : Std.HashMap (String × String) Nat)) fun c (r, t) =>
+    c.alter (r.before, t) fun n => some (n.getD 0 + 1)
+  rows.zipWith (fun r t => if counts.getD (r.before, t) 0 < 2 then t else s!"{r.title} [{r.project}:{r.address}]")
+    candidates
 
-/-- All relations about a node (stated or policy-only, finished or not), each with its
-disambiguated title and stable link address there. Working out titles over every
-semantic-incident relation keeps a card's links and its open work in exact agreement even
-when an unstated policy shares a title with a stated one. An end that only gives a review
-its content does not make the relation about that end's node. -/
+/-- All semantic-incident relations of a node with their disambiguated titles and addresses,
+shared between `cardLinks` and `openItems` so stated and unstated policies agree. -/
 private def Index.titledRelations (index : Index) (label : Name) :
     Array (Frontier.RelationIncidence × String × String) :=
   let rows := index.semanticRelationsByNode.getD label #[]
-  let addresses := rows.map fun row => linkAddress row.key
+  let addresses := rows.map (linkAddress ·.key)
   let titles := distinctTitles <| rows.zipWith (fun row address =>
-    { title := relationTitle row
-      project := row.key.project.toString (escape := false)
-      address }) addresses
+    { title := relationTitle row, project := row.key.project.toString (escape := false), address }) addresses
   rows.zip (titles.zip addresses)
 
 private def requirementTitle (requirement : Requirement) : String :=

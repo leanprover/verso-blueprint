@@ -468,7 +468,7 @@ methods on `Informal.PreviewManifest.File` (`nodeEntries`,
 `sourceDocument?`, `entriesWithSource`, `entriesForSourceDocument`) and on
 `Informal.PreviewManifest.Index` (`file.index.ownerValues`,
 `file.index.tagValues`, `file.index.canonicalReferenceOf`,
-`file.index.canonicalTitle?`, `file.index.canonicalHref?`) rather than
+`file.index.canonicalHref?`) rather than
 reimplementing filters.
 The manifest stores one `nodes` row per included Blueprint label. Its `assessment`
 carries native validation. The separate `completion` field counts
@@ -627,9 +627,9 @@ site node from one with empty panels.
 An ordinary click uses the primary occurrence's title and link, or the
 bodyless occurrence when there is no resource. A row's optional `reference`
 selects a different facet or a separate anchor, for example when the
-statement is blank and the proof has a preview. `Index.canonicalReferenceOf`,
-`Index.canonicalTitle?`, and `Index.canonicalHref?` project that canonical
-destination for panels, `vbp query` node summaries, and `File.toGraphModel`.
+statement is blank and the proof has a preview. `Index.canonicalReferenceOf`
+and `Index.canonicalHref?` project that canonical destination for panels,
+`vbp query` node summaries, and `File.toGraphModel`.
 A popup independently uses the resource marked `defaultPreview`. The CLI
 returns `previewKey: null` when there is no popup.
 

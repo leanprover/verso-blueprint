@@ -1358,41 +1358,22 @@ private def canonicalTitleOf (row : NodeRow) (occurrence : NodeOccurrenceMetadat
   | _ => occurrence.title
 
 /-- Canonical display title and relative page URL for a node row given its
-already-resolved occurrence metadata, respecting any ordinary-reference override
-(`row.reference?`). -/
+occurrence metadata, respecting any ordinary-reference override (`row.reference?`). -/
 def Index.canonicalReferenceOf (index : Index) (row : NodeRow)
     (occurrence : NodeOccurrenceMetadata) : String × Option String :=
-  let title := canonicalTitleOf row occurrence
   let href := match row.reference? with
     | none => occurrence.href
     | some (.anchor _ href) => href
     | some (.facet facet) => (index.facetEntry? row.label facet).bind (·.href)
-  (title, href)
-
-/-- Canonical display title and relative page URL for a node row, respecting any
-ordinary-reference override (`row.reference?`). -/
-def Index.canonicalReference? (index : Index) (row : NodeRow) : Option (String × Option String) :=
-  match index.nodeMetadata? row with
-  | some occurrence => some (index.canonicalReferenceOf row occurrence)
-  | none =>
-    match row.reference? with
-    | some (.anchor title href) => some (title, href)
-    | _ => none
-
-/-- Canonical display title for this node row, respecting any
-ordinary-reference override (`row.reference?`). -/
-def Index.canonicalTitle? (index : Index) (row : NodeRow) : Option String :=
-  (index.canonicalReference? row).map (·.1)
+  (canonicalTitleOf row occurrence, href)
 
 /-- Canonical relative page URL for this node row, respecting any
 ordinary-reference override (`row.reference?`). -/
 def Index.canonicalHref? (index : Index) (row : NodeRow) : Option String :=
-  match index.canonicalReference? row with
-  | some (_, href) => href
-  | none =>
-    match row.reference? with
-    | some (.facet facet) => (index.facetEntry? row.label facet).bind (·.href)
-    | _ => none
+  match row.reference? with
+  | none => (index.nodeMetadata? row).bind (·.href)
+  | some (.anchor _ href) => href
+  | some (.facet facet) => (index.facetEntry? row.label facet).bind (·.href)
 
 private def Index.destination (index : Index) (row : NodeRow)
     (occurrence : NodeOccurrenceMetadata) (popup? : Option Entry) : RelatedEntry :=
@@ -1475,7 +1456,7 @@ def Index.toGraphModel (index : Index) : Informal.Graph.GraphModel := Id.run do
       | some occurrence =>
         let (title, href) := index.canonicalReferenceOf row occurrence
         (some title, href)
-      | none => (index.canonicalTitle? row, index.canonicalHref? row)
+      | none => (none, index.canonicalHref? row)
     let rawTitle := (refTitle?.getD "").trimAscii.toString
     let title := if rawTitle.isEmpty then labelString row.label else rawTitle
     Informal.Graph.NodeData.ofMetadata row.label title
