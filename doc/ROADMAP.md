@@ -91,13 +91,17 @@ Open work:
   and measure handle and Wasm memory retention across repeated mounts and
   chunk evictions.
 - [ ] **Unified `DomScope` RAII lifetime owner and next VIR pin adoption**
-  (follow-up to `#714`, `#721`–`#726`): make `DomScope` own an `AbortSignal`
-  from creation with `on`, `onSettled` (adopting `lean-vir` `#407` once the
-  pin bumps alongside `#406`, `#408`, and `#410`/`#411`), `signal.delay?`,
-  `child`, and `addDisposer`, aborting **first** on `dispose` so teardown
-  never runs with open listeners. Give each surface, relation panel opening,
+  (follow-up to `#714`, `#721`–`#726`): adopt `lean-vir` `#406`, `#407`
+  (`UPC-0046`, usable with today's lifetime guard or inside `DomScope`),
+  `#408`, `#410`, and `#411` (`10de3ab0`); make `DomScope` own an `AbortSignal`
+  from creation with `on`, `onSettled`, `signal.delay?`, `child`, and
+  `addDisposer`, aborting **first** on `dispose` so teardown never runs with
+  open listeners (and separating inline/relation teardown so an inline error
+  cannot skip relation cleanup). Give each surface, relation panel opening,
   and template root a child scope to remove the five hand-managed hide timers
-  and collapse `PageController.dispose`'s nested `try/finally` chain.
+  and fix the pre-existing graph-variant hover-timer leak, reused-graph
+  remount stale controller, and module-global hydrator leak across explicit
+  page disposal/remount.
 - [ ] **Self-describing store outcomes and public VIR dismiss stack**
   (follow-up to `#724`–`#726`): track self-describing manifest/HTML-cache
   outcomes in [#731](https://github.com/leanprover/verso-blueprint/pull/731)

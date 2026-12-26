@@ -31,10 +31,11 @@ two-consumer contract.
 ## Roadmap Decision
 
 Upstream support landed in `lean-vir` PR #407 (`9d230f7f`, Lean-only on
-compat-26). Keep the local guard until `verso-blueprint` bumps its `lean_vir`
-pin past `9d230f7f` (bundled with `#406`, `#408`, and `#410`/`#411`), then
-pass the mount signal from the unified `DomScope` (see `ROADMAP.md`) directly
-to `DomM.onSettled` and delete the local callback wrappers.
+compat-26; `#406`, `#408`, `#410`, and `#411` at `10de3ab0` have also landed).
+Keep the local guard until `verso-blueprint` bumps its `lean_vir` pin past
+`9d230f7f`, then pass the existing mount signal (independently of or together
+with the unified `DomScope` refactor in `ROADMAP.md`) directly to
+`DomM.onSettled` and delete the local callback wrappers.
 
 ## Reproduction Status
 

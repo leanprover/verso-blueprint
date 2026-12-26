@@ -7,8 +7,8 @@ Origin: upstream-lean-vir
 Last reviewed: 2026-12-26
 Owner: none
 Issue: none linked
-PR: none linked
-Upstream timing: next supported-toolchain bump
+PR: https://github.com/leanprover/lean-vir/pull/413
+Upstream timing: draft PR #413 (`2429e4b2`, Lean-only on compat-26) in delta qualification
 Removal target: `isDismissEscape`, Cast DOM attribute probing, and the four `document` `keydown` / outside-press dismiss listeners across `src/VersoBlueprintVir/PageUi/{Surface,Placement,InlinePreview,RelationPanel,Template}.lean`
 Related cards: UPC-0046
 
@@ -20,27 +20,28 @@ shared Escape / outside-press dismiss stack scoped by an `AbortSignal`.
 
 ## Impact
 
-Blueprint currently registers four separate `document` `keydown` listeners
-across `InlinePreview`, `Placement`, and `RelationPanel`, re-implements the
-dismiss-key predicate (`isDismissEscape` in `Surface.lean`), and probes
-`verso-cast` DOM attributes to guess whether Cast will consume Escape first.
-In addition, typed `document` `keydown` listeners emit console `TypeError`s if
-a third-party script dispatches a synthetic non-`KeyboardEvent` `"keydown"` on
-`document`.
+Blueprint currently registers up to four conditional `document` `keydown`
+listeners across `InlinePreview`, `Placement`, and `RelationPanel`,
+re-implements the dismiss-key predicate (`isDismissEscape` in `Surface.lean`),
+and probes `verso-cast` DOM attributes to guess whether Cast will consume
+Escape first. In addition, typed `document` `keydown` listeners emit console
+`TypeError`s if a third-party script dispatches a synthetic
+non-`KeyboardEvent` `"keydown"` on `document`.
 
 ## Roadmap Decision
 
-Track upstream with `lean-vir` (queued for VIR intake). Once exposed publicly
-and confirmed that the Blueprint page program and `verso-cast` share one host
-dismiss stack, register each open panel via the public API and delete the
-local Escape/outside-press plumbing.
+Track upstream via `lean-vir` PR #413 (`2429e4b2`, Lean-only on compat-26,
+migrating `React.useDismiss` onto `Document.addDismissLayer`). Once #413 lands
+and VBP delta qualification confirms Blueprint panels and `verso-cast` popups
+share one host dismiss stack, register each open panel via
+`Document.addDismissLayer` and delete the local Escape/outside-press plumbing.
 
 ## Reproduction Status
 
 Traced in `src/VersoBlueprintVir/PageUi/Surface.lean` (`isDismissEscape`),
-`InlinePreview.lean`, `Placement.lean`, and `RelationPanel.lean`, and confirmed
-in `tests/browser/test_vir_client.py` (synthetic `Event("keydown")` on
-`document` logs a console error).
+`InlinePreview.lean`, `Placement.lean`, and `RelationPanel.lean`; synthetic
+`Event("keydown")` console error was reproduced manually in Chromium during
+the `#714`/`#725` review (not yet an automated test in `test_vir_client.py`).
 
 ## Preliminary Analysis
 
@@ -60,17 +61,20 @@ listeners, timers, and promise settlement under `DomScope` (tracked in
 ## Expected Behavior
 
 - Each open Blueprint panel registers a dismiss layer tied to its
-  `AbortSignal`.
-- The topmost open layer (whether a Blueprint panel or a `verso-cast` tooltip)
-  handles the first Escape or outside press; disposing the panel's signal
-  automatically unregisters its layer.
+  `AbortSignal` via `Document.addDismissLayer`.
+- Escape goes to the topmost open layer only (whether a Blueprint panel or a
+  `verso-cast` popup); outside press/focus walks top-down through synchronous
+  removals and stops at the first layer that stays open. Disposing the panel's
+  signal (or calling idempotent `DismissLayer.remove`) unregisters its layer.
 - Non-`KeyboardEvent` synthetic `"keydown"` events on `document` are ignored
   without console errors.
 
 ## Evidence
 
-- Post-`#714`/`#725` browser probe in [the browser client tests](../../../../tests/browser/test_vir_client.py) (synthetic `Event("keydown")` on `document` emits one console error per registered typed listener).
-- Local `document` `keydown` registrations in [InlinePreview.lean](../../../../src/VersoBlueprintVir/PageUi/InlinePreview.lean), [Placement.lean](../../../../src/VersoBlueprintVir/PageUi/Placement.lean), and [RelationPanel.lean](../../../../src/VersoBlueprintVir/PageUi/RelationPanel.lean), plus `isDismissEscape` in [Surface.lean](../../../../src/VersoBlueprintVir/PageUi/Surface.lean).
+- Manual Chromium reproduction during the `#714`/`#725` review (synthetic
+  `Event("keydown")` on `document` emits one console error per active typed
+  listener).
+- Local conditional `document` `keydown` registrations in [InlinePreview.lean](../../../../src/VersoBlueprintVir/PageUi/InlinePreview.lean), [Placement.lean](../../../../src/VersoBlueprintVir/PageUi/Placement.lean), and [RelationPanel.lean](../../../../src/VersoBlueprintVir/PageUi/RelationPanel.lean), plus `isDismissEscape` in [Surface.lean](../../../../src/VersoBlueprintVir/PageUi/Surface.lean).
 
 ## Current Workaround
 
