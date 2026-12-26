@@ -264,7 +264,7 @@ def test_card_link_address_leads_to_the_link(named_site, browser, javascript: bo
         page.goto(f"{url}#{address}")
         expect(line).to_be_in_viewport()
         # Only a script opens the link. Without one, the address leads to the closed line.
-        expect(rocq).to_have_js_property("open", javascript)
+        expect(rocq.locator(".bp_card_link_claim").first).to_be_visible(visible=javascript)
         if not javascript:
             expect(line).to_be_focused()
             page.keyboard.press("Enter")

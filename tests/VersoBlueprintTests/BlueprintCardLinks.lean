@@ -225,20 +225,24 @@ run_cmd liftTermElabM do
   let staleEvidence (reviewer : String) : Frontier.EvidenceRow := {
     kind := "review", outcome := "passed", reviewer, current := false,
     selected := true, mismatch := Realizations.DiagnosticCode.staleContent }
-  -- Three relations whose `[ProjA]` disambiguation would collide with a literal base title `Other [ProjA]`.
-  let colDst : RealizationKey := ⟨`Other, `ProjA, `verso, `statement⟩
-  let colLitDst : RealizationKey := ⟨Name.mkSimple "Other [ProjA]", `ProjC, `verso, `statement⟩
-  let colKeyA : TranslationKey := .authored `ProjA `col
-  let colKeyB : TranslationKey := .authored `ProjB `col
-  let colKeyC : TranslationKey := .authored `ProjC `col
+  -- Literal labels occupy the project, address, combined and numbered suffixes.
+  let address := RealizationDisplay.linkAddress (.authored `ProjA `col)
+  let targets : Array (Name × String) := #[
+    (`ProjA, "Other"), (`ProjB, "Other"), (`ProjC, "Other [ProjA]"),
+    (`ProjD, s!"Other [{address}]"), (`ProjE, s!"Other [ProjA:{address}]"),
+    (`ProjF, s!"Other [{address}] 2")]
+  let destinations := targets.map fun (project, title) =>
+    (⟨Name.mkSimple title, project, `verso, `statement⟩ : RealizationKey)
+  let collisions : Array Frontier.RelationIncidence := destinations.map fun dst =>
+    { spec := .authored dst.origin `col .correspondence #[⟨srcA, .semantic⟩] #[⟨dst, .semantic⟩] none,
+      standing := .awaitingReview, required := #[rBob] }
   let records : Frontier.Records := {
     realizations := #[
       { key := srcA, project := "ProjA", standing := .unassessed },
       { key := tgtA, project := "ProjA", standing := .unfinished, required := #[blockerReq] },
       { key := srcB, project := "ProjB", standing := .unassessed },
       { key := tgtB, project := "ProjB", planned := true, standing := .missing },
-      { key := colDst, project := "ProjA", standing := .unassessed },
-      { key := colLitDst, project := "ProjC", standing := .unassessed }]
+    ] ++ destinations.map fun key => { key, project := key.origin.toString, standing := .unassessed }
     requirements := #[
       { key := blockerReq, prerequisites := #[], status := .pending, localStatus := .pending, contract := .proofTarget },
       { key := reqA, prerequisites := #[], status := .pending, localStatus := .pending,
@@ -279,22 +283,15 @@ run_cmd liftTermElabM do
         standing := .reviewOutOfDate, required := #[rStale1, rStale2],
         claims := #[{ name := `assumpOnly, interpretation := "", assumptions := #["Only an assumption."],
                       standing := .reviewOutOfDate, required := #[rStale1, rStale2] }] },
-      -- Suffix-collision test: `colKeyA` & `colKeyB` share base title while `colKeyC`'s base title is literally `... [ProjA]`.
-      { spec := .authored `ProjA `col .correspondence #[⟨srcA, .semantic⟩] #[⟨colDst, .semantic⟩] none,
-        standing := .awaitingReview, required := #[rBob] },
-      { spec := .authored `ProjB `col .correspondence #[⟨srcB, .semantic⟩] #[⟨colDst, .semantic⟩] none,
-        standing := .awaitingReview, required := #[rBob] },
-      { spec := .authored `ProjC `col .correspondence #[⟨srcA, .semantic⟩] #[⟨colLitDst, .semantic⟩] none,
-        standing := .awaitingReview, required := #[rBob] }]
+    ] ++ collisions
   }
   let index := RealizationDisplay.Index.ofRecords records
   let cards := index.cardLinks n
-  let openItems := index.openItems #[
-    { request := .correspondence obA.key, result := { status := .pending }, relation? := records.relations[0]? },
-    { request := .coverage obB.key, result := { status := .blocked }, relation? := records.relations[1]? },
-    { request := .correspondence colKeyA, result := { status := .pending }, relation? := records.relations[5]? },
-    { request := .correspondence colKeyB, result := { status := .pending }, relation? := records.relations[6]? },
-    { request := .correspondence colKeyC, result := { status := .pending }, relation? := records.relations[7]? }] n
+  let requests : Array Assessment.Completion.Outstanding := #[
+    { request := .correspondence obA.key, result := { status := .pending } },
+    { request := .coverage obB.key, result := { status := .blocked } }] ++
+      collisions.map fun row => { request := .correspondence row.key, result := { status := .pending } }
+  let openItems := index.openItems requests n
   -- 1. Stated + unstated policy title disambiguation agrees between cardLinks and openItems.
   let statedCard? := cards.find? (·.address == RealizationDisplay.linkAddress obA.key)
   let statedWork? := openItems.find? (·.request == .correspondence obA.key)
@@ -303,13 +300,21 @@ run_cmd liftTermElabM do
       statedWork?.map (·.title) == some "Formalization (Lean statement) [ProjA]" &&
       unstatedWork?.map (·.title) == some "Formalization (Lean statement) [ProjB]")
     s!"Stated/unstated policy titles must match open work: card={repr statedCard?}, work={repr statedWork?}"
-  -- 2. Suffixed titles cannot collide with another row's base title; cards and open work stay unique and identical.
-  let colCardTitles := #[colKeyA, colKeyB, colKeyC].filterMap fun k =>
-    (cards.find? (·.address == RealizationDisplay.linkAddress k)).map (·.title)
-  let colWorkTitles := #[colKeyA, colKeyB, colKeyC].filterMap fun k =>
-    (openItems.find? (·.request == .correspondence k)).map (·.title)
-  ensure (colCardTitles.size == 3 && colCardTitles.toList.eraseDups.length == 3 && colCardTitles == colWorkTitles)
-    s!"Colliding suffixed titles must stay unique and agree with open work: cards={repr colCardTitles}, work={repr colWorkTitles}"
+  -- Keep each title when the input order changes or a sibling leaves the open list.
+  let reversed := (RealizationDisplay.Index.ofRecords
+    { records with relations := records.relations.reverse }).cardLinks n
+  let titles := cards.map (·.title)
+  ensure (titles.toList.eraseDups.length == cards.size) s!"Duplicate card titles: {titles}"
+  for row in collisions do
+    let hasAddress := fun (card : RealizationDisplay.LinkItem) =>
+      card.address == RealizationDisplay.linkAddress row.key
+    let some card := cards.find? hasAddress | throwError "Missing card for {repr row.key}"
+    ensure ((reversed.find? hasAddress).map (·.title) == some card.title) s!"Order changed {card.title}"
+    let request := Assessment.Completion.Request.correspondence row.key
+    let alone := index.openItems (requests.filter (·.request == request)) n
+    for items in [openItems, alone] do
+      ensure ((items.find? (·.request == request)).map (·.title) == some card.title)
+        s!"Open work lost {card.title}"
   -- 3. Blocked-but-locally-complete Alice is NOT blamed in awaitingReview; waiting claim stores no reviewers.
   let some multi := cards.find? (·.address == RealizationDisplay.linkAddress multiKey)
     | throwError "Missing multi-claim link"

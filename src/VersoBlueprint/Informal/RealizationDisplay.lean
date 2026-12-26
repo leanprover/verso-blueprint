@@ -258,12 +258,18 @@ private def slugPart (text : String) : String := Id.run do
       out := out.push '-'
   return if out.endsWith "-" then (out.dropEnd 1).toString else out
 
+/-- One relation as named on this card, including policies visible only in open work. -/
+private structure CardRelation where
+  row : Frontier.RelationIncidence
+  title : String
+  address : Thunk String
+
 /-- Ephemeral joins over a project snapshot. Construct once for a batch of node queries. -/
 structure Index extends Frontier.Lookup where
   slugs : NameMap (Thunk (Std.HashMap Realizations.RealizationKey String))
   realizationsByNode : NameMap (Array Frontier.RealizationRow)
   linkedByNode : NameMap (Array Frontier.RelationIncidence)
-  semanticRelationsByNode : NameMap (Array Frontier.RelationIncidence)
+  private cardRelations : Thunk (NameMap (Array CardRelation))
   proofTargets : NameMap (Array Frontier.ProofRequest)
 
 private def realizationLanguage (row : Frontier.RealizationRow) : Name :=
@@ -333,39 +339,6 @@ private def Index.slug (index : Index) (key : Realizations.RealizationKey) (fall
   match index.slugs.get? key.node with
   | some table => table.get.getD key fallback
   | none => fallback
-
-def Index.ofLookup (lookup : Frontier.Lookup) : Index := Id.run do
-  let data := lookup.records
-  let mut byNode : NameMap (Array Frontier.RealizationRow) := {}
-  for row in data.realizations do
-    byNode := byNode.insert row.key.node ((byNode.getD row.key.node #[]).push row)
-  let mut proofTargets : NameMap (Array Frontier.ProofRequest) := {}
-  for row in data.proofTargets do
-    if let .realization key := row.key.subject then
-      proofTargets := proofTargets.insert key.node ((proofTargets.getD key.node #[]).push row)
-  let mut slugs := {}
-  for (label, rows) in byNode do
-    slugs := NameMap.insert slugs label (Thunk.mk fun _ => nodeSlugs rows)
-  let index : Index := {
-    toLookup := lookup
-    realizationsByNode := byNode, slugs, proofTargets, linkedByNode := {}, semanticRelationsByNode := {} }
-  let mut linkedByNode : NameMap (Array Frontier.RelationIncidence) := {}
-  let mut semanticRelationsByNode : NameMap (Array Frontier.RelationIncidence) := {}
-  for link in data.relations do
-    for node in Realizations.canonical ((Frontier.semanticKeys (link.source ++ link.target)).map (·.node)) do
-      semanticRelationsByNode := semanticRelationsByNode.insert node
-        ((semanticRelationsByNode.getD node #[]).push link)
-    unless index.hasLink link do continue
-    for node in Realizations.canonical ((link.source ++ link.target).map (·.realization.node)) do
-      linkedByNode := linkedByNode.insert node ((linkedByNode.getD node #[]).push link)
-  return { index with linkedByNode, semanticRelationsByNode }
-
-def Index.ofRecords (data : Frontier.Records) : Index := ofLookup data.lookup
-
-/-- Live and offline consumers use the same projection. -/
-def Index.build (registry : Translations.Registry)
-    (specificationNames : Std.HashMap Realizations.RealizationKey (Array Name) := {}) : Index :=
-  ofRecords (Frontier.records registry specificationNames {}).1
 
 private def Index.address (index : Index) (endpoint : Translations.Endpoint) : Address :=
   { key := endpoint.realization
@@ -724,37 +697,81 @@ private def relationTitle (row : Frontier.RelationIncidence) : String :=
       s!"{if name.isEmpty then kind else s!"{kind} {name}"} ({ends row.source label} → {ends row.target label})"
     | _ => s!"{kind} {text name}: {ends row.source node} → {ends row.target node}"
 
-/-- One row awaiting title disambiguation within a list. -/
-private structure TitledRow where
-  before : String := ""
-  title : String
-  project : String
-  address : String
+/-- Reserve every literal title before allocating suffixes. Only colliding rows need an
+identity. A row already named by the card keeps its title (identity `none`). -/
+private def distinctTitles (rows : Array α) (title : α → String)
+    (identity? : α → Option (String × String)) (caption : α → String := fun _ => "") :
+    Array String := Id.run do
+  if rows.size < 2 then return rows.map title
+  let mut groups : Std.TreeMap (String × String) (Array (Nat × α)) lexOrd.compare := {}
+  for row in rows, i in [:rows.size] do
+    groups := groups.alter (caption row, title row) fun group => some ((group.getD #[]).push (i, row))
+  let mut titles := rows.map title
+  let mut issued : Std.HashSet (String × String) := {}
+  for ((owner, base), group) in groups do
+    if group.size < 2 then continue
+    let pending := group.filterMap fun (i, row) => (identity? row).map (i, ·)
+    let projects := pending.map (·.2.1)
+    let taken := fun (used : Std.HashSet _) s => groups.contains (owner, s) || used.contains (owner, s)
+    let byProject := (Std.HashSet.ofArray projects).size == projects.size &&
+      projects.all fun project => !taken issued s!"{base} [{project}]"
+    for (i, project, address) in pending do
+      let stem := s!"{base} [{if byProject then project else address}]"
+      let mut candidate := stem
+      let mut ordinal := 1
+      while taken issued candidate do
+        ordinal := ordinal + 1
+        candidate := s!"{stem} {ordinal}"
+      issued := issued.insert (owner, candidate)
+      titles := titles.set! i candidate
+  return titles
 
-/-- Disambiguate colliding titles by `[project]` (when unique and free in the list) or `[address]`. -/
-private def distinctTitles (rows : Array TitledRow) : Array String :=
-  let groups := rows.foldl (init := ({} : Std.HashMap (String × String) (Array String))) fun g r =>
-    g.alter (r.before, r.title) fun found => some ((found.getD #[]).push r.project)
-  let candidates := rows.map fun r =>
-    let projects := groups.getD (r.before, r.title) #[]
-    if projects.size < 2 then r.title else
-      let byProject := projects.toList.eraseDups.length == projects.size &&
-        projects.all fun proj => !groups.contains (r.before, s!"{r.title} [{proj}]")
-      s!"{r.title} [{if byProject then r.project else r.address}]"
-  let counts := (rows.zip candidates).foldl (init := ({} : Std.HashMap (String × String) Nat)) fun c (r, t) =>
-    c.alter (r.before, t) fun n => some (n.getD 0 + 1)
-  rows.zipWith (fun r t => if counts.getD (r.before, t) 0 < 2 then t else s!"{r.title} [{r.project}:{r.address}]")
-    candidates
+/-- Name each relation over all semantic ends before filtering for either surface.
+The card and its open work share this lazy projection. Context ends supply evidence only. -/
+private def nameCardRelations (relations : Array Frontier.RelationIncidence) :
+    NameMap (Array CardRelation) := Id.run do
+  let mut byNode : NameMap (Array CardRelation) := {}
+  for row in relations do
+    -- Most implicit code policies need neither a card link nor a disambiguator.
+    let link : CardRelation := { row, title := relationTitle row, address := Thunk.mk fun _ => linkAddress row.key }
+    for node in Realizations.canonical ((Frontier.semanticKeys (row.source ++ row.target)).map (·.node)) do
+      byNode := byNode.insert node ((byNode.getD node #[]).push link)
+  let mut named := {}
+  for (node, links) in byNode do
+    let titles := distinctTitles links (·.title) fun link =>
+      some (link.row.key.project.toString (escape := false), link.address.get)
+    named := NameMap.insert named node (links.zipWith (fun link title => { link with title }) titles)
+  return named
 
-/-- All semantic-incident relations of a node with their disambiguated titles and addresses,
-shared between `cardLinks` and `openItems` so stated and unstated policies agree. -/
-private def Index.titledRelations (index : Index) (label : Name) :
-    Array (Frontier.RelationIncidence × String × String) :=
-  let rows := index.semanticRelationsByNode.getD label #[]
-  let addresses := rows.map (linkAddress ·.key)
-  let titles := distinctTitles <| rows.zipWith (fun row address =>
-    { title := relationTitle row, project := row.key.project.toString (escape := false), address }) addresses
-  rows.zip (titles.zip addresses)
+def Index.ofLookup (lookup : Frontier.Lookup) : Index := Id.run do
+  let data := lookup.records
+  let mut byNode : NameMap (Array Frontier.RealizationRow) := {}
+  for row in data.realizations do
+    byNode := byNode.insert row.key.node ((byNode.getD row.key.node #[]).push row)
+  let mut proofTargets : NameMap (Array Frontier.ProofRequest) := {}
+  for row in data.proofTargets do
+    if let .realization key := row.key.subject then
+      proofTargets := proofTargets.insert key.node ((proofTargets.getD key.node #[]).push row)
+  let mut slugs := {}
+  for (label, rows) in byNode do
+    slugs := NameMap.insert slugs label (Thunk.mk fun _ => nodeSlugs rows)
+  let index : Index := {
+    toLookup := lookup
+    realizationsByNode := byNode, slugs, proofTargets, linkedByNode := {}
+    cardRelations := Thunk.mk fun _ => nameCardRelations data.relations }
+  let mut linkedByNode : NameMap (Array Frontier.RelationIncidence) := {}
+  for link in data.relations do
+    unless index.hasLink link do continue
+    for node in Realizations.canonical ((link.source ++ link.target).map (·.realization.node)) do
+      linkedByNode := linkedByNode.insert node ((linkedByNode.getD node #[]).push link)
+  return { index with linkedByNode }
+
+def Index.ofRecords (data : Frontier.Records) : Index := ofLookup data.lookup
+
+/-- Live and offline consumers use the same projection. -/
+def Index.build (registry : Translations.Registry)
+    (specificationNames : Std.HashMap Realizations.RealizationKey (Array Name) := {}) : Index :=
+  ofRecords (Frontier.records registry specificationNames {}).1
 
 private def requirementTitle (requirement : Requirement) : String :=
   match requirement.kind with
@@ -819,7 +836,7 @@ def Index.openItem (index : Index) (item : Realizations.Assessment.Completion.Ou
       let keys := if required then row.allRequirements else #[]
       -- A relation can have two open judgments, so name the second one.
       let both := row.coverageResult.any (·.openReasons?.isSome) && row.correspondenceResult.any (·.openReasons?.isSome)
-      let title := linkTitles.getD key (relationTitle row)
+      let title := match linkTitles[key]? with | some t => t | none => relationTitle row
       make (if both then s!"{title}, {judgment}" else title) own (keys.map index.requirement)
   match item.request with
   | .subject (.realization key) =>
@@ -854,18 +871,19 @@ private def Index.identity (index : Index) (request : Request) : String × Strin
     | _ => address)
 
 open Realizations.Assessment.Completion in
-/-- Describe the requests of one list: a node's card, or without one a list that names
-the nodes. Titles leave out the project and the address, which rarely matter, so requests
-that would read the same add the first that tells them apart. A card's relations are told
-apart already (`titledRelations`). -/
+/-- Keep the card's relation titles fixed. The summary has no card and names the
+nodes, so only requests with the same node caption need distinct titles there. -/
 def Index.openItems (index : Index) (items : Array Outstanding) (card? : Option Name) : Array OpenItem :=
-  let links := card?.elim #[] index.titledRelations
-  let linkTitles := Std.HashMap.ofList (links.map fun (row, title, _) => (row.key, title)).toList
+  let links := card?.elim #[] fun label => index.cardRelations.get.getD label #[]
+  let linkTitles := links.foldl (init := ({} : Std.HashMap Realizations.TranslationKey String))
+    fun titles link => titles.insert link.row.key link.title
   let rows := items.map (index.openItem · linkTitles)
-  let titles := distinctTitles <| rows.map fun row =>
-    let (project, address) := index.identity row.request
-    { before := if card?.isNone then row.nodeCaption else ""
-      title := row.title, project, address }
+  let titles := distinctTitles rows (·.title) (fun row =>
+    match row.request with
+    | .correspondence key | .coverage key | .subject (.translation key) =>
+      if linkTitles[key]? == some row.title then none else some (index.identity row.request)
+    | _ => some (index.identity row.request))
+    (fun row => if card?.isNone then row.nodeCaption else "")
   rows.zipWith (fun row title => { row with title }) titles
 
 /-! ## Links on a card
@@ -919,11 +937,8 @@ private def linkOrderBucket : Validation.Standing → Nat
   | .unassessed => 1
   | _ => 0
 
-/-- The links on a node's card: open ones first, then unassessed, then complete. A policy
-relation that only asks for code is not one of them: the mark and the open work report it. -/
-def Index.cardLinks (index : Index) (label : Name) : Array LinkItem :=
-  if !(index.semanticRelationsByNode.getD label #[]).any isStated then #[] else
-  let items := (index.titledRelations label).filterMap fun (row, title, address) =>
+private def Index.linksForCard (index : Index) (rows : Array CardRelation) : Array LinkItem :=
+  let items := rows.filterMap fun ⟨row, title, address⟩ =>
     if !isStated row then none else
       let claims := row.claims.filterMap fun claim =>
         if claim.interpretation.trimAscii.isEmpty && claim.assumptions.isEmpty then none else
@@ -934,12 +949,23 @@ def Index.cardLinks (index : Index) (label : Name) : Array LinkItem :=
             reviewers := index.standingReviewers claim.standing claim.required
           }
       some {
-        address
+        address := address.get
         title
         standing := row.standing
         reviewers := index.standingReviewers row.standing row.allRequirements
         claims
       }
   #[0, 1, 2].flatMap fun bucket => items.filter (linkOrderBucket ·.standing == bucket)
+
+/-- The links on a node's card: open ones first, then unassessed, then complete. A policy
+relation that only asks for code is not one of them: the mark and the open work report it. -/
+def Index.cardLinks (index : Index) (label : Name) : Array LinkItem :=
+  index.linksForCard (index.cardRelations.get.getD label #[])
+
+/-- Visit the nonempty card lists without exposing the internal naming table. -/
+def Index.foldCardLinks (index : Index) (init : α) (visit : α → Name → Array LinkItem → α) : α :=
+  index.cardRelations.get.foldl (init := init) fun acc label rows =>
+    let links := index.linksForCard rows
+    if links.isEmpty then acc else visit acc label links
 
 end Informal.RealizationDisplay

@@ -111,8 +111,9 @@ the list is on the proof's card. Requests that are
 open for the same reason share a line, such as "Lean proof, Formalization (Lean
 proof): Lean found sorry in its proof." A declaration of the wrong type shows
 the requested proposition and the declared type, and a blocked request names the
-nodes it waits on. An unfinished link has the same name here as on its own line, and
-this list gives the reason.
+nodes it waits on. An unfinished link has the same name here as on its own line.
+If two links would read alike, the card adds the project or the link address,
+with a number if needed. Finishing one review leaves the other link's name intact.
 
 The mark, the completion count and the list answer different questions. The
 mark reports the Lean status of the node's own code. The count covers the
