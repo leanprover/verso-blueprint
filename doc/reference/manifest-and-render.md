@@ -588,10 +588,11 @@ Manifest entries serialize several label-like fields with distinct roles:
 
 Generation and native saved-site reads reject multiple defaults for a canonical
 label and defaults on non-node entries. The browser trusts those checks.
-For nonblank labels and declarations, VIR probes the key first. Only a lookup
-that needs candidates builds the label index. The native resolver and VIR
-index each entry under its canonical label and any distinct authored alias in
-manifest order. The browser keeps references to the original objects.
+Declaration previews use their generated keys directly. For a nonblank label,
+VIR probes the key first and builds the label index only if it needs candidates.
+The native resolver and VIR index entries in manifest order under each
+canonical label and any distinct authored alias. The browser keeps references
+to the original objects.
 
 If the manifest fetch or decode fails, label resolution uses an empty index
 for that attempt. The next lookup retries the load. A failure to load the

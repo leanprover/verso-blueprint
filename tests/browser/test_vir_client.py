@@ -1046,6 +1046,43 @@ def test_surface_retries_manifest_only_on_new_demand(page, vir_client_site):
     assert result["body"] == "Native body"
 
 
+@pytest.mark.parametrize("stage", ["manifest", "fragment"])
+def test_shared_preview_failure_survives_a_retry_in_another_panel(page, vir_client_site, stage):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async stage => {
+        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const events = [];
+        const api = createPagePreview({fetchJson(url) {
+            const manifest = url.endsWith('blueprint-manifest.json');
+            if (manifest === (stage === 'manifest')) {
+                events.push('fetch');
+                if (events.length === 1) throw Error('offline');
+            }
+            if (manifest) return {previews: ['a', 'b'].map(key => ({
+                key, title: key, targetKind: 'block', sourceLocation: {ok: false}
+            }))};
+            return {entries: [{key: 'a', html: '<p>Recovered</p>'}]};
+        }});
+        await api.mountPageUi();
+        const retry = stage === 'manifest' ? api.dataApi.loadManifestEntry : api.dataApi.loadHtmlCacheEntry;
+        const show = previewKey => new Promise(resolve => {
+            const panel = api.createPreviewPanel({parent: document.body});
+            api.createPreviewSurface({panel}).showPreview({previewKey, onShown() {
+                events.push(previewKey);
+                // Retry before the second surface handles the shared failure.
+                if (previewKey === 'a') resolve(retry('a').then(entry => entry.key));
+                else resolve(panel.querySelector('.bp_preview_panel_body').textContent);
+            }});
+        });
+        const [key, message] = await Promise.all([show('a'), show('b')]);
+        return {events, key, message};
+    }""", stage)
+    assert result["events"] == ["fetch", "a", "fetch", "b"]
+    assert result["key"] == "a"
+    assert "Could not load b" in result["message"]
+    assert "offline" in result["message"]
+
+
 def test_html_surface_uses_its_site_prelude(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     rendered = page.evaluate("""async () => {
