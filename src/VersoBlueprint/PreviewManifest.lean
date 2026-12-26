@@ -1347,22 +1347,41 @@ private def File.traversalRanks (file : File) : Std.HashMap Name Nat := Id.run d
   for (label, _) in outside do ranks := ranks.insert label ranks.size
   return ranks
 
+private def Index.facetHref? (index : Index) (label : Name) (facet : PreviewCache.Facet) :
+    Option String :=
+  (index.findEntry? (PreviewCache.key label facet))
+    |>.filter (fun e => e.label == label && e.facet == facet)
+    |>.bind (·.href)
+
+/-- Canonical display title and relative page URL for a node row given its
+already-resolved occurrence metadata, respecting any ordinary-reference override
+(`row.reference?`). -/
+def Index.canonicalReferenceOf (index : Index) (row : NodeRow)
+    (occurrence : NodeOccurrenceMetadata) : String × Option String :=
+  match row.reference? with
+  | none => (occurrence.title, occurrence.href)
+  | some (.anchor title href) => (title, href)
+  | some (.facet facet) => (occurrence.title, index.facetHref? row.label facet)
+
+/-- Canonical display title for this node row, respecting any
+ordinary-reference override (`row.reference?`). -/
+def Index.canonicalTitle? (index : Index) (row : NodeRow) : Option String :=
+  match row.reference? with
+  | some (.anchor title _) => some title
+  | _ => (index.nodeMetadata? row).map (·.title)
+
 /-- Canonical relative page URL for this node row, respecting any
 ordinary-reference override (`row.reference?`). -/
 def Index.canonicalHref? (index : Index) (row : NodeRow) : Option String :=
   match row.reference? with
   | none => (index.nodeMetadata? row).bind (·.href)
   | some (.anchor _ href) => href
-  | some (.facet facet) =>
-    (index.findEntry? (PreviewCache.key row.label facet)).bind (·.href)
+  | some (.facet facet) => index.facetHref? row.label facet
 
 private def Index.destination (index : Index) (row : NodeRow)
     (occurrence : NodeOccurrenceMetadata) (popup? : Option Entry) : RelatedEntry :=
-  let title := match row.reference? with
-    | some (.anchor title _) => title
-    | _ => occurrence.title
-  { label := row.label, title, href := index.canonicalHref? row,
-    previewKey := popup?.bind (PreviewKey.ofString? ·.key) }
+  let (title, href) := index.canonicalReferenceOf row occurrence
+  { label := row.label, title, href, previewKey := popup?.bind (PreviewKey.ofString? ·.key) }
 
 /-- Join the exact site edges to ordinary occurrences once, on first panel
 access. The reverse and group views follow source order, independently of
@@ -1433,15 +1452,21 @@ the full project graph even when a Blueprint has zero or multiple graph blocks.
 def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
   let stageMap := file.frontier.actionableStageMap
   let defaultEntries := file.defaultEntries
-  let (nodes, unknownTargets) := file.index.mapNodeUses fun row nodeMeta? statementUses proofUses =>
+  let index := file.index
+  let (nodes, unknownTargets) := index.mapNodeUses fun row nodeMeta? statementUses proofUses =>
     let default? := defaultEntries[row.label]?
-    let rawTitle := ((nodeMeta?.map (·.title)).getD "").trimAscii.toString
+    let (refTitle?, refHref?) := match nodeMeta? with
+      | some occurrence =>
+        let (title, href) := index.canonicalReferenceOf row occurrence
+        (some title, href)
+      | none => (index.canonicalTitle? row, index.canonicalHref? row)
+    let rawTitle := (refTitle?.getD "").trimAscii.toString
     let title := if rawTitle.isEmpty then labelString row.label else rawTitle
     Informal.Graph.NodeData.ofMetadata row.label title
       (displayLabel := labelString row.label)
       (kind := nodeMeta?.bind (·.kind))
       (parent := nodeMeta?.bind (·.parent))
-      (href := (default?.bind (·.href)) <|> nodeMeta?.bind (·.href))
+      (href := refHref?)
       (previewKey := default?.bind (PreviewKey.ofString? ·.key))
       (statementUses := statementUses)
       (proofUses := proofUses)
@@ -1700,10 +1725,14 @@ def NodeOccurrenceMetadata.hasTriageMetadata (node : NodeOccurrenceMetadata) : B
 private def containsSearchText (text value : String) : Bool :=
   value.toLower.contains text
 
-/-- Case-insensitive text search over a node's user-facing fields and its group title. -/
-def Index.nodeMatchesText (index : Index) (entry : NodeOccurrenceMetadata) (query : String) : Bool :=
+/-- Case-insensitive text search over a node's user-facing fields (including its
+canonical display title) and its group title. -/
+def Index.nodeMatchesText (index : Index) (row : NodeRow) (entry : NodeOccurrenceMetadata)
+    (query : String) : Bool :=
   let text := query.toLower
+  let (canonicalTitle, _) := index.canonicalReferenceOf row entry
   containsSearchText text entry.authoredLabel ||
+    containsSearchText text canonicalTitle ||
     containsSearchText text entry.title ||
     (index.parentTitle? entry).any (containsSearchText text) ||
     entry.tags.any (containsSearchText text) ||

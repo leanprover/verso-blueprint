@@ -24,15 +24,13 @@ private def nodeSummaries (index : ManifestIndex)
     let node ← index.nodeMetadata? row
     let entry := index.primaryEntry? row
     guard (includeNode row node entry)
-    return Json.mkObj (compactNodeSummaryFields index node entry (href? := index.canonicalHref? row))
+    return Json.mkObj (compactNodeSummaryFields index row node entry)
 
 private def nodeGroupJson (panels : Informal.PreviewManifest.Panels) (label : Name) : Json :=
   ((panels.siblings? label).map groupRelationJson).getD Json.null
 
-private def nodeDetailFields (index : ManifestIndex) (node : NodeOccurrenceMetadata) (entry : Option Entry)
-    (panels : Informal.PreviewManifest.Panels) (group : Json)
-    (href? : Option String := node.href) : List (String × Json) :=
-  nodeSummaryFields index node entry (href? := href?) ++ [
+private def detailTailFields (node : NodeOccurrenceMetadata) (entry : Option Entry)
+    (panels : Informal.PreviewManifest.Panels) (group : Json) : List (String × Json) := [
     ("targetKind", toJson (entry.map (·.targetKind))),
     ("displayCaption", optionStringJson (entry.bind (·.displayCaption))),
     ("displayLabel", optionStringJson (entry.bind (·.displayLabel))),
@@ -44,15 +42,24 @@ private def nodeDetailFields (index : ManifestIndex) (node : NodeOccurrenceMetad
     ("group", group)
   ]
 
+private def nodeDetailFields (index : ManifestIndex) (row : NodeRow) (node : NodeOccurrenceMetadata)
+    (entry : Option Entry) (panels : Informal.PreviewManifest.Panels) (group : Json) :
+    List (String × Json) :=
+  nodeSummaryFields index row node entry ++ detailTailFields node entry panels group
+
+private def entryDetailFields (index : ManifestIndex) (entry : Entry)
+    (panels : Informal.PreviewManifest.Panels) (group : Json) : List (String × Json) :=
+  entrySummaryFields index entry ++
+    detailTailFields entry.toNodeOccurrenceMetadata (some entry) panels group
+
 private def nodeResponseJson (index : ManifestIndex) (row : NodeRow) (node : NodeOccurrenceMetadata)
     (entry : Option Entry) : Json :=
   let panels := index.panels node.label
   let proof? := entry.bind fun primary =>
     (index.file.findBlockEntriesByLabel primary.authoredLabel).find? (·.facet == .proof)
   let proof := proof?.map fun resource =>
-    Json.mkObj (nodeDetailFields index resource.toNodeOccurrenceMetadata (some resource) panels .null)
-  responseJson <| nodeDetailFields index node entry panels (nodeGroupJson panels node.label)
-      (href? := index.canonicalHref? row) ++
+    Json.mkObj (entryDetailFields index resource panels .null)
+  responseJson <| nodeDetailFields index row node entry panels (nodeGroupJson panels node.label) ++
     [("proof", proof.getD .null)]
 
 /-- Read captured checks and node assessment alongside the per-facet declaration
@@ -454,8 +461,7 @@ private def querySelectors : List QuerySelector := [
       let (assessment, nextStep) ← workQueueAssessment? stageMap row
       let node ← index.nodeMetadata? row
       let (statementStatus, proofStatus) := Informal.Graph.statusesForAssessment assessment (some nextStep)
-      return Json.mkObj <| compactNodeSummaryFields index node (index.primaryEntry? row)
-          (href? := index.canonicalHref? row) ++ [
+      return Json.mkObj <| compactNodeSummaryFields index row node (index.primaryEntry? row) ++ [
         ("nextStep", Json.str nextStep),
         ("statementStatus", Json.str statementStatus.toText),
         ("proofStatus", Json.str proofStatus.toText)]
@@ -476,7 +482,7 @@ private def querySelectors : List QuerySelector := [
   QuerySelector.oneArg "search" "text" fun text index =>
     .ok <| responseJson [
       ("query", Json.str text),
-      ("labels", Json.arr (nodeSummaries index fun _ node _ => index.nodeMatchesText node text))
+      ("labels", Json.arr (nodeSummaries index fun row node _ => index.nodeMatchesText row node text))
     ],
   QuerySelector.oneArg "code" "decl" fun decl index =>
     .ok <| responseJson [

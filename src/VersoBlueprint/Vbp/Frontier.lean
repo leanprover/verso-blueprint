@@ -637,9 +637,9 @@ def proseBacklogJson (site : ManifestIndex) (opts : ProseBacklogOptions := {}) :
           [("outstanding", Json.arr (outstanding.map compactRealizationRef))])
     let summaryFields :=
       if opts.full then
-        nodeSummaryFields site node (site.primaryEntry? row) (href? := site.canonicalHref? row)
+        nodeSummaryFields site row node (site.primaryEntry? row)
       else
-        compactNodeSummaryFields site node (site.primaryEntry? row) (href? := site.canonicalHref? row)
+        compactNodeSummaryFields site row node (site.primaryEntry? row)
     entries := entries.push <| Json.mkObj (summaryFields ++ [("readyForFormalization", toJson isReady)] ++
       (if inCycle then [("inCycle", Json.bool true)] else []) ++ [("targetCandidates", toJson candidates)])
   let mut unresolvedReferenceCount : Nat := 0
@@ -830,7 +830,7 @@ def frontierJson (site : ManifestIndex) (rootRow : NodeRow)
         ("realization", compactRoleRef key),
         ("depth", Json.num visit.distance)
       ] ++ renderedFields ++ modelFields ++ viaFields)
-  let metadata := Json.mkObj (nodeSummaryFields site rootNode rootEntry ++ [
+  let metadata := Json.mkObj (nodeSummaryFields site rootRow rootNode rootEntry ++ [
     ("sourceLocation", (rootEntry.map (toJson ·.sourceLocation)).getD .null),
     ("assessment", compactAssessmentJson (display.node rootRow.label) rootRow
       (manifest.frontier.actionableStageMap.get? rootRow.label) (omitCompletedLinks := !full)),

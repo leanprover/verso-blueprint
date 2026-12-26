@@ -871,18 +871,45 @@ private def queryExamples : List (String × List String) := [
 #guard_msgs in
 #eval
   show Bool from
+    let anchorProofKey : Informal.Realizations.RealizationKey := ⟨label "override_anchor", `Proj, `lean, `proof⟩
+    let anchorReqKey : Informal.Realizations.RequirementKey :=
+      .named (.declaration anchorProofKey ⟨⟨some `lean, `Proj⟩, "Foo"⟩) `proof
+    let facetTargetKey : Informal.Realizations.RealizationKey := ⟨label "override_facet", `Proj, `lean, `statement⟩
     let manifest : ManifestFile := {
+      frontier := fixtureSnapshot {
+        actions := #[
+          { action := .finishNative anchorReqKey, anchors := #[anchorProofKey] },
+          { action := .createTarget facetTargetKey, anchors := #[facetTargetKey] }]
+      }
       nodes := #[
         {
           label := label "override_facet"
           primaryKey := some "override_facet--statement"
           reference? := some (.facet .proof)
-          assessment := none
+          assessment := some {}
         },
         {
           label := label "override_anchor"
           primaryKey := some "override_anchor--statement"
           reference? := some (.anchor "Anchor Title" (some "sect0002.html#custom_anchor"))
+          assessment := some { statement := some .complete, proof := some .unfinished }
+        },
+        {
+          label := label "override_anchor_none"
+          primaryKey := some "override_anchor_none--statement"
+          reference? := some (.anchor "Anchor Without Href" none)
+          assessment := none
+        },
+        {
+          label := label "bodyless_with_href"
+          primaryKey := none
+          bodyless := some {
+            label := label "bodyless_with_href"
+            authoredLabel := "bodyless_with_href"
+            title := "Bodyless Lemma"
+            kind := some .lemma
+            href := some "sect0003.html#bodyless"
+          }
           assessment := none
         }
       ]
@@ -897,22 +924,88 @@ private def queryExamples : List (String × List String) := [
         },
         {
           key := "override_anchor--statement", targetKind := .block, label := label "override_anchor"
+          authoredLabel := "override_anchor"
           facet := .statement, kind := some .lemma, title := "Lemma 2", href := some "sect0002.html#stmt"
+        },
+        {
+          key := "override_anchor--proof", targetKind := .block, label := label "override_anchor"
+          authoredLabel := "override_anchor"
+          facet := .proof, kind := some .lemma, title := "Proof of Lemma 2", href := some "sect0002.html#lemma_prf"
+        },
+        {
+          key := "override_anchor_none--statement", targetKind := .block, label := label "override_anchor_none"
+          facet := .statement, kind := some .lemma, title := "Lemma 3", href := some "sect0002.html#should_not_leak"
         }
       ]
     }
+    let graphModel := manifest.toGraphModel
+    let graphAnchor? := graphModel.nodes.find? (·.label == label "override_anchor")
+    let graphNoHref? := graphModel.nodes.find? (·.label == label "override_anchor_none")
     match executeQuery manifest ["labels"],
           executeQuery manifest ["node", "override_facet"],
-          executeQuery manifest ["node-compact", "override_anchor"] with
-    | .ok labelsJson, .ok facetNode, .ok anchorCompact =>
+          executeQuery manifest ["node", "override_anchor"],
+          executeQuery manifest ["node-compact", "override_anchor"],
+          executeQuery manifest ["frontier", "override_anchor"],
+          executeQuery manifest ["frontier", "override_anchor", "--full"],
+          executeQuery manifest ["frontier", "override_anchor_none"],
+          executeQuery manifest ["work-queue"],
+          executeQuery manifest ["prose-backlog"],
+          executeQuery manifest ["prose-backlog", "--full"],
+          executeQuery manifest ["search", "Anchor Title"] with
+    | .ok labelsJson, .ok facetNode, .ok anchorNode, .ok anchorCompact,
+      .ok anchorFrontier, .ok anchorFrontierFull, .ok noHrefFrontier,
+      .ok workQueueJson, .ok backlogJson, .ok backlogFullJson, .ok searchJson =>
         let rows := (jsonArrayField? labelsJson "labels").getD #[]
-        let facetRow? := rows.find? (fun j => jsonStringField? j "label" == some "override_facet")
-        let anchorRow? := rows.find? (fun j => jsonStringField? j "label" == some "override_anchor")
+        let findRow (name : String) := rows.find? (fun j => jsonStringField? j "label" == some name)
+        let facetRow? := findRow "override_facet"
+        let anchorRow? := findRow "override_anchor"
+        let noHrefRow? := findRow "override_anchor_none"
+        let bodylessRow? := findRow "bodyless_with_href"
+        let queueRows := (jsonArrayField? workQueueJson "entries").getD #[]
+        let queueAnchor? := queueRows.find? (fun j => jsonStringField? j "label" == some "override_anchor")
+        let backlogRows := (jsonArrayField? backlogJson "entries").getD #[]
+        let backlogFacet? := backlogRows.find? (fun j => jsonStringField? j "label" == some "override_facet")
+        let backlogFullRows := (jsonArrayField? backlogFullJson "entries").getD #[]
+        let backlogFullFacet? := backlogFullRows.find? (fun j => jsonStringField? j "label" == some "override_facet")
+        let searchRows := (jsonArrayField? searchJson "labels").getD #[]
+        let anchorProof? := jsonField? anchorNode "proof"
+        let frontierTarget? := jsonField? anchorFrontier "target"
+        let frontierFullTarget? := jsonField? anchorFrontierFull "target"
+        let noHrefTarget? := jsonField? noHrefFrontier "target"
         jsonStringField? facetNode "href" == some "sect0001.html#prf" &&
           facetRow?.any (fun j => jsonStringField? j "href" == some "sect0001.html#prf") &&
+          jsonStringField? anchorNode "title" == some "Anchor Title" &&
+          jsonStringField? anchorNode "href" == some "sect0002.html#custom_anchor" &&
+          anchorProof?.any (fun p =>
+            jsonStringField? p "title" == some "Proof of Lemma 2" &&
+            jsonStringField? p "href" == some "sect0002.html#lemma_prf") &&
+          jsonStringField? anchorCompact "title" == some "Anchor Title" &&
           jsonStringField? anchorCompact "href" == some "sect0002.html#custom_anchor" &&
-          anchorRow?.any (fun j => jsonStringField? j "href" == some "sect0002.html#custom_anchor")
-    | _, _, _ => false
+          anchorRow?.any (fun j =>
+            jsonStringField? j "title" == some "Anchor Title" &&
+            jsonStringField? j "href" == some "sect0002.html#custom_anchor") &&
+          noHrefRow?.any (fun j =>
+            jsonStringField? j "title" == some "Anchor Without Href" &&
+            (jsonField? j "href").isNone) &&
+          bodylessRow?.any (fun j => jsonStringField? j "href" == some "sect0003.html#bodyless") &&
+          frontierTarget?.any (fun t =>
+            jsonStringField? t "title" == some "Anchor Title" &&
+            jsonStringField? t "href" == some "sect0002.html#custom_anchor") &&
+          frontierFullTarget?.any (fun t =>
+            jsonStringField? t "title" == some "Anchor Title" &&
+            jsonStringField? t "href" == some "sect0002.html#custom_anchor") &&
+          noHrefTarget?.any (fun t =>
+            jsonStringField? t "title" == some "Anchor Without Href" &&
+            jsonField? t "href" == some .null) &&
+          queueAnchor?.any (fun j =>
+            jsonStringField? j "title" == some "Anchor Title" &&
+            jsonStringField? j "href" == some "sect0002.html#custom_anchor") &&
+          backlogFacet?.any (fun j => jsonStringField? j "href" == some "sect0001.html#prf") &&
+          backlogFullFacet?.any (fun j => jsonStringField? j "href" == some "sect0001.html#prf") &&
+          searchRows.any (fun j => jsonStringField? j "label" == some "override_anchor") &&
+          graphAnchor?.any (fun n => n.title == "Anchor Title" && n.href == some "sect0002.html#custom_anchor") &&
+          graphNoHref?.any (fun n => n.title == "Anchor Without Href" && n.href.isNone)
+    | _, _, _, _, _, _, _, _, _, _, _ => false
 
 /-- info: true -/
 #guard_msgs in
