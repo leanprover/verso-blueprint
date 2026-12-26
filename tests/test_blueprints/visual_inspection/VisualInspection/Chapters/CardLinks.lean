@@ -14,8 +14,10 @@ private def project : Lean.Name := `VisualInspection
 private def part (node format role : Lean.Name) : RealizationKey := ⟨node, project, format, role⟩
 private def sorted (format role : Lean.Name) : RealizationKey := part `links_sort format role
 private def rocqDocument : DocumentKey := ⟨⟨some `rocq, project⟩, "Rocq/Insertion.v"⟩
-private def claimOf (link : Lean.Name) : ClaimKey := ⟨.authored project link, `statement⟩
-private def reviewOf (link : Lean.Name) : RequirementKey := .named (.claim (claimOf link)) `review
+private def claimOf (link : Lean.Name) (slot : Lean.Name := `statement) : ClaimKey :=
+  ⟨.authored project link, slot⟩
+private def reviewOf (link : Lean.Name) (slot : Lean.Name := `statement) : RequirementKey :=
+  .named (.claim (claimOf link slot)) `review
 
 run_cmd Lean.Elab.Command.liftCoreM <| Authoring.configureProject project
 
@@ -31,18 +33,26 @@ run_cmd Lean.Elab.Command.liftCoreM <| Authoring.stage `visualInspectionLinks {
       source := #[{ realization := sorted `rocq `statement }], target := #[{ realization := sorted `lean `statement }] },
     { key := .authored project `rocqProof, kind := .proves,
       source := #[{ realization := sorted `rocq `proof }], target := #[{ realization := sorted `rocq `statement }] },
+    { key := (claimOf `rocqVerified).translation, kind := .correspondence,
+      source := #[{ realization := sorted `rocq `proof }], target := #[{ realization := sorted `rocq `statement }] },
     { key := .authored project `special_case, kind := .correspondence,
       source := #[{ realization := sorted `verso `statement }],
       target := #[{ realization := part `links_general `verso `statement }] }]
   claims := #[
     { key := claimOf `prose, required := #[reviewOf `prose]
       interpretation := "The prose statement says what the Lean statement says." },
-    { key := claimOf `rocq, required := #[reviewOf `rocq]
+    { key := claimOf `rocq `statement, required := #[reviewOf `rocq `statement]
       interpretation := "The Rocq statement is the Lean statement for lists of positive numbers, read through Pos.to_nat."
-      assumptions := #["List elements are positive: Rocq uses positive, Lean uses Nat, which also contains 0."] }]
+      assumptions := #["List elements are positive: Rocq uses positive, Lean uses Nat, which also contains 0."] },
+    { key := claimOf `rocq `domain, required := #[reviewOf `rocq `domain]
+      interpretation := "The positive-integer domain restriction is preserved across callers." },
+    { key := claimOf `rocqVerified, required := #[reviewOf `rocqVerified]
+      interpretation := "The Rocq proof matches its stated Rocq theorem." }]
   requirements := #[
     { key := reviewOf `prose, expected := .review `mathematicalCorrespondence `AliceMock },
-    { key := reviewOf `rocq, expected := .review `mathematicalCorrespondence `BobMock }]
+    { key := reviewOf `rocq `statement, expected := .review `mathematicalCorrespondence `BobMock },
+    { key := reviewOf `rocq `domain, expected := .review `mathematicalCorrespondence `DanaMock },
+    { key := reviewOf `rocqVerified, expected := .review `mathematicalCorrespondence `CarolMock }]
   -- Recorded for other content, so it shows as out of date.
   reviews := #[{
     id := `aliceMockReview, requirement := reviewOf `prose, binding := "vbp-binding-sha256-v6:0000"
@@ -50,6 +60,21 @@ run_cmd Lean.Elab.Command.liftCoreM <| Authoring.stage `visualInspectionLinks {
       criterion := `mathematicalCorrespondence, reviewer := `AliceMock, outcome := .passed
       explanation := "MOCK judgment; not a human review" } }]
   reviewSelections := #[{ requirement := reviewOf `prose, judgment := some `aliceMockReview }] }
+
+/-- Stage a mock-approved review once this chapter's nodes have been elaborated. -/
+def stageCompleteMockReview : Lean.Elab.Command.CommandElabM Unit :=
+  Lean.Elab.Command.liftTermElabM do
+    let .ok snapshot ← Assessment.run | throwError "Could not assess mock Rocq link"
+    let some binding := snapshot.registry.bindingFor (reviewOf `rocqVerified)
+      | throwError "Missing binding for mock complete link"
+    liftM (m := Lean.Elab.Term.TermElabM) (α := Unit) <| Authoring.configureProject project
+    liftM (m := Lean.Elab.Term.TermElabM) (α := Unit) <| Authoring.stage `visualInspectionCompleteReview {
+      reviews := #[{
+        id := `carolMockReview, requirement := reviewOf `rocqVerified, binding
+        observation := {
+          criterion := `mathematicalCorrespondence, reviewer := `CarolMock, outcome := .passed
+          explanation := "MOCK judgment; not a human review" } }]
+      reviewSelections := #[{ requirement := reviewOf `rocqVerified, judgment := some `carolMockReview }] }
 
 end VisualInspection.CardLinks
 

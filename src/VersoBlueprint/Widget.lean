@@ -232,7 +232,7 @@ def DiskGraphSnapshot.ofFile (file : PreviewManifest.File) : DiskGraphSnapshot :
     match (index.primaryEntry? row).bind (·.sourceLocation.location) with
     | some loc => acc.insert row.label loc
     | none => acc
-  { model := file.toGraphModel, locationsByKey, locationsByLabel }
+  { model := index.toGraphModel, locationsByKey, locationsByLabel }
 
 /-- Fallback source location from the projected disk manifest snapshot. -/
 def diskSourceLocation? (disk : DiskGraphSnapshot)

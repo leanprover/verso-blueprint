@@ -533,10 +533,12 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
   let reader := files.manifest.index
   let blank := `blank_statement_only_proof
   let some row := reader.findNodeRow? blank.toString | throw <| IO.userError "Missing blank statement"
-  let some (.anchor title href) := row.reference? | throw <| IO.userError "Missing independent anchor"
+  let some resolved := reader.resolveNode? row | throw <| IO.userError "Missing ordinary reference"
   let .ok live := RenderingResolution.reference state blank | throw <| IO.userError "Missing live statement"
-  unless title == live.title && href == live.href && href.isSome &&
-      href != (reader.primaryEntry? row).bind (·.href) do
+  unless resolved.node.title == live.title && resolved.node.href == live.href && live.href.isSome &&
+      resolved.entry.any (fun e => e.facet == .proof && e.href != live.href) &&
+      reader.toGraphModel.nodes.any (fun node => node.label == blank && node.title == live.title &&
+        node.href == live.href && node.previewKey == PreviewKey.ofString? (PreviewCache.proofKey blank)) do
     throw <| IO.userError "Blank statement link was replaced by the proof's popup destination"
   let sourceKey := PreviewCache.statementKey `references_blank_statement_with_proof
   let uses := (reader.panels `references_blank_statement_with_proof).uses

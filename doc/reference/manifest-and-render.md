@@ -467,7 +467,8 @@ methods on `Informal.PreviewManifest.File` (`nodeEntries`,
 `blockStatementEntries`, `findBlockEntriesByLabel`, `findPrimaryBlockEntry?`,
 `sourceDocument?`, `entriesWithSource`, `entriesForSourceDocument`) and on
 `Informal.PreviewManifest.Index` (`file.index.ownerValues`,
-`file.index.tagValues`) rather than reimplementing filters.
+`file.index.tagValues`, `file.index.resolveNode?` and
+`file.index.nodeMetadata?`).
 The manifest stores one `nodes` row per included Blueprint label. Its `assessment`
 carries native validation. The separate `completion` field counts
 [requested work](cli-query.md#completion-in-generated-sites). The generator sets
@@ -626,9 +627,15 @@ site node from one with empty panels.
 An ordinary click uses the primary occurrence's title and link, or the
 bodyless occurrence when there is no resource. A row's optional `reference`
 selects a different facet or a separate anchor, for example when the
-statement is blank and the proof has a preview. A popup independently
-uses the resource marked `defaultPreview`. The CLI returns `previewKey: null`
-when there is no popup.
+statement is blank and the proof has a preview. `Index.resolveNode? row`
+applies this override once. Its result has `node` for ordinary navigation
+and `entry` for the optional primary resource with its own facet title and URL.
+Use `Index.nodeMetadata? row` when only the ordinary occurrence is needed.
+An anchor with no URL stays unlinked. Panels, CLI node summaries, search and
+`Index.toGraphModel` use this same occurrence.
+
+A popup independently uses the resource marked `defaultPreview`. The CLI
+returns `previewKey: null` when there is no popup.
 
 `file.groups` holds a label, a title and a `declared` flag per group.
 The primary occurrence's `parent` (or the bodyless occurrence's `parent`)

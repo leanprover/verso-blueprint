@@ -67,8 +67,10 @@ def cardAddress (state : TraverseState) (id : Verso.Multi.InternalId) : String :
 
 def CardList.of (state : TraverseState) (path : Verso.Multi.Path) (id : Verso.Multi.InternalId)
     (label : Name) (facet : PreviewCache.Facet) : CardList :=
-  let htmlId := s!"{cardAddress state id}--open-work"
-  { items := forCard state label facet, htmlId, href := path.relativeLink (htmlId := some htmlId) }
+  let items := forCard state label facet
+  if items.isEmpty then {} else
+    let htmlId := s!"{cardAddress state id}--open-work"
+    { items, htmlId, href := path.relativeLink (htmlId := some htmlId) }
 
 def CardList.link? (list : CardList) : Option CodeSummary.OpenWorkLink :=
   if list.items.isEmpty then none else some { href := list.href, count := list.items.size }

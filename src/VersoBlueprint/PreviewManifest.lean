@@ -1263,8 +1263,32 @@ private def primaryEntryWith?
 def Index.primaryEntry? (index : Index) (row : NodeRow) : Option Entry :=
   primaryEntryWith? index.findEntry? row
 
+private def Index.facetEntry? (index : Index) (label : Name) (facet : PreviewCache.Facet) :
+    Option Entry :=
+  (index.findEntry? (PreviewCache.key label facet))
+    |>.filter (fun e => e.label == label && e.facet == facet)
+
+/-- The ordinary occurrence and the optional primary resource selected for one catalog row.
+The occurrence supplies navigation. The entry retains its own facet title and destination. -/
+structure ResolvedNode where
+  private mk ::
+  row : NodeRow
+  node : NodeOccurrenceMetadata
+  entry : Option Entry
+
+/-- Join the catalog to its resource once. An anchor can deliberately have no URL. -/
+def Index.resolveNode? (index : Index) (row : NodeRow) : Option ResolvedNode := do
+  let entry := index.primaryEntry? row
+  let occurrence ← entry.map Entry.toNodeOccurrenceMetadata <|> row.bodyless
+  let node := match row.reference? with
+    | none => occurrence
+    | some (.anchor title href) => { occurrence with title, href }
+    | some (.facet facet) => { occurrence with href := (index.facetEntry? row.label facet).bind (·.href) }
+  return { row, node, entry }
+
+/-- Display metadata for the ordinary reference, including any title or URL override. -/
 def Index.nodeMetadata? (index : Index) (row : NodeRow) : Option NodeOccurrenceMetadata :=
-  (index.primaryEntry? row).map Entry.toNodeOccurrenceMetadata <|> row.bodyless
+  (index.resolveNode? row).map (·.node)
 
 def Index.panels (index : Index) (label : Name) : Panels :=
   let data := index.related.get
@@ -1339,23 +1363,6 @@ private def File.traversalRanks (file : File) : Std.HashMap Name Nat := Id.run d
   for (label, _) in outside do ranks := ranks.insert label ranks.size
   return ranks
 
-/-- Canonical relative page URL for this node row, respecting any
-ordinary-reference override (`row.reference?`). -/
-def Index.canonicalHref? (index : Index) (row : NodeRow) : Option String :=
-  match row.reference? with
-  | none => (index.nodeMetadata? row).bind (·.href)
-  | some (.anchor _ href) => href
-  | some (.facet facet) =>
-    (index.findEntry? (PreviewCache.key row.label facet)).bind (·.href)
-
-private def Index.destination (index : Index) (row : NodeRow)
-    (occurrence : NodeOccurrenceMetadata) (popup? : Option Entry) : RelatedEntry :=
-  let title := match row.reference? with
-    | some (.anchor title _) => title
-    | _ => occurrence.title
-  { label := row.label, title, href := index.canonicalHref? row,
-    previewKey := popup?.bind (PreviewKey.ofString? ·.key) }
-
 /-- Join the exact site edges to ordinary occurrences once, on first panel
 access. The reverse and group views follow source order, independently of
 forward target order. Graph-only and lookup-only callers avoid this work. -/
@@ -1365,16 +1372,18 @@ private def Index.panelIndex (index : Index) : PanelIndex := Id.run do
   let defaults := file.defaultEntries
   let mut targets : Std.HashMap Name RelatedEntry := {}
   let mut members : Std.HashMap Name (Array RelatedEntry) := {}
-  for row in file.nodes do
-    let some occurrence := index.nodeMetadata? row | continue
-    let target := index.destination row occurrence defaults[row.label]?
-    targets := targets.insert row.label target
-    if let some parent := occurrence.parent then
+  let (rows, _) := index.projectDependencies fun row meta? deps => (row.label, meta?, deps)
+  for (label, meta?, _) in rows do
+    let some node := meta? | continue
+    let target : RelatedEntry := {
+      label, title := node.title, href := node.href
+      previewKey := defaults[label]?.bind (PreviewKey.ofString? ·.key) }
+    targets := targets.insert label target
+    if let some parent := node.parent then
       members := members.alter parent fun prior => some ((prior.getD #[]).push target)
-  let (rows, _) := index.projectDependencies fun row _ deps => (row.label, deps)
   let mut uses : Std.HashMap Name (Array RelatedEntry) := {}
   let mut usedBy : Std.HashMap Name (Array RelatedEntry) := {}
-  for (source, deps) in rows do
+  for (source, _, deps) in rows do
     let some caller := targets[source]? | continue
     let sorted := deps.qsort fun a b =>
       let x := ranks.getD a.1 ranks.size
@@ -1414,18 +1423,19 @@ def File.mapNodeDependencies (file : File)
   file.index.projectDependencies project
 
 /--
-Derive the project-wide semantic `GraphModel` directly from manifest nodes,
-groups, and default-visible `frontier.uses` edges. Edges follow the live
+Derive the project-wide semantic `GraphModel` directly from an indexed manifest's
+nodes, groups, and default-visible `frontier.uses` edges. Edges follow the live
 `AuthoredUse.graphRef?` rule over the authored target.
 
 This projection is independent of rendered `{blueprint_graph}` blocks, so
 consumers such as the editor Infoview widget and CLI tooling can reconstruct
 the full project graph even when a Blueprint has zero or multiple graph blocks.
 -/
-def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
+def Index.toGraphModel (index : Index) : Informal.Graph.GraphModel := Id.run do
+  let file := index.file
   let stageMap := file.frontier.actionableStageMap
   let defaultEntries := file.defaultEntries
-  let (nodes, unknownTargets) := file.index.mapNodeUses fun row nodeMeta? statementUses proofUses =>
+  let (nodes, unknownTargets) := index.mapNodeUses fun row nodeMeta? statementUses proofUses =>
     let default? := defaultEntries[row.label]?
     let rawTitle := ((nodeMeta?.map (·.title)).getD "").trimAscii.toString
     let title := if rawTitle.isEmpty then labelString row.label else rawTitle
@@ -1433,7 +1443,7 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
       (displayLabel := labelString row.label)
       (kind := nodeMeta?.bind (·.kind))
       (parent := nodeMeta?.bind (·.parent))
-      (href := (default?.bind (·.href)) <|> nodeMeta?.bind (·.href))
+      (href := nodeMeta?.bind (·.href))
       (previewKey := default?.bind (PreviewKey.ofString? ·.key))
       (statementUses := statementUses)
       (proofUses := proofUses)
@@ -1442,6 +1452,9 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
   let unknownNodes := unknownTargets.map fun label =>
     Informal.Graph.NodeData.ofMetadata label (labelString label) (warnings := { unknownRef := true })
   return ({ nodes := nodes ++ unknownNodes, groupMetadata := file.groups } : Informal.Graph.GraphModel).canonicalize
+
+def File.toGraphModel (file : File) : Informal.Graph.GraphModel :=
+  file.index.toGraphModel
 
 /--
 Indexes over the generated preview data used to decide whether a serialized
@@ -1585,6 +1598,10 @@ def Entry.isBlock (entry : Entry) : Bool :=
   | .block => true
   | _ => false
 
+/-- Look up a block by the same structural key the renderer uses for its facet. -/
+def Index.blockEntry? (index : Index) (label : Name) (facet : PreviewCache.Facet) : Option Entry :=
+  (index.facetEntry? label facet).filter (·.isBlock)
+
 /-- Whether this manifest entry represents an informal Blueprint node target. -/
 def Entry.isBlueprintNodeTarget (entry : Entry) : Bool :=
   entry.targetKind.isBlueprintNodeTarget
@@ -1692,8 +1709,10 @@ def NodeOccurrenceMetadata.hasTriageMetadata (node : NodeOccurrenceMetadata) : B
 private def containsSearchText (text value : String) : Bool :=
   value.toLower.contains text
 
-/-- Case-insensitive text search over a node's user-facing fields and its group title. -/
-def Index.nodeMatchesText (index : Index) (entry : NodeOccurrenceMetadata) (query : String) : Bool :=
+/-- Case-insensitive text search over a node's user-facing fields (using its
+canonical display title) and its group title. -/
+def Index.nodeMatchesText (index : Index) (resolved : ResolvedNode) (query : String) : Bool :=
+  let entry := resolved.node
   let text := query.toLower
   containsSearchText text entry.authoredLabel ||
     containsSearchText text entry.title ||
@@ -1786,9 +1805,8 @@ private def File.validateNodes (file : File) : Except String Unit := do
         throw s!"incorrect bodyless metadata for Blueprint node {row.label}"
     | _, _ => throw s!"expected either a primary resource or bodyless metadata for Blueprint node {row.label}"
     if let some (.facet facet) := row.reference? then
-      let key := PreviewCache.key row.label facet
-      unless (index.findEntry? key).any (fun e => e.label == row.label && e.facet == facet) do
-        throw s!"missing ordinary reference facet {key}"
+      unless (index.facetEntry? row.label facet).isSome do
+        throw s!"missing ordinary reference facet {PreviewCache.key row.label facet}"
     if let some assessment := row.assessment then
       if assessment.axiomLike && !assessment.hasNative then
         throw s!"prose-only node {row.label} cannot set axiomLike"

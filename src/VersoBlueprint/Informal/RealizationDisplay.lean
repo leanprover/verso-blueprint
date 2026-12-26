@@ -258,11 +258,18 @@ private def slugPart (text : String) : String := Id.run do
       out := out.push '-'
   return if out.endsWith "-" then (out.dropEnd 1).toString else out
 
+/-- One relation as named on this card, including policies visible only in open work. -/
+private structure CardRelation where
+  row : Frontier.RelationIncidence
+  title : String
+  address : Thunk String
+
 /-- Ephemeral joins over a project snapshot. Construct once for a batch of node queries. -/
 structure Index extends Frontier.Lookup where
   slugs : NameMap (Thunk (Std.HashMap Realizations.RealizationKey String))
   realizationsByNode : NameMap (Array Frontier.RealizationRow)
   linkedByNode : NameMap (Array Frontier.RelationIncidence)
+  private cardRelations : Thunk (NameMap (Array CardRelation))
   proofTargets : NameMap (Array Frontier.ProofRequest)
 
 private def realizationLanguage (row : Frontier.RealizationRow) : Name :=
@@ -332,35 +339,6 @@ private def Index.slug (index : Index) (key : Realizations.RealizationKey) (fall
   match index.slugs.get? key.node with
   | some table => table.get.getD key fallback
   | none => fallback
-
-def Index.ofLookup (lookup : Frontier.Lookup) : Index := Id.run do
-  let data := lookup.records
-  let mut byNode : NameMap (Array Frontier.RealizationRow) := {}
-  for row in data.realizations do
-    byNode := byNode.insert row.key.node ((byNode.getD row.key.node #[]).push row)
-  let mut proofTargets : NameMap (Array Frontier.ProofRequest) := {}
-  for row in data.proofTargets do
-    if let .realization key := row.key.subject then
-      proofTargets := proofTargets.insert key.node ((proofTargets.getD key.node #[]).push row)
-  let mut slugs := {}
-  for (label, rows) in byNode do
-    slugs := NameMap.insert slugs label (Thunk.mk fun _ => nodeSlugs rows)
-  let index : Index := {
-    toLookup := lookup
-    realizationsByNode := byNode, slugs, proofTargets, linkedByNode := {} }
-  let mut linkedByNode : NameMap (Array Frontier.RelationIncidence) := {}
-  for link in data.relations do
-    unless index.hasLink link do continue
-    for node in Realizations.canonical ((link.source ++ link.target).map (·.realization.node)) do
-      linkedByNode := linkedByNode.insert node ((linkedByNode.getD node #[]).push link)
-  return { index with linkedByNode }
-
-def Index.ofRecords (data : Frontier.Records) : Index := ofLookup data.lookup
-
-/-- Live and offline consumers use the same projection. -/
-def Index.build (registry : Translations.Registry)
-    (specificationNames : Std.HashMap Realizations.RealizationKey (Array Name) := {}) : Index :=
-  ofRecords (Frontier.records registry specificationNames {}).1
 
 private def Index.address (index : Index) (endpoint : Translations.Endpoint) : Address :=
   { key := endpoint.realization
@@ -480,6 +458,12 @@ private def diagnosticReasons (d : Frontier.Issue) : Array Reason := Id.run do
 private def reasons (diagnostics : Array Frontier.Issue) : Array Reason :=
   diagnostics.flatMap diagnosticReasons
 
+private def selectedStaleReview? (row : Frontier.RequirementRow) : Option Frontier.EvidenceRow :=
+  row.evidence.find? fun e => e.selected && e.mismatch == Realizations.DiagnosticCode.staleContent
+
+private def reviewIsOutOfDate (row : Frontier.RequirementRow) : Bool :=
+  (selectedStaleReview? row).isSome
+
 private def Index.requirement (index : Index) (key : Realizations.RequirementKey) : Requirement :=
   let ref := index.ref key
   let declaration := ref.declaration
@@ -491,7 +475,7 @@ private def Index.requirement (index : Index) (key : Realizations.RequirementKey
     let base : Requirement := {
       ref, name := ref.name, kind := "", declaration
       status := row.status, localStatus := row.localStatus, evidence := row.evidence
-      reviewOutOfDate := row.evidence.any fun e => e.selected && e.mismatch == Realizations.DiagnosticCode.staleContent
+      reviewOutOfDate := reviewIsOutOfDate row
       reasons := reasons row.issues
       waitsOn := row.blockedBy.filter (· != key) |>.map index.ref
       inCycle := row.blockedBy.contains key }
@@ -713,28 +697,81 @@ private def relationTitle (row : Frontier.RelationIncidence) : String :=
       s!"{if name.isEmpty then kind else s!"{kind} {name}"} ({ends row.source label} → {ends row.target label})"
     | _ => s!"{kind} {text name}: {ends row.source node} → {ends row.target node}"
 
-/-- The titles of one list, given with the text shown before each and its identity (a
-project and an address). Those that would read the same add the first part of the identity
-that tells them apart. -/
-private def distinctTitles (rows : Array (String × String × String × String)) : Array String :=
-  let groups := rows.foldl (init := ({} : Std.HashMap (String × String) (Array String)))
-    fun groups (before, title, project, _) =>
-      groups.alter (before, title) fun found => some ((found.getD #[]).push project)
-  rows.map fun (before, title, project, address) =>
-    let projects := groups.getD (before, title) #[]
-    if projects.size < 2 then title else
-      let byProject := projects.toList.eraseDups.length == projects.size
-      s!"{title} [{if byProject then project else address}]"
+/-- Reserve every literal title before allocating suffixes. Only colliding rows need an
+identity. A row already named by the card keeps its title (identity `none`). -/
+private def distinctTitles (rows : Array α) (title : α → String)
+    (identity? : α → Option (String × String)) (caption : α → String := fun _ => "") :
+    Array String := Id.run do
+  if rows.size < 2 then return rows.map title
+  let mut groups : Std.TreeMap (String × String) (Array (Nat × α)) lexOrd.compare := {}
+  for row in rows, i in [:rows.size] do
+    groups := groups.alter (caption row, title row) fun group => some ((group.getD #[]).push (i, row))
+  let mut titles := rows.map title
+  let mut issued : Std.HashSet (String × String) := {}
+  for ((owner, base), group) in groups do
+    if group.size < 2 then continue
+    let pending := group.filterMap fun (i, row) => (identity? row).map (i, ·)
+    let projects := pending.map (·.2.1)
+    let taken := fun (used : Std.HashSet _) s => groups.contains (owner, s) || used.contains (owner, s)
+    let byProject := (Std.HashSet.ofArray projects).size == projects.size &&
+      projects.all fun project => !taken issued s!"{base} [{project}]"
+    for (i, project, address) in pending do
+      let stem := s!"{base} [{if byProject then project else address}]"
+      let mut candidate := stem
+      let mut ordinal := 1
+      while taken issued candidate do
+        ordinal := ordinal + 1
+        candidate := s!"{stem} {ordinal}"
+      issued := issued.insert (owner, candidate)
+      titles := titles.set! i candidate
+  return titles
 
-/-- The links about a node, each with its title there. A title is worked out from all of
-the node's links, finished or not, so that a link reads the same wherever its card names it.
-An end that only gives a review its content does not make the link about that end's node. -/
-private def Index.titledLinks (index : Index) (label : Name) :
-    Array (Frontier.RelationIncidence × String) :=
-  let rows := (index.linkedByNode.getD label #[]).filter fun row =>
-    isStated row && (Frontier.semanticKeys (row.source ++ row.target)).any (·.node == label)
-  rows.zip <| distinctTitles <| rows.map fun row =>
-    ("", relationTitle row, row.key.project.toString (escape := false), linkAddress row.key)
+/-- Name each relation over all semantic ends before filtering for either surface.
+The card and its open work share this lazy projection. Context ends supply evidence only. -/
+private def nameCardRelations (relations : Array Frontier.RelationIncidence) :
+    NameMap (Array CardRelation) := Id.run do
+  let mut byNode : NameMap (Array CardRelation) := {}
+  for row in relations do
+    -- Most implicit code policies need neither a card link nor a disambiguator.
+    let link : CardRelation := { row, title := relationTitle row, address := Thunk.mk fun _ => linkAddress row.key }
+    for node in Realizations.canonical ((Frontier.semanticKeys (row.source ++ row.target)).map (·.node)) do
+      byNode := byNode.insert node ((byNode.getD node #[]).push link)
+  let mut named := {}
+  for (node, links) in byNode do
+    let titles := distinctTitles links (·.title) fun link =>
+      some (link.row.key.project.toString (escape := false), link.address.get)
+    named := NameMap.insert named node (links.zipWith (fun link title => { link with title }) titles)
+  return named
+
+def Index.ofLookup (lookup : Frontier.Lookup) : Index := Id.run do
+  let data := lookup.records
+  let mut byNode : NameMap (Array Frontier.RealizationRow) := {}
+  for row in data.realizations do
+    byNode := byNode.insert row.key.node ((byNode.getD row.key.node #[]).push row)
+  let mut proofTargets : NameMap (Array Frontier.ProofRequest) := {}
+  for row in data.proofTargets do
+    if let .realization key := row.key.subject then
+      proofTargets := proofTargets.insert key.node ((proofTargets.getD key.node #[]).push row)
+  let mut slugs := {}
+  for (label, rows) in byNode do
+    slugs := NameMap.insert slugs label (Thunk.mk fun _ => nodeSlugs rows)
+  let index : Index := {
+    toLookup := lookup
+    realizationsByNode := byNode, slugs, proofTargets, linkedByNode := {}
+    cardRelations := Thunk.mk fun _ => nameCardRelations data.relations }
+  let mut linkedByNode : NameMap (Array Frontier.RelationIncidence) := {}
+  for link in data.relations do
+    unless index.hasLink link do continue
+    for node in Realizations.canonical ((link.source ++ link.target).map (·.realization.node)) do
+      linkedByNode := linkedByNode.insert node ((linkedByNode.getD node #[]).push link)
+  return { index with linkedByNode }
+
+def Index.ofRecords (data : Frontier.Records) : Index := ofLookup data.lookup
+
+/-- Live and offline consumers use the same projection. -/
+def Index.build (registry : Translations.Registry)
+    (specificationNames : Std.HashMap Realizations.RealizationKey (Array Name) := {}) : Index :=
+  ofRecords (Frontier.records registry specificationNames {}).1
 
 private def requirementTitle (requirement : Requirement) : String :=
   match requirement.kind with
@@ -799,7 +836,7 @@ def Index.openItem (index : Index) (item : Realizations.Assessment.Completion.Ou
       let keys := if required then row.allRequirements else #[]
       -- A relation can have two open judgments, so name the second one.
       let both := row.coverageResult.any (·.openReasons?.isSome) && row.correspondenceResult.any (·.openReasons?.isSome)
-      let title := linkTitles.getD key (relationTitle row)
+      let title := match linkTitles[key]? with | some t => t | none => relationTitle row
       make (if both then s!"{title}, {judgment}" else title) own (keys.map index.requirement)
   match item.request with
   | .subject (.realization key) =>
@@ -834,16 +871,19 @@ private def Index.identity (index : Index) (request : Request) : String × Strin
     | _ => address)
 
 open Realizations.Assessment.Completion in
-/-- Describe the requests of one list: a node's card, or without one a list that names
-the nodes. Titles leave out the project and the address, which rarely matter, so requests
-that would read the same add the first that tells them apart. A card's links are told apart
-already (`titledLinks`). -/
+/-- Keep the card's relation titles fixed. The summary has no card and names the
+nodes, so only requests with the same node caption need distinct titles there. -/
 def Index.openItems (index : Index) (items : Array Outstanding) (card? : Option Name) : Array OpenItem :=
-  let links := card?.elim #[] index.titledLinks
-  let linkTitles := Std.HashMap.ofList (links.map fun (row, title) => (row.key, title)).toList
+  let links := card?.elim #[] fun label => index.cardRelations.get.getD label #[]
+  let linkTitles := links.foldl (init := ({} : Std.HashMap Realizations.TranslationKey String))
+    fun titles link => titles.insert link.row.key link.title
   let rows := items.map (index.openItem · linkTitles)
-  let titles := distinctTitles <| rows.map fun row =>
-    (if card?.isNone then row.nodeCaption else "", row.title, index.identity row.request)
+  let titles := distinctTitles rows (·.title) (fun row =>
+    match row.request with
+    | .correspondence key | .coverage key | .subject (.translation key) =>
+      if linkTitles[key]? == some row.title then none else some (index.identity row.request)
+    | _ => some (index.identity row.request))
+    (fun row => if card?.isNone then row.nodeCaption else "")
   rows.zipWith (fun row title => { row with title }) titles
 
 /-! ## Links on a card
@@ -857,6 +897,8 @@ structure LinkClaim where
   interpretation : String
   assumptions : Array String := #[]
   standing : Validation.Standing
+  /-- Whose reviews the claim's standing is about. -/
+  reviewers : Array String := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson
 
 /-- One link, in readers' terms. -/
@@ -871,19 +913,59 @@ structure LinkItem where
   claims : Array LinkClaim := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson
 
-/-- The links on a node's card, unfinished ones first. A policy relation that only asks for
-code is not one of them: the mark and the open work report it. -/
+/-- Reviewers relevant to a link or claim standing. Read directly from `index.requirements`
+without constructing full `Requirement` projections, matching `Registry.standingFor`'s
+local review criteria. For stale reviews, attribute to the selected evidence's observed
+reviewer rather than the contract's expected reviewer (leaving neutral if unrecorded). -/
+private def Index.standingReviewers (index : Index) (standing : Validation.Standing)
+    (required : Array Realizations.RequirementKey) : Array String :=
+  let reviewers := required.filterMap fun key => do
+    let row ← index.requirements[key]?
+    let .review _ expectedReviewer := row.contract | none
+    match standing with
+    | .complete => some expectedReviewer
+    | .reviewOutOfDate =>
+      let stale ← selectedStaleReview? row
+      if stale.reviewer.isEmpty then none else some stale.reviewer
+    | .awaitingReview =>
+      if row.localStatus != .complete then some expectedReviewer else none
+    | _ => none
+  reviewers.toList.eraseDups.toArray
+
+private def linkOrderBucket : Validation.Standing → Nat
+  | .complete | .linked => 2
+  | .unassessed => 1
+  | _ => 0
+
+private def Index.linksForCard (index : Index) (rows : Array CardRelation) : Array LinkItem :=
+  let items := rows.filterMap fun ⟨row, title, address⟩ =>
+    if !isStated row then none else
+      let claims := row.claims.filterMap fun claim =>
+        if claim.interpretation.trimAscii.isEmpty && claim.assumptions.isEmpty then none else
+          some {
+            interpretation := claim.interpretation
+            assumptions := claim.assumptions
+            standing := claim.standing
+            reviewers := index.standingReviewers claim.standing claim.required
+          }
+      some {
+        address := address.get
+        title
+        standing := row.standing
+        reviewers := index.standingReviewers row.standing row.allRequirements
+        claims
+      }
+  #[0, 1, 2].flatMap fun bucket => items.filter (linkOrderBucket ·.standing == bucket)
+
+/-- The links on a node's card: open ones first, then unassessed, then complete. A policy
+relation that only asks for code is not one of them: the mark and the open work report it. -/
 def Index.cardLinks (index : Index) (label : Name) : Array LinkItem :=
-  let items := (index.titledLinks label).map fun (row, title) =>
-    let reviews := row.allRequirements.map index.requirement |>.filter (·.kind == "review")
-    let reviews := reviews.filter fun review => match row.standing with
-      | .complete => true
-      | .reviewOutOfDate => review.reviewOutOfDate
-      | _ => review.status != .complete
-    { address := linkAddress row.key, title, standing := row.standing
-      reviewers := (reviews.map (·.reviewer)).toList.eraseDups.toArray
-      claims := row.claims.filter (!·.interpretation.isEmpty) |>.map fun claim =>
-        { interpretation := claim.interpretation, assumptions := claim.assumptions, standing := claim.standing } }
-  items.filter (·.standing != .complete) ++ items.filter (·.standing == .complete)
+  index.linksForCard (index.cardRelations.get.getD label #[])
+
+/-- Visit the nonempty card lists without exposing the internal naming table. -/
+def Index.foldCardLinks (index : Index) (init : α) (visit : α → Name → Array LinkItem → α) : α :=
+  index.cardRelations.get.foldl (init := init) fun acc label rows =>
+    let links := index.linksForCard rows
+    if links.isEmpty then acc else visit acc label links
 
 end Informal.RealizationDisplay

@@ -14,6 +14,8 @@ open Verso.Genre
 open Verso.Genre.Manual
 open Informal
 
+run_cmd VisualInspection.CardLinks.stageCompleteMockReview
+
 #doc (Manual) "Visual Inspection" =>
 
 This Blueprint exists to be looked at. Each chapter isolates one part of the
