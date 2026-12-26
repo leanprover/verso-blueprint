@@ -219,18 +219,16 @@ Update or remove each row when the second implementation disappears (see
   when `SourceData.Registration` unifies producer provenance.
 - **Large-blueprint authoring & scaling gaps (FIR v2 empirical tracking, 152
   nodes / 615 decls on Lean `v4.37.1`):**
-  - Opt-in elaboration-time check (`verso.blueprint.strictRefs`) for missing
-    `(lean := "...")` references so renamed/moved declarations fail at chapter
-    elaboration rather than silently exiting 0.
+  - Flip existing `verso.blueprint.externalCode.strictResolve`
+    (`src/VersoBlueprint/Informal/ExternalCode/Data.lean:35`) from
+    `defValue := false` to `true` so missing `(lean := "...")` references fail
+    at chapter elaboration rather than silently exiting 0.
   - Prominent CLI SCC reporting and deduplicated `requirement-cycle` codes in
     `openRealizations` when coarse multi-decl grouping creates a node-level
     cycle that blocks proved downstream nodes.
-  - Store package-relative source paths in `.olean`s (resolved via
-    `LEAN_SRC_PATH` at site-build time) so Lake's shared artifact cache works
-    across checkouts without forcing full `Chapters/*.olean` deletion.
   - Deduplicate repeated subject/preview metadata in `blueprint-manifest.json`
     and large chapter HTML pages (FIR v2 measured 26.5 MiB manifest and 14 MiB
-    single-chapter HTML), and verify post-`#711`/`#729` capture latency and
+    single-chapter HTML), and verify post-`#729` capture latency and
     mixed-module warning behavior on FIR.
 - **Targeted regression expansion:** add direct tests for preview-key
   normalization/JSON roundtrips and broader Python harness unit coverage.
