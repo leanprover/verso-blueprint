@@ -237,8 +237,9 @@ def test_cards_show_their_links_and_open_work_explains_them(named_site, page: Pa
     expect(rocq).to_contain_text("List elements are positive")
     expect(card_link(page, "links_sort", "Correspondence prose").first).to_contain_text(
         "↻ review by AliceMock is out of date")
-    expect(card_link(page, "links_sort", "Correspondence rocqVerified").first).to_contain_text(
-        "✓ reviewed by CarolMock")
+    verified = card_link(page, "links_sort", "Correspondence rocqVerified").first
+    expect(verified).to_contain_text("✓ reviewed by CarolMock")
+    expect(verified.locator(".bp_card_link_standing")).to_have_count(1)
 
     expect(card_link(page, "links_sort", "Proves rocqProof (Rocq proof → Rocq statement)")).to_have_count(2)
 
@@ -253,6 +254,7 @@ def test_card_link_address_leads_to_the_link(named_site, browser, javascript: bo
     context = browser.new_context(java_script_enabled=javascript)
     try:
         page = context.new_page()
+        errors = record_runtime_errors(page) if javascript else []
         url = f"{named_site('visual_inspection')}/Card-Links/"
         page.goto(url)
         rocq = card_link(page, "links_sort", "Correspondence rocq (Rocq → Lean)").first
@@ -276,6 +278,8 @@ def test_card_link_address_leads_to_the_link(named_site, browser, javascript: bo
         expect(bare).to_be_in_viewport()
         if not javascript:
             expect(bare).to_be_focused()
+        if javascript:
+            assert_no_runtime_errors(errors)
     finally:
         context.close()
 

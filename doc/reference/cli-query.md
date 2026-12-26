@@ -168,7 +168,8 @@ import VersoBlueprint.PreviewManifest
 def primaryNodeTitle?
     (manifest : Informal.PreviewManifest.File)
     (label : String) : Option String :=
-  (manifest.findPrimaryQueryableEntry? label).map (·.title)
+  let index := manifest.index
+  (index.findNodeRow? label).bind index.canonicalTitle?
 
 def workQueueNextSteps
     (manifest : Informal.PreviewManifest.File) : Array (String × String) :=

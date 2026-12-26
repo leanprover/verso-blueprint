@@ -916,6 +916,7 @@ private def queryExamples : List (String × List String) := [
       previews := #[
         {
           key := "override_facet--statement", targetKind := .block, label := label "override_facet"
+          defaultPreview := true
           facet := .statement, kind := some .theorem, title := "Theorem 1", href := some "sect0001.html#stmt"
         },
         {
@@ -924,21 +925,22 @@ private def queryExamples : List (String × List String) := [
         },
         {
           key := "override_anchor--statement", targetKind := .block, label := label "override_anchor"
-          authoredLabel := "override_anchor"
           facet := .statement, kind := some .lemma, title := "Lemma 2", href := some "sect0002.html#stmt"
         },
         {
           key := "override_anchor--proof", targetKind := .block, label := label "override_anchor"
-          authoredLabel := "override_anchor"
+          defaultPreview := true
           facet := .proof, kind := some .lemma, title := "Proof of Lemma 2", href := some "sect0002.html#lemma_prf"
         },
         {
           key := "override_anchor_none--statement", targetKind := .block, label := label "override_anchor_none"
+          defaultPreview := true
           facet := .statement, kind := some .lemma, title := "Lemma 3", href := some "sect0002.html#should_not_leak"
         }
       ]
     }
     let graphModel := manifest.toGraphModel
+    let graphFacet? := graphModel.nodes.find? (·.label == label "override_facet")
     let graphAnchor? := graphModel.nodes.find? (·.label == label "override_anchor")
     let graphNoHref? := graphModel.nodes.find? (·.label == label "override_anchor_none")
     match executeQuery manifest ["labels"],
@@ -951,10 +953,11 @@ private def queryExamples : List (String × List String) := [
           executeQuery manifest ["work-queue"],
           executeQuery manifest ["prose-backlog"],
           executeQuery manifest ["prose-backlog", "--full"],
-          executeQuery manifest ["search", "Anchor Title"] with
+          executeQuery manifest ["search", "Anchor Title"],
+          executeQuery manifest ["search", "Lemma 2"] with
     | .ok labelsJson, .ok facetNode, .ok anchorNode, .ok anchorCompact,
       .ok anchorFrontier, .ok anchorFrontierFull, .ok noHrefFrontier,
-      .ok workQueueJson, .ok backlogJson, .ok backlogFullJson, .ok searchJson =>
+      .ok workQueueJson, .ok backlogJson, .ok backlogFullJson, .ok searchJson, .ok staleSearchJson =>
         let rows := (jsonArrayField? labelsJson "labels").getD #[]
         let findRow (name : String) := rows.find? (fun j => jsonStringField? j "label" == some name)
         let facetRow? := findRow "override_facet"
@@ -968,6 +971,7 @@ private def queryExamples : List (String × List String) := [
         let backlogFullRows := (jsonArrayField? backlogFullJson "entries").getD #[]
         let backlogFullFacet? := backlogFullRows.find? (fun j => jsonStringField? j "label" == some "override_facet")
         let searchRows := (jsonArrayField? searchJson "labels").getD #[]
+        let staleSearchRows := (jsonArrayField? staleSearchJson "labels").getD #[]
         let anchorProof? := jsonField? anchorNode "proof"
         let frontierTarget? := jsonField? anchorFrontier "target"
         let frontierFullTarget? := jsonField? anchorFrontierFull "target"
@@ -1003,9 +1007,17 @@ private def queryExamples : List (String × List String) := [
           backlogFacet?.any (fun j => jsonStringField? j "href" == some "sect0001.html#prf") &&
           backlogFullFacet?.any (fun j => jsonStringField? j "href" == some "sect0001.html#prf") &&
           searchRows.any (fun j => jsonStringField? j "label" == some "override_anchor") &&
-          graphAnchor?.any (fun n => n.title == "Anchor Title" && n.href == some "sect0002.html#custom_anchor") &&
-          graphNoHref?.any (fun n => n.title == "Anchor Without Href" && n.href.isNone)
-    | _, _, _, _, _, _, _, _, _, _, _ => false
+          staleSearchRows.isEmpty &&
+          graphFacet?.any (fun n =>
+            n.title == "Theorem 1" && n.href == some "sect0001.html#prf" &&
+            n.previewKey.map (·.value) == some "override_facet--statement") &&
+          graphAnchor?.any (fun n =>
+            n.title == "Anchor Title" && n.href == some "sect0002.html#custom_anchor" &&
+            n.previewKey.map (·.value) == some "override_anchor--proof") &&
+          graphNoHref?.any (fun n =>
+            n.title == "Anchor Without Href" && n.href.isNone &&
+            n.previewKey.map (·.value) == some "override_anchor_none--statement")
+    | _, _, _, _, _, _, _, _, _, _, _, _ => false
 
 /-- info: true -/
 #guard_msgs in
@@ -2542,7 +2554,9 @@ open Informal.Realizations Informal.Translations
     let (_, frontier, _) := (Assessment.Snapshot.ofRegistry r).completionWithFrontier
     let manifest : ManifestFile := { nodes := #[row], frontier }
 
-    let compact := VersoBlueprint.Vbp.Internal.nodeCompactJson manifest.index row occurrence none
+    let some resolved := VersoBlueprint.Vbp.Internal.resolveNode? manifest.index row
+      | throw <| IO.userError "expected resolved row for compact node test"
+    let compact := VersoBlueprint.Vbp.Internal.nodeCompactJson manifest.index resolved
     let correspondence := jsonField? compact "status" >>= (jsonField? · "proseCorrespondence")
     expect "Only semantic prose with an explicit contract counts as verified correspondence"
       (let correspondenceCount := if verified then 1 else 0
@@ -2562,7 +2576,9 @@ open Informal.Realizations Informal.Translations
   }
   let (_, frontier, _) := (Assessment.Snapshot.ofRegistry editedRegistry).completionWithFrontier
   let editedManifest : ManifestFile := { nodes := #[editedRow], frontier }
-  let editedCompact := VersoBlueprint.Vbp.Internal.nodeCompactJson editedManifest.index editedRow editedOccurrence none
+  let some editedResolved := VersoBlueprint.Vbp.Internal.resolveNode? editedManifest.index editedRow
+    | throw <| IO.userError "expected resolved edited row for compact node test"
+  let editedCompact := VersoBlueprint.Vbp.Internal.nodeCompactJson editedManifest.index editedResolved
 
   let editedCorrespondence := jsonField? editedCompact "status" >>= (jsonField? · "proseCorrespondence")
   expect "Edited prose drops verified correspondence on a relation-owned review"

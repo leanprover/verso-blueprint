@@ -1347,36 +1347,52 @@ private def File.traversalRanks (file : File) : Std.HashMap Name Nat := Id.run d
   for (label, _) in outside do ranks := ranks.insert label ranks.size
   return ranks
 
-private def Index.facetHref? (index : Index) (label : Name) (facet : PreviewCache.Facet) :
-    Option String :=
+private def Index.facetEntry? (index : Index) (label : Name) (facet : PreviewCache.Facet) :
+    Option Entry :=
   (index.findEntry? (PreviewCache.key label facet))
     |>.filter (fun e => e.label == label && e.facet == facet)
-    |>.bind (·.href)
+
+private def canonicalTitleOf (row : NodeRow) (occurrence : NodeOccurrenceMetadata) : String :=
+  match row.reference? with
+  | some (.anchor title _) => title
+  | _ => occurrence.title
 
 /-- Canonical display title and relative page URL for a node row given its
 already-resolved occurrence metadata, respecting any ordinary-reference override
 (`row.reference?`). -/
 def Index.canonicalReferenceOf (index : Index) (row : NodeRow)
     (occurrence : NodeOccurrenceMetadata) : String × Option String :=
-  match row.reference? with
-  | none => (occurrence.title, occurrence.href)
-  | some (.anchor title href) => (title, href)
-  | some (.facet facet) => (occurrence.title, index.facetHref? row.label facet)
+  let title := canonicalTitleOf row occurrence
+  let href := match row.reference? with
+    | none => occurrence.href
+    | some (.anchor _ href) => href
+    | some (.facet facet) => (index.facetEntry? row.label facet).bind (·.href)
+  (title, href)
+
+/-- Canonical display title and relative page URL for a node row, respecting any
+ordinary-reference override (`row.reference?`). -/
+def Index.canonicalReference? (index : Index) (row : NodeRow) : Option (String × Option String) :=
+  match index.nodeMetadata? row with
+  | some occurrence => some (index.canonicalReferenceOf row occurrence)
+  | none =>
+    match row.reference? with
+    | some (.anchor title href) => some (title, href)
+    | _ => none
 
 /-- Canonical display title for this node row, respecting any
 ordinary-reference override (`row.reference?`). -/
 def Index.canonicalTitle? (index : Index) (row : NodeRow) : Option String :=
-  match row.reference? with
-  | some (.anchor title _) => some title
-  | _ => (index.nodeMetadata? row).map (·.title)
+  (index.canonicalReference? row).map (·.1)
 
 /-- Canonical relative page URL for this node row, respecting any
 ordinary-reference override (`row.reference?`). -/
 def Index.canonicalHref? (index : Index) (row : NodeRow) : Option String :=
-  match row.reference? with
-  | none => (index.nodeMetadata? row).bind (·.href)
-  | some (.anchor _ href) => href
-  | some (.facet facet) => index.facetHref? row.label facet
+  match index.canonicalReference? row with
+  | some (_, href) => href
+  | none =>
+    match row.reference? with
+    | some (.facet facet) => (index.facetEntry? row.label facet).bind (·.href)
+    | _ => none
 
 private def Index.destination (index : Index) (row : NodeRow)
     (occurrence : NodeOccurrenceMetadata) (popup? : Option Entry) : RelatedEntry :=
@@ -1441,18 +1457,18 @@ def File.mapNodeDependencies (file : File)
   file.index.projectDependencies project
 
 /--
-Derive the project-wide semantic `GraphModel` directly from manifest nodes,
-groups, and default-visible `frontier.uses` edges. Edges follow the live
+Derive the project-wide semantic `GraphModel` directly from an indexed manifest's
+nodes, groups, and default-visible `frontier.uses` edges. Edges follow the live
 `AuthoredUse.graphRef?` rule over the authored target.
 
 This projection is independent of rendered `{blueprint_graph}` blocks, so
 consumers such as the editor Infoview widget and CLI tooling can reconstruct
 the full project graph even when a Blueprint has zero or multiple graph blocks.
 -/
-def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
+def Index.toGraphModel (index : Index) : Informal.Graph.GraphModel := Id.run do
+  let file := index.file
   let stageMap := file.frontier.actionableStageMap
   let defaultEntries := file.defaultEntries
-  let index := file.index
   let (nodes, unknownTargets) := index.mapNodeUses fun row nodeMeta? statementUses proofUses =>
     let default? := defaultEntries[row.label]?
     let (refTitle?, refHref?) := match nodeMeta? with
@@ -1475,6 +1491,9 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
   let unknownNodes := unknownTargets.map fun label =>
     Informal.Graph.NodeData.ofMetadata label (labelString label) (warnings := { unknownRef := true })
   return ({ nodes := nodes ++ unknownNodes, groupMetadata := file.groups } : Informal.Graph.GraphModel).canonicalize
+
+def File.toGraphModel (file : File) : Informal.Graph.GraphModel :=
+  file.index.toGraphModel
 
 /--
 Indexes over the generated preview data used to decide whether a serialized
@@ -1725,15 +1744,13 @@ def NodeOccurrenceMetadata.hasTriageMetadata (node : NodeOccurrenceMetadata) : B
 private def containsSearchText (text value : String) : Bool :=
   value.toLower.contains text
 
-/-- Case-insensitive text search over a node's user-facing fields (including its
+/-- Case-insensitive text search over a node's user-facing fields (using its
 canonical display title) and its group title. -/
 def Index.nodeMatchesText (index : Index) (row : NodeRow) (entry : NodeOccurrenceMetadata)
     (query : String) : Bool :=
   let text := query.toLower
-  let (canonicalTitle, _) := index.canonicalReferenceOf row entry
   containsSearchText text entry.authoredLabel ||
-    containsSearchText text canonicalTitle ||
-    containsSearchText text entry.title ||
+    containsSearchText text (canonicalTitleOf row entry) ||
     (index.parentTitle? entry).any (containsSearchText text) ||
     entry.tags.any (containsSearchText text) ||
     entry.ownerDisplayName.any (containsSearchText text)
@@ -1823,9 +1840,8 @@ private def File.validateNodes (file : File) : Except String Unit := do
         throw s!"incorrect bodyless metadata for Blueprint node {row.label}"
     | _, _ => throw s!"expected either a primary resource or bodyless metadata for Blueprint node {row.label}"
     if let some (.facet facet) := row.reference? then
-      let key := PreviewCache.key row.label facet
-      unless (index.findEntry? key).any (fun e => e.label == row.label && e.facet == facet) do
-        throw s!"missing ordinary reference facet {key}"
+      unless (index.facetEntry? row.label facet).isSome do
+        throw s!"missing ordinary reference facet {PreviewCache.key row.label facet}"
     if let some assessment := row.assessment then
       if assessment.axiomLike && !assessment.hasNative then
         throw s!"prose-only node {row.label} cannot set axiomLike"

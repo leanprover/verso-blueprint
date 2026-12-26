@@ -485,8 +485,11 @@ private def diagnosticReasons (d : Frontier.Issue) : Array Reason := Id.run do
 private def reasons (diagnostics : Array Frontier.Issue) : Array Reason :=
   diagnostics.flatMap diagnosticReasons
 
+private def selectedStaleReview? (row : Frontier.RequirementRow) : Option Frontier.EvidenceRow :=
+  row.evidence.find? fun e => e.selected && e.mismatch == Realizations.DiagnosticCode.staleContent
+
 private def reviewIsOutOfDate (row : Frontier.RequirementRow) : Bool :=
-  row.evidence.any fun e => e.selected && e.mismatch == Realizations.DiagnosticCode.staleContent
+  (selectedStaleReview? row).isSome
 
 private def Index.requirement (index : Index) (key : Realizations.RequirementKey) : Requirement :=
   let ref := index.ref key
@@ -730,29 +733,43 @@ private structure TitledRow where
 
 /-- The titles of one list, given with the text shown before each and its identity (a
 project and an address). Those that would read the same add the first part of the identity
-that tells them apart. -/
-private def distinctTitles (rows : Array TitledRow) : Array String :=
-  let groups := rows.foldl (init := ({} : Std.HashMap (String × String) (Array String)))
-    fun groups row =>
-      groups.alter (row.before, row.title) fun found => some ((found.getD #[]).push row.project)
-  rows.map fun row =>
+that tells them apart without colliding with any other row's title in the same list. -/
+private def distinctTitles (rows : Array TitledRow) : Array String := Id.run do
+  let mut groups : Std.HashMap (String × String) (Array String) := {}
+  let mut occupied : Std.HashSet (String × String) := {}
+  for row in rows do
+    groups := groups.alter (row.before, row.title) fun found => some ((found.getD #[]).push row.project)
+    occupied := occupied.insert (row.before, row.title)
+  let mut candidates : Array String := Array.mkEmpty rows.size
+  for row in rows do
     let projects := groups.getD (row.before, row.title) #[]
-    if projects.size < 2 then row.title else
-      let byProject := projects.toList.eraseDups.length == projects.size
-      s!"{row.title} [{if byProject then row.project else row.address}]"
+    if projects.size < 2 then
+      candidates := candidates.push row.title
+    else
+      let byProject := projects.toList.eraseDups.length == projects.size &&
+        projects.all fun proj => !occupied.contains (row.before, s!"{row.title} [{proj}]")
+      candidates := candidates.push s!"{row.title} [{if byProject then row.project else row.address}]"
+  let mut finalCounts : Std.HashMap (String × String) Nat := {}
+  for row in rows, cand in candidates do
+    finalCounts := finalCounts.alter (row.before, cand) fun n => some (n.getD 0 + 1)
+  return rows.zipWith (fun row cand =>
+    if finalCounts.getD (row.before, cand) 0 < 2 then cand
+    else s!"{row.title} [{row.project}:{row.address}]") candidates
 
 /-- All relations about a node (stated or policy-only, finished or not), each with its
-title there. Working out titles over every semantic-incident relation keeps a card's
-links and its open work in exact agreement even when an unstated policy shares a title
-with a stated one. An end that only gives a review its content does not make the relation
-about that end's node. -/
+disambiguated title and stable link address there. Working out titles over every
+semantic-incident relation keeps a card's links and its open work in exact agreement even
+when an unstated policy shares a title with a stated one. An end that only gives a review
+its content does not make the relation about that end's node. -/
 private def Index.titledRelations (index : Index) (label : Name) :
-    Array (Frontier.RelationIncidence × String) :=
+    Array (Frontier.RelationIncidence × String × String) :=
   let rows := index.semanticRelationsByNode.getD label #[]
-  rows.zip <| distinctTitles <| rows.map fun row =>
+  let addresses := rows.map fun row => linkAddress row.key
+  let titles := distinctTitles <| rows.zipWith (fun row address =>
     { title := relationTitle row
       project := row.key.project.toString (escape := false)
-      address := linkAddress row.key }
+      address }) addresses
+  rows.zip (titles.zip addresses)
 
 private def requirementTitle (requirement : Requirement) : String :=
   match requirement.kind with
@@ -858,7 +875,7 @@ that would read the same add the first that tells them apart. A card's relations
 apart already (`titledRelations`). -/
 def Index.openItems (index : Index) (items : Array Outstanding) (card? : Option Name) : Array OpenItem :=
   let links := card?.elim #[] index.titledRelations
-  let linkTitles := Std.HashMap.ofList (links.map fun (row, title) => (row.key, title)).toList
+  let linkTitles := Std.HashMap.ofList (links.map fun (row, title, _) => (row.key, title)).toList
   let rows := items.map (index.openItem · linkTitles)
   let titles := distinctTitles <| rows.map fun row =>
     let (project, address) := index.identity row.request
@@ -895,18 +912,21 @@ deriving Inhabited, Repr, BEq, ToJson, FromJson
 
 /-- Reviewers relevant to a link or claim standing. Read directly from `index.requirements`
 without constructing full `Requirement` projections, matching `Registry.standingFor`'s
-local review criteria. -/
+local review criteria. For stale reviews, attribute to the selected evidence's observed
+reviewer rather than the contract's expected reviewer (leaving neutral if unrecorded). -/
 private def Index.standingReviewers (index : Index) (standing : Validation.Standing)
     (required : Array Realizations.RequirementKey) : Array String :=
   let reviewers := required.filterMap fun key => do
     let row ← index.requirements[key]?
-    let .review _ reviewer := row.contract | none
-    let keep : Bool := match standing with
-      | .complete => true
-      | .reviewOutOfDate => reviewIsOutOfDate row
-      | .awaitingReview => row.localStatus != .complete
-      | _ => false
-    if keep then some reviewer else none
+    let .review _ expectedReviewer := row.contract | none
+    match standing with
+    | .complete => some expectedReviewer
+    | .reviewOutOfDate =>
+      let stale ← selectedStaleReview? row
+      if stale.reviewer.isEmpty then none else some stale.reviewer
+    | .awaitingReview =>
+      if row.localStatus != .complete then some expectedReviewer else none
+    | _ => none
   reviewers.toList.eraseDups.toArray
 
 private def linkOrderBucket : Validation.Standing → Nat
@@ -917,7 +937,8 @@ private def linkOrderBucket : Validation.Standing → Nat
 /-- The links on a node's card: open ones first, then unassessed, then complete. A policy
 relation that only asks for code is not one of them: the mark and the open work report it. -/
 def Index.cardLinks (index : Index) (label : Name) : Array LinkItem :=
-  let items := (index.titledRelations label).filterMap fun (row, title) =>
+  if !(index.semanticRelationsByNode.getD label #[]).any isStated then #[] else
+  let items := (index.titledRelations label).filterMap fun (row, title, address) =>
     if !isStated row then none else
       let claims := row.claims.filterMap fun claim =>
         if claim.interpretation.trimAscii.isEmpty && claim.assumptions.isEmpty then none else
@@ -928,7 +949,7 @@ def Index.cardLinks (index : Index) (label : Name) : Array LinkItem :=
             reviewers := index.standingReviewers claim.standing claim.required
           }
       some {
-        address := linkAddress row.key
+        address
         title
         standing := row.standing
         reviewers := index.standingReviewers row.standing row.allRequirements

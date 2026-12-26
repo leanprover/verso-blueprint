@@ -46,6 +46,9 @@ Two of its links have names that read the same.
 :::definition "Context"
 A node that only gives a review its content.
 :::
+:::definition "WrongStale" (lean := "Value")
+A node whose selected stale review was submitted by someone other than the expected reviewer.
+:::
 :::::::
 
 private def prose (node : Name) : RealizationKey := ⟨node, `Probe, `verso, `statement⟩
@@ -68,7 +71,8 @@ run_cmd liftCoreM do
     (`across, ends (prose `Linked) (prose `Other)),
     (finishedTwin, ends (prose `Twins) (code `Twins)),
     (openTwin, ends (prose `Twins) (code `Twins)),
-    (`holds, ends ⟨`Judged, `Probe, `lean, `proof⟩ (code `Judged))]
+    (`holds, ends ⟨`Judged, `Probe, `lean, `proof⟩ (code `Judged)),
+    (`wrongStale, ends (prose `WrongStale) (code `WrongStale))]
   Authoring.stage `links {
     translations := links.map fun (name, source, target) =>
       { key := link name, kind := .correspondence, source, target }
@@ -81,14 +85,16 @@ run_cmd liftCoreM do
       { key := claim `across, required := #[reviewOf `across, second]
         interpretation := "One generalizes the other." },
       { key := claim finishedTwin, required := #[reviewOf finishedTwin], interpretation := "They agree." },
-      { key := claim openTwin, required := #[reviewOf openTwin], interpretation := "They agree." }]
+      { key := claim openTwin, required := #[reviewOf openTwin], interpretation := "They agree." },
+      { key := claim `wrongStale, required := #[reviewOf `wrongStale], interpretation := "Stale by another reviewer." }]
     requirements := #[
       { key := reviewOf `approved, expected := .review `fidelity `Alice },
       { key := reviewOf `pending, expected := .review `fidelity `Bob },
       { key := reviewOf `across, expected := .review `fidelity `Dana },
       { key := reviewOf finishedTwin, expected := .review `fidelity `Alice },
       { key := reviewOf openTwin, expected := .review `fidelity `Alice },
-      { key := second, expected := .review `fidelity `Erin }] }
+      { key := second, expected := .review `fidelity `Erin },
+      { key := reviewOf `wrongStale, expected := .review `fidelity `Dana }] }
 
 run_cmd liftTermElabM do
   let .ok snapshot ← Assessment.run | throwError "No review subjects"
@@ -100,10 +106,13 @@ run_cmd liftTermElabM do
                  { id := `twin, requirement := reviewOf finishedTwin, binding := twinBinding
                    observation := { criterion := `fidelity, reviewer := `Alice, outcome := .passed } },
                  { id := `old, requirement := reviewOf `across, binding := "recorded for other content"
-                   observation := { criterion := `fidelity, reviewer := `Dana, outcome := .passed } }]
+                   observation := { criterion := `fidelity, reviewer := `Dana, outcome := .passed } },
+                 { id := `oldWrong, requirement := reviewOf `wrongStale, binding := "recorded for other content"
+                   observation := { criterion := `fidelity, reviewer := `Zoe, outcome := .passed } }]
     reviewSelections := #[{ requirement := reviewOf `approved, judgment := some `approval },
       { requirement := reviewOf finishedTwin, judgment := some `twin },
-      { requirement := reviewOf `across, judgment := some `old }] }
+      { requirement := reviewOf `across, judgment := some `old },
+      { requirement := reviewOf `wrongStale, judgment := some `oldWrong }] }
 
 run_cmd liftTermElabM do
   let .ok snapshot ← Assessment.run | throwError "Could not assess the document"
@@ -140,6 +149,15 @@ run_cmd liftTermElabM do
   ensure (across.map (fun l => (l.standing, l.reviewers)) == #[(.reviewOutOfDate, #["Dana"])])
     s!"Only Dana's review is out of date: {repr across}"
 
+  -- A stale review recorded by Zoe on a contract expecting Dana must attribute to Zoe, not Dana.
+  let wrongStale := index.cardLinks `WrongStale
+  ensure (wrongStale.map (fun l => (l.standing, l.reviewers, l.claims.map (·.reviewers))) ==
+      #[(.reviewOutOfDate, #["Zoe"], #[#["Zoe"]])])
+    s!"Stale review must be attributed to observed reviewer Zoe: {repr wrongStale}"
+  ensure ((htmlOf `WrongStale).contains "review by Zoe is out of date" &&
+      !(htmlOf `WrongStale).contains "Dana")
+    s!"Wrong reviewer in stale HTML: {htmlOf `WrongStale}"
+
   -- The list of open work names each of them the same way.
   let workOf (label : Name) :=
     (index.openItems ((Assessment.Completion.outstandingByNode frontier).getD label #[]) label).map (·.title)
@@ -167,6 +185,9 @@ run_cmd liftTermElabM do
       "The prose says what the code says.",
       "They agree when x &lt; 3 &amp; y &gt; 4.", "Both use natural numbers."] do
     ensure (html.contains text) s!"Missing {text}: {html}"
+  -- A single-claim link whose claim matches its link standing/reviewers must not duplicate standing.
+  ensure ((html.splitOn "reviewed by Alice").length == 2)
+    s!"Single matching claim must not repeat standing: {html}"
   -- Quotation marks belong to attributes only.
   let visible := (html.splitOn "<").map fun piece => "".intercalate ((piece.splitOn ">").drop 1)
   ensure (visible.all (!·.contains "\"")) s!"Stray quotation marks: {visible}"
@@ -201,15 +222,23 @@ run_cmd liftTermElabM do
   let staleKey : TranslationKey := .authored `ProjA `stalePair
   let rStale1 : RequirementKey := .named (.translation staleKey) `s1
   let rStale2 : RequirementKey := .named (.translation staleKey) `s2
-  let staleEvidence : Frontier.EvidenceRow := {
-    kind := "review", outcome := "passed", current := false,
+  let staleEvidence (reviewer : String) : Frontier.EvidenceRow := {
+    kind := "review", outcome := "passed", reviewer, current := false,
     selected := true, mismatch := Realizations.DiagnosticCode.staleContent }
+  -- Three relations whose `[ProjA]` disambiguation would collide with a literal base title `Other [ProjA]`.
+  let colDst : RealizationKey := ⟨`Other, `ProjA, `verso, `statement⟩
+  let colLitDst : RealizationKey := ⟨Name.mkSimple "Other [ProjA]", `ProjC, `verso, `statement⟩
+  let colKeyA : TranslationKey := .authored `ProjA `col
+  let colKeyB : TranslationKey := .authored `ProjB `col
+  let colKeyC : TranslationKey := .authored `ProjC `col
   let records : Frontier.Records := {
     realizations := #[
       { key := srcA, project := "ProjA", standing := .unassessed },
       { key := tgtA, project := "ProjA", standing := .unfinished, required := #[blockerReq] },
       { key := srcB, project := "ProjB", standing := .unassessed },
-      { key := tgtB, project := "ProjB", planned := true, standing := .missing }]
+      { key := tgtB, project := "ProjB", planned := true, standing := .missing },
+      { key := colDst, project := "ProjA", standing := .unassessed },
+      { key := colLitDst, project := "ProjC", standing := .unassessed }]
     requirements := #[
       { key := blockerReq, prerequisites := #[], status := .pending, localStatus := .pending, contract := .proofTarget },
       { key := reqA, prerequisites := #[], status := .pending, localStatus := .pending,
@@ -224,9 +253,9 @@ run_cmd liftTermElabM do
       { key := rLinkOpen, prerequisites := #[], status := .pending, localStatus := .pending,
         contract := .review "fidelity" "Erin" },
       { key := rStale1, prerequisites := #[], status := .pending, localStatus := .pending,
-        contract := .review "fidelity" "Fay", evidence := #[staleEvidence] },
+        contract := .review "fidelity" "Fay", evidence := #[staleEvidence "Fay"] },
       { key := rStale2, prerequisites := #[], status := .pending, localStatus := .pending,
-        contract := .review "fidelity" "Gus", evidence := #[staleEvidence] }]
+        contract := .review "fidelity" "Gus", evidence := #[staleEvidence "Gus"] }]
     relations := #[
       { spec := .policy obA #[`statement],
         standing := .awaitingReview, required := #[reqA],
@@ -245,31 +274,52 @@ run_cmd liftTermElabM do
       { spec := .authored `ProjA `mismatch .correspondence #[⟨srcA, .semantic⟩] #[⟨tgtA, .semantic⟩] none,
         standing := .awaitingReview, required := #[rLinkOpen],
         claims := #[{ name := `only, interpretation := "Claim already reviewed.", standing := .complete, required := #[rClaimOk] }] },
-      -- Two stale reviews -> plural wording; assumptions-only claim preserved.
+      -- Two stale reviews -> plural wording; assumptions-only claim preserved without `<p></p>`.
       { spec := .authored `ProjA `stalePair .correspondence #[⟨srcA, .semantic⟩] #[⟨tgtA, .semantic⟩] none,
         standing := .reviewOutOfDate, required := #[rStale1, rStale2],
-        claims := #[{ name := `assumpOnly, interpretation := "", assumptions := #["Only an assumption."], standing := .reviewOutOfDate }] }]
+        claims := #[{ name := `assumpOnly, interpretation := "", assumptions := #["Only an assumption."],
+                      standing := .reviewOutOfDate, required := #[rStale1, rStale2] }] },
+      -- Suffix-collision test: `colKeyA` & `colKeyB` share base title while `colKeyC`'s base title is literally `... [ProjA]`.
+      { spec := .authored `ProjA `col .correspondence #[⟨srcA, .semantic⟩] #[⟨colDst, .semantic⟩] none,
+        standing := .awaitingReview, required := #[rBob] },
+      { spec := .authored `ProjB `col .correspondence #[⟨srcB, .semantic⟩] #[⟨colDst, .semantic⟩] none,
+        standing := .awaitingReview, required := #[rBob] },
+      { spec := .authored `ProjC `col .correspondence #[⟨srcA, .semantic⟩] #[⟨colLitDst, .semantic⟩] none,
+        standing := .awaitingReview, required := #[rBob] }]
   }
   let index := RealizationDisplay.Index.ofRecords records
   let cards := index.cardLinks n
   let openItems := index.openItems #[
     { request := .correspondence obA.key, result := { status := .pending }, relation? := records.relations[0]? },
-    { request := .coverage obB.key, result := { status := .blocked }, relation? := records.relations[1]? }] n
+    { request := .coverage obB.key, result := { status := .blocked }, relation? := records.relations[1]? },
+    { request := .correspondence colKeyA, result := { status := .pending }, relation? := records.relations[5]? },
+    { request := .correspondence colKeyB, result := { status := .pending }, relation? := records.relations[6]? },
+    { request := .correspondence colKeyC, result := { status := .pending }, relation? := records.relations[7]? }] n
   -- 1. Stated + unstated policy title disambiguation agrees between cardLinks and openItems.
   let statedCard? := cards.find? (·.address == RealizationDisplay.linkAddress obA.key)
   let statedWork? := openItems.find? (·.request == .correspondence obA.key)
+  let unstatedWork? := openItems.find? (·.request == .coverage obB.key)
   ensure (statedCard?.map (·.title) == some "Formalization (Lean statement) [ProjA]" &&
-      statedWork?.map (·.title) == some "Formalization (Lean statement) [ProjA]")
-    s!"Stated policy title must match open work despite unstated peer: card={repr statedCard?}, work={repr statedWork?}"
-  -- 2. Blocked-but-locally-complete Alice is NOT blamed in awaitingReview; waiting claim stores no reviewers.
+      statedWork?.map (·.title) == some "Formalization (Lean statement) [ProjA]" &&
+      unstatedWork?.map (·.title) == some "Formalization (Lean statement) [ProjB]")
+    s!"Stated/unstated policy titles must match open work: card={repr statedCard?}, work={repr statedWork?}"
+  -- 2. Suffixed titles cannot collide with another row's base title; cards and open work stay unique and identical.
+  let colCardTitles := #[colKeyA, colKeyB, colKeyC].filterMap fun k =>
+    (cards.find? (·.address == RealizationDisplay.linkAddress k)).map (·.title)
+  let colWorkTitles := #[colKeyA, colKeyB, colKeyC].filterMap fun k =>
+    (openItems.find? (·.request == .correspondence k)).map (·.title)
+  ensure (colCardTitles.size == 3 && colCardTitles.toList.eraseDups.length == 3 && colCardTitles == colWorkTitles)
+    s!"Colliding suffixed titles must stay unique and agree with open work: cards={repr colCardTitles}, work={repr colWorkTitles}"
+  -- 3. Blocked-but-locally-complete Alice is NOT blamed in awaitingReview; waiting claim stores no reviewers.
   let some multi := cards.find? (·.address == RealizationDisplay.linkAddress multiKey)
     | throwError "Missing multi-claim link"
   ensure (multi.reviewers == #["Bob"]) s!"Alice already approved locally; expected only Bob: {repr multi}"
   ensure (multi.claims.map (fun c => (c.standing, c.reviewers)) ==
       #[(.waiting, #[]), (.awaitingReview, #["Bob"])])
     s!"Per-claim reviewers must match claim standings: {repr multi.claims}"
-  -- 3. Single-claim mismatch renders its own standing; assumptions-only claim is preserved; plural stale wording.
+  -- 4. Single-claim mismatch renders its own standing; assumptions-only claim emits no `<p></p>`; plural stale wording.
   let html := ({ items := cards, card := "edge" } : CardLinks.CardList).render.render
+  ensure (!html.contains "<p></p>") s!"Assumptions-only claim must not emit empty paragraph: {html}"
   for text in [
       "Claim already reviewed.",
       "reviewed by Alice",

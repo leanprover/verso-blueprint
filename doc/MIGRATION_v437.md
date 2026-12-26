@@ -215,7 +215,7 @@ reviews under `vbp-binding-sha256-v6`. Realization keys are 4-tuples
 | Link name as identity (`requirement.ref.subject`) | The link's `address` (12 hex digits of its typed key's SHA-256). Its display name is in `ref.link`. Generation rejects a site where two links share an address. |
 | Link names in `checkedThrough` and `through`; `name` in `why-not-complete` explanations | Link addresses, to look up in the node's `links`; `subject`, a realization's slug or a link's address, with a link's display name in `link` |
 | `VersoBlueprint.DeclSnippet.contentRevisionHex` / `PreviewBody.PackedChunk` | `VersoBlueprint.contentRevisionHex` / `VersoBlueprint.PackedChunk` |
-| `entry.parentTitle` / `node.parentTitle` / `node.matchesText` | `index.parentTitle? node` / `index.nodeMatchesText node query` (group title stored only in `file.groups`) |
+| `entry.parentTitle` / `node.parentTitle` / `node.matchesText` | `index.parentTitle? node` / `index.nodeMatchesText row node query` (group title stored only in `file.groups`) |
 | `HtmlCache.File.findHtml?` / `LeanCodePreview.renderWithState` | `Graft.RenderContext.ofDataDirectory` or `ofFiles`, then `bodyHtml?` and `codeHtmlEntries` |
 | `PreviewArtifactIndex.hasCacheKey` / `ofPersistedFiles` | `PreviewArtifactIndex.resolves` / `PreviewArtifactIndex.ofArtifacts manifest htmlCache` |
 | `ExternalDeclRenderedHtml` / `EmittedDeclChunk.locate?` | `Informal.DeclSnippet.renderDeclSnippetHtmlWithHovers` / `DeclSnippet.Lookup.ofChunks` + `lookup.resolve?` |

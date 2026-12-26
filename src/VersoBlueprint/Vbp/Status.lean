@@ -194,8 +194,10 @@ def compactAssessmentJson (display : Informal.RealizationDisplay.Node) (row : No
     (omitCompletedLinks : Bool := false) : Json :=
   Json.mkObj (assessmentFields display row stage (omitCompletedLinks := omitCompletedLinks))
 
-def nodeCompactJson (index : ManifestIndex) (row : NodeRow)
-    (node : NodeOccurrenceMetadata) (entry : Option Entry) : Json := Id.run do
+def nodeCompactJson (index : ManifestIndex) (resolved : ResolvedNode) : Json := Id.run do
+  let row := resolved.row
+  let node := resolved.node
+  let entry := resolved.entry
   let manifest := index.file
   let panels := index.panels row.label
   let labelStr := Informal.PreviewManifest.labelString row.label
@@ -215,7 +217,7 @@ def nodeCompactJson (index : ManifestIndex) (row : NodeRow)
     if edge.defaultVisible && edge.authoredSelector.node == row.label && !seenUsedBy.contains edge.source.node then
       seenUsedBy := seenUsedBy.insert edge.source.node
       usedByLabels := usedByLabels.push (nameJson edge.source.node)
-  return responseJson <| nodeSummaryFields index row node entry ++ [
+  return responseJson <| nodeSummaryFields index resolved ++ [
     ("sourceLocation", sourceLocation),
     ("sources", sources),
     ("statementUses", Json.arr (node.statementUses.map useRefJson)),

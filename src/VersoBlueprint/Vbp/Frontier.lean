@@ -613,7 +613,7 @@ def proseBacklogJson (site : ManifestIndex) (opts : ProseBacklogOptions := {}) :
   for row in manifest.nodes do
     let targets := work.targets[row.label]?.getD #[]
     unless !targets.isEmpty do continue
-    let some node := site.nodeMetadata? row | continue
+    let some resolved := resolveNode? site row | continue
     totalCount := totalCount + 1
     let isReady := targets.any work.ready.contains
     let inCycle := targets.any cycles.contains
@@ -637,9 +637,9 @@ def proseBacklogJson (site : ManifestIndex) (opts : ProseBacklogOptions := {}) :
           [("outstanding", Json.arr (outstanding.map compactRealizationRef))])
     let summaryFields :=
       if opts.full then
-        nodeSummaryFields site row node (site.primaryEntry? row)
+        nodeSummaryFields site resolved
       else
-        compactNodeSummaryFields site row node (site.primaryEntry? row)
+        compactNodeSummaryFields site resolved
     entries := entries.push <| Json.mkObj (summaryFields ++ [("readyForFormalization", toJson isReady)] ++
       (if inCycle then [("inCycle", Json.bool true)] else []) ++ [("targetCandidates", toJson candidates)])
   let mut unresolvedReferenceCount : Nat := 0
@@ -685,8 +685,10 @@ private def isSettledAncestor (index : FrontierIndex) (site : ManifestIndex) (ke
     | none =>
       !reqs.isEmpty
 
-def frontierJson (site : ManifestIndex) (rootRow : NodeRow)
-    (rootNode : NodeOccurrenceMetadata) (rootEntry : Option Entry) (full : Bool := false) : Json := Id.run do
+def frontierJson (site : ManifestIndex) (resolved : ResolvedNode)
+    (full : Bool := false) : Json := Id.run do
+  let rootRow := resolved.row
+  let rootEntry := resolved.entry
   let manifest := site.file
   let index := FrontierIndex.build manifest
   let display := Informal.RealizationDisplay.Index.ofLookup index.toLookup
@@ -830,7 +832,7 @@ def frontierJson (site : ManifestIndex) (rootRow : NodeRow)
         ("realization", compactRoleRef key),
         ("depth", Json.num visit.distance)
       ] ++ renderedFields ++ modelFields ++ viaFields)
-  let metadata := Json.mkObj (nodeSummaryFields site rootRow rootNode rootEntry ++ [
+  let metadata := Json.mkObj (nodeSummaryFields site resolved ++ [
     ("sourceLocation", (rootEntry.map (toJson ·.sourceLocation)).getD .null),
     ("assessment", compactAssessmentJson (display.node rootRow.label) rootRow
       (manifest.frontier.actionableStageMap.get? rootRow.label) (omitCompletedLinks := !full)),

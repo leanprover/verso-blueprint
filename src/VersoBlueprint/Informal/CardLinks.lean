@@ -26,7 +26,7 @@ open RealizationDisplay
 
 /-- Store each node's links once, so that no card decodes the project's frontier. -/
 def install (state : TraverseState) (index : RealizationDisplay.Index) : TraverseState :=
-  index.linkedByNode.foldl (init := state) fun state label _ =>
+  index.semanticRelationsByNode.foldl (init := state) fun state label _ =>
     let links := index.cardLinks label
     if links.isEmpty then state else TraversalIndex.CardLinks.saveData state label links
 

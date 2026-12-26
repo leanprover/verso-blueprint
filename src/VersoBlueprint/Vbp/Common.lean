@@ -150,6 +150,19 @@ def jsonArrayField? (json : Json) (field : String) : Option (Array Json) :=
   | some (.arr values) => some values
   | _ => none
 
+/-- One manifest node row paired with its resolved occurrence metadata and optional
+primary entry, constructed once from `(index, row)` so summary builders cannot receive
+mismatched metadata or stale override fields. -/
+structure ResolvedNode where
+  private mk ::
+  row : NodeRow
+  node : NodeOccurrenceMetadata
+  entry : Option Entry
+
+def resolveNode? (index : ManifestIndex) (row : NodeRow) : Option ResolvedNode := do
+  let node ← index.nodeMetadata? row
+  return { row, node, entry := index.primaryEntry? row }
+
 private def occurrenceSummaryFields (index : ManifestIndex) (node : NodeOccurrenceMetadata)
     (entry : Option Entry) (title : String) (href? : Option String) :
     List (String × Json) := [
@@ -173,12 +186,12 @@ private def occurrenceSummaryFields (index : ManifestIndex) (node : NodeOccurren
     ("leanCodePreviewKeys", stringArrayJson ((entry.map (·.leanCodePreviewKeys)).getD #[]))
   ]
 
-/-- Full node summary for a catalog row, resolving canonical `title` and `href`
-from `row.reference?` internally so callers cannot supply stale occurrence fields. -/
-def nodeSummaryFields (index : ManifestIndex) (row : NodeRow) (node : NodeOccurrenceMetadata)
-    (entry : Option Entry) : List (String × Json) :=
-  let (title, href?) := index.canonicalReferenceOf row node
-  occurrenceSummaryFields index node entry title href?
+/-- Full node summary for a resolved catalog row, resolving canonical `title` and `href`
+from `resolved.row.reference?` internally so callers cannot supply mismatched inputs. -/
+def nodeSummaryFields (index : ManifestIndex) (resolved : ResolvedNode) :
+    List (String × Json) :=
+  let (title, href?) := index.canonicalReferenceOf resolved.row resolved.node
+  occurrenceSummaryFields index resolved.node resolved.entry title href?
 
 /-- Full summary for an explicit facet `Entry` (such as `node.proof`), retaining
 that facet resource's own title and anchor `href`. -/
@@ -189,9 +202,11 @@ def entrySummaryFields (index : ManifestIndex) (entry : Entry) : List (String ×
 `prose-backlog`, `metadata`, `search`, `code`), omitting unset triage fields,
 redundant `authoredLabel` when equal to `label`, default `statement` facet,
 and internal preview keys, while keeping canonical `title` and `href`. -/
-def compactNodeSummaryFields (index : ManifestIndex) (row : NodeRow) (node : NodeOccurrenceMetadata)
-    (entry : Option Entry) : List (String × Json) :=
-  let (title, href?) := index.canonicalReferenceOf row node
+def compactNodeSummaryFields (index : ManifestIndex) (resolved : ResolvedNode) :
+    List (String × Json) :=
+  let node := resolved.node
+  let entry := resolved.entry
+  let (title, href?) := index.canonicalReferenceOf resolved.row node
   let labelStr := Informal.PreviewManifest.labelString node.label
   let optField {α : Type} [ToJson α] (name : String) : Option α → List (String × Json)
     | some value => [(name, toJson value)]
