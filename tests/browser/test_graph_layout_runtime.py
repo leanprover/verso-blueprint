@@ -1230,6 +1230,9 @@ class TestGraphLayoutRuntime:
         first_preview_node(page).hover()
         panel = page.locator(".bp_graph_preview").first
         expect(panel).to_be_visible()
+        # Freeze the hide delay while Playwright waits for the docked panel to
+        # settle. Only advance it after the pointer reaches its destination.
+        page.clock.pause_at(page.evaluate("new Date(Date.now() + 1000).toISOString()"))
         page.mouse.move(1390, 890)  # Cross the gap, starting the hide delay.
         panel.hover()
         page.clock.fast_forward(500)
