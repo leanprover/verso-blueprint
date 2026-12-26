@@ -180,16 +180,15 @@ def bindTemplatePreviewRoot
   -- trigger is itself a link. Escape returns, and following a link closes the popup, which
   -- would otherwise cover a target on this page.
   if (← readTemplateAttr root "keyboard" "") == "true" then
-    scope.on root "keydown" fun ev => do
+    scope.onKeydown root fun ev => do
       let some trigger ← ctx.resolveTrigger ev | return ()
-      let some kb ← ev.as? KeyboardEvent | return ()
-      let key ← JsValue.toString (← kb.getKey)
+      let key ← JsValue.toString (← ev.getKey)
       unless key == "ArrowDown" || (key == "Enter" && (← getAttr trigger "role") == "button") do return ()
       if ← isHidden panel then ctx.showTrigger trigger
       let some link ← querySel panel ".bp_preview_panel_body a[href]" | return ()
       ev.preventDefault
       focusElement link
-    scope.on panel "keydown" fun ev => do
+    scope.onKeydown panel fun ev => do
       if ← isDismissEscape ev #[panel] then
         -- The trigger, or the link that it wraps.
         if let some control ← querySel root "[tabindex], a[href]" then focusElement control

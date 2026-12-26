@@ -397,15 +397,19 @@ def focusElement (el : @& Element) : DomM Unit := do
 /-- Lightweight RAII disposer stack for DOM listeners and observers.
 Disposers run in LIFO order with `MonadFinally` isolation, and `dispose` is idempotent. -/
 structure DomScope where
+  listeners : RuntimeRef (Option AbortController)
   disposersRef : RuntimeRef (Array (DomM Unit))
 
 def DomScope.create : DomM DomScope := do
-  return { disposersRef := ← RuntimeRef.new #[] }
+  return { listeners := ← RuntimeRef.new none, disposersRef := ← RuntimeRef.new #[] }
 
 def DomScope.addDisposer (scope : DomScope) (cleanup : DomM Unit) : DomM Unit :=
   scope.disposersRef.modify (·.push cleanup)
 
 def DomScope.dispose (scope : DomScope) : DomM Unit := do
+  -- A relation panel reuses its scope when it opens again. Reentrant registrations
+  -- also belong to the next lifetime, outside the stack being drained.
+  scope.listeners.set none
   let disposers ← scope.disposersRef.modifyGet fun arr => (arr, #[])
   let rec runReverse : Nat → DomM Unit
     | 0 => pure ()
@@ -419,13 +423,22 @@ def DomScope.dispose (scope : DomScope) : DomM Unit := do
         runReverse k
   runReverse disposers.size
 
-/-- Attach a DOM listener to any `EventTarget` (`Element`, `Document`, `Window` via `CoeOut`),
-recording its matching removal in `scope`. -/
-def DomScope.on (scope : DomScope) (target : EventTarget) (eventType : String)
+/-- One signal per lifetime, shared by all listeners in the scope. -/
+private def DomScope.signal (scope : DomScope) : DomM AbortSignal := do
+  if let some controller ← scope.listeners.get then return ← controller.getSignal
+  let controller ← AbortController.create
+  scope.listeners.set (some controller)
+  scope.addDisposer controller.abort
+  controller.getSignal
+
+/-- Delegated pointer and focus handlers also accept synthetic base events. -/
+def DomScope.on (scope : DomScope) (target : EventTarget) (name : String)
     (handler : Event → DomM Unit) (capture : Bool := false) : DomM Unit := do
-  let listener ← EventListener.ofLean handler
-  let evName ← jsStr eventType
-  EventTarget.addEventListenerHandle target evName listener capture
-  scope.addDisposer (EventTarget.removeEventListener target evName listener capture)
+  target.addEventListener name handler capture (signal := ← scope.signal)
+
+/-- Narrow once at the native boundary using VIR's event map. -/
+def DomScope.onKeydown (scope : DomScope) (target : EventTarget)
+    (handler : KeyboardEvent → DomM Unit) : DomM Unit := do
+  target.addEventListener "keydown" handler (signal := ← scope.signal)
 
 end VersoBlueprint.Vir.PageUi

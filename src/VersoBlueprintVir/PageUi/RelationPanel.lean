@@ -443,7 +443,7 @@ private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit :
   ctx.openScope.on doc "pointerdown" (capture := true) fun ev => do
     if !(← ctx.withinPopup (← ev.targetOption)) then ctx.closePopup
   -- A Cast tooltip in the open panel takes Escape first.
-  ctx.openScope.on doc "keydown" fun ev => do
+  ctx.openScope.onKeydown doc fun ev => do
     if ← isDismissEscape ev #[v.panel] then ctx.closePopup
   if v.rows.size >= 2 then
     if let some htmlPanel ← v.panel.as? HTMLElement then
