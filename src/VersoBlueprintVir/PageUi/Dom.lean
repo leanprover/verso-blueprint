@@ -31,9 +31,7 @@ open VersoBlueprint.Runtime.PopupPlacement
 structure HostBridge where
   /-- Page lifetime, independent of individual surface requests. -/
   lifetime : AbortController
-  readManifestStatus : Js.Function0 Js.Any
-  readHtmlCacheStatus : Js.Function0 Js.Any
-  /-- Fetch a fragment for an entry already selected from this page's manifest. -/
+  /-- Entry lookups fulfill with an entry or null and reject with a normalized load error. -/
   loadFragment : Js.Function1 Js.String (Js.Promise Js.Any)
   /-- `hydrate(root, opts)` -/
   hydrate : Js.Function2 Element Js.Any Unit
@@ -190,8 +188,6 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
       return none
   return {
     lifetime := ← AbortController.create
-    readManifestStatus := ← getFn "readManifestStatus"
-    readHtmlCacheStatus := ← getFn "readHtmlCacheStatus"
     loadFragment := ← getFn "loadFragment"
     hydrate := ← getFn "hydrate"
     ensureReactHost := ← getFn "ensureReactHost"

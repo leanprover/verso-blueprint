@@ -99,18 +99,29 @@ test("an in-flight preview keeps its site's manifest and body together", async (
   assert.equal(calls.length, 2);
 });
 
-test("a synchronous provider error does not poison the next manifest load", async () => {
-  let attempts = 0;
-  const { dataApi } = createPagePreview({ fetchJson() {
-    if (++attempts === 1) throw Error("offline");
-    return { previews: [], groups: [], nodes: [] };
-  } });
-  await dataApi.loadManifest();
-  assert.equal(dataApi.readManifestStatus().lastError, "offline");
-  await dataApi.loadManifest();
-  assert.equal(dataApi.readManifestStatus().state, "ready");
-  assert.equal(attempts, 2);
-});
+for (const [method, data] of [
+  ["loadManifestEntry", {previews: []}],
+  ["loadHtmlCacheEntry", {entries: []}],
+]) {
+  test(method + " preserves a shared failure across a successful retry", async () => {
+    let attempts = 0;
+    const cause = {message: "offline"};
+    const { dataApi } = createPagePreview({ fetchJson() {
+      if (++attempts === 1) throw cause;
+      return data;
+    } });
+    const first = dataApi[method]("alpha");
+    const delayed = dataApi[method]("beta").catch(error => error);
+    const failure = await first.catch(error => error);
+    assert.equal(failure.message, "offline");
+    assert.equal(failure.cause, cause);
+    assert.equal(attempts, 1);
+    assert.equal(await dataApi[method]("alpha"), null);
+    assert.equal(await delayed, failure);
+    assert.equal(await dataApi[method]("beta"), null);
+    assert.equal(attempts, 2);
+  });
+}
 
 test("every cache record requires a nonempty rendered fragment", () => {
   const decode = entry => {

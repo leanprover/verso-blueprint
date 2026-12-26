@@ -176,9 +176,13 @@ The entry's `sourceLocation` stays available for navigation.
 `TypedPopup` looks up a group's ordered keys in the loaded manifest, applies
 sparse occurrence changes and requests the required chunks concurrently.
 A rich inline member can request its own fragment. The group fails as a unit
-if a required member is unavailable. The host returns the stored fragment or a missing value. Lean reads the store
-status on a miss and uses the panel's message renderer to distinguish an
-absent entry from a failed load. A subsequent request retries a failed load.
+if a required member is unavailable.
+
+A direct manifest or fragment lookup fulfills with the original entry or
+`null` for an absent key. A failed fetch or decode rejects the shared promise
+with a readable error. Lean uses that same attempt to choose the panel message,
+so a retry cannot change what an earlier caller sees. For external markup,
+only an absent fragment means that no preview body was generated.
 The page controller and label lookup require the matching generated-site VIR
 resources served over HTTP.
 

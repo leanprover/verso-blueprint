@@ -458,34 +458,11 @@ class TestPreviewRuntimeRegressions:
             '.bp_wrapper[title="used_target"] .bp_extra_slot_used_by .bp_relation_wrap'
         ).first
         used_by_wrap.wait_for()
-        page.wait_for_timeout(250)
-
-        # This intentionally uses the low-level status API: the regression is
-        # about lazy cache fetch timing, not custom rendering.
-        status = page.evaluate(
-            blueprint_render_api_script("return api.dataApi.readHtmlCacheStatus();")
-        )
         assert attempts["count"] == 0
-        assert status["state"] == "idle"
-
-        used_by_wrap.locator(".bp_relation_chip").first.click()
+        with page.expect_response("**/-verso-data/blueprint-html-cache.json") as response:
+            used_by_wrap.locator(".bp_relation_chip").first.click()
+        assert response.value.ok
         page.locator(".bp_preview_panel.bp_relation_panel:not([hidden])").wait_for()
-        page.evaluate(
-            blueprint_render_api_script(
-                """
-                const deadline = Date.now() + 10000;
-                while (api.dataApi.readHtmlCacheStatus().state !== "ready") {
-                    if (Date.now() > deadline) {
-                        throw new Error(
-                            "Timed out waiting for HTML cache ready: " +
-                            JSON.stringify(api.dataApi.readHtmlCacheStatus())
-                        );
-                    }
-                    await new Promise((resolve) => setTimeout(resolve, 25));
-                }
-                """
-            )
-        )
         assert attempts["count"] == 1
 
     def test_html_cache_rejects_legacy_array_shape(self, server: str, page: Page):
@@ -499,19 +476,15 @@ class TestPreviewRuntimeRegressions:
         page.route("**/-verso-data/blueprint-html-cache.json", legacy_array_cache)
         page.goto(f"{server}/Preview-Relationships/")
 
-        # Keep one direct cache-entry test so schema failures remain visible to
-        # advanced clients that opt into explicit cache control.
-        status = page.evaluate(
+        message = page.evaluate(
             blueprint_render_api_script(
                 """
-                await api.dataApi.loadHtmlCacheEntry("used_source--statement");
-                return api.dataApi.readHtmlCacheStatus();
+                return api.dataApi.loadHtmlCacheEntry("used_source--statement")
+                    .then(() => null, error => error.message);
                 """
             )
         )
-
-        assert status["state"] == "error"
-        assert "object with an entries array" in status["lastError"]
+        assert "object with an entries array" in message
 
     def test_code_summary_preview_opens_from_keyboard_focus_for_nonlink_trigger(
         self, server: str, page: Page
@@ -876,20 +849,11 @@ class TestPreviewRuntimeRegressions:
                         throw new Error("Unexpected custom loader URL: " + url);
                     }
                 });
-                const manifest = await data.loadManifest();
-                const status = data.readManifestStatus();
-                return {
-                    state: status.state,
-                    message: status.lastError,
-                    manifestSize: manifest.size
-                };
+                return data.loadManifest().then(() => null, error => error.message);
                 """
             )
         )
-
-        assert result["state"] == "error"
-        assert result["manifestSize"] == 0
-        assert "missing sourceLocation" in result["message"]
+        assert "missing sourceLocation" in result
 
     def test_generated_manifest_carries_source_metadata_for_external_markup(self, server: str):
         with urllib.request.urlopen(f"{server}/-verso-data/blueprint-manifest.json") as response:
@@ -1061,7 +1025,11 @@ class TestPreviewRuntimeRegressions:
                     nodes: [],
                     groups: [],
                 };
-                const preview = createBlueprintDataApi({fetchJson: () => manifestPayload});
+                const requests = [];
+                const preview = createBlueprintDataApi({fetchJson(url) {
+                    requests.push(url);
+                    return manifestPayload;
+                }});
                 const byAuthoredDefault = await preview.resolveLabel("E8-Lattice");
                 const byAuthoredStatement = await preview.resolveLabel("E8-Lattice", { facet: "statement" });
                 const externalStatement = await preview.resolveLabel("semantic_only_external", { facet: "statement" });
@@ -1071,8 +1039,7 @@ class TestPreviewRuntimeRegressions:
                     byAuthoredStatementKey: byAuthoredStatement.ok ? byAuthoredStatement.key : null,
                     externalStatementKey: externalStatement.ok ? externalStatement.key : null,
                     externalProofOk: externalProof.ok,
-                    manifestStatus: preview.readManifestStatus(),
-                    htmlCacheStatus: preview.readHtmlCacheStatus()
+                    requests
                 };
                 """
             )
@@ -1082,8 +1049,8 @@ class TestPreviewRuntimeRegressions:
         assert result["byAuthoredStatementKey"] == "«E8-Lattice»--statement"
         assert result["externalStatementKey"] == "externalMarkup:semantic_only_external"
         assert result["externalProofOk"] is False
-        assert result["manifestStatus"]["state"] == "ready"
-        assert result["htmlCacheStatus"]["state"] == "idle"
+        assert len(result["requests"]) == 1
+        assert result["requests"][0].endswith("blueprint-manifest.json")
         assert_no_runtime_errors(errors)
 
     def test_relation_panel_fits_after_keyboard_open(self, server: str, page: Page):

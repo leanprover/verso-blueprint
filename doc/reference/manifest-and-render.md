@@ -593,11 +593,11 @@ that needs candidates builds the label index. The native resolver and VIR
 index each entry under its canonical label and any distinct authored alias in
 manifest order. The browser keeps references to the original objects.
 
-If fetching or decoding fails,
-Lean resolves the request against an empty index for that attempt. Check
-`readManifestStatus()` to distinguish a load error from a missing entry.
-The next lookup retries the manifest load. If the VIR program itself fails to
-load, the lookup rejects, even when the manifest load also failed.
+If the manifest fetch or decode fails, label resolution uses an empty index
+for that attempt. The next lookup retries the load. A failure to load the
+VIR program always rejects the label lookup. Direct [preview entry
+lookups](../VIR.md#manifest-resolver) distinguish load errors from absent keys
+through the lookup promise itself.
 
 ## Reading dependencies and groups
 

@@ -116,15 +116,13 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
             let settle, chain;
             let reads = 0, renders = 0;
             const promise = new Promise((resolve, reject) => {
-                settle = () => outcome === 'reject' ? reject(Error('load failed')) :
+                settle = () => outcome === 'reject' ? reject({get message() { reads++; return 'load failed'; }}) :
                     resolve(stage === 'manifest' ? null : {get html() { reads++; return 'ok'; }});
             });
             // Observe the actual chain returned by the native Promise binding.
             promise.then = (...args) => chain = Promise.prototype.then.call(promise, ...args);
             const controller = program.call('VersoBlueprint.PageUi.mountPage', {
                 loadManifestEntry: () => stage === 'manifest' ? promise : Promise.resolve({title: 'Example'}),
-                readManifestStatus() { reads++; return {state: 'ready'}; },
-                readHtmlCacheStatus() { throw Error('unexpected fragment miss'); },
                 loadFragment: () => promise,
                 manifestEntry() { throw Error('unexpected group lookup'); },
                 ensureReactHost() { throw Error('unexpected React host load'); },
@@ -159,7 +157,7 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
         return {disposedPage, live, retired};
     }""", [outcome, stage])
     assert result["disposedPage"] == result["retired"] == {"reads": 0, "renders": 0}
-    assert result["live"]["reads"] == (1 if outcome == "fulfill" else 0)
+    assert result["live"]["reads"] == int(outcome == "reject" or stage == "fragment")
     assert result["live"]["renders"] == 1
     assert result["live"]["sameValue"]
 

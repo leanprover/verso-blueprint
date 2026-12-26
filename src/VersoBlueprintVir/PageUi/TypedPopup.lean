@@ -196,19 +196,9 @@ private def unavailablePreviewHtml (lookupKey : String) : String :=
   previewMessageHtml "error" "Preview unavailable"
     s!"The preview of {lookupKey} could not be loaded. Refresh the page, or rebuild the site if this persists."
 
-/-- The host supplies transport state. Show missing entries separately from
-load failures, keeping all provider text inside the escaped message renderer. -/
-private def storeDiagnostic (store key : String) (status : Js.Any) : DomM String := do
-  match ← jsStringField status "state" with
-  | "ready" =>
-    return previewMessageHtml "error" s!"Preview entry missing from {store}."
-      s!"The site has no entry for {key}."
-  | "error" =>
-    let error ← jsStringField status "lastError"
-    let detail := s!"Could not load {key}. Retry or rebuild the site."
-    return previewMessageHtml "error" s!"Preview {store} unavailable."
-      (if error.isEmpty then detail else s!"{detail} {error}")
-  | _ => return unavailablePreviewHtml key
+private def missingEntryHtml (store key : String) : String :=
+  previewMessageHtml "error" s!"Preview entry missing from {store}."
+    s!"The site has no entry for {key}."
 
 /-- Show the preview of a manifest key through `display`, which receives the content and the
 entry's title (empty when unknown). Every preview surface uses this one choice:
@@ -232,12 +222,18 @@ def TypedPreviews.resolve
     if ← isCurrent then
       display (.inr (if html.isEmpty then unavailablePreviewHtml lookupKey else html)) title
       onCommitted
+  let loadFailed (store title : String) (error : Js.Any) : DomM Unit := do
+    if !(← isCurrent) then return ()
+    let message ← jsStringFieldD error "message" ""
+    let detail := s!"Could not load {lookupKey}. Retry or rebuild the site."
+    showHtml (previewMessageHtml "error" s!"Preview {store} unavailable."
+      (if message.isEmpty then detail else s!"{detail} {message}")) title
   let key ← jsStr lookupKey
   discard <| bridge.onSettled (← bridge.loadManifestEntry.call key)
     (onFulfilled := fun entry => do
       if !(← isCurrent) then return ()
       if !(← jsIsPresent entry) then
-        return ← showHtml (← storeDiagnostic "manifest" lookupKey (← bridge.readManifestStatus.call)) ""
+        return ← showHtml (missingEntryHtml "manifest" lookupKey) ""
       let title := Informal.BrowserString.trim (← jsStringField entry "title")
       let render (view : CastRenderState → Lean.Vir.React.ReactM Lean.Vir.React.Node) : DomM Unit := do
         if !(← isCurrent) then return ()
@@ -264,13 +260,12 @@ def TypedPreviews.resolve
           if !(← isCurrent) then return ()
           let html ← jsStringFieldD result "html" ""
           if !html.isEmpty then return ← showHtml html title
-          let status ← bridge.readHtmlCacheStatus.call
-          if (← jsStringField status "state") == "ready" && (← Manifest.readEntryKind? entry) == some .externalMarkup then
+          if (← Manifest.readEntryKind? entry) == some .externalMarkup then
             if !showBodyless then return ()
             return ← showHtml (previewMessageHtml "info" "Preview body unavailable."
               s!"No preview body was generated for {lookupKey}.") title
-          showHtml (← storeDiagnostic "HTML cache" lookupKey status) title)
-        (onRejected := fun _ => showHtml "" title))
-    (onRejected := fun _ => showHtml "" "")
+          showHtml (missingEntryHtml "HTML cache" lookupKey) title)
+        (onRejected := loadFailed "HTML cache" title))
+    (onRejected := loadFailed "manifest" "")
 
 end VersoBlueprint.Vir.PageUi

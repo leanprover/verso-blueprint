@@ -96,11 +96,7 @@ for (const testCase of fixture.invalidCases) {
       return Promise.resolve(testCase.manifest);
     }
   });
-  const manifest = await invalidData.loadManifest();
-  const status = invalidData.readManifestStatus();
-  assert.equal(manifest.size, 0, testCase.id);
-  assert.equal(status.state, "error", testCase.id);
-  assert.match(status.lastError, new RegExp(testCase.errorIncludes), testCase.id);
+  await assert.rejects(invalidData.loadManifest(), new RegExp(testCase.errorIncludes), testCase.id);
   nativeCases.push(testCase);
 }
 
