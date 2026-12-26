@@ -674,26 +674,20 @@ def saveAnchor (state : TraverseState) (block : ExternalMarkupBlockData)
   let state := saveObjectId state domainName block.label.toString id
   saveObjectData state domainName block.label.toString (toJson (pushUnique (blocks state block.label) block))
 
-private def originalsWhere (state : TraverseState) (data : BlockData)
-    (keep : ExternalMarkupBlockData → Bool) : Array Data.ExternalMarkup :=
-  if data.originals.isEmpty then #[] else
-    let seen := (blocks state data.label).filterMap fun block => if keep block then some block.key else none
-    data.originals.filter (seen.contains ·.key)
-
-/-- Restrict body selection to this site before applying language preferences.
-The captured node can also own originals from omitted chapters. -/
-def visited (state : TraverseState) (data : BlockData) : Array Data.ExternalMarkup :=
-  originalsWhere state data fun _ => true
-
-/-- The visited originals that can be the body of one part when it renders nothing else.
-A card leaves out those the author chose to hide. A popup shows them. -/
+/-- The originals that can be the body of one part when it renders nothing else.
+Only those visited on this site qualify: the captured node can also own originals
+from omitted chapters. A card leaves out those the author chose to hide. A popup
+shows them. -/
 def bodiesFor (state : TraverseState) (data : BlockData) (facet : PreviewCache.Facet)
     (card : Bool) : Array Data.ExternalMarkup :=
-  let part := match facet with
-    | .statement => `statement
-    | .proof => `proof
-  originalsWhere state data fun block =>
-    block.supplies? == some part && !(card && block.display? == some .hidden)
+  if data.originals.isEmpty then #[] else
+    let part := match facet with
+      | .statement => `statement
+      | .proof => `proof
+    let keys := (blocks state data.label).filterMap fun block => do
+      guard (block.supplies? == some part && !(card && block.display? == some .hidden))
+      return block.key
+    data.originals.filter (keys.contains ·.key)
 
 end ExternalMarkup
 

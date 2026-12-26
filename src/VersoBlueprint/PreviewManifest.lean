@@ -2478,7 +2478,7 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
     (codeEntries : Std.HashMap String Entry) (kind : EntryKind) (facet : RenderingResolution.Facet)
     (hovers : Verso.Code.Hover.State Output.Html) : IO (Option SiteEntry × Verso.Code.Hover.State Output.Html) := do
   let preview := facet.preview
-  let markup := TraversalIndex.ExternalMarkup.visited state facet.data
+  let bodies := TraversalIndex.ExternalMarkup.bodiesFor state facet.data preview.facet (card := false)
   -- `buildLeanCodeEntries` owns every stored panel: it reports invalid ones and
   -- omits blank ones by design. Only inline code panels can be blank: a
   -- declaration panel always renders a row. A required key with no stored panel
@@ -2514,7 +2514,6 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
     let hasProse := typed || prose?.isSome
     let witness? := do
       guard !hasProse
-      let bodies := TraversalIndex.ExternalMarkup.bodiesFor state facet.data preview.facet (card := false)
       (ExternalMarkupRender.previewBody? markupConfig bodies).filter (!PreviewResources.htmlIsBlank ·)
     if hasProse || witness?.isSome || !code.isEmpty then
       let entry := { entry with
@@ -2523,12 +2522,12 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
       return (some ({ entry with panelOverrides? := panelOverrides? snippets entry panels }, some {
         key := entry.key, html := prose? <|> witness?,
         proseBlocks := if typed then preview.blocks else #[] }), hovers)
-  if preview.facet == .proof || markup.isEmpty then return (none, hovers)
+  if preview.facet == .proof || bodies.isEmpty then return (none, hovers)
   let entry := { entry with
     key := externalMarkupEntryKey preview.label, targetKind := .externalMarkup,
     sourceBackedPreview := true }
   let resource := do
-    let selected ← ExternalMarkupRender.selected? markupConfig markup
+    let selected ← ExternalMarkupRender.selected? markupConfig bodies
     let html ← renderExternalMarkupEntryHtml markupConfig entry.blockData entry.heading selected
       facet.data.originals entry.sources
       (TraversalIndex.SourceDocuments.forRefs state entry.sources)

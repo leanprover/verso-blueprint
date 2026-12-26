@@ -1110,6 +1110,13 @@ See {bpref "bodyless"}[] and {bpref "proofonly"}[].
       hasOriginal manifest split .tex "statement" do
     throw <| IO.userError "Node queries lost captured originals from the omitted chapter"
 
+#docs (Manual) statementElsewhere "Statement in an omitted chapter" :=
+:::::::
+:::theorem "body.omitted"
+The statement is elsewhere.
+:::
+:::::::
+
 #docs (Manual) originalBodies "Cards with only an original" :=
 :::::::
 :::theorem "body.enclosed"
@@ -1166,6 +1173,25 @@ PROOF text.
 ELSEWHERE text.
 ```
 :::
+
+:::theorem "body.blank"
+:::
+
+:::proof "body.blank"
+```md "body.blank"
+BLANK proof.
+```
+:::
+
+:::proof "body.omitted"
+```md "body.omitted" (slot := proof)
+OMITTED proof.
+```
+:::
+
+```md "body.proofslot" (slot := proof)
+SLOT proof.
+```
 :::::::
 
 set_option verso.blueprint.externalMarkup.display "hidden" in
@@ -1203,6 +1229,19 @@ OPTION text.
       throw <| IO.userError s!"The popup {key} shows another part's original, or one beside its prose"
   unless countSubstr page "has no cached content" == 1 do
     throw <| IO.userError "Only a placement of a node without any content reports an error"
+  -- The external-markup fallback also selects by part. An attached Lean declaration
+  -- would make the empty statement a code preview and skip this fallback.
+  for (label, text) in [("body.blank", "BLANK proof."), ("body.omitted", "OMITTED proof.")] do
+    let some node := files.manifest.findNodeRow? label
+      | throw <| IO.userError s!"Missing node {label}"
+    unless node.primaryKey == some (proof label) && (popup files (proof label)).contains text &&
+        (files.manifest.findEntry? (PreviewManifest.externalMarkupEntryKey node.label)).isNone do
+      throw <| IO.userError s!"A statement preview displaced the proof of {label}"
+  let some proofSlot := files.manifest.findNodeRow? "body.proofslot"
+    | throw <| IO.userError "Lost a standalone proof attachment"
+  unless proofSlot.originals.size == 1 &&
+      !(popup files (PreviewManifest.externalMarkupEntryKey proofSlot.label)).contains "SLOT proof." do
+    throw <| IO.userError "Keep the attachment without showing its proof as the statement"
   let formula := "<code class=\"bp_math display\" data-bp-tex-prelude-id=\"default\">x &lt; y</code>"
   unless countSubstr page formula == 2 && (popup files (statement "body.enclosed")).contains formula do
     throw <| IO.userError "A formula in an original must be typeset like the page's own"
