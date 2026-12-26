@@ -159,8 +159,16 @@ for each file, and a failed fetch or decode leaves that file available for
 retry. Creating a context has no DOM effects. Separate contexts can read
 independent sites, but exactly one owns the document UI. Page startup or an
 explicit mount claims it before any asynchronous work. Dispose the old UI
-before mounting another site. Treat the returned entries as immutable.
+before mounting another site. Named preview hydrators belong to the context
+that registered them. They run again when that context reclaims the document.
+Treat the returned entries as immutable.
 Publish the manifest, HTML cache and program resources from the same build.
+
+A graph block can stay in the document when its page UI is disposed. Rendering
+it again on the same mount reuses the controller. Disposal cancels pending
+graph renders. They return no controller and leave any replacement page alone.
+Render the block with the new context to bind the controls and draw a fresh SVG.
+Replace the block too when switching to different graph data.
 
 Awaiting `VersoBlueprint.slides.hydrate(root)` waits for graph initialization.
 A failed mount rejects that promise. Startup and Reveal callbacks report

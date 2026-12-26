@@ -1,6 +1,6 @@
 import { ensureBlueprintReactHost, getBlueprintProgram, registerBeforeProgramDispose } from "./blueprint-vir-client.mjs";
 import { failureMessage, previewDebug } from "./preview-runtime-base.mjs";
-import { hydrateRenderedPreview, pageTexPrelude, projectTexPrelude, setTemplatePreviewDescriptorBinder } from "./preview-runtime-hydration.mjs";
+import { pageTexPrelude, projectTexPrelude } from "./preview-runtime-hydration.mjs";
 
 // Lazy bootstrap for the Lean VIR Page UI engine (`VersoBlueprintVir.PageUi`).
 // Zero `/vir/` network requests are fired on initial static page load or `#fragment`
@@ -96,9 +96,7 @@ function buildHostBridge(preview, expectedGen) {
     resolveMathComponent(explicitPrelude) {
       return resolveMathComponentForPrelude(preview, explicitPrelude);
     },
-    hydrate(root, opts) {
-      hydrateRenderedPreview(root, { ...opts, dataApi });
-    }
+    hydrate: preview.hydrate
   };
 }
 
@@ -150,8 +148,6 @@ export async function ensurePageUiMounted(preview) {
 export function bindTemplatePreviewDescriptorsViaVir(root) {
   mountedController?.refreshTemplates(root instanceof Element ? root : null);
 }
-
-setTemplatePreviewDescriptorBinder(bindTemplatePreviewDescriptorsViaVir);
 
 function installLazyBootstrap(preview) {
   if (typeof document === "undefined" || !(document.body instanceof Element)) return;

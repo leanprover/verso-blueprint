@@ -1158,6 +1158,34 @@ def test_page_ui_claims_one_site_until_disposed(page, vir_client_site):
     }
 
 
+def test_named_hydrators_follow_page_context(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    calls = page.evaluate("""async () => {
+        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const {startPageUi, disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const first = createPagePreview();
+        const second = createPagePreview();
+        const calls = [];
+        const root = document.createElement('div');
+        // Slides can register while the page is still lazy.
+        startPageUi(first);
+        first.registerPreviewHydrator('slides', () => calls.push('first'));
+        first.hydrate(root);
+        disposePageUi();
+        await second.mountPageUi();
+        second.registerPreviewHydrator('links', () => calls.push('replaced'));
+        second.registerPreviewHydrator('links', () => calls.push('second'));
+        second.hydrate(root);
+        second.hydrate(root, {inheritPageHydrators: false, hydrators: () => calls.push('local')});
+        disposePageUi();
+        startPageUi(first);
+        first.hydrate(root);
+        disposePageUi();
+        return calls;
+    }""")
+    assert calls == ["first", "second", "local", "first"]
+
+
 def test_typed_chunk_cache_lifetime(page, vir_client_site, external_markup_manifest):
     """Exercise the actual Lean cache with repeated lookups of a generated prose body."""
     entry = next(row for row in json.loads(external_markup_manifest.read_text())["previews"]

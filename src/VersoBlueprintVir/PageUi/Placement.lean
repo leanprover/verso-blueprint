@@ -286,15 +286,14 @@ def shouldKeepOpen (nextTarget? : Option Element)
     if ← elContains inlinePanel target then return true
   return false
 
-/-- Bind trigger/close/outside/Escape dismissal handlers in `DomScope` (used by graph panels and popovers). -/
+/-- The graph controller binds once per mount. Its elements may outlive the scope,
+so listener presence must never be inferred from attributes on them. -/
 def bindDismissHandlers (scope : DomScope) (opts : Js.Any)
     (defaultPanel? : Option Element := none) : DomM Js.Object := do
   let root? ← jsElementField? opts "root"
   let trigger? ← jsElementField? opts "trigger"
   let panel? := (← jsElementField? opts "panel") <|> defaultPanel?
   let closeButton? ← jsElementField? opts "closeButton"
-  let owner? := (← jsElementField? opts "owner") <|> trigger? <|> root?
-  let boundAttr ← jsStringFieldD opts "boundAttr" "data-bp-dismiss-bound"
   let outsideEvent ← jsStringFieldD opts "outsideEvent" "click"
   let openCb? : Option (Js.Function1 Js.Any Unit) ← jsFnField? opts "open"
   let closeCb? : Option (Js.Function1 Js.Any Unit) ← jsFnField? opts "close"
@@ -336,10 +335,6 @@ def bindDismissHandlers (scope : DomScope) (opts : Js.Any)
     "toggle" := ← domFn1Void runToggle
   }
 
-  let some owner := owner? | return ctrl
-  if (← getAttr owner boundAttr) == "1" then return ctrl
-  setAttr owner boundAttr "1"
-
   if bindTrigger then
     if let some trigger := trigger? then
       scope.on trigger "click" fun ev => do
@@ -370,20 +365,13 @@ def bindDismissHandlers (scope : DomScope) (opts : Js.Any)
   return ctrl
 
 /-- Bind window `resize` and capture `scroll` repositioning in `DomScope`. -/
-def bindPanelRepositioner (scope : DomScope) (opts : Js.Any)
-    (defaultOwner? : Option Element := none) : DomM Js.Any := do
+def bindPanelRepositioner (scope : DomScope) (opts : Js.Any) : DomM Js.Any := do
   let some (repFn : Js.Function0 Unit) ← jsFnField? opts "reposition"
     | return ← jsNull
-  let owner? := (← jsElementField? opts "owner") <|> defaultOwner?
-  let boundAttr ← jsStringFieldD opts "boundAttr" "data-bp-panel-reposition-bound"
-  let ctrl ← js%{ "reposition" := repFn }
-  if let some owner := owner? then
-    if (← getAttr owner boundAttr) == "1" then return toAny ctrl
-    setAttr owner boundAttr "1"
   let win ← Window.current
   scope.on win "resize" fun _ => repFn.callVoid
   scope.on win "scroll" (fun _ => repFn.callVoid) (capture := true)
-  return toAny ctrl
+  return toAny (← js%{ "reposition" := repFn })
 
 /-- Bind an anchored popover (used by `graph.mjs` for graph legend/options popovers). -/
 def bindAnchoredPopover (scope : DomScope) (opts : Js.Any) : DomM Js.Any := do
@@ -394,7 +382,6 @@ def bindAnchoredPopover (scope : DomScope) (opts : Js.Any) : DomM Js.Any := do
   let some panel ← jsElementField? opts "panel"
     | return ← jsNull
   let closeButton? ← jsElementField? opts "close"
-  let boundAttr ← jsStringFieldD opts "boundAttr" "data-bp-popover-bound"
   let offset := (← jsFloatField? opts "offset").getD (8 : Float)
   let responsive ← jsBoolFieldD opts "responsive" false
   let customPos? : Option (Js.Function3 Element Element Element Unit) ← jsFnField? opts "position"
@@ -442,8 +429,8 @@ def bindAnchoredPopover (scope : DomScope) (opts : Js.Any) : DomM Js.Any := do
   }
 
   setOpen false
+  scope.addDisposer (setOpen false)
   let dismissOpts ← js%{
-    "owner" := trigger,
     "root" := root,
     "trigger" := trigger,
     "panel" := panel,
@@ -451,7 +438,6 @@ def bindAnchoredPopover (scope : DomScope) (opts : Js.Any) : DomM Js.Any := do
     "closeButton" := ← Js.Nullable.ofOption closeButton?,
     "isOpen" := isOpenFn,
     "toggle" := toggleFn,
-    "boundAttr" := ← jsStr boundAttr,
     "outsideEvent" := js#"pointerdown"
   }
   let _ ← bindDismissHandlers scope (toAny dismissOpts)
@@ -465,8 +451,6 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
   let panel? := (← jsElementField? opts "panel") <|> defaultPanel?
   let eventRoot? ← jsElementField? opts "eventRoot"
   let triggerSelector ← jsStringFieldD opts "triggerSelector" ""
-  let eventRootBoundAttr ← jsStringFieldD opts "eventRootBoundAttr" "data-bp-preview-events-bound"
-  let panelBoundAttr ← jsStringFieldD opts "panelBoundAttr" "data-bp-preview-panel-lifetime-bound"
   let filterCb? : Option (Js.Function3 Element Js.Any Js.Any Js.Any) ← jsFnField? opts "filterTrigger"
   let showCb? : Option (Js.Function3 Element Js.Any Js.Any Unit) ← jsFnField? opts "show"
   let hideCb? : Option (Js.Function0 Unit) ← jsFnField? opts "hide"
@@ -550,40 +534,36 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
 
   if bindPanel then
     if let some panel := panel? then
-      if (← getAttr panel panelBoundAttr) != "1" then
-        setAttr panel panelBoundAttr "1"
-        scope.on panel "mouseenter" fun _ => cancelHide
-        scope.on panel "focusin" fun _ => cancelHide
-        let onLeave (ev : Event) : DomM Unit := do
-          let (isHover, _) ← readBehavior
-          if !isHover then return ()
-          let active? ← match getActiveCb? with
-            | some fn => Js.cast? (target := Element) (← fn.call)
-            | none => pure none
-          if ← shouldKeepOpen (← eventRelatedTarget? ev) active? (some panel) then return ()
-          scheduleHide
-        scope.on panel "mouseleave" onLeave
-        scope.on panel "focusout" onLeave
+      scope.on panel "mouseenter" fun _ => cancelHide
+      scope.on panel "focusin" fun _ => cancelHide
+      let onLeave (ev : Event) : DomM Unit := do
+        let (isHover, _) ← readBehavior
+        if !isHover then return ()
+        let active? ← match getActiveCb? with
+          | some fn => Js.cast? (target := Element) (← fn.call)
+          | none => pure none
+        if ← shouldKeepOpen (← eventRelatedTarget? ev) active? (some panel) then return ()
+        scheduleHide
+      scope.on panel "mouseleave" onLeave
+      scope.on panel "focusout" onLeave
 
   if let some root := eventRoot? then
-    if (← getAttr root eventRootBoundAttr) != "1" then
-      setAttr root eventRootBoundAttr "1"
-      scope.on root "mouseover" fun ev => do
-        if let some t ← resolveTrig ev then showTrigger t (toAny ev) false
-      scope.on root "focusin" fun ev => do
-        if let some t ← resolveTrig ev then showTrigger t (toAny ev) false
-      scope.on root "mouseout" fun ev => do
-        if let some t ← resolveTrig ev then leaveTrigger t ev
-      scope.on root "focusout" fun ev => do
-        if let some t ← resolveTrig ev then leaveTrigger t ev
-      if activateOnClick then
-        scope.on root "click" fun ev => do
+    scope.on root "mouseover" fun ev => do
+      if let some t ← resolveTrig ev then showTrigger t (toAny ev) false
+    scope.on root "focusin" fun ev => do
+      if let some t ← resolveTrig ev then showTrigger t (toAny ev) false
+    scope.on root "mouseout" fun ev => do
+      if let some t ← resolveTrig ev then leaveTrigger t ev
+    scope.on root "focusout" fun ev => do
+      if let some t ← resolveTrig ev then leaveTrigger t ev
+    if activateOnClick then
+      scope.on root "click" fun ev => do
+        if let some t ← resolveTrig ev then activateTrigger t ev
+    if activateOnKeydown then
+      scope.onKeydown root fun ev => do
+        let key ← JsValue.toString (← ev.getKey)
+        if key == "Enter" || key == " " then
           if let some t ← resolveTrig ev then activateTrigger t ev
-      if activateOnKeydown then
-        scope.onKeydown root fun ev => do
-          let key ← JsValue.toString (← ev.getKey)
-          if key == "Enter" || key == " " then
-            if let some t ← resolveTrig ev then activateTrigger t ev
 
   if bindEscape then
     let doc ← Document.current
