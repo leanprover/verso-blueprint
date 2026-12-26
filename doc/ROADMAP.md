@@ -90,6 +90,31 @@ Open work:
 - [ ] **VIR host and memory use.** Evaluate the upstream lazy React provider
   and measure handle and Wasm memory retention across repeated mounts and
   chunk evictions.
+- [ ] **Unified `DomScope` RAII lifetime owner and next VIR pin adoption**
+  (follow-up to `#714`, `#721`–`#726`): make `DomScope` own an `AbortSignal`
+  from creation with `on`, `onSettled` (adopting `lean-vir` `#407` once the
+  pin bumps alongside `#406`, `#408`, and `#410`/`#411`), `signal.delay?`,
+  `child`, and `addDisposer`, aborting **first** on `dispose` so teardown
+  never runs with open listeners. Give each surface, relation panel opening,
+  and template root a child scope to remove the five hand-managed hide timers
+  and collapse `PageController.dispose`'s nested `try/finally` chain.
+- [ ] **Self-describing store outcomes and public VIR dismiss stack**
+  (follow-up to `#724`–`#726`): have `loadManifestEntry` and `loadFragment`
+  resolve to a single typed `{hit | missing | failed msg}` outcome (deleting
+  `readManifestStatus`, `readHtmlCacheStatus`, and string-literal `"ready"` /
+  `"error"` checks in `TypedPopup.lean`); once [`UPC-0047`](./roadmap/cards/UPC-0047-vir-public-dismiss-layer/README.md)
+  lands in `lean-vir`, move Escape and outside-press dismissal onto VIR's
+  shared dismiss stack and remove `isDismissEscape` and the four `document`
+  `keydown` listeners.
+- [ ] **Post-`#726` VIR page-UI hygiene:** extract a pure `Lru` value from
+  `PageUi/Chunks.lean` for native `#guard` tests; remove redundant
+  `ChunkLocator.revision` (already embedded in `chunkName`); split
+  `TypedPreviews` into page-wide caches vs per-portal refs (`castStateRef`,
+  `portalTarget?`); trim the redundant self-check in
+  `tests/ManifestResolverOracle.lean` and stale `preview_runtime_chunks.test.mjs`
+  naming / deleted-file tombstones; and trim or re-justify page pack gzip
+  headroom (`539,021 / 540,000` bytes after `#726`) before the next page
+  feature.
 - [ ] **Richer source provenance UI:** expand compact source chips into fuller
   PDF/text excerpt and crop-overlay viewers while keeping source selection in
   Lean.

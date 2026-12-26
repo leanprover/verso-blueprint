@@ -1,6 +1,6 @@
 # Blueprint Roadmap Cards
 
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-26
 
 This directory tracks maintainer planning cards for scoped implementation and
 upstream follow-up work. Cards are not end-user setup docs, option references,
@@ -92,6 +92,7 @@ one exists.
 | Manual emission | [`UPC-0027 Ordered Manual Inline Stylesheets`](./cards/UPC-0027-ordered-manual-inline-stylesheets/README.md) | Verso | medium |
 | Manual emission | [`UPC-0041 Clean Multi-Page HTML Emission and Stale Route Pruning`](./cards/UPC-0041-clean-multi-page-html-emission/README.md) | Verso | medium |
 | Browser lifetime | [`UPC-0046 VIR Promise Lifetime`](./cards/UPC-0046-vir-promise-lifetime/README.md) | lean-vir | medium |
+| Browser dismiss stack | [`UPC-0047 Public VIR Dismiss Layer Stack`](./cards/UPC-0047-vir-public-dismiss-layer/README.md) | lean-vir | medium |
 | Browser assets | [`UPC-0004 Structured Runtime Assets`](./cards/UPC-0004-structured-runtime-assets/README.md) | Verso | high |
 | Slides pipeline | [`UPC-0006 Verso Slides Pipeline Hooks`](./cards/UPC-0006-verso-slides-pipeline-hooks/README.md) | verso-slides | medium |
 | Highlighted code | [`UPC-0033 Structural Proof-Body Spans in Highlighted Lean Code`](./cards/UPC-0033-structural-proof-body-spans/README.md) | Verso | medium |
