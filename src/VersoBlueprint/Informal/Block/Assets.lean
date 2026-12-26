@@ -506,15 +506,19 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   overflow-wrap: anywhere;
 }
 
-.bp_card_link > summary {
+.bp_card_link > summary,
+div.bp_card_link {
   width: fit-content;
-  cursor: pointer;
   scroll-margin-top: 5rem;
+}
+
+.bp_card_link > summary {
+  cursor: pointer;
 }
 
 /* Lines up with the links that open. */
 div.bp_card_link {
-  padding-left: 1rem;
+  padding-left: 1em;
 }
 
 .bp_card_link_title {
@@ -533,6 +537,10 @@ div.bp_card_link {
 
 .bp_card_link_standing_open {
   color: var(--bp-color-status-warning-text);
+}
+
+.bp_card_link_standing_unassessed {
+  color: var(--bp-color-text-muted);
 }
 
 .bp_card_link_claim {

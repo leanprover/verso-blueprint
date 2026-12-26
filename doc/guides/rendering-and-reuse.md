@@ -96,8 +96,9 @@ all. `Informal.statusKey` is the one source of this wording.
 
 A node can exist in several forms, such as prose, Lean and Rocq, and links relate
 them to each other or to other nodes. The card lists its node's links under the
-statement, unfinished ones first, each with its state: "Correspondence (Rocq →
-Lean): ◐ awaits review by Bob". A link that makes a claim opens to show the claim and
+statement (or under the proof when the document shows only the proof), open ones
+first, then unassessed, then complete, each with its state: "Correspondence (Rocq →
+Lean) ◐ awaits review by Bob". A link that makes a claim opens to show the claim and
 what it assumes, also without JavaScript. The card has the links an author
 wrote, and those of a policy that requires a review or makes a claim. A policy that
 only asks for Lean code adds no link. A link between two nodes is on both cards. Its

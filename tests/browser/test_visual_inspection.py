@@ -207,23 +207,38 @@ def test_cards_show_their_links_and_open_work_explains_them(named_site, page: Pa
     cards = page.locator('.bp_wrapper[title="links_sort"]')
     expect(cards).to_have_count(2)
     for card in cards.all():
-        expect(card.locator(".bp_card_link")).to_have_count(4)
-        rows = card.locator(".bp_open_work").text_content()
-        for title in card.locator(".bp_card_link_title").all_text_contents():
-            unfinished = card.locator(".bp_card_link").filter(has_text=title).locator(
-                ".bp_card_link_standing_open")
-            assert unfinished.count() == 0 or title in rows, f"no reason given for {title}"
+        links = card.locator(".bp_card_link")
+        expect(links).to_have_count(5)
+        rows = card.locator(".bp_open_work").text_content() or ""
+        tones = []
+        for link in links.all():
+            title = link.locator(".bp_card_link_title").text_content() or ""
+            standing = link.locator(".bp_card_link_standing").first
+            cls = standing.get_attribute("class") or ""
+            if "bp_card_link_standing_open" in cls:
+                tones.append("open")
+                assert title in rows, f"no reason given for {title}"
+            elif "bp_card_link_standing_unassessed" in cls:
+                tones.append("unassessed")
+            elif "bp_card_link_standing_complete" in cls:
+                tones.append("complete")
+        assert tones == ["open", "open", "unassessed", "unassessed", "complete"], tones
     ids = page.locator(".bp_card_links [id]").evaluate_all("all => all.map(e => e.id)")
-    assert len(ids) == len(set(ids)) and len(ids) > 8
+    assert len(ids) == len(set(ids)) and len(ids) >= 11
 
-    rocq = card_link(page, "links_sort", "Correspondence rocq").first
-    expect(rocq).to_contain_text("◐ awaits review by BobMock")
-    expect(rocq.locator(".bp_card_link_claim")).to_be_hidden()
+    rocq = card_link(page, "links_sort", "Correspondence rocq (Rocq → Lean)").first
+    expect(rocq).to_contain_text("◐ awaits review by DanaMock, BobMock")
+    expect(rocq.locator(".bp_card_link_claim")).to_have_count(2)
+    expect(rocq.locator(".bp_card_link_claim").first).to_be_hidden()
     rocq.locator("summary").click()
-    expect(rocq.locator(".bp_card_link_claim")).to_be_visible()
+    expect(rocq.locator(".bp_card_link_claim").first).to_be_visible()
+    expect(rocq.locator(".bp_card_link_claim").nth(0)).to_contain_text("◐ awaits review by DanaMock")
+    expect(rocq.locator(".bp_card_link_claim").nth(1)).to_contain_text("◐ awaits review by BobMock")
     expect(rocq).to_contain_text("List elements are positive")
     expect(card_link(page, "links_sort", "Correspondence prose").first).to_contain_text(
         "↻ review by AliceMock is out of date")
+    expect(card_link(page, "links_sort", "Correspondence rocqVerified").first).to_contain_text(
+        "✓ reviewed by CarolMock")
 
     expect(card_link(page, "links_sort", "Proves rocqProof (Rocq proof → Rocq statement)")).to_have_count(2)
 
@@ -240,7 +255,7 @@ def test_card_link_address_leads_to_the_link(named_site, browser, javascript: bo
         page = context.new_page()
         url = f"{named_site('visual_inspection')}/Card-Links/"
         page.goto(url)
-        rocq = card_link(page, "links_sort", "Correspondence rocq").first
+        rocq = card_link(page, "links_sort", "Correspondence rocq (Rocq → Lean)").first
         line = rocq.locator("summary")
         address = line.get_attribute("id")
         page.goto("about:blank")
@@ -251,7 +266,16 @@ def test_card_link_address_leads_to_the_link(named_site, browser, javascript: bo
         if not javascript:
             expect(line).to_be_focused()
             page.keyboard.press("Enter")
-            expect(rocq.locator(".bp_card_link_claim")).to_be_visible()
+            expect(rocq.locator(".bp_card_link_claim").first).to_be_visible()
+
+        # Claimless link (`div.bp_card_link`) is also hash-addressable and scroll/focus-safe.
+        bare = card_link(page, "links_sort", "Proves rocqProof (Rocq proof → Rocq statement)").first
+        bare_address = bare.get_attribute("id")
+        page.goto("about:blank")
+        page.goto(f"{url}#{bare_address}")
+        expect(bare).to_be_in_viewport()
+        if not javascript:
+            expect(bare).to_be_focused()
     finally:
         context.close()
 

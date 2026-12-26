@@ -88,7 +88,7 @@ structure RenderedContent where
   codeBodies : Array Html := #[]
   /-- Facts about the included code bodies; heading facts come from the project entry. -/
   codeData : Informal.BlockCodeData := {}
-  /-- The card's links. Slides leave them and the open work empty: a slide shows the mark only. -/
+  /-- The card's links. Detached manifest-backed consumers (such as Slides) leave them and the open work empty. -/
   links : Informal.CardLinks.CardList := {}
   openWork : Informal.OpenWork.CardList := {}
 

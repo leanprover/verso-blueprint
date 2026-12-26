@@ -114,19 +114,24 @@ run_cmd liftTermElabM do
     ({ items := index.cardLinks label, card := "card" } : CardLinks.CardList).render.render
 
   -- A policy that only asks for code is not a link. One that asks for a review is.
+  -- Open links sort before unassessed links.
   for label in [`Plain, `Context] do
     ensure (!(index.linkedByNode.getD label #[]).isEmpty) s!"The fixture needs a relation to leave out of {label}"
   ensure ((titles `Plain).isEmpty && (htmlOf `Plain).isEmpty) s!"Unexpected links: {titles `Plain}"
   let judged := index.cardLinks `Judged
   ensure (judged.map (fun l => (l.title, l.standing, l.reviewers)) ==
-      #[("Correspondence holds (Lean proof → Lean statement)", .unassessed, #[]),
-        ("Formalization (Lean statement)", .awaitingReview, #["Carol"])])
-    s!"Expected the policy's review, and roles for ends in one language: {repr judged}"
+      #[("Formalization (Lean statement)", .awaitingReview, #["Carol"]),
+        ("Correspondence holds (Lean proof → Lean statement)", .unassessed, #[])])
+    s!"Expected the policy's review first, and roles for ends in one language: {repr judged}"
 
-  -- Unfinished links come first. A link shows on each node it is about, and on no other.
+  -- Ordering is open -> unassessed -> complete. A link shows on each node it is about, and on no other.
   let linked := index.cardLinks `Linked
-  ensure (linked.size == 4 && linked.back?.map (·.title) == some "Correspondence approved (Verso → Lean)")
-    s!"Expected four links, the finished one last: {repr linked}"
+  ensure (linked.map (·.title) ==
+      #["Correspondence across: Linked → Other",
+        "Correspondence pending (Verso → Lean)",
+        "Correspondence bare (Verso → Lean)",
+        "Correspondence approved (Verso → Lean)"])
+    s!"Expected open -> unassessed -> complete order: {repr linked}"
   ensure (titles `Other == #["Correspondence across: Linked → Other"]) s!"Wrong links: {titles `Other}"
   ensure ((titles `Context).isEmpty) s!"A context end is not about the link: {titles `Context}"
 
@@ -151,9 +156,15 @@ run_cmd liftTermElabM do
     s!"Links that read the same must be told apart: {repr twins}"
   ensure (workOf `Twins == #[expected openTwin]) s!"The two lists disagree: {workOf `Twins}"
 
-  -- Each link gives its state, and opens only when it claims something.
+  -- Each link gives its state with accessible glyphs, space-separated from its title,
+  -- and opens only when it claims something.
   let html := htmlOf `Linked
-  for text in ["✓ reviewed by Alice", "◐ awaits review by Bob", "The prose says what the code says.",
+  for text in [
+      "class=\"bp_card_link_symbol\" aria-hidden=\"true\">✓</span> reviewed by Alice",
+      "class=\"bp_card_link_symbol\" aria-hidden=\"true\">◐</span> awaits review by Bob",
+      "</span> <span class=\"bp_card_link_standing",
+      "tabindex=\"-1\"",
+      "The prose says what the code says.",
       "They agree when x &lt; 3 &amp; y &gt; 4.", "Both use natural numbers."] do
     ensure (html.contains text) s!"Missing {text}: {html}"
   -- Quotation marks belong to attributes only.
@@ -162,5 +173,109 @@ run_cmd liftTermElabM do
   ensure ((html.splitOn "<details").length == 4) s!"Only the three links with a claim open: {html}"
   for link in linked do
     ensure ((html.splitOn s!"id=\"card--link-{link.address}\"").length == 2) s!"Missing address: {html}"
+
+-- Focused regressions for edge cases in `Index.cardLinks`, `Index.openItems`, and `CardLinks.render`:
+-- 1. Stated vs. unstated policy title collision stays identical between cardLinks and openItems.
+-- 2. Blocked-but-locally-complete review is not blamed in `awaitingReview`; non-review standings omit reviewers.
+-- 3. Multi-claim links retain per-claim reviewers; a 1-claim link whose claim standing differs from
+--    the link standing renders the claim standing; plural stale reviews use plural wording.
+run_cmd liftTermElabM do
+  let n : Name := `EdgeNode
+  let srcA : RealizationKey := ⟨n, `ProjA, `verso, `statement⟩
+  let tgtA : RealizationKey := ⟨n, `ProjA, `lean, `statement⟩
+  let srcB : RealizationKey := ⟨n, `ProjB, `verso, `statement⟩
+  let tgtB : RealizationKey := ⟨n, `ProjB, `lean, `statement⟩
+  let obA : Policies.Obligation := { kind := .formalization, source := srcA, target := tgtA.base, slot := .statement }
+  let obB : Policies.Obligation := { kind := .formalization, source := srcB, target := tgtB.base, slot := .statement }
+  let reqA : RequirementKey := .policyReview obA.key `fidelity `Carol
+  let blockerReq : RequirementKey := .named (.realization tgtA) `proof
+  let multiKey : TranslationKey := .authored `ProjA `multi
+  let c1 : ClaimKey := ⟨multiKey, `first⟩
+  let c2 : ClaimKey := ⟨multiKey, `second⟩
+  let rAlice : RequirementKey := .named (.claim c1) `rAlice
+  let rBob : RequirementKey := .named (.claim c2) `rBob
+  let mismatchKey : TranslationKey := .authored `ProjA `mismatch
+  let cm : ClaimKey := ⟨mismatchKey, `only⟩
+  let rClaimOk : RequirementKey := .named (.claim cm) `ok
+  let rLinkOpen : RequirementKey := .named (.translation mismatchKey) `extra
+  let staleKey : TranslationKey := .authored `ProjA `stalePair
+  let rStale1 : RequirementKey := .named (.translation staleKey) `s1
+  let rStale2 : RequirementKey := .named (.translation staleKey) `s2
+  let staleEvidence : Frontier.EvidenceRow := {
+    kind := "review", outcome := "passed", current := false,
+    selected := true, mismatch := Realizations.DiagnosticCode.staleContent }
+  let records : Frontier.Records := {
+    realizations := #[
+      { key := srcA, project := "ProjA", standing := .unassessed },
+      { key := tgtA, project := "ProjA", standing := .unfinished, required := #[blockerReq] },
+      { key := srcB, project := "ProjB", standing := .unassessed },
+      { key := tgtB, project := "ProjB", planned := true, standing := .missing }]
+    requirements := #[
+      { key := blockerReq, prerequisites := #[], status := .pending, localStatus := .pending, contract := .proofTarget },
+      { key := reqA, prerequisites := #[], status := .pending, localStatus := .pending,
+        contract := .review "fidelity" "Carol" },
+      -- Alice approved locally (`localStatus := .complete`), blocked only on `blockerReq`.
+      { key := rAlice, prerequisites := #[blockerReq], status := .blocked, localStatus := .complete,
+        blockedBy := #[blockerReq], contract := .review "fidelity" "Alice" },
+      { key := rBob, prerequisites := #[], status := .pending, localStatus := .pending,
+        contract := .review "fidelity" "Bob" },
+      { key := rClaimOk, prerequisites := #[], status := .complete, localStatus := .complete,
+        contract := .review "fidelity" "Alice" },
+      { key := rLinkOpen, prerequisites := #[], status := .pending, localStatus := .pending,
+        contract := .review "fidelity" "Erin" },
+      { key := rStale1, prerequisites := #[], status := .pending, localStatus := .pending,
+        contract := .review "fidelity" "Fay", evidence := #[staleEvidence] },
+      { key := rStale2, prerequisites := #[], status := .pending, localStatus := .pending,
+        contract := .review "fidelity" "Gus", evidence := #[staleEvidence] }]
+    relations := #[
+      { spec := .policy obA #[`statement],
+        standing := .awaitingReview, required := #[reqA],
+        correspondenceResult := some { status := .pending } },
+      -- Unstated planned formalization policy with the same base title in ProjB.
+      { spec := .policy obB #[`statement],
+        standing := .missing,
+        coverageResult := some { status := .blocked } },
+      -- Multi-claim link: claim 1 is locally complete (blocked on prereq), claim 2 awaits Bob.
+      { spec := .authored `ProjA `multi .correspondence #[⟨srcA, .semantic⟩] #[⟨tgtA, .semantic⟩] none,
+        standing := .awaitingReview,
+        claims := #[
+          { name := `first, interpretation := "First claim.", standing := .waiting, required := #[rAlice] },
+          { name := `second, interpretation := "Second claim.", standing := .awaitingReview, required := #[rBob] }] },
+      -- Single-claim link whose claim is complete (Alice), while a link-level review awaits Erin.
+      { spec := .authored `ProjA `mismatch .correspondence #[⟨srcA, .semantic⟩] #[⟨tgtA, .semantic⟩] none,
+        standing := .awaitingReview, required := #[rLinkOpen],
+        claims := #[{ name := `only, interpretation := "Claim already reviewed.", standing := .complete, required := #[rClaimOk] }] },
+      -- Two stale reviews -> plural wording; assumptions-only claim preserved.
+      { spec := .authored `ProjA `stalePair .correspondence #[⟨srcA, .semantic⟩] #[⟨tgtA, .semantic⟩] none,
+        standing := .reviewOutOfDate, required := #[rStale1, rStale2],
+        claims := #[{ name := `assumpOnly, interpretation := "", assumptions := #["Only an assumption."], standing := .reviewOutOfDate }] }]
+  }
+  let index := RealizationDisplay.Index.ofRecords records
+  let cards := index.cardLinks n
+  let openItems := index.openItems #[
+    { request := .correspondence obA.key, result := { status := .pending }, relation? := records.relations[0]? },
+    { request := .coverage obB.key, result := { status := .blocked }, relation? := records.relations[1]? }] n
+  -- 1. Stated + unstated policy title disambiguation agrees between cardLinks and openItems.
+  let statedCard? := cards.find? (·.address == RealizationDisplay.linkAddress obA.key)
+  let statedWork? := openItems.find? (·.request == .correspondence obA.key)
+  ensure (statedCard?.map (·.title) == some "Formalization (Lean statement) [ProjA]" &&
+      statedWork?.map (·.title) == some "Formalization (Lean statement) [ProjA]")
+    s!"Stated policy title must match open work despite unstated peer: card={repr statedCard?}, work={repr statedWork?}"
+  -- 2. Blocked-but-locally-complete Alice is NOT blamed in awaitingReview; waiting claim stores no reviewers.
+  let some multi := cards.find? (·.address == RealizationDisplay.linkAddress multiKey)
+    | throwError "Missing multi-claim link"
+  ensure (multi.reviewers == #["Bob"]) s!"Alice already approved locally; expected only Bob: {repr multi}"
+  ensure (multi.claims.map (fun c => (c.standing, c.reviewers)) ==
+      #[(.waiting, #[]), (.awaitingReview, #["Bob"])])
+    s!"Per-claim reviewers must match claim standings: {repr multi.claims}"
+  -- 3. Single-claim mismatch renders its own standing; assumptions-only claim is preserved; plural stale wording.
+  let html := ({ items := cards, card := "edge" } : CardLinks.CardList).render.render
+  for text in [
+      "Claim already reviewed.",
+      "reviewed by Alice",
+      "awaits review by Erin",
+      "Only an assumption.",
+      "reviews by Fay, Gus are out of date"] do
+    ensure (html.contains text) s!"Missing expected HTML fragment '{text}': {html}"
 
 end BlueprintCardLinks

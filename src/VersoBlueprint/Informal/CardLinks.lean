@@ -39,38 +39,56 @@ structure CardList where
 def CardList.of (state : TraverseState) (id : Verso.Multi.InternalId) (label : Name)
     (facet : PreviewCache.Facet) : CardList :=
   if OpenWork.cardFacet? state label != some facet then {} else
-    { items := TraversalIndex.CardLinks.items state label, card := OpenWork.cardAddress state id }
+    let items := TraversalIndex.CardLinks.items state label
+    if items.isEmpty then {} else { items, card := OpenWork.cardAddress state id }
 
-/-- A standing in words, and the suffix of the class that colors it. -/
-private def standingText (standing : Validation.Standing) (reviewers : Array String := #[]) :
-    String × String :=
+private structure StandingView where
+  symbol : String
+  phrase : String
+  tone : String
+
+/-- A standing as decorative glyph, accessible wording, and CSS tone suffix. -/
+private def standingView (standing : Validation.Standing) (reviewers : Array String := #[]) :
+    StandingView :=
   let by_ := if reviewers.isEmpty then "" else s!" by {", ".intercalate reviewers.toList}"
   match standing with
-  | .complete => (if reviewers.isEmpty then "✓ complete" else s!"✓ reviewed{by_}", "complete")
-  | .linked => ("✓ complete through another link", "complete")
-  | .waiting => ("◐ waits on other work", "open")
-  | .awaitingReview => (s!"◐ awaits review{by_}", "open")
-  | .reviewOutOfDate => (s!"↻ review{by_} is out of date", "open")
-  | .unfinished => ("⚠ unfinished", "open")
-  | .stub => ("⚠ one end is a stub", "open")
-  | .missing => ("⚠ one end is missing", "open")
-  | .unassessed => ("? not assessed", "unassessed")
+  | .complete =>
+    { symbol := "✓", phrase := if reviewers.isEmpty then "complete" else s!"reviewed{by_}", tone := "complete" }
+  | .linked => { symbol := "✓", phrase := "complete through another link", tone := "complete" }
+  | .waiting => { symbol := "◐", phrase := "waits on other work", tone := "open" }
+  | .awaitingReview => { symbol := "◐", phrase := s!"awaits review{by_}", tone := "open" }
+  | .reviewOutOfDate =>
+    let phrase := if reviewers.size > 1 then s!"reviews{by_} are out of date"
+      else s!"review{by_} is out of date"
+    { symbol := "↻", phrase, tone := "open" }
+  | .unfinished => { symbol := "⚠", phrase := "unfinished", tone := "open" }
+  | .stub => { symbol := "⚠", phrase := "one end is a stub", tone := "open" }
+  | .missing => { symbol := "⚠", phrase := "missing", tone := "open" }
+  | .unassessed => { symbol := "?", phrase := "not assessed", tone := "unassessed" }
 
 private def standingHtml (standing : Validation.Standing) (reviewers : Array String := #[]) : Html :=
-  let (phrase, suffix) := standingText standing reviewers
-  html%{<span class={s!"bp_card_link_standing bp_card_link_standing_{suffix}"}>{.text phrase}</span>}
+  let view := standingView standing reviewers
+  html%{
+    <span class={s!"bp_card_link_standing bp_card_link_standing_{view.tone}"}>
+      <span class="bp_card_link_symbol" aria-hidden="true">{.text view.symbol}</span>{.text s!" {view.phrase}"}
+    </span>
+  }
 
-/-- A claim. Its own standing is worth a line only when the link has others. -/
-private def renderClaim (claim : LinkClaim) (alone : Bool) : Html :=
-  let items := claim.assumptions.map fun assumption => html%{ <li>{.text assumption}</li> }
+/-- A claim. Its own standing is shown when the link has multiple claims or the claim's
+standing/reviewers differ from the link's summary line. -/
+private def renderClaim (claim : LinkClaim) (showStanding : Bool) : Html :=
+  let body : Html := if claim.interpretation.trimAscii.isEmpty then .empty else html%{
+    <p>{.text claim.interpretation}</p>
+  }
+  let items := claim.assumptions.map fun assumption => html%{<li>{.text assumption}</li>}
   let assumptions : Html := if items.isEmpty then .empty else html%{
     <div class="bp_card_link_assumptions">{.text "Assumes:"}<ul>{items}</ul></div>
   }
   html%{
     <div class="bp_card_link_claim">
-      <p>{.text claim.interpretation}</p>
+      {body}
       {assumptions}
-      {if alone then .empty else standingHtml claim.standing}
+      {if showStanding then standingHtml claim.standing claim.reviewers else .empty}
     </div>
   }
 
@@ -80,13 +98,16 @@ nothing has nothing to open. -/
 private def renderLink (card : String) (link : LinkItem) : Html :=
   let id := s!"{card}--link-{link.address}"
   let line := html%{
-    <span class="bp_card_link_title">{.text link.title}</span>
-    {standingHtml link.standing link.reviewers}
+    <span class="bp_card_link_title">{.text link.title}</span>{.text " "}{standingHtml link.standing link.reviewers}
   }
-  if link.claims.isEmpty then html%{<div class="bp_card_link" id={id}>{line}</div>} else html%{
+  let showClaimStanding (claim : LinkClaim) :=
+    link.claims.size > 1 || claim.standing != link.standing || claim.reviewers != link.reviewers
+  if link.claims.isEmpty then
+    html%{<div class="bp_card_link" id={id} tabindex="-1">{line}</div>}
+  else html%{
     <details class="bp_card_link">
       <summary id={id}>{line}</summary>
-      {link.claims.map (renderClaim · (link.claims.size == 1))}
+      {link.claims.map fun claim => renderClaim claim (showClaimStanding claim)}
     </details>
   }
 
