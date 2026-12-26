@@ -116,20 +116,23 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
             let settle, chain;
             let reads = 0, renders = 0;
             const promise = new Promise((resolve, reject) => {
-                settle = () => outcome === 'reject' ? reject(Error('load failed')) :
+                settle = () => outcome === 'reject' ? reject({get message() { reads++; return 'load failed'; }}) :
                     resolve(stage === 'manifest' ? null : {get html() { reads++; return 'ok'; }});
             });
             // Observe the actual chain returned by the native Promise binding.
             promise.then = (...args) => chain = Promise.prototype.then.call(promise, ...args);
             const controller = program.call('VersoBlueprint.PageUi.mountPage', {
                 loadManifestEntry: () => stage === 'manifest' ? promise : Promise.resolve({title: 'Example'}),
-                manifestDiagnosticHtml() { reads++; return 'missing'; },
                 loadFragment: () => promise,
                 manifestEntry() { throw Error('unexpected group lookup'); },
                 ensureReactHost() { throw Error('unexpected React host load'); },
-                loadChunk() { throw Error('unexpected chunk load'); },
-                renderHtmlInto() { renders++; throw thrown; },
-                hydrate() {}
+                fetchChunk() { throw Error('unexpected chunk load'); },
+                reportChunkFailure() { throw Error('unexpected chunk failure'); },
+                hydrate(body) {
+                    if (!body.textContent) throw Error('hydration ran before fragment insertion');
+                    renders++;
+                    throw thrown;
+                }
             });
             controller.createSurface({panel}).showPreview({previewKey: 'example'});
             if (stage === 'fragment') await Promise.resolve();
@@ -154,7 +157,7 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
         return {disposedPage, live, retired};
     }""", [outcome, stage])
     assert result["disposedPage"] == result["retired"] == {"reads": 0, "renders": 0}
-    assert result["live"]["reads"] == (1 if outcome == "fulfill" else 0)
+    assert result["live"]["reads"] == int(outcome == "reject" or stage == "fragment")
     assert result["live"]["renders"] == 1
     assert result["live"]["sameValue"]
 
@@ -165,12 +168,13 @@ def test_vir_selector_is_lazy_shared_and_disposed(page, vir_client_site):
     # No example script: exercise the normal renderer without eager startup.
     page.goto(f"{vir_client_site}/client.json")
     native = page.evaluate("""async () => {
-        const { resolveBlueprintPreview } = await import('./-verso-data/Commands/preview-runtime-render.mjs');
-        const native = {key: 'native--statement', label: 'native', targetKind: 'block', defaultPreview: true};
-        window.renderNative = () => resolveBlueprintPreview(native.key, {
-            loadManifestEntry() { throw Error('fragment transport repeated the manifest lookup'); },
-            loadHtmlCacheEntry: async () => ({html: '<p>Native body</p>'}),
-        });
+        const { createBlueprintDataApi } = await import('./-verso-data/Commands/preview-runtime-data.mjs');
+        const key = 'native--statement';
+        const api = createBlueprintDataApi({fetchJson(url) {
+            if (!url.endsWith('blueprint-html-cache.json')) throw Error('unexpected manifest lookup');
+            return {entries: [{key, html: '<p>Native body</p>'}]};
+        }});
+        window.renderNative = () => api.loadHtmlCacheEntry(key);
         return (await window.renderNative()).html;
     }""")
     assert native == "<p>Native body</p>"
@@ -987,6 +991,8 @@ def test_docstring_ref_inside_decl_popup_resolves_canonically_into_child_panel(
 def test_page_startup_is_private_and_lazy(page, vir_client_site, vir_client_output_dir):
     data_dir = vir_client_output_dir / "-verso-data"
     assert not (data_dir / "api").exists()
+    assert not (data_dir / "Commands" / "preview-runtime-render.mjs").exists()
+    assert not (data_dir / "Commands" / "preview-runtime-chunks.mjs").exists()
     for retired in ("graph-api", "preview-api", "api-common", "data-api"):
         assert not (data_dir / f"blueprint-{retired}.mjs").exists()
     requests = []
@@ -1024,8 +1030,9 @@ def test_surface_retries_manifest_only_on_new_demand(page, vir_client_site):
         const text = () => panel.querySelector('.bp_preview_panel_body').textContent;
         await show(key);
         const failed = text();
-        await show('absent');
+        await show('absent<b>key</b>');
         const missing = text();
+        if (!panel.querySelector('[data-bp-preview-message="error"]')) throw Error('missing error notice');
         const beforeHit = [...calls];
         await show(key);
         return {failed, missing, beforeHit, calls, body: text()};
@@ -1033,9 +1040,47 @@ def test_surface_retries_manifest_only_on_new_demand(page, vir_client_site):
     assert "Preview manifest unavailable" in result["failed"]
     assert "unavailable <b>temporarily</b>" in result["failed"]
     assert "Preview entry missing from manifest" in result["missing"]
+    assert "absent<b>key</b>" in result["missing"]
     assert result["beforeHit"] == ["manifest", "manifest"]
     assert result["calls"] == ["manifest", "manifest", "fragment"]
     assert result["body"] == "Native body"
+
+
+@pytest.mark.parametrize("stage", ["manifest", "fragment"])
+def test_shared_preview_failure_survives_a_retry_in_another_panel(page, vir_client_site, stage):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async stage => {
+        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const events = [];
+        const api = createPagePreview({fetchJson(url) {
+            const manifest = url.endsWith('blueprint-manifest.json');
+            if (manifest === (stage === 'manifest')) {
+                events.push('fetch');
+                if (events.length === 1) throw Error('offline');
+            }
+            if (manifest) return {previews: ['a', 'b'].map(key => ({
+                key, title: key, targetKind: 'block', sourceLocation: {ok: false}
+            }))};
+            return {entries: [{key: 'a', html: '<p>Recovered</p>'}]};
+        }});
+        await api.mountPageUi();
+        const retry = stage === 'manifest' ? api.dataApi.loadManifestEntry : api.dataApi.loadHtmlCacheEntry;
+        const show = previewKey => new Promise(resolve => {
+            const panel = api.createPreviewPanel({parent: document.body});
+            api.createPreviewSurface({panel}).showPreview({previewKey, onShown() {
+                events.push(previewKey);
+                // Retry before the second surface handles the shared failure.
+                if (previewKey === 'a') resolve(retry('a').then(entry => entry.key));
+                else resolve(panel.querySelector('.bp_preview_panel_body').textContent);
+            }});
+        });
+        const [key, message] = await Promise.all([show('a'), show('b')]);
+        return {events, key, message};
+    }""", stage)
+    assert result["events"] == ["fetch", "a", "fetch", "b"]
+    assert result["key"] == "a"
+    assert "Could not load b" in result["message"]
+    assert "offline" in result["message"]
 
 
 def test_html_surface_uses_its_site_prelude(page, vir_client_site):
@@ -1110,4 +1155,105 @@ def test_page_ui_claims_one_site_until_disposed(page, vir_client_site):
         "states": [False, False, True, False, True, False], "counts": [1, 0, 1, 0],
         "lazy": True, "pending": True, "shared": True,
         "mounted": True, "surface": True, "stale": True, "replaced": True,
+    }
+
+
+def test_typed_chunk_cache_lifetime(page, vir_client_site, external_markup_manifest):
+    """Exercise the actual Lean cache with repeated lookups of a generated prose body."""
+    entry = next(row for row in json.loads(external_markup_manifest.read_text())["previews"]
+                 if row["key"] == "group_peer_one--statement")
+    chunk = external_markup_manifest.parent / "bodies" / entry["typedBody"]["chunkName"]
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async ([entry, body]) => {
+        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const {disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const calls = [];
+        const diagnostics = [];
+        const log = console.log;
+        console.log = (tag, event, payload) => {
+            if (tag === '[bp-preview]' && event === 'chunk.loadFailed') diagnostics.push(payload);
+            else log(tag, event, payload);
+        };
+        let fail, held, lastSignal;
+        async function pause(request) {
+            const started = Promise.withResolvers();
+            const payload = Promise.withResolvers();
+            held = {started, payload};
+            const completed = request();
+            await Promise.race([started.promise, completed.then(() => {
+                throw Error('preview finished before the expected request');
+            })]);
+            await Promise.resolve();
+            held = null;
+            return {completed, release: payload.resolve};
+        }
+        const previews = Array.from({length: 12}, (_, i) => ({
+            ...entry, key: String(i),
+            typedBody: {...entry.typedBody, chunkName: 'bodies-' + i + '-' + entry.typedBody.revision + '.json'}
+        }));
+        const preview = createPagePreview({
+            dataBaseUrl: 'https://example.org/site/-verso-data/',
+            fetchJson(url, signal) {
+                if (url.endsWith('/blueprint-manifest.json')) return {previews};
+                if (!url.startsWith('/site/-verso-data/bodies/')) throw Error('wrong path ' + url);
+                calls.push(Number(url.split('/').at(-1).split('-')[1]));
+                lastSignal = signal;
+                if (fail === 'network') throw Object.create(null);
+                if (fail === 'decode') return {records: 'invalid'};
+                if (held) {
+                    held.started.resolve();
+                    return held.payload.promise;
+                }
+                return body;
+            }
+        });
+        function surface() {
+            const panel = preview.createPreviewPanel({parent: document.body});
+            const view = preview.createPreviewSurface({panel});
+            return async i => {
+                await new Promise(onShown => view.showPreview({previewKey: String(i), onShown}));
+                return Boolean(panel.querySelector('[data-bp-preview-message="error"]'));
+            };
+        }
+        await preview.mountPageUi();
+        const show = surface(), other = surface();
+        const both = await pause(() => Promise.all([show(0), other(0)]));
+        both.release(body);
+        const first = await both.completed;
+        for (const i of [1,2,3,4,5,6,7,0,8,0,1]) await show(i);
+        const lru = calls.splice(0);
+        fail = 'decode';
+        const quiet = await show(9);
+        const hidden = diagnostics.length;
+        localStorage.setItem('bp-debug-preview', '1');
+        fail = 'network';
+        const network = await show(9);
+        fail = 'decode';
+        const malformed = await show(9);
+        fail = null;
+        const retry = await show(9);
+        const pending = await pause(() => show(10));
+        const old = lastSignal;
+        disposePageUi();
+        await preview.mountPageUi();
+        const current = surface();
+        const fresh = await current(10);
+        let reads = 0;
+        pending.release({get records() { reads++; return []; }});
+        await current(10);
+        disposePageUi();
+        localStorage.removeItem('bp-debug-preview');
+        console.log = log;
+        return {first, lru, network, malformed, retry, calls, aborted: old.aborted, fresh, reads,
+                quiet, hidden, diagnostics};
+    }""", [entry, json.loads(chunk.read_text())])
+    network, decode = result.pop("diagnostics")
+    assert network["url"] == decode["url"] == f"/site/-verso-data/bodies/bodies-9-{entry['typedBody']['revision']}.json"
+    assert network["error"] == "Unknown error"
+    assert "must be an array" in decode["error"]
+    assert result == {
+        "first": [False, False], "lru": [*range(9), 1],
+        "network": True, "malformed": True, "retry": False,
+        "quiet": True, "hidden": 0,
+        "calls": [9, 9, 9, 9, 10, 10], "aborted": True, "fresh": False, "reads": 0,
     }

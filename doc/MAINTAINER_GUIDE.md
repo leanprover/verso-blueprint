@@ -519,7 +519,15 @@ are reported as advisory warnings (pass `--strict-inherited` to fail on them).
 The `Harness Tests` job in `.github/workflows/ci.yml` runs this check with
 `--allow-missing-mathlib-ref` on every PR and `v*` push.
 
-2. **Immutable annotated release tags:** after landing a release-ready commit
+2. **Assemble staged changelog fragments:** before cutting a release tag, join
+   staged entries from `doc/changelog/` into `CHANGES.md`:
+
+```bash
+python3 -m scripts.blueprint_harness assemble-changelog v4.37.1 --dry-run
+python3 -m scripts.blueprint_harness assemble-changelog v4.37.1
+```
+
+3. **Immutable annotated release tags:** after landing a release-ready commit
    on a release branch, plan or create an annotated tag matching
    `lean-toolchain` (`v4.37.1`, then `v4.37.1-bp.1`, `v4.37.1-bp.2`, … for
    additional cuts on the same Lean version):

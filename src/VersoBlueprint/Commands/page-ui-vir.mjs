@@ -1,8 +1,6 @@
 import { ensureBlueprintReactHost, getBlueprintProgram, registerBeforeProgramDispose } from "./blueprint-vir-client.mjs";
 import { failureMessage, previewDebug } from "./preview-runtime-base.mjs";
 import { hydrateRenderedPreview, pageTexPrelude, projectTexPrelude, setTemplatePreviewDescriptorBinder } from "./preview-runtime-hydration.mjs";
-import { renderHtmlInto, resolveBlueprintPreview } from "./preview-runtime-render.mjs";
-import { createChunkCache } from "./preview-runtime-chunks.mjs";
 
 // Lazy bootstrap for the Lean VIR Page UI engine (`VersoBlueprintVir.PageUi`).
 // Zero `/vir/` network requests are fired on initial static page load or `#fragment`
@@ -20,22 +18,6 @@ let bootstrapBound = false;
 let cleanupBootstrap = null;
 let hashListenerBound = false;
 let unregisterBeforeDispose = null;
-// One bounded LRU cache of decoded VIR `JSL` chunk handles per store directory.
-// Lean names each store's directory and decoder (`VersoBlueprint.ChunkStore`) with
-// every request; a store keeps the decoder it was first requested with.
-// VIR handles are GC-managed via FinalizationRegistry + program.dispose();
-// the LRU caps retained strong references and drops stale pre-clear writes.
-/** @type {Map<string, { decoder: string, cache: ReturnType<typeof createChunkCache> }>} */
-const chunkStores = new Map();
-
-function chunkStore(directory, decoder) {
-  let store = chunkStores.get(directory);
-  if (!store) {
-    store = { decoder, cache: createChunkCache({ directory, maxEntries: 8 }) };
-    chunkStores.set(directory, store);
-  }
-  return store.decoder === decoder ? store : null;
-}
 let cachedMathPrelude = null;
 let cachedMathComponent = null;
 
@@ -80,6 +62,10 @@ function resolveMathComponentForPrelude(preview, explicitPrelude) {
 function buildHostBridge(preview, expectedGen) {
   const { dataApi } = preview;
 
+  function reportChunkFailure(path, error) {
+    previewDebug("chunk.loadFailed", { url: dataApi.dataUrl(path), error: failureMessage(error) });
+  }
+
   async function ensureReactHostReady() {
     if (expectedGen !== mountGeneration) {
       throw new Error("Blueprint PageUi generation superseded");
@@ -96,43 +82,19 @@ function buildHostBridge(preview, expectedGen) {
     loadManifestEntry: dataApi.loadManifestEntry,
     manifestEntry: dataApi.manifestEntry,
     resolveLabel: dataApi.resolveLabel,
-    manifestDiagnosticHtml: dataApi.manifestDiagnosticHtml,
-    loadFragment(key) {
-      return resolveBlueprintPreview(key, dataApi);
-    },
-    async loadChunk(directory, decoder, locator) {
-      const store = chunkStore(directory, decoder);
-      if (!store) {
-        return { ok: false, url: "", error: "chunk store " + directory + " has another decoder" };
+    loadFragment: dataApi.loadHtmlCacheEntry,
+    reportChunkFailure,
+    async fetchChunk(path, signal) {
+      const url = dataApi.dataUrl(path);
+      try {
+        return await dataApi.fetchJson(url, signal);
+      } catch (error) {
+        if (!signal.aborted) reportChunkFailure(path, error);
+        throw error;
       }
-      const result = await store.cache.load(locator, {
-        urlResolver: name => dataApi.dataUrl(directory + "/" + name),
-        fetchJson: dataApi.fetchJson,
-        decode(rawJson) {
-          if (expectedGen !== mountGeneration || !mountedProgram) {
-            throw new Error("Blueprint VIR program is not mounted");
-          }
-          return mountedProgram.callWith(
-            { argumentRepresentation: "json-safe-v1" },
-            decoder,
-            rawJson
-          );
-        }
-      });
-      if (!result.ok) {
-        previewDebug("chunk.loadFailed", {
-          directory,
-          url: result.url,
-          error: result.error
-        });
-      }
-      return result;
     },
     resolveMathComponent(explicitPrelude) {
       return resolveMathComponentForPrelude(preview, explicitPrelude);
-    },
-    renderHtmlInto(target, html, opts) {
-      renderHtmlInto(target, html, { ...opts, dataApi });
     },
     hydrate(root, opts) {
       hydrateRenderedPreview(root, { ...opts, dataApi });
@@ -312,15 +274,13 @@ export function disposePageUi() {
     hashListenerBound = false;
   }
   bootstrapBound = false;
-  // Unmount React roots and cancel controller work before clearing chunk caches.
+  // The controller owns pending requests, typed caches and React roots.
   if (mountedController) {
     const ctrl = mountedController;
     mountedController = null;
     mountedProgram = null;
     try { ctrl.dispose(); } catch (_err) {}
   }
-  for (const { cache } of chunkStores.values()) cache.clear();
-  chunkStores.clear();
   cachedMathPrelude = null;
   cachedMathComponent = null;
   mountedCreateMathComponent = null;

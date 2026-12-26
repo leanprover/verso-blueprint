@@ -5,7 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 module
 
-public import VersoBlueprintVir.PageUi.Dom
+public import VersoBlueprintVir.PageUi.Chunks
 public import VersoBlueprintVir.PageUi.Surface
 public import VersoBlueprintVir.DeclSnippet
 public import VersoBlueprintVir.Manifest
@@ -42,7 +42,7 @@ open VersoBlueprint.Vir.Manual (CastRenderState)
 
 abbrev ManualBlock := Verso.Doc.Block Verso.Genre.Manual
 
--- Generate decoders for the closed manifest types, never the loaded chunks.
+-- Decode the closed manifest types directly from their JS values.
 run_elab do
   Vir.Interface.JsonSafeDecoder.generateInstance
     `VersoBlueprint.Vir.PageUi.decodePopupRow (Lean.mkConst ``DeclPopupItem)
@@ -95,106 +95,74 @@ private def decodeTypedBody? (manifestEntry : Js.Any) : DomM (Option ChunkLocato
   let some raw ← jsFieldOpt manifestEntry "typedBody" | return none
   return (← decodeChunkLocator raw).toOption
 
-private def locatorToJsObject (loc : ChunkLocator) : DomM Js.Object :=
-  js%{
-    "chunkName" := (← jsStr loc.chunkName),
-    "revision" := (← jsStr loc.revision),
-    "recordKey" := (← jsStr loc.recordKey)
+abbrev ManualBodyChunk := BodyChunk ManualBlock
+
+run_elab do
+  Vir.Interface.JsonSafeDecoder.generateInstance
+    `VersoBlueprint.Vir.PageUi.decodeDeclChunk (Lean.mkConst ``ManualDeclChunk)
+
+run_elab do
+  Vir.Interface.JsonSafeDecoder.generateInstance
+    `VersoBlueprint.Vir.PageUi.decodeBodyChunk (Lean.mkConst ``ManualBodyChunk)
+
+/-- All surfaces in this mount share decoded chunks. Each portal has its own
+Cast renderers so its popovers stay inside the right panel. -/
+structure TypedPreviews where
+  bridge : HostBridge
+  snippets : ChunkCache ManualDeclChunk
+  bodies : ChunkCache ManualBodyChunk
+  castStateRef : RuntimeRef (Option CastRenderState)
+  portalTarget? : Option Element := none
+
+def TypedPreviews.create (bridge : HostBridge) : DomM TypedPreviews := do
+  return {
+    bridge
+    snippets := ← ChunkCache.create VersoBlueprint.declSnippetStore decodeDeclChunk
+    bodies := ← ChunkCache.create VersoBlueprint.previewBodyStore decodeBodyChunk
+    castStateRef := ← RuntimeRef.new none
   }
 
-/-- Request one chunk of `store` from the host's bounded cache, which decodes it with
-the store's own decoder. -/
-private def requestChunk (loadChunk : Js.Function3 Js.String Js.String Js.Any (Js.Promise Js.Any))
-    (store : VersoBlueprint.ChunkStore) (loc : ChunkLocator) : DomM (Js.Promise Js.Any) := do
-  loadChunk.call (← jsStr store.directory) (← jsStr store.decoder) (toAny (← locatorToJsObject loc))
+private def requestBody (page : TypedPreviews) (loc : ChunkLocator) :
+    DomM (Request (Array ManualBlock)) := do
+  return (← page.bodies.load page.bridge loc).filterMap (·.find? loc.recordKey)
 
-/-- A handle from `declSnippetStore`, whose decoder returns this type. -/
-private def declChunkOfHandle (handle : @& Js.Any) : RuntimeM ManualDeclChunk :=
-  LeanRef.fromJSL (JsHandleView.unsafeCast handle)
+private def requestRow (page : TypedPreviews) (item : Panel) :
+    DomM (Request LoadedDeclRow) := do
+  match item with
+  | .inl (.missing written) => return .done (some (.missing written))
+  | .inl (.renderError written msg href) => return .done (some (.renderError written msg href))
+  | .inl (.inlineCode loc) =>
+    return (← requestBody page loc).filterMap fun blocks => some (.inlineCode (.inl blocks))
+  | .inl (.snippet loc badge origin) =>
+    return (← page.snippets.load page.bridge loc).filterMap fun chunk => do
+      let snippet ← chunk.record? loc.recordKey
+      return .snippet (chunk.exports, snippet) badge origin
+  | .inr key =>
+    Request.start page.bridge (← page.bridge.loadFragment.call (← jsStr key)) fun raw => do
+      let html ← jsStringFieldD raw "html" ""
+      return if html.isEmpty then none else some (.inlineCode (.inr html))
 
-/-- A handle from `previewBodyStore`, whose decoder returns this type. -/
-private def bodyChunkOfHandle (handle : @& Js.Any) : RuntimeM (BodyChunk ManualBlock) :=
-  LeanRef.fromJSL (JsHandleView.unsafeCast handle)
-
-/-- The decoded chunk handle of a successful load result. -/
-private def loadedHandle? (result : Js.Any) : DomM (Option Js.Any) := do
-  unless ← jsBoolField result "ok" do return none
-  jsFieldOpt result "value"
-
-private def loadedBody? (result : Js.Any) (loc : ChunkLocator) : DomM (Option (Array ManualBlock)) := do
-  let some handle ← loadedHandle? result | return none
-  return (← bodyChunkOfHandle handle).find? loc.recordKey
+/-- Start all requests together, then read typed results in panel order.
+A missing member fails the group instead of displaying a partial list. -/
+private def withRequests (bridge : HostBridge) (isCurrent : DomM Bool)
+    (requests : Array (Request α)) (onDone : Option (Array α) → DomM Unit) : DomM Unit := do
+  let finish : DomM Unit := do
+    unless ← isCurrent do return ()
+    let mut rows := #[]
+    for request in requests do
+      let some row ← request.read | return ← onDone none
+      rows := rows.push row
+    onDone (some rows)
+  let waits := requests.filterMap (·.ready?)
+  if waits.isEmpty then return ← finish
+  let all ← Js.Promise.all (← Js.Array.ofArray waits)
+  discard <| bridge.onSettled all (fun _ => finish) fun _ => do
+    if ← isCurrent then onDone none
 
 private def resolveMathComponent (bridge : HostBridge) : DomM Js.Any := do
   match bridge.resolveMathComponent? with
   | some fn => fn.call (← jsNull)
   | none => jsNull
-
-/-- Promise.all preserves request order. Diagnostic rows consume no result.
-Fail the whole preview on a failed or mismatched load so the popup never renders
-a partial list. -/
-private def loadedRows? (items : Array Panel) (results : Array Js.Any) :
-    DomM (Option (Array LoadedDeclRow)) := do
-  let mut rows : Array LoadedDeclRow := Array.mkEmpty items.size
-  let mut next := 0
-  for item in items do
-    let .inl item := item | do
-      let some result := results[next]? | return none
-      let html ← jsStringField result "html"
-      if html.isEmpty then return none
-      rows := rows.push (.inlineCode (.inr html))
-      next := next + 1
-      continue
-    match item with
-    | .missing written => rows := rows.push (.missing written)
-    | .renderError written msg href => rows := rows.push (.renderError written msg href)
-    | .inlineCode loc =>
-      let some result := results[next]? | return none
-      let some blocks ← loadedBody? result loc | return none
-      rows := rows.push (.inlineCode (.inl blocks))
-      next := next + 1
-    | .snippet loc badge origin =>
-      let some result := results[next]? | return none
-      let some handle ← loadedHandle? result | return none
-      let chunk ← declChunkOfHandle handle
-      let some snippet := chunk.record? loc.recordKey | return none
-      rows := rows.push (.snippet (chunk.exports, snippet) badge origin)
-      next := next + 1
-  return if next == results.size then some rows else none
-
-private def loadDeclRows (bridge : HostBridge)
-    (isCurrent : DomM Bool)
-    (items : Array Panel)
-    (onDone : Option (Array LoadedDeclRow) → DomM Unit) : DomM Unit := do
-  -- The host cache shares concurrent requests for the same chunk.
-  let mut promises : Array (Js.Promise Js.Any) := #[]
-  for item in items do
-    match item with
-    | .inr key => promises := promises.push (← bridge.loadFragment.call (← jsStr key))
-    | .inl (.snippet loc _ _) =>
-      promises := promises.push (← requestChunk bridge.loadChunk VersoBlueprint.declSnippetStore loc)
-    | .inl (.inlineCode loc) =>
-      promises := promises.push (← requestChunk bridge.loadChunk VersoBlueprint.previewBodyStore loc)
-    | .inl (.missing ..) | .inl (.renderError ..) => pure ()
-  if promises.isEmpty then
-    return ← onDone (← loadedRows? items #[])
-  let allProm ← Js.Promise.all (← Js.Array.ofArray promises)
-  discard <| bridge.onSettled allProm
-    (onFulfilled := fun results => do
-      if ← isCurrent then onDone (← loadedRows? items (← Js.Array.toLeanArray results)))
-    (onRejected := fun _ => do
-      if ← isCurrent then onDone none)
-
-private def loadBody (bridge : HostBridge)
-    (isCurrent : DomM Bool)
-    (loc : ChunkLocator)
-    (onDone : Option (Array ManualBlock) → DomM Unit) : DomM Unit := do
-  let prom ← requestChunk bridge.loadChunk VersoBlueprint.previewBodyStore loc
-  discard <| bridge.onSettled prom
-    (onFulfilled := fun result => do
-      if ← isCurrent then onDone (← loadedBody? result loc))
-    (onRejected := fun _ => do
-      if ← isCurrent then onDone none)
 
 /-- Run `onReady` once the page's React host is ready, `onFail` if it cannot load. -/
 private def whenReactHostReady (bridge : HostBridge)
@@ -228,16 +196,9 @@ private def unavailablePreviewHtml (lookupKey : String) : String :=
   previewMessageHtml "error" "Preview unavailable"
     s!"The preview of {lookupKey} could not be loaded. Refresh the page, or rebuild the site if this persists."
 
-/-- Share the page bridge and cache Cast renderers for one fixed portal target.
-Surfaces without a portal share the page's default renderers. -/
-structure TypedPreviews where
-  bridge : HostBridge
-  castStateRef : RuntimeRef (Option CastRenderState)
-  portalTarget? : Option Element
-
-def TypedPreviews.create (bridge : HostBridge) (portalTarget? : Option Element := none) :
-    DomM TypedPreviews :=
-  return { bridge, castStateRef := ← RuntimeRef.new none, portalTarget? }
+private def missingEntryHtml (store key : String) : String :=
+  previewMessageHtml "error" s!"Preview entry missing from {store}."
+    s!"The site has no entry for {key}."
 
 /-- Show the preview of a manifest key through `display`, which receives the content and the
 entry's title (empty when unknown). Every preview surface uses this one choice:
@@ -256,17 +217,23 @@ def TypedPreviews.resolve
     (panelKey : String := "main")
     (showBodyless : Bool := true)
     (onCommitted : DomM Unit := pure ()) : DomM Unit := do
-  let { bridge, castStateRef, portalTarget? } := previews
+  let { bridge, castStateRef, portalTarget?, .. } := previews
   let showHtml (html title : String) : DomM Unit := do
     if ← isCurrent then
       display (.inr (if html.isEmpty then unavailablePreviewHtml lookupKey else html)) title
       onCommitted
+  let loadFailed (store title : String) (error : Js.Any) : DomM Unit := do
+    if !(← isCurrent) then return ()
+    let message ← jsStringFieldD error "message" ""
+    let detail := s!"Could not load {lookupKey}. Retry or rebuild the site."
+    showHtml (previewMessageHtml "error" s!"Preview {store} unavailable."
+      (if message.isEmpty then detail else s!"{detail} {message}")) title
   let key ← jsStr lookupKey
   discard <| bridge.onSettled (← bridge.loadManifestEntry.call key)
     (onFulfilled := fun entry => do
       if !(← isCurrent) then return ()
       if !(← jsIsPresent entry) then
-        return ← showHtml (← JsValue.toString (← bridge.manifestDiagnosticHtml.call key)) ""
+        return ← showHtml (missingEntryHtml "manifest" lookupKey) ""
       let title := Informal.BrowserString.trim (← jsStringField entry "title")
       let render (view : CastRenderState → Lean.Vir.React.ReactM Lean.Vir.React.Node) : DomM Unit := do
         if !(← isCurrent) then return ()
@@ -280,25 +247,25 @@ def TypedPreviews.resolve
         | return ← showHtml "" title
       if !items.isEmpty then
         return ← whenReactHostReady bridge isCurrent (onFail := showHtml "" title) do
-          loadDeclRows bridge isCurrent items fun
+          withRequests bridge isCurrent (← items.mapM (requestRow previews)) fun
             | some rows => render fun cast => renderDeclList cast rows panelKey
             | none => showHtml "" title
       if let some loc ← decodeTypedBody? entry then
         return ← whenReactHostReady bridge isCurrent (onFail := showHtml "" title) do
-          loadBody bridge isCurrent loc fun
-            | some blocks => render fun cast => cast.renderBlocks blocks
-            | none => showHtml "" title
+          withRequests bridge isCurrent #[← requestBody previews loc] fun
+            | some #[blocks] => render fun cast => cast.renderBlocks blocks
+            | _ => showHtml "" title
       discard <| bridge.onSettled (← bridge.loadFragment.call key)
         (onFulfilled := fun result => do
           if !(← isCurrent) then return ()
-          let html ← jsStringField result "html"
+          let html ← jsStringFieldD result "html" ""
           if !html.isEmpty then return ← showHtml html title
-          if (← jsBoolField result "missing") && (← Manifest.readEntryKind? entry) == some .externalMarkup then
+          if (← Manifest.readEntryKind? entry) == some .externalMarkup then
             if !showBodyless then return ()
             return ← showHtml (previewMessageHtml "info" "Preview body unavailable."
               s!"No preview body was generated for {lookupKey}.") title
-          showHtml (← jsStringField result "diagnosticHtml") title)
-        (onRejected := fun _ => showHtml "" title))
-    (onRejected := fun _ => showHtml "" "")
+          showHtml (missingEntryHtml "HTML cache" lookupKey) title)
+        (onRejected := loadFailed "HTML cache" title))
+    (onRejected := loadFailed "manifest" "")
 
 end VersoBlueprint.Vir.PageUi

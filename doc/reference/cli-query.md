@@ -653,5 +653,4 @@ than reconstructing readiness from status colors.
   `literateDeclarations.definedTheorems` (theorems) and `definedDefs` (all
   other declarations). Missing external references (`present: false`) stay
   visible in display inventory, while captured assessment remains completion
-  authority. In the private browser runtime, `readManifestStatus` and
-  `readHtmlCacheStatus` report loading state rather than Lean proof status.
+  authority.

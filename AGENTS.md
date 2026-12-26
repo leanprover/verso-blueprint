@@ -131,6 +131,9 @@ Full policy lives in `doc/CONTRIBUTING.md#pull-request-conventions`. Key rules:
 Start from `doc/README.md` for the full audience-tiered index:
 
 - `README.md`: package overview and quick start
+- `CHANGES.md` & `doc/changelog/`: user-visible changelog by release line
+  (stage per-PR entries under `doc/changelog/` and assemble on release via
+  `python3 -m scripts.blueprint_harness assemble-changelog <version>`)
 - `project_template/README.md`: copyable starter Blueprint layout
 - `doc/GETTING_STARTED.md`: shortest path to building and querying a first site
 - `doc/MANUAL.md`: authoring, rendering, options, and Infoview reference

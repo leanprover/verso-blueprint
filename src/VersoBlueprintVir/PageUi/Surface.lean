@@ -202,12 +202,9 @@ already handled, not part of an input method's composition, not a held key's rep
 and not owed to a Cast tooltip in one of them. Cast's document listener runs after
 ours, so while a panel holds a tooltip, including a pointer hover's, the first Escape
 is Cast's. -/
-def isDismissEscape (ev : Event) (panels : Array Element) : DomM Bool := do
-  let some kb ← ev.as? KeyboardEvent | return false
-  if (← JsValue.toString (← kb.getKey)) != "Escape" then return false
-  let event := toAny ev
-  if (← jsBoolField event "defaultPrevented") || (← jsBoolField event "isComposing") ||
-      (← jsBoolField event "repeat") then return false
+def isDismissEscape (ev : KeyboardEvent) (panels : Array Element) : DomM Bool := do
+  if (← JsValue.toString (← ev.getKey)) != "Escape" then return false
+  if (← ev.getDefaultPrevented) || (← ev.getIsComposing) || (← ev.getRepeat) then return false
   for panel in panels do
     if (← querySel panel "[data-verso-hover-popover], [data-verso-hover-anchor]").isSome then return false
   return true
@@ -249,8 +246,8 @@ def unmountReactRoot (rootRef : RuntimeRef (Option Lean.Vir.React.Root)) : DomM 
     Lean.Vir.React.Root.unmount root
 
 /-- Put `content` in a panel `body`. A React node renders through the root in `rootRef`,
-created with `rootPrefix` on first use; a fragment replaces that root and renders with
-the host's `renderHtmlInto` and `renderOpts?`. -/
+created with `rootPrefix` on first use. Unmount before inserting a generated
+fragment and run the page hydrators only for nonempty content. -/
 def renderPreviewContent (bridge : HostBridge) (rootRef : RuntimeRef (Option Lean.Vir.React.Root))
     (rootPrefix : String) (body : Element) (content : PreviewContent)
     (renderOpts? : Option Js.Any := none) : DomM Unit := do
@@ -266,10 +263,12 @@ def renderPreviewContent (bridge : HostBridge) (rootRef : RuntimeRef (Option Lea
     Lean.Vir.React.Root.render root node
   | .inr html =>
     unmountReactRoot rootRef
+    if html.isEmpty then return ← clearChildren body
+    body.setInnerHTML (← jsStr html)
     let opts ← match renderOpts? with
       | some o => pure o
       | none => toAny <$> js%{}
-    bridge.renderHtmlInto.callVoid body (← jsStr html) opts
+    bridge.hydrate.callVoid body opts
 
 /-- Managed preview surface wrapping a `.bp_preview_panel` DOM shell. -/
 structure PreviewSurface where

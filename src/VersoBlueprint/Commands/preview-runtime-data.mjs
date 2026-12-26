@@ -1,10 +1,9 @@
 import { dataUrl as coreDataUrl, htmlCacheUrl as coreHtmlCacheUrl, manifestUrl as coreManifestUrl } from "../blueprint-preview-core.mjs";
-import { escapeHtml, failureMessage, previewDebug } from "./preview-runtime-base.mjs";
+import { failureMessage, previewDebug } from "./preview-runtime-base.mjs";
 import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
 
   function createBlueprintStore(fields) {
     return Object.assign({
-      status: null,
       decodedFile: null,
       promise: null
     }, fields || {});
@@ -38,109 +37,58 @@ import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
     // A site owns one provider. No pending or warm lookup can switch providers.
     const { dataBaseUrl, fetchJson, fetchOptions } = options ?? {};
     const dataUrl = filename => coreDataUrl(filename, dataBaseUrl);
-    async function fetchData(url) {
-      if (fetchJson) return fetchJson(url);
-      const response = await fetch(url, fetchOptions);
+    async function fetchData(url, signal = undefined) {
+      if (fetchJson) return fetchJson(url, signal);
+      const options = signal ? {
+        ...fetchOptions,
+        signal: fetchOptions?.signal ? AbortSignal.any([fetchOptions.signal, signal]) : signal
+      } : fetchOptions;
+      const response = await fetch(url, options);
       if (!response.ok) throw new Error("HTTP " + response.status + " while loading " + url);
       return response.json();
     }
 
-    // Manifest/cache status, loading, and diagnostics.
+    // Manifest and fragment transport.
 
     const manifestStore = createBlueprintStore({
       url: coreManifestUrl(dataBaseUrl),
       decode: decodeBlueprintManifestFile,
       debugLabel: "manifest.loadFailed",
-      consoleLabel: "Blueprint manifest",
-      unavailableTitle: "Preview manifest unavailable.",
-      requiredFilename: "blueprint-manifest.json",
-      missingTitle: "Preview entry missing from manifest.",
-      missingReadyText: "The site emitted a Blueprint manifest, but this preview key was not present."
+      consoleLabel: "Blueprint manifest"
     });
 
     const htmlStore = createBlueprintStore({
       url: coreHtmlCacheUrl(dataBaseUrl),
       decode: data => ({previews: decodeBlueprintHtmlCache(data)}),
       debugLabel: "htmlCache.loadFailed",
-      consoleLabel: "Blueprint HTML cache",
-      unavailableTitle: "Preview HTML cache unavailable.",
-      requiredFilename: "blueprint-html-cache.json",
-      missingTitle: "Preview entry missing from HTML cache.",
-      missingReadyText: "The site emitted a rendered-fragment cache, but this preview key was not present."
+      consoleLabel: "Blueprint HTML cache"
     });
-
-    function readStatus(store) {
-      return store.status ?? {state: "idle", attempts: 0, url: store.url, lastError: "", entryCount: 0};
-    }
 
     function readManifestTexPrelude() {
       return manifestStore.decodedFile?.texPrelude ?? null;
     }
 
-    function diagnosticHtml(store, previewKey) {
-      const status = readStatus(store);
-      const trimmedKey = typeof previewKey === "string" ? previewKey.trim() : "";
-      const keyHtml = trimmedKey ? "<code>" + escapeHtml(trimmedKey) + "</code>" : "this preview";
-      if (status.state === "error") {
-        const errorHtml = status.lastError
-          ? "<p>Last load error: <code>" + escapeHtml(status.lastError) + "</code></p>"
-          : "";
-        return (
-          "<div class=\"bp_html_cache_preview_notice\">" +
-          "<p><strong>" + store.unavailableTitle + "</strong></p>" +
-          "<p>Blueprint previews require <code>-verso-data/" + store.requiredFilename + "</code>. " +
-          "Rebuild the site or retry after the current build finishes.</p>" +
-          "<p>Requested preview: " + keyHtml + "</p>" +
-          errorHtml +
-          "</div>"
-        );
-      }
-      if (status.state === "ready" && trimmedKey) {
-        return (
-          "<div class=\"bp_html_cache_preview_notice\">" +
-          "<p><strong>" + store.missingTitle + "</strong></p>" +
-          "<p>Requested preview: " + keyHtml + "</p>" +
-          "<p>" + store.missingReadyText + "</p>" +
-          "</div>"
-        );
-      }
-      return "";
-    }
-
-    function manifestDiagnosticHtml(previewKey) {
-      return diagnosticHtml(manifestStore, previewKey);
-    }
-
-    function htmlCacheDiagnosticHtml(previewKey) {
-      return diagnosticHtml(htmlStore, previewKey);
-    }
-
-    // Share an in-flight request. Publish only a fully decoded file and
-    // allow the next caller to retry a failed fetch or decode.
+    // The promise owns the outcome of this attempt. A retry can start before
+    // the previous caller handles its rejection. Only cache complete files.
     function loadStore(store) {
-      if (store.decodedFile) return Promise.resolve(store.decodedFile.previews);
+      if (store.decodedFile) return Promise.resolve(store.decodedFile);
       if (store.promise) return store.promise;
       const {url} = store;
-      const attempts = readStatus(store).attempts + 1;
-      store.status = {state: "loading", attempts, url, lastError: "", entryCount: 0};
       store.promise = fetchData(url).then(data => {
         store.decodedFile = store.decode(data);
-        const map = store.decodedFile.previews;
-        store.status = {state: "ready", attempts, url, lastError: "", entryCount: map.size};
-        return map;
+        return store.decodedFile;
       }).catch(error => {
-        const lastError = failureMessage(error);
-        store.status = {state: "error", attempts, url, lastError, entryCount: 0};
-        previewDebug(store.debugLabel, {url, attempts, error: lastError});
-        console.error("[bp-preview] " + store.consoleLabel + " load failed", {url, error: lastError});
-        return new Map();
+        const message = failureMessage(error);
+        previewDebug(store.debugLabel, {url, error: message});
+        console.error("[bp-preview] " + store.consoleLabel + " load failed", {url, error: message});
+        throw new Error(message, {cause: error});
       }).finally(() => { store.promise = null; });
       return store.promise;
     }
 
     async function loadEntry(store, key) {
-      const entries = await loadStore(store);
-      return entries.get(key) ?? null;
+      const file = await loadStore(store);
+      return file.previews.get(key) ?? null;
     }
 
     async function resolveLabel(label, options) {
@@ -153,9 +101,9 @@ import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
           sourceLocation: { ok: false, location: null, error: "label missing" }
         };
       }
-      const previews = await loadStore(manifestStore);
-      // Resolve a failed attempt against empty data without caching it.
-      const file = manifestStore.decodedFile ?? { previews, labelIndex: [] };
+      // Label resolution alone treats an unavailable index as empty for this attempt.
+      const file = await loadStore(manifestStore).catch(() => ({previews: new Map(), labelIndex: []}));
+      const {previews} = file;
       const {program, entries} = await getBlueprintProgram();
       const result = program.call(
         entries.manifestResolveLabel, previews.get.bind(previews), file,
@@ -179,12 +127,8 @@ import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
       manifestEntry: key => manifestStore.decodedFile?.previews.get(key),
       dataUrl,
       fetchJson: fetchData,
-      readManifestStatus: () => ({ ...readStatus(manifestStore) }),
-      readHtmlCacheStatus: () => ({ ...readStatus(htmlStore) }),
       readManifestTexPrelude,
-      manifestDiagnosticHtml,
-      htmlCacheDiagnosticHtml,
-      loadManifest: () => loadStore(manifestStore),
+      loadManifest: async () => (await loadStore(manifestStore)).previews,
       resolveLabel,
       loadManifestEntry: key => loadEntry(manifestStore, key),
       loadHtmlCacheEntry: key => loadEntry(htmlStore, key)

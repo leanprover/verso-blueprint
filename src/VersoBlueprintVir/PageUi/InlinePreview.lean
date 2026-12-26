@@ -43,14 +43,14 @@ private def getOrCreateInlinePanel (id roleClass : String) : DomM Element := do
     createPreviewPanel id roleClass "" "Close inline preview" "hover" "anchored" none true
 
 /-- A stable sibling of the scrolling body, reused when the page UI remounts. -/
-private def inlinePreviews (bridge : HostBridge) (panel : Element) : DomM TypedPreviews := do
+private def inlinePreviews (typed : TypedPreviews) (panel : Element) : DomM TypedPreviews := do
   let layer ← match ← querySel panel ":scope > .bp_preview_panel_portal" with
     | some existing => pure existing
     | none =>
       let layer ← createEl (← Document.current) "div" "bp_preview_panel_portal"
       let _ ← panel.appendChild layer
       pure layer
-  TypedPreviews.create bridge (some layer)
+  return { typed with castStateRef := ← RuntimeRef.new none, portalTarget? := some layer }
 
 private def setInlinePreviewHost (panel trigger : @& Element) : DomM Unit := do
   for (selector, kind) in hostPolicies do
@@ -332,8 +332,8 @@ def mountInlinePreview
     childHideTimerRef := ← RuntimeRef.new none
     mainSurfaceRef := ← RuntimeRef.new none
     childSurfaceRef := ← RuntimeRef.new none
-    main := ← inlinePreviews bridge mainPanelEl
-    child := ← inlinePreviews bridge childPanelEl
+    main := ← inlinePreviews typed mainPanelEl
+    child := ← inlinePreviews typed childPanelEl
   }
 
   let scope ← DomScope.create
@@ -352,7 +352,7 @@ def mountInlinePreview
   scope.on doc "focusin" ctx.handleTriggerEnter
   scope.on doc "mouseout" ctx.handleTriggerLeave
   scope.on doc "focusout" ctx.handleTriggerLeave
-  scope.on doc "keydown" fun ev => do
+  scope.onKeydown doc fun ev => do
     -- Either inline panel's Cast tooltip, including a pointer hover's, takes Escape first.
     if ← isDismissEscape ev #[childSurface.panel, mainSurface.panel] then
       if ← childSurface.isOpen then ctx.hideChild else ctx.hideMain

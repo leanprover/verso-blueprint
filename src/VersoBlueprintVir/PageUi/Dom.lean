@@ -31,11 +31,8 @@ open VersoBlueprint.Runtime.PopupPlacement
 structure HostBridge where
   /-- Page lifetime, independent of individual surface requests. -/
   lifetime : AbortController
-  manifestDiagnosticHtml : Js.Function1 Js.String Js.String
-  /-- Fetch a fragment for an entry already selected from this page's manifest. -/
+  /-- Entry lookups fulfill with an entry or null and reject with a normalized load error. -/
   loadFragment : Js.Function1 Js.String (Js.Promise Js.Any)
-  /-- `renderHtmlInto(target, html, opts)` -/
-  renderHtmlInto : Js.Function3 Element Js.String Js.Any Unit
   /-- `hydrate(root, opts)` -/
   hydrate : Js.Function2 Element Js.Any Unit
   /-- `ensureReactHost()` -> `Promise`, settled once the React host can render typed popups -/
@@ -46,9 +43,9 @@ structure HostBridge where
   manifestEntry : Js.Function1 Js.String Js.Any
   /-- Optional `resolveLabel(label, opts)` -> `Promise<BlueprintResolveLabelResult>` -/
   resolveLabel? : Option (Js.Function2 Js.String Js.Any (Js.Promise Js.Any)) := none
-  /-- `loadChunk(directory, decoder, locator)` -> `Promise<{ ok, value }>`, with one
-  bounded cache per store directory; Lean names both (`VersoBlueprint.ChunkStore`) -/
-  loadChunk : Js.Function3 Js.String Js.String Js.Any (Js.Promise Js.Any)
+  /-- Transport a generated data path using the page's configured provider. -/
+  fetchChunk : Js.Function2 Js.String AbortSignal (Js.Promise Js.Any)
+  reportChunkFailure : Js.Function2 Js.String Js.String Unit
   /-- Optional `resolveMathComponent(explicitPrelude?)` -> React `MathFormula` component or `null` -/
   resolveMathComponent? : Option (Js.Function1 Js.Any Js.Any) := none
 
@@ -191,15 +188,14 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
       return none
   return {
     lifetime := ← AbortController.create
-    manifestDiagnosticHtml := ← getFn "manifestDiagnosticHtml"
     loadFragment := ← getFn "loadFragment"
-    renderHtmlInto := ← getFn "renderHtmlInto"
     hydrate := ← getFn "hydrate"
     ensureReactHost := ← getFn "ensureReactHost"
     loadManifestEntry := ← getFn "loadManifestEntry"
     manifestEntry := ← getFn "manifestEntry"
     resolveLabel? := ← getFnOpt "resolveLabel"
-    loadChunk := ← getFn "loadChunk"
+    fetchChunk := ← getFn "fetchChunk"
+    reportChunkFailure := ← getFn "reportChunkFailure"
     resolveMathComponent? := ← getFnOpt "resolveMathComponent"
   }
 
@@ -398,15 +394,19 @@ def focusElement (el : @& Element) : DomM Unit := do
 /-- Lightweight RAII disposer stack for DOM listeners and observers.
 Disposers run in LIFO order with `MonadFinally` isolation, and `dispose` is idempotent. -/
 structure DomScope where
+  listeners : RuntimeRef (Option AbortController)
   disposersRef : RuntimeRef (Array (DomM Unit))
 
 def DomScope.create : DomM DomScope := do
-  return { disposersRef := ← RuntimeRef.new #[] }
+  return { listeners := ← RuntimeRef.new none, disposersRef := ← RuntimeRef.new #[] }
 
 def DomScope.addDisposer (scope : DomScope) (cleanup : DomM Unit) : DomM Unit :=
   scope.disposersRef.modify (·.push cleanup)
 
 def DomScope.dispose (scope : DomScope) : DomM Unit := do
+  -- A relation panel reuses its scope when it opens again. Reentrant registrations
+  -- also belong to the next lifetime, outside the stack being drained.
+  scope.listeners.set none
   let disposers ← scope.disposersRef.modifyGet fun arr => (arr, #[])
   let rec runReverse : Nat → DomM Unit
     | 0 => pure ()
@@ -420,13 +420,22 @@ def DomScope.dispose (scope : DomScope) : DomM Unit := do
         runReverse k
   runReverse disposers.size
 
-/-- Attach a DOM listener to any `EventTarget` (`Element`, `Document`, `Window` via `CoeOut`),
-recording its matching removal in `scope`. -/
-def DomScope.on (scope : DomScope) (target : EventTarget) (eventType : String)
+/-- One signal per lifetime, shared by all listeners in the scope. -/
+private def DomScope.signal (scope : DomScope) : DomM AbortSignal := do
+  if let some controller ← scope.listeners.get then return ← controller.getSignal
+  let controller ← AbortController.create
+  scope.listeners.set (some controller)
+  scope.addDisposer controller.abort
+  controller.getSignal
+
+/-- Delegated pointer and focus handlers also accept synthetic base events. -/
+def DomScope.on (scope : DomScope) (target : EventTarget) (name : String)
     (handler : Event → DomM Unit) (capture : Bool := false) : DomM Unit := do
-  let listener ← EventListener.ofLean handler
-  let evName ← jsStr eventType
-  EventTarget.addEventListenerHandle target evName listener capture
-  scope.addDisposer (EventTarget.removeEventListener target evName listener capture)
+  target.addEventListener name handler capture (signal := ← scope.signal)
+
+/-- Narrow once at the native boundary using VIR's event map. -/
+def DomScope.onKeydown (scope : DomScope) (target : EventTarget)
+    (handler : KeyboardEvent → DomM Unit) : DomM Unit := do
+  target.addEventListener "keydown" handler (signal := ← scope.signal)
 
 end VersoBlueprint.Vir.PageUi

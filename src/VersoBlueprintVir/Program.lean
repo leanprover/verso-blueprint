@@ -9,10 +9,8 @@ meta import Vir.Attributes
 public import VersoBlueprintVir.ExternalMarkup
 import VersoBlueprint.Lib.HtmlId
 public import VersoBlueprintVir.Manifest
-meta import VersoBlueprintRuntime.Chunk
 public import VersoBlueprintVir.DeclSnippet
 public import VersoBlueprintVir.PageUi
-public import VersoBlueprintRuntime.RealizationDocument
 public import Vir.Browser
 public import Vir.Js
 
@@ -69,30 +67,6 @@ public def VersoBlueprint.PageUi.clearPlacement
     Lean.Vir.Browser.DomM Unit :=
   VersoBlueprint.Vir.PageUi.clearPlacement panel
 
-/-- Decode a revisioned `ManualDeclChunk` via `json-safe-v1` into a self-owning `JSL` handle
-for bounded LRU caching on the browser side. -/
-@[vir_export]
-public def VersoBlueprint.DeclSnippet.decodeChunk
-    (chunk : VersoBlueprint.Vir.DeclSnippet.ManualDeclChunk) :
-    Lean.Vir.RuntimeM Lean.Vir.Js.Any :=
-  VersoBlueprint.Vir.Manual.toChunkHandle chunk
-
-/-- Decode a revisioned typed prose body chunk via `json-safe-v1` into a self-owning
-`JSL` handle, cached by the browser like declaration chunks. -/
-@[vir_export]
-public def VersoBlueprint.PreviewBody.decodeChunk
-    (chunk : VersoBlueprint.PreviewBody.BodyChunk (Verso.Doc.Block Verso.Genre.Manual)) :
-    Lean.Vir.RuntimeM Lean.Vir.Js.Any :=
-  VersoBlueprint.Vir.Manual.toChunkHandle chunk
-
-/-- Decode a revisioned realization document chunk via `json-safe-v1` into a
-self-owning `JSL` handle, cached by the browser like the other chunks. -/
-@[vir_export]
-public def VersoBlueprint.RealizationDocuments.decodeChunk
-    (chunk : VersoBlueprint.RealizationDocuments.TextChunk) :
-    Lean.Vir.RuntimeM Lean.Vir.Js.Any :=
-  VersoBlueprint.Vir.Manual.toChunkHandle chunk
-
 /-- Mount the complete Blueprint Page UI controller (delegated inline previews,
 delegated relation panels, template previews, and placement tracker) and return a JS controller handle. -/
 @[vir_export]
@@ -125,9 +99,3 @@ public def VersoBlueprint.PageUi.mountPage
     "bindAnchoredPopover" := ← VersoBlueprint.Vir.PageUi.domFn1 ctrl.bindAnchoredPopover,
     "dispose" := ← VersoBlueprint.Vir.PageUi.domFn0Void ctrl.dispose
   }
-
--- Each store's decoder, named once in `VersoBlueprint.ChunkStore`, is the export above.
-#guard VersoBlueprint.declSnippetStore.decoder == (``VersoBlueprint.DeclSnippet.decodeChunk).toString
-#guard VersoBlueprint.previewBodyStore.decoder == (``VersoBlueprint.PreviewBody.decodeChunk).toString
-#guard VersoBlueprint.realizationDocumentStore.decoder ==
-  (``VersoBlueprint.RealizationDocuments.decodeChunk).toString

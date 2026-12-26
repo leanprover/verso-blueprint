@@ -77,6 +77,12 @@ upstream PR, or mutating `leanprover/verso` unless explicitly requested.
 - Start the body with a short paragraph beginning `This PR ...` explaining
   motivation and contrast with previous behavior; avoid module-by-module file
   inventories.
+- For user-visible changes (new directives, CLI flags, manifest/query contracts,
+  UI features, or breaking changes), add a staged fragment file under
+  [`doc/changelog/`](changelog/README.md) (`doc/changelog/<area>-<slug>.md` with
+  `- [<area>] ...` bullets) rather than editing [`CHANGES.md`](../CHANGES.md)
+  directly; fragments are assembled into `CHANGES.md` on release via
+  `python3 -m scripts.blueprint_harness assemble-changelog <version>`.
 - When reporting measurements, explain what changed and why before raw
   before/after values.
 - Omit routine validation transcripts (CI is the default validation record);
