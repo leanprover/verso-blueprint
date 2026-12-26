@@ -6,8 +6,7 @@ import { createMathComponent } from "../../scripts/react-host-entry.mjs";
 import { acquireWidget } from "../../scripts/widget-runtime.mjs";
 
 export async function previewElements(input, signal, {site = false, onReveal} = {}) {
-  const { previewBundle, statement, theorem, proof } = input;
-  const panels = site ? [theorem] : [statement, theorem, proof];
+  const { previewBundle, statement, facets: [theorem, proof, definition] } = input;
   const session = {
     async call(method) {
       if (method.endsWith(".virManifest")) {
@@ -20,7 +19,14 @@ export async function previewElements(input, signal, {site = false, onReveal} = 
   };
   const shell = await acquireWidget(session, signal, true);
   const component = shell.statement.createPanel(createMathComponent(katex));
-  return createElement(Fragment, null, ...panels.map(panel => createElement(component, {
+  const render = panel => createElement(component, {
     statement: shell.statement.decode(panel), busy: false, onReveal,
-  })));
+  });
+  if (site) {
+    return [theorem, definition].map(({href, panel}) => ({
+      selector: href, element: render(panel),
+    }));
+  }
+  return [{ selector: "main", element: createElement(Fragment, null,
+    render(statement), render(theorem.panel), render(proof.panel)) }];
 }

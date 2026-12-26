@@ -772,20 +772,21 @@ an absent body explicitly so a link can remain useful without a popup.
 
 The [Lean fixture](../tests/WidgetGraphFixture.lean) generates a single-page
 Blueprint, reads the published manifest and typed body chunks, and projects
-one theorem and its proof into the widget statement input. The
-[browser tests](../tests/integration/test_widget_graph.py) exercise the
-existing Lean/VIR and Cast component in two settings. One renders both facets
-beside an editor preview. The other places the server-rendered theorem at
-its original anchor in the generated page. The fixture preserves the native
-relationship controls, code panel and proof outside the React root.
+a definition, a theorem and its proof into the widget statement input.
+The [browser tests](../tests/integration/test_widget_graph.py) render the
+theorem and proof beside an editor preview. On a generated page they mount
+the server-rendered theorem and definition separately at their published
+anchors. The page owns both wrappers, the source chip, relationship controls,
+code panel and proof. One consumer owns the two React roots and releases them
+before disposing of the shared VIR session.
 
 With JavaScript disabled, the link navigates and the math and declaration
-badge are present. Hydration keeps the focused link. The page runtime opens
-the definition preview and the neighboring native Lean token hover still
-works. The test serves the assembled HTML to both readers and rejects an
-HTML cache request. This remains a test-only projection. Production needs
-a build-time insertion point, ownership of the surrounding controls and
-coverage for source links and nested interactions before a page migration.
+badge are present. Hydration preserves both links and the current focus.
+The page opens a nested preview from the definition preview, displays the
+source citation and retains native Lean token hovers. Neither reader fetches
+the HTML cache. The fixture uses a detached DOM to assemble the page. A
+production build still needs an insertion point during generation, rules
+for folded and custom blocks, and a way to load only the requested bodies.
 
 Prose previews read typed bodies everywhere: `Entry.typedBody` locates the
 blocks in `-verso-data/bodies/`, with references, citations and section

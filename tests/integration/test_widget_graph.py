@@ -539,7 +539,7 @@ def test_statement_ssr_and_hydration(page, browser, statement_site):
     expect(button).to_contain_text("Example.«sum.even»")
     original = button.element_handle()
     page.add_script_tag(content=fixture["script"])
-    page.evaluate("window.hydrate", {"input": fixture["input"], "selector": "main"})
+    page.evaluate("window.hydrate", {"input": fixture["input"]})
     try:
         expect(page.locator("main")).to_have_attribute("data-hydrated", "true")
         button.click()
@@ -557,22 +557,28 @@ def test_statement_ssr_and_hydration(page, browser, statement_site):
     assert not errors
 
 
-def test_generated_site_block(page, browser, statement_site):
-    """Substitute the complete statement at build time, preserving the site's anchor and siblings."""
+def test_generated_site_blocks(page, browser, statement_site):
+    """Hydrate two Cast statements while the native page retains its controls and anchors."""
     site, fixture = statement_site
     selector = "#--informal-preview-zero_add--statement"
     # Use the browser's detached HTML parser as the fixture builder. No page
     # scripts run here. Both readers below receive the same final HTML bytes.
-    html = page.evaluate("""([source, selector, statement]) => {
+    html = page.evaluate("""([source, blocks]) => {
         const doc = new DOMParser().parseFromString(source, "text/html");
-        const wrapper = doc.querySelector(selector);
-        const mount = doc.createElement("div");
-        mount.id = "statement-root";
-        mount.innerHTML = statement;
-        // Keep native relationship controls and the code summary outside React.
-        wrapper.replaceChildren(mount, wrapper.querySelector(".bp_extras"));
+        for (const {selector, html} of blocks) {
+            const wrapper = doc.querySelector(selector);
+            const heading = wrapper.querySelector(":scope > .bp_heading");
+            const extras = heading.querySelector(".bp_extras");
+            const mount = doc.createElement("div");
+            mount.dataset.siteStatement = "";
+            mount.innerHTML = html;
+            // Preserve metadata, extras and siblings outside the hydrated subtree.
+            wrapper.querySelector(":scope > .bp_content").remove();
+            heading.replaceWith(mount);
+            if (extras) mount.after(extras);
+        }
         return "<!doctype html>" + doc.documentElement.outerHTML;
-    }""", [(site / "index.html").read_text(), selector, fixture["siteHtml"]])
+    }""", [(site / "index.html").read_text(), fixture["siteHtml"]])
 
     cache_requests = []
 
@@ -601,6 +607,13 @@ def test_generated_site_block(page, browser, statement_site):
         expect(statement.locator("math")).to_have_count(2)
         expect(statement.locator(".decl")).to_have_text("✓ Nat.zero_add")
         expect(statement.locator(".bp_extras")).to_have_count(1)
+        expect(statement.locator(".bp_source_ref_chip")).to_have_text("source: Lemma 5")
+        expect(view.locator("[data-site-statement]")).to_have_count(2)
+        definition = view.locator("#--informal-preview-neutral_element--statement")
+        expect(definition.locator("[data-site-statement]")).to_contain_text("A neutral element preserves")
+        expect(definition.get_by_role("link", name="addition", exact=True)).to_have_attribute(
+            "href", "#--informal-preview-addition--statement"
+        )
         expect(view.locator("#--informal-preview-zero_add--proof")).to_have_count(1)
         link = statement.get_by_role("link", name="neutral element")
         expect(link).to_have_attribute("href", "#--informal-preview-neutral_element--statement")
@@ -616,18 +629,34 @@ def test_generated_site_block(page, browser, statement_site):
     page.on("pageerror", lambda error: errors.append(str(error)))
     link = open_statement(page)
     original = link.element_handle()
+    second = page.locator("#--informal-preview-neutral_element--statement [data-site-statement] a").first.element_handle()
+    chip = page.locator(selector + " .bp_source_ref_chip")
+    original_chip = chip.element_handle()
     link.focus()
     page.add_script_tag(url="/hydrate.js")
-    page.evaluate("window.hydrate", {"input": fixture["input"], "selector": "#statement-root", "site": True})
+    page.evaluate("window.hydrate", {"input": fixture["input"], "site": True})
     try:
-        expect(page.locator("#statement-root")).to_have_attribute("data-hydrated", "true")
+        expect(page.locator('[data-site-statement][data-hydrated="true"]')).to_have_count(2)
+        assert second.evaluate("node => node.isConnected")
         assert original.evaluate("node => node === document.activeElement")
         assert page.evaluate("window.recovery") is None
         link.hover()
         panel = page.locator("#bp-inline-preview-panel")
         expect(panel).to_contain_text("A neutral element preserves its argument", timeout=15000)
+        panel.locator('[data-bp-preview-key="addition--statement"]').hover()
+        child = page.locator("#bp-inline-preview-child-panel")
+        expect(child).to_contain_text("Addition combines two natural numbers")
+        page.keyboard.press("Escape")
+        expect(child).not_to_be_visible()
+        expect(panel).to_be_visible()
         page.keyboard.press("Escape")
         expect(panel).not_to_be_visible()
+        chip.hover()
+        source = page.locator(".bp_source_ref_panel:not([hidden])")
+        expect(source).to_contain_text("Elementary Arithmetic")
+        expect(source).to_contain_text("anchor zero-add")
+        page.mouse.move(1, 1)
+        expect(source).not_to_be_visible()
         token = page.locator('.bp_code_panel .token[data-binding="const-Nat.zero_add"]:visible').first
         token.hover()
         expect(page.locator(".tippy-box").last).to_contain_text("zero_add")
@@ -636,5 +665,7 @@ def test_generated_site_block(page, browser, statement_site):
     finally:
         page.evaluate("window.release()")
     assert not original.evaluate("node => node.isConnected")
+    assert not second.evaluate("node => node.isConnected")
+    assert original_chip.evaluate("node => node.isConnected")
     assert not errors
     assert not cache_requests

@@ -13,16 +13,34 @@ set_option verso.blueprint.policies "[]"
 
 #docs (Genre.Manual) facetDoc "Typed previews" :=
 :::::::
+:::source_document "arithmetic"
+%%%
+title := "Elementary Arithmetic"
+kind := .pdf
+pdf := "arithmetic.pdf"
+%%%
+:::
+
 :::definition "neutral_element"
-A neutral element preserves its argument.
+A neutral element preserves its argument under {bpref "addition"}[addition].
 :::
 
 :::theorem "zero_add" (lean := "Nat.zero_add")
+%%%
+source := {
+  document := "arithmetic"
+  spans := #[{ page := "5", citation := "Lemma 5", anchor := "zero-add" }]
+}
+%%%
 For every natural number $`n`, we have $`0 + n = n`. Zero is a {bpref "neutral_element"}[neutral element].
 :::
 
 :::proof "zero_add"
 Induct on the argument to show that zero is a {bpref "neutral_element"}[neutral element].
+:::
+
+:::definition "addition"
+Addition combines two natural numbers.
 :::
 :::::::
 
@@ -54,8 +72,10 @@ private def sitePanels (destination : System.FilePath) : IO (Array Json) := do
       decls := decls.map fun decl => {
         name := decl.written.toString, canReveal := false,
         badge := some (ExternalCode.headerBadgeForDecl decl) } }
-    pure (writeStatementJson data)
-  #[PreviewCache.statementKey `zero_add, PreviewCache.proofKey `zero_add].mapM panel
+    let some href := entry.href | throw (IO.userError s!"Missing destination for {key}")
+    pure (Json.mkObj [("href", toJson href), ("panel", writeStatementJson data)])
+  #[PreviewCache.statementKey `zero_add, PreviewCache.proofKey `zero_add,
+    PreviewCache.statementKey `neutral_element].mapM panel
 
 /-- Exercise the same Lean JSON encoders as the Infoview RPCs. -/
 def main (args : List String) : IO Unit := do
