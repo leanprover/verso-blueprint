@@ -4,9 +4,9 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
--- Non-module capture/generator boundary importing `module` formalization,
+-- Non-module capture boundary importing `module` formalization,
 -- `module` chapter, and an independent plain non-module sibling chapter,
--- matching how `*Main.lean` runs `blueprint_render_model%`.
+-- matching how `#blueprint_build` runs `captureRenderModel`.
 import VersoBlueprintTests.ModuleUserBlueprint.Chapter
 import VersoBlueprintTests.ModuleUserBlueprint.PlainSiblingChapter
 import VersoBlueprintTests.ModuleUserBlueprint.Formalization
@@ -19,42 +19,39 @@ open Verso.VersoBlueprintTests.ModuleUserBlueprint.Formalization
 
 namespace Verso.VersoBlueprintTests.ModuleUserBlueprint.Capture
 
-def capturedBlueprint : BlueprintDocument :=
-  .capture (%doc VersoBlueprintTests.ModuleUserBlueprint.Chapter)
+private def nodeOf? (model : RenderModel) (label : String) : Option RenderNode :=
+  model.nodes.find? (·.label == Name.mkSimple label)
 
-private def nodeOf? (label : String) : Option RenderNode :=
-  capturedBlueprint.model.nodes.find? (·.label == Name.mkSimple label)
-
-private def externalCheckOf? (label : String) (decl : Name) : Option ProvedStatus := do
-  let node ← nodeOf? label
+private def externalCheckOf? (model : RenderModel) (label : String) (decl : Name) : Option ProvedStatus := do
+  let node ← nodeOf? model label
   let (_, status) ← node.statementExternalChecks.find? (·.1 == decl)
   status
 
-private def externalRefOf? (label : String) (decl : Name) : Option ExternalRef := do
-  let node ← nodeOf? label
+private def externalRefOf? (model : RenderModel) (label : String) (decl : Name) : Option ExternalRef := do
+  let node ← nodeOf? model label
   node.externalRefs.find? (·.canonical == decl)
 
-private def inlineThmStatusOf? (label : String) (decl : Name) : Option ProvedStatus := do
-  let node ← nodeOf? label
+private def inlineThmStatusOf? (model : RenderModel) (label : String) (decl : Name) : Option ProvedStatus := do
+  let node ← nodeOf? model label
   let thm ← node.literateDeclarations.definedTheorems.find? (·.name == decl)
   return thm.provedStatus
 
-private def snippetEntryOf? (decl : Name) :
+private def snippetEntryOf? (model : RenderModel) (decl : Name) :
     Option (VersoBlueprint.DeclSnippet.DenseSubVersoExport × VersoBlueprint.DeclSnippet.ManualDeclSnippet) := do
   let locatorOf (name : Name) : Option VersoBlueprint.ChunkLocator :=
-    (capturedBlueprint.model.externalDeclSnippets.locators.find? (·.1 == name)).map (·.2)
+    (model.externalDeclSnippets.locators.find? (·.1 == name)).map (·.2)
   let lookup := Informal.DeclSnippet.Lookup.ofChunks locatorOf
-    capturedBlueprint.model.externalDeclSnippets.chunks
+    model.externalDeclSnippets.chunks
   let locator ← locatorOf decl
   lookup.resolve? locator
 
-private def snippetOf? (decl : Name) : Option VersoBlueprint.DeclSnippet.ManualDeclSnippet :=
-  (snippetEntryOf? decl).map (·.2)
+private def snippetOf? (model : RenderModel) (decl : Name) : Option VersoBlueprint.DeclSnippet.ManualDeclSnippet :=
+  (snippetEntryOf? model decl).map (·.2)
 
 /-- Verify that every highlighted token for `constName` in the snippet chunk's
 dense export table carries a non-empty docstring. -/
-private def exportConstTokensHaveDocs (decl : Name) (constName : Name) : Bool :=
-  match snippetEntryOf? decl with
+private def exportConstTokensHaveDocs (model : RenderModel) (decl : Name) (constName : Name) : Bool :=
+  match snippetEntryOf? model decl with
   | none => false
   | some (exports, _) =>
     let matching := exports.tokens.filter fun tok =>
@@ -68,74 +65,75 @@ private def exportConstTokensHaveDocs (decl : Name) (constName : Name) : Bool :=
 
 /-- info: #[] -/
 #guard_msgs in
-#eval
+#eval show Lean.Elab.Term.TermElabM (Array String) from do
+  let model ← Informal.captureRenderModel
   let checks : Array (String × Bool) := #[
     ("mod.user.def is proved",
-      externalCheckOf? "mod.user.def" ``hiddenDef == some .proved),
+      externalCheckOf? model "mod.user.def" ``hiddenDef == some .proved),
     ("mod.user.exposed_def is proved",
-      externalCheckOf? "mod.user.exposed_def" ``exposedDef == some .proved),
+      externalCheckOf? model "mod.user.exposed_def" ``exposedDef == some .proved),
     ("mod.user.proved is proved across module boundary",
-      externalCheckOf? "mod.user.proved" ``provedThm == some .proved),
+      externalCheckOf? model "mod.user.proved" ``provedThm == some .proved),
     ("mod.user.ext_proved is proved",
-      externalCheckOf? "mod.user.ext_proved" ``provedThm == some .proved),
+      externalCheckOf? model "mod.user.ext_proved" ``provedThm == some .proved),
     ("mod.user.ext_core (Nat.add_assoc) is proved",
-      externalCheckOf? "mod.user.ext_core" ``Nat.add_assoc == some .proved),
+      externalCheckOf? model "mod.user.ext_core" ``Nat.add_assoc == some .proved),
     ("mod.user.sorry reports direct proof sorry",
-      (externalCheckOf? "mod.user.sorry" ``sorryThm).any fun s =>
+      (externalCheckOf? model "mod.user.sorry" ``sorryThm).any fun s =>
         s.isIncomplete && s.hasProofGap && s.containsExplicitSorry),
     ("mod.user.dep_sorry reports transitive proof sorry",
-      (externalCheckOf? "mod.user.dep_sorry" ``depSorryThm).any fun s =>
+      (externalCheckOf? model "mod.user.dep_sorry" ``depSorryThm).any fun s =>
         s.isIncomplete && s.hasProofGap && s.dependsOnSorry && !s.containsExplicitSorry),
     ("mod.user.axiom is axiomLike",
-      (externalCheckOf? "mod.user.axiom" ``userAxiom).any (·.isAxiomLike)),
+      (externalCheckOf? model "mod.user.axiom" ``userAxiom).any (·.isAxiomLike)),
     ("autoDeps across module boundary infers def dependency for provedThm",
-      (nodeOf? "mod.user.proved").any fun n =>
+      (nodeOf? model "mod.user.proved").any fun n =>
         n.statementUses.any (fun u => u.label == Name.mkSimple "mod.user.def" && u.origin == .automatic)),
     ("autoDeps across module boundary infers proof dependency for depSorryThm",
-      (nodeOf? "mod.user.dep_sorry").any fun n =>
+      (nodeOf? model "mod.user.dep_sorry").any fun n =>
         n.proofUses.any (fun u => u.label == Name.mkSimple "mod.user.sorry" && u.origin == .automatic)),
     ("autoDeps on (lean := ...) in module chapter infers def dependency",
-      (nodeOf? "mod.user.ext_proved").any fun n =>
+      (nodeOf? model "mod.user.ext_proved").any fun n =>
         n.statementUses.any (fun u => u.label == Name.mkSimple "mod.user.def" && u.origin == .automatic)),
     ("inline proved theorem inside module chapter gets captured proved status",
-      inlineThmStatusOf? "mod.user.inline_proved" `moduleInlineProved == some .proved),
+      inlineThmStatusOf? model "mod.user.inline_proved" `moduleInlineProved == some .proved),
     ("multi-block inline node refreshes second block simp theorem to proved",
-      inlineThmStatusOf? "mod.user.inline_multi" `moduleInlineSecondBlock == some .proved),
+      inlineThmStatusOf? model "mod.user.inline_multi" `moduleInlineSecondBlock == some .proved),
     ("multi-block LiterateDeclarations.forNames selects second block captured proved status",
-      (nodeOf? "mod.user.inline_multi").any fun n =>
+      (nodeOf? model "mod.user.inline_multi").any fun n =>
         let panelDecls := n.literateDeclarations.forNames #[`moduleInlineSecondBlock]
         panelDecls.definedTheorems.any fun d =>
           d.name == `moduleInlineSecondBlock && d.provedStatus == .proved),
     ("inline sorry theorem inside module chapter retains direct proof sorry",
-      (inlineThmStatusOf? "mod.user.inline_sorry" `moduleInlineSorry).any fun s =>
+      (inlineThmStatusOf? model "mod.user.inline_sorry" `moduleInlineSorry).any fun s =>
         s.isIncomplete && s.hasProofGap && s.containsExplicitSorry),
     ("inline theorem with indirect sorry stays incomplete (F3.1 / Probe P1)",
-      (inlineThmStatusOf? "mod.user.inline_dep_sorry" `moduleInlineDepSorry).any fun s =>
+      (inlineThmStatusOf? model "mod.user.inline_dep_sorry" `moduleInlineDepSorry).any fun s =>
         s.isIncomplete && s.hasProofGap && s.dependsOnSorry && !s.containsExplicitSorry),
     ("external ref in module chapter gets capture-time declaration ranges for Nat.add_assoc",
-      (externalRefOf? "mod.user.ext_core" ``Nat.add_assoc).any fun r =>
+      (externalRefOf? model "mod.user.ext_core" ``Nat.add_assoc).any fun r =>
         r.range?.isSome && r.selectionRange?.isSome),
     ("external ref in module chapter gets capture-time declaration ranges for provedThm",
-      (externalRefOf? "mod.user.ext_proved" ``provedThm).any fun r =>
+      (externalRefOf? model "mod.user.ext_proved" ``provedThm).any fun r =>
         r.range?.isSome && r.selectionRange?.isSome),
     ("Nat.add_assoc snippet merges module + plain sibling without conflict and refreshes",
-      (snippetOf? ``Nat.add_assoc).any fun s =>
+      (snippetOf? model ``Nat.add_assoc).any fun s =>
         !s.bodyHidden && s.declKind == .«theorem»),
     ("UndocStruct merges module + plain sibling without conflict and restores Nat token docs (Q1 / F3.2)",
-      (snippetOf? ``UndocStruct).isSome && exportConstTokensHaveDocs ``UndocStruct ``Nat),
+      (snippetOf? model ``UndocStruct).isSome && exportConstTokensHaveDocs model ``UndocStruct ``Nat),
     ("docNatThm (documented theorem in module formalization) restores Nat, +, = popup token docs",
-      (snippetOf? ``docNatThm).any (·.docstring?.isSome) &&
-        exportConstTokensHaveDocs ``docNatThm ``Nat &&
-        exportConstTokensHaveDocs ``docNatThm ``HAdd.hAdd &&
-        exportConstTokensHaveDocs ``docNatThm ``Eq),
+      (snippetOf? model ``docNatThm).any (·.docstring?.isSome) &&
+        exportConstTokensHaveDocs model ``docNatThm ``Nat &&
+        exportConstTokensHaveDocs model ``docNatThm ``HAdd.hAdd &&
+        exportConstTokensHaveDocs model ``docNatThm ``Eq),
     ("provedThm snippet captured as non-hidden theorem with docstring",
-      (snippetOf? ``provedThm).any fun s =>
+      (snippetOf? model ``provedThm).any fun s =>
         !s.bodyHidden && s.declKind == .«theorem» && s.docstring?.isSome),
     ("adopted docstring from module formalization is verified and captured",
-      (nodeOf? "mod.user.adopted").any fun n =>
+      (nodeOf? model "mod.user.adopted").any fun n =>
         n.adoptedStatement.any (·.decl == ``documentedForAdoption))
   ]
-  checks.filterMap fun (name, ok) => if ok then none else some name
+  return checks.filterMap fun (name, ok) => if ok then none else some name
 
 -- `module` files skip chapter-time snippet capture altogether (writing zero
 -- provisional entries into `externalDeclSnippetExt`), so plain sibling entries
@@ -143,7 +141,8 @@ private def exportConstTokensHaveDocs (decl : Name) (constName : Name) : Bool :=
 -- once at capture time by `checkedExternalDeclSnippetStore`.
 /-- info: true -/
 #guard_msgs in
-#eval show CoreM Bool from do
+#eval show Lean.Elab.Term.TermElabM Bool from do
+  let model ← Informal.captureRenderModel
   let env ← getEnv
   let snippetState := Informal.externalDeclSnippetExt.getState env
   let noModuleContributors := snippetState.groups.toArray.all fun (_, buckets) =>
@@ -155,7 +154,7 @@ private def exportConstTokensHaveDocs (decl : Name) (constName : Name) : Bool :=
       buckets.size == 1 &&
       buckets[0]!.2.contains `VersoBlueprintTests.ModuleUserBlueprint.PlainSiblingChapter
   let moduleOnlyDeferred := (snippetState.groups.get? ``provedThm).isNone
-  let moduleOnlyCaptured := (snippetOf? ``provedThm).any fun s =>
+  let moduleOnlyCaptured := (snippetOf? model ``provedThm).any fun s =>
     !s.bodyHidden && s.declKind == .«theorem» && s.docstring?.isSome
   pure (noModuleContributors && plainSiblingCached && moduleOnlyDeferred && moduleOnlyCaptured &&
     snippetState.conflicts.isEmpty)

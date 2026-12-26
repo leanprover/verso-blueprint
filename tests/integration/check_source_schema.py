@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -17,18 +18,17 @@ PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         output = Path(tmp) / "source-identity.json"
+        env = os.environ.copy()
+        env["VBP_SOURCE_IDENTITY_OUTPUT"] = str(output)
         subprocess.run(
             [
                 "./scripts/lean-low-priority",
                 "lake",
                 "lean",
                 "tests/SourceIdentityMain.lean",
-                "--",
-                "--run",
-                "tests/SourceIdentityMain.lean",
-                str(output),
             ],
             cwd=PACKAGE_ROOT,
+            env=env,
             check=True,
         )
         fixture = json.loads(output.read_text(encoding="utf-8"))

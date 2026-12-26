@@ -62,7 +62,7 @@ run_cmd liftTermElabM do
     let config : RenderConfig := {
       destination := output / (if rendered then "book" else "excerpt"), emitHtmlSingle := .no, features := {} }
     let (messages, code) ← IO.FS.withIsolatedStreams <|
-      PreviewManifest.blueprintMainWithPreviewData part [] (by exact extension_impls%) (config := config) (model := model)
+      PreviewManifest.blueprintMainWithPreviewData { model } part [] (by exact extension_impls%) (config := config)
     unless code == 0 do throw <| IO.userError s!"Could not render the book: {messages}"
     let site ← VersoBlueprint.Vbp.readManifestForSite config.destination
     unless site.frontier.sourceDiagnostics.isEmpty && site.frontier.requirements.size == 2 &&

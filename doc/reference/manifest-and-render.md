@@ -44,12 +44,16 @@ In practice:
   but the rendered HTML is not a portable semantic source
 
 Generator-side data flow is capture, traversal, then rendering and private site data.
-`blueprintMain` and `blueprintMainWithPreviewData` automatically capture an
-`Informal.RenderModel` after the generator's imports. Compiled chapter blocks
-contain `BlockOccurrence` values with a label, statement/proof facet, source location,
-presentation settings and an optional reference to the directive's authored prose.
-Inline references contain only their label. The generator resolves node metadata
-without rewriting the document.
+`#blueprint_build` captures a typed `Informal.BlueprintCapture` (containing the
+project's `Informal.RenderModel` plus an environment-backed docstring lookup)
+in a non-module elaboration environment after importing `<Lib>.Site`, then
+invokes the site's `Informal.SiteBuild` function (`BlueprintCapture → List String → IO UInt32`)
+outside term elaboration. `blueprintMain` and `blueprintMainWithPreviewData`
+take that `capture : Informal.BlueprintCapture` directly as their first
+argument. Compiled chapter blocks contain `BlockOccurrence` values with a label,
+statement/proof facet, source location, presentation settings and an optional
+reference to the directive's authored prose. Inline references contain only
+their label. The generator resolves node metadata without rewriting the document.
 
 The model initializes `TraversalIndex.Nodes` with `RenderNode` records before
 Verso traversal starts. Traversal completes those same records with canonical
@@ -58,20 +62,15 @@ metadata from this registry. `BlockData` is a temporary resolved view, not a
 second serialized node store. `BlockMetadata` supplies the common fields used by
 both rendering nodes and manifest entries, including ownership and PR links.
 
-For wrappers and collections, capture once after all project imports and pass the
-document together with its rendering context:
+A project's site module exports a `SiteBuild` function:
 
 ```lean
-def projectDocument : Informal.BlueprintDocument :=
-  .capture (%doc Project.Blueprint)
-
-def generateBlueprint (document : Informal.BlueprintDocument) (args : List String)
-    (impls : Verso.Genre.Manual.ExtensionImpls) : IO UInt32 :=
-  Informal.PreviewManifest.blueprintMainWithPreviewData document.text args impls
-    (model := document.model)
+def MyProject.site : Informal.SiteBuild := fun capture args =>
+  Informal.PreviewManifest.blueprintMainWithPreviewData
+    capture (%doc MyProject.Blueprint) args
 ```
 
-Direct Verso callers use `document.model.withExtensions impls` for traversal,
+Direct Verso callers use `capture.model.withExtensions impls` for traversal,
 then use the resulting state in memory for HTML, TeX or previews.
 Call `RenderModel.install` if you own traversal initialization.
 The model contains runtime data and does not require a Lean environment at render
@@ -158,8 +157,8 @@ rendered targets or preview candidates. Preview titles use document numbers
 only for traversed nodes; source-only entries retain their labels.
 `Nodes.allEntries` includes every
 captured node, while `Nodes.entries` includes only traversed occurrences for
-numbering and relation indexes. A multi-project generator captures each project
-in its own module and collects the resulting `BlueprintDocument` values.
+numbering and relation indexes. Multi-site packages expose separate `<Lib>/Site.lean`
+modules and select one with `lake exe vbp build --site <Lib>` (or `<Module>:<decl>`).
 `Nodes.capturedData?` resolves captured metadata even without an occurrence;
 `Nodes.renderedData?` requires a traversed occurrence and target. `Nodes.display?`
 and `BlockData.display` produce a transient `NodeDisplay` with an optional document
@@ -274,9 +273,10 @@ Verso exposes convergence in its result.
 Both Blueprint generators accept `.immediately` and `.no` for `emitHtmlSingle`
 and `emitHtmlMulti`. Direct generator flags override these defaults.
 `Informal.PreviewManifest.parseRenderConfigOptions` returns
-`Except String RenderConfig`. Both site generation and the preview data dumps
-reject invalid options with exit code 2 before reading a Rosetta bundle or
-emitting any format. `--help` and `--dump-schema` return immediately.
+`Except String RenderConfig`. Invalid options make the generator
+return 2 before reading a Rosetta bundle or emitting any format. `vbp build`
+reports the generator's return code and exits 1. The generator's inspection
+modes print output without publishing a site. Keep them out of `Site.lean`.
 Request both layouts with `--with-html-single --with-html-multi`. For a single
 page alone, use `--with-html-single --without-html-multi`.
 Each requested layout runs its own traversal in memory.

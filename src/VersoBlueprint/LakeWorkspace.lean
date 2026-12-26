@@ -73,16 +73,13 @@ def sourceDirsOfWorkspace (workspace : Lake.Workspace) : IO (Array FilePath) := 
 /-- Collect unique existing target-owned source directories keyed by compiler
 package ID for all Lake packages in `workspace`, encoding Lake's exact
 `isBuildableModule` semantics for `lean_lib` targets (`roots` gated by `globs`)
-and root ownership for `lean_exe` targets. When `activeExeFile?` is given (e.g.
-the generator file executed by `vbp build`), only the matching `lean_exe` target
-is included alongside libraries so unrelated executables cannot collide. -/
+and root ownership for `lean_exe` targets. When `includeExes` is `false` (e.g.
+library-based `vbp build`), unrelated `lean_exe` targets are excluded so decoy
+executables cannot collide with library modules; when `activeLibrary?` is set,
+the matching root-package library is marked `isActiveTarget`. -/
 def packageTargetsOfWorkspace (workspace : Lake.Workspace)
-    (activeExeFile? : Option FilePath := none) : IO (Array PackageSourceTarget) := do
-  let activeExePath? ← match activeExeFile? with
-    | some path =>
-      let abs ← if path.isAbsolute then pure path else pure ((← IO.currentDir) / path)
-      pure (some (← canonicalizePath abs))
-    | none => pure none
+    (includeExes : Bool := true)
+    (activeLibrary? : Option Lean.Name := none) : IO (Array PackageSourceTarget) := do
   let mut out : Array PackageSourceTarget := #[]
   let pushTarget (out : Array PackageSourceTarget) (srcDir : FilePath)
       (target : PackageSourceTarget) : IO (Array PackageSourceTarget) := do
@@ -93,6 +90,7 @@ def packageTargetsOfWorkspace (workspace : Lake.Workspace)
       return out
   for pkg in workspace.packages do
     if let some pkgId := pkg.id? then
+      let isRootPkg := pkg.baseName == workspace.root.baseName
       if pkg.leanLibs.isEmpty && pkg.leanExes.isEmpty then
         out ← pushTarget out pkg.srcDir { packageId := pkgId, dir := "", unrestricted := true }
       else
@@ -106,25 +104,22 @@ def packageTargetsOfWorkspace (workspace : Lake.Workspace)
             | .one n => exactModules := pushUnique exactModules n
             | .submodules n => submodulePrefixes := pushUnique submodulePrefixes n
             | .andSubmodules n => modulePrefixes := pushUnique modulePrefixes n
+          let isActiveTarget := isRootPkg && activeLibrary? == some lib.name
           out ← pushTarget out lib.srcDir {
             packageId := pkgId
             dir := ""
             modulePrefixes
             submodulePrefixes
             exactModules
+            isActiveTarget
           }
-        for exe in pkg.leanExes do
-          let (includeExe, isActiveTarget) ← match activeExePath? with
-            | none => pure (true, false)
-            | some activePath =>
-              let hit := (← canonicalizePath exe.root.leanFile) == activePath
-              pure (hit, hit)
-          if includeExe then
+        if includeExes then
+          for exe in pkg.leanExes do
             out ← pushTarget out exe.toLeanLib.srcDir {
               packageId := pkgId
               dir := ""
               exactModules := #[exe.config.root]
-              isActiveTarget
+              isActiveTarget := false
             }
   return out
 

@@ -334,7 +334,8 @@ run_cmd liftTermElabM do
       store.selections.size == 2 && store.selections.all (·.2 == 0) do
     throwError "The verified selections did not share one prepared body"
   let model : Informal.RenderModel := { docstringBlocks := store }
-  let renderModel := Informal.RenderModel.fromJsonString! (toJson model).compress
+  let .ok renderModel := fromJson? (α := Informal.RenderModel) (toJson model)
+    | throwError "RenderModel failed JSON round-trip"
   let installed := renderModel.install (TraverseState.initialize {})
   for (key, _) in snapshot.docstringBlocks.toArray do
     let ref := Informal.StatementBlocksRef.docstring (Informal.Realizations.Capture.docstringBlockKey key)

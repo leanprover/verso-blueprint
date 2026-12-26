@@ -38,61 +38,12 @@ Foreign-language lookup does not alter Blueprint proof progress.
 :::
 :::::::
 
-def blueprintDocument : Informal.BlueprintDocument := .capture blueprint.toPart
+def blueprintPart : Verso.Doc.Part Verso.Genre.Manual := blueprint.toPart
 
 /-- The same Blueprint document with a grafted copy of {lit}`"lsp.shared"` on the same page. -/
-def graftedBlueprintDocument : Informal.BlueprintDocument :=
+def graftedBlueprintPart : Verso.Doc.Part Verso.Genre.Manual :=
   let graft : Doc.Block Verso.Genre.Manual :=
     .other (Informal.Graft.Block.blueprintGraftNode { config := { label := "lsp.shared" } }) #[]
-  { blueprintDocument with
-    text := { blueprintDocument.text with content := blueprintDocument.text.content.push graft } }
-
-#docs (Genre.Manual) foreignPanelsBlueprint "Rosetta-analyzed Blueprint foreign code panels" :=
-:::::::
-:::definition "lsp.foreign.panel"
-Blueprint node with Rosetta-analyzed Rust ({lspRef "panel-rust-ref" (context := "rust-values")}[`step`])
-and Rocq ({lspRef "panel-rocq-ref" (context := "rocq-names")}[`step`]) realization panels.
-:::
-
-```rust "lsp.foreign.panel" (context := "rust-values") (key := "rust-panel")
-pub fn step(n: u64) -> u64 { n + 1 }
-```
-
-```rocq "lsp.foreign.panel" (role := "statement") (context := "rocq-names") (key := "rocq-panel")
-Definition step (n : nat) : nat := S n.
-```
-
-```foreign "lsp.foreign.panel" (language := "c++") (display := "C++") (context := "cpp-values") (key := "cpp-panel")
-int step(int n) { return n + 1; }
-```
-:::::::
-
-def foreignPanelsDocument : Informal.BlueprintDocument := .capture foreignPanelsBlueprint.toPart
-
-#docs (Genre.Manual) foreignOnlyBlueprint "Relocatable Blueprint foreign code panels" :=
-:::::::
-:::definition "lsp.foreign.relocatable"
-Blueprint node with relocatable Rosetta-tagged foreign code panels and no
-standalone inline references.
-:::
-
-```rust "lsp.foreign.relocatable" (context := "rust-values") (key := "reloc-rust")
-pub fn step(n: u64) -> u64 { n + 1 }
-```
-
-```rocq "lsp.foreign.relocatable" (role := "statement") (context := "rocq-names") (key := "reloc-rocq")
-Definition step (n : nat) : nat := S n.
-```
-
-```foreign "lsp.foreign.relocatable" (language := "c++") (display := "C++") (context := "cpp-values") (key := "reloc-cpp")
-int step(int n) { return n + 1; }
-```
-
-```isabelle "lsp.foreign.relocatable" (role := "statement") (context := "isabelle-theories") (key := "reloc-isabelle")
-definition step :: "nat ⇒ nat" where "step n = Suc n"
-```
-:::::::
-
-def foreignOnlyDocument : Informal.BlueprintDocument := .capture foreignOnlyBlueprint.toPart
+  { blueprintPart with content := blueprintPart.content.push graft }
 
 end RosettaDocs

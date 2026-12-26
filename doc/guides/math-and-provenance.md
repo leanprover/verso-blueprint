@@ -108,10 +108,10 @@ The generated manifest entry is `targetKind: "externalMarkup"` with key
 the Markdown source, and its Lean preview keys and `codeData` still refer to
 `Nat.add_zero`. Because the directive has no authored Verso body, rendered pages
 and the HTML cache use a source-backed Markdown fragment for the visible body;
-when invoking the Lean generator directly (`lake lean <GeneratorMain>.lean -- --run ...`),
-pass `--external-markup-render source` to force escaped source or
-`--external-markup-render none` to disable that fragment (these flags belong to
-the direct generator, not `lake exe vbp build`).
+pass `"--external-markup-render", "source"` in your `<Lib>/Site.lean` call to
+`blueprintMainWithPreviewData` to force escaped source, or
+`"--external-markup-render", "none"` to disable that fragment (`lake exe vbp build`
+does not forward `--external-markup-render`).
 
 If a label needs more than one external span, give each block a separate slot.
 Common slots are `statement` and `proof`; importer-specific slots are also
@@ -169,11 +169,12 @@ Current behavior:
 - generation emits a non-fatal warning if traversal recorded Lean preview
   metadata for a bodyless/source-backed node but the exported manifest entry no
   longer carries it
-- pass `--external-markup-render source` during manifest/cache generation to
-  render the selected source as escaped source text, or
-  `--external-markup-render none` to keep source-backed entries manifest-only with
-  no HTML cache body. An unknown or missing mode stops generation with exit
-  code 2 and preserves the previous output.
+- In `<Lib>/Site.lean`, pass `"--external-markup-render", "source"` to
+  `blueprintMainWithPreviewData` to render escaped source text, or use
+  `"none"` to omit the source-backed HTML cache body. `vbp build` does
+  not forward this flag. If a mode is missing or unknown, the site function
+  returns 2. `vbp build` reports that code, exits 1 and preserves the previous
+  output.
 - if the same label also has a rendered statement or proof, the external markup
   is attached to that block's manifest entry instead of creating a separate
   external-markup entry

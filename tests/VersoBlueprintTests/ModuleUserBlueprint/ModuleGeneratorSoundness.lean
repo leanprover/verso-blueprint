@@ -12,6 +12,7 @@ module
 -- theorems as proved.
 public import VersoBlueprint.Realizations.Assessment
 public import VersoBlueprint.RenderModel
+public import VersoBlueprint.SiteBuild
 public import VersoBlueprintTests.ModuleUserBlueprint.Chapter
 public import VersoBlueprintTests.ModuleUserBlueprint.Formalization
 
@@ -48,36 +49,45 @@ open Verso.VersoBlueprintTests.ModuleUserBlueprint.Formalization
     axiomStatus?.any (·.isAxiomLike) &&
     inlineSorryPreservesDirect
 
--- `blueprint_render_model%`, `captureRenderModel`, and `RenderModel.ofSnapshot`
--- (both directly and through `Assessment.elabRender`) must fail loudly inside a
--- `module` file rather than silently capturing exported-only unverified statuses.
-/--
-error: Blueprint capture cannot run from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Keep the Blueprint generator entry point (e.g. `*Main.lean`) non-module (omit `module`); see `doc/GETTING_STARTED.md`.
--/
-#guard_msgs in
-#check (blueprint_render_model% : Informal.RenderModel)
+-- Direct `captureRenderModel` and `#blueprint_build` calls must fail loudly
+-- inside a `module` file rather than silently capturing exported-only
+-- unverified statuses.
+private def dummySite : Informal.SiteBuild := fun _ _ => pure 0
 
 /--
-error: Blueprint capture cannot run from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Keep the Blueprint generator entry point (e.g. `*Main.lean`) non-module (omit `module`); see `doc/GETTING_STARTED.md`.
+error: Blueprint capture cannot run from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Run `lake exe vbp build` (which runs `#blueprint_build` from a disposable non-module wrapper) or invoke `#blueprint_build` from a non-module file; see `doc/GETTING_STARTED.md`.
 -/
 #guard_msgs in
 #eval show TermElabM Unit from do
   discard Informal.captureRenderModel
 
 /--
-error: Blueprint capture cannot run from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Keep the Blueprint generator entry point (e.g. `*Main.lean`) non-module (omit `module`); see `doc/GETTING_STARTED.md`.
+error: Blueprint capture cannot run from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Run `lake exe vbp build` (which runs `#blueprint_build` from a disposable non-module wrapper) or invoke `#blueprint_build` from a non-module file; see `doc/GETTING_STARTED.md`.
 -/
 #guard_msgs in
 #eval show TermElabM Unit from do
   discard <| Informal.Realizations.Assessment.elabRender Informal.RenderModel.ofSnapshot
 
 /--
-error: Blueprint capture cannot run from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Keep the Blueprint generator entry point (e.g. `*Main.lean`) non-module (omit `module`); see `doc/GETTING_STARTED.md`.
+error: Blueprint capture cannot run from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Run `lake exe vbp build` (which runs `#blueprint_build` from a disposable non-module wrapper) or invoke `#blueprint_build` from a non-module file; see `doc/GETTING_STARTED.md`.
 -/
 #guard_msgs in
 #eval show TermElabM Unit from do
   let .ok snapshot ← Informal.Realizations.Assessment.run
     | throwError "unexpected assessment failure"
   discard <| Informal.RenderModel.ofSnapshot snapshot
+
+/--
+error: Blueprint capture cannot run from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Run `lake exe vbp build` (which runs `#blueprint_build` from a disposable non-module wrapper) or invoke `#blueprint_build` from a non-module file; see `doc/GETTING_STARTED.md`.
+-/
+#guard_msgs in
+#blueprint_build dummySite
+
+/--
+error: `#blueprint_build` cannot run inside the Lean language server because site output writes to process stdout/stderr; run `lake exe vbp build` from the command line instead.
+-/
+#guard_msgs in
+set_option Elab.inServer true in
+#blueprint_build dummySite
 
 end

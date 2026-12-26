@@ -27,7 +27,7 @@ namespace Informal
 /-- Reject environments whose imported facts are hidden or conflicting. -/
 private def checkCaptureEnvironment : Lean.Elab.Term.TermElabM Unit := do
   if (← getEnv).header.isModule then
-    throwError "Blueprint capture cannot run from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Keep the Blueprint generator entry point (e.g. `*Main.lean`) non-module (omit `module`); see `doc/GETTING_STARTED.md`."
+    throwError "Blueprint capture cannot run from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Run `lake exe vbp build` (which runs `#blueprint_build` from a disposable non-module wrapper) or invoke `#blueprint_build` from a non-module file; see `doc/GETTING_STARTED.md`."
   Environment.reportImportedConflicts
 
 /-- Project an assessed realization snapshot and the current environment into a
@@ -91,27 +91,16 @@ def captureRenderModel : Lean.Elab.Term.TermElabM RenderModel := do
   checkCaptureEnvironment
   Realizations.Assessment.elabRender RenderModel.ofSnapshot
 
-/-- Capture runtime data without carrying a Lean environment into the generator. -/
-elab "blueprint_render_model%" : term => do
+/-- Capture the project's typed `RenderModel` together with an environment-backed
+docstring lookup for site builders invoked via `#blueprint_build`. -/
+def captureBlueprint : Lean.Elab.Term.TermElabM BlueprintCapture := do
   let model ← captureRenderModel
-  let serialized := (toJson model).compress
-  Lean.Elab.Term.elabTerm (← `(RenderModel.fromJsonString! $(quote serialized))) none
-
-end Informal
-
-end
-
-public section
-
-open Verso Doc
-open Verso.Genre (Manual)
-
-namespace Informal
-
-/-- Capture once at the project boundary; wrappers pass the selected model explicitly. -/
-def BlueprintDocument.capture (text : Part Manual)
-    (model : RenderModel := by exact blueprint_render_model%) : BlueprintDocument :=
-  { text, model }
+  let env ← getEnv
+  let opts ← getOptions
+  return {
+    model
+    docstring? := fun decl => Lean.findDocString? env decl (options := opts)
+  }
 
 end Informal
 

@@ -301,11 +301,13 @@ The same flow can be read as four contracts:
    are not mathematical review content.
 
 2. **Environment to traversal.**
-   `blueprintMain` and `blueprintMainWithPreviewData` capture a `RenderModel`
-   after the generator's imports. Capture serializes the runtime rendering
-   projection without carrying a Lean environment into the generator.
-   The model initializes Verso's traversal state through a standard extension
-   initializer, before visiting any chapter, title, or nested block.
+   `#blueprint_build` captures a typed `BlueprintCapture` (holding `RenderModel`
+   and an environment-backed docstring lookup) in elaboration after importing
+   the project's `<Lib>.Site` module, then invokes `SiteBuild` (`blueprintMain`
+   / `blueprintMainWithPreviewData`) directly in `IO` without JSON
+   round-tripping or carrying a Lean environment into the site's library
+   modules. The model initializes Verso's traversal state through a standard
+   extension initializer, before visiting any chapter, title, or nested block.
 
    Compiled chapters contain labels and `BlockOccurrence` records. Bodies,
    authored source references, source locations, folding and numbering policies
@@ -387,8 +389,8 @@ The same flow can be read as four contracts:
    PR-link metadata. JSON schema generation flattens inherited fields using the
    same field enumeration as Lean's derived JSON instances.
 
-   `BlueprintDocument` pairs a document with its rendering model for wrappers and
-   multi-document collections. Captured summaries cover the selected project;
+   `BlueprintCapture` pairs the captured `RenderModel` with an environment-backed
+   docstring lookup for `SiteBuild` entry points. Captured summaries cover the selected project;
    graph and relation enumeration distinguish rendered occurrences from other
    captured nodes. An empty model is an empty rendering context, not a bypass
    for stale chapter metadata. See [the API guide](API.md) for direct traversal

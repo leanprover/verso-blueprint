@@ -71,8 +71,9 @@ Today a Blueprint project owns three parts:
 - a **Blueprint top-level file** that includes chapters, projected
   `@[blueprint]` modules, and overview pages (`{blueprint_graph}`,
   `{blueprint_summary}`)
-- a **generator entry point** that resolves forward references, computes
-  metadata, and writes `_out/` when invoked by `lake exe vbp build`
+- a **site module** (`<Lib>/Site.lean` exporting `def <Lib>.site : Informal.SiteBuild`)
+  invoked by `lake exe vbp build` to resolve forward references, compute
+  metadata, and write `_out/`
 
 Set your package's logical project name and formalization policy once in
 `lakefile.lean`'s `leanOptions` (`weak.verso.blueprint.project` and
@@ -204,8 +205,9 @@ The repository includes an agent-facing skill under
 [`skills/verso-blueprint/`](./skills/verso-blueprint/) for local coding agents.
 
 `lake exe vbp build` is the normal Blueprint generation interface for projects.
-It discovers the project generator and asks Lake to build its imports and run
-it. Treat `vbp` query JSON as an unstable agent interface, not a public
+It discovers the project's `<Lib>.Site` module, asks Lake to build its imports,
+and runs `#blueprint_build <Lib>.site` in a disposable non-module wrapper.
+Treat `vbp` query JSON as an unstable agent interface, not a public
 compatibility contract and not part of the documented integration API.
 
 ## Acknowledgements

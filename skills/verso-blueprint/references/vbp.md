@@ -8,7 +8,7 @@ Run `lake exe vbp --help` for complete local CLI usage, or `lake exe vbp <subcom
 
 ```bash
 lake exe vbp discover
-lake exe vbp build [--output <dir>] [--pdf] [--verbose] [--serve] [--port <n>] [--rosetta-bundle <file>]
+lake exe vbp build [--site <name>] [--output <dir>] [--pdf] [--verbose] [--serve] [--port <n>] [--rosetta-bundle <file>]
 lake exe vbp serve [--site <dir>] [--port <n>]
 lake exe vbp query [--site <dir>] <selector>
 ```
@@ -51,19 +51,20 @@ Defaults:
 
 ## Build And Serve
 
-`discover` reports the Lake-backed package, generator entry point, generator module, generator source file, and default output paths. Fields ending in `Guess`, such as `topLevelBlueprintModuleGuess` and `chapterCandidateGuesses`, are convention-based hints for agents and may be null or incomplete. The JSON includes `"apiStability":"unstable"` and a `discoveryErrors` array. When Lake workspace discovery fails or no generator entry point can be found, package and generator fields are null and `discoveryErrors` explains why.
+`discover` reports the Lake-backed package, discovered site module (`siteModule`), site declaration (`siteDecl`), site source file (`siteFile`), and default output paths. Fields ending in `Guess`, such as `topLevelBlueprintModuleGuess` and `chapterCandidateGuesses`, are convention-based hints for agents and may be null or incomplete. The JSON includes `"apiStability":"unstable"` and a `discoveryErrors` array. When Lake workspace discovery fails or no `<Lib>.Site` module can be found, package and site fields are null and `discoveryErrors` explains why.
 
-`build` discovers the generator, then uses Lake's Lean-file runner to build its
-imports and execute it through Lean's interpreter:
+`build` discovers `<Lib>.Site` / `<Lib>.site` (or selects one via `--site <name>`), builds its imports with Lake, and runs `#blueprint_build <siteDecl>` from a disposable non-module wrapper with the site library's `leanOptions`:
 
-```bash
-lake lean <GeneratorMain>.lean -- --run <GeneratorMain>.lean --output <output>
+```lean
+import VersoBlueprint.SiteBuild
+import <Lib>.Site
+#blueprint_build <Lib>.site "--output" "<output>"
 ```
 
-`build --verbose` passes `--verbose` through to the generator run, enabling
+`build --verbose` passes `--verbose` through to the site build, enabling
 Blueprint generation phase progress. `build` resolves the final destination and
 serializes writers with a per-user lock. It passes a temporary `--output` to the
-generator. Use that path for generated files and post-render checks. The CLI
+site builder. Use that path for generated files and post-render checks. The CLI
 publishes only after a successful process exit. A direct Blueprint invocation
 commits at the end of the renderer and its extra steps. The same staging rule
 covers slide decks, including copying their preview data. Build a dependent
@@ -89,8 +90,8 @@ saved Rosetta foreign-code analysis bundle into the built site.
 
 `discover` and `query` print compact JSON to stdout on success.
 When running repeated `query` calls in an already-built project (especially inside scripts or agent pipelines that require empty stderr and clean JSON), invoke the compiled `vbp` binary directly (for example `.lake/packages/VersoBlueprint/.lake/build/bin/vbp query --site _out/site ...`) instead of `lake exe vbp`, which replays dependency build warnings to stderr and adds Lake startup overhead. Note that `discover` on `.lean` lakefiles still needs a Lake environment (`lake env ...` or `lake exe vbp discover`).
-`build` streams the attached Lake/generator stdout and stderr. If the generator
-run fails, `vbp` writes `vbp build: generator run failed ...` to stderr and
+`build` streams the attached Lake/site stdout and stderr. If the site
+build fails, `vbp` writes `vbp build: site build failed ...` to stderr and
 exits nonzero.
 Argument errors print to stderr and exit with code 2. Missing or inconsistent
 generated data also prints an error to stderr and exits nonzero.
@@ -278,14 +279,7 @@ infer completeness from absent warnings, preview text, or zero sorry counts.
 
 ## Fallback Without `vbp`
 
-For older projects, inspect the generator entry point, then use:
-
-```bash
-lake lean <GeneratorMain>.lean -- --run <GeneratorMain>.lean --output _out/site
-lake lean <GeneratorMain>.lean -- --run <GeneratorMain>.lean --dump-manifest
-lake lean <GeneratorMain>.lean -- --run <GeneratorMain>.lean --dump-html-cache
-lake lean <GeneratorMain>.lean -- --run <GeneratorMain>.lean --help
-```
+Prefer `lake exe vbp build` (with `--site <Lib>` or `--site <Module>:<decl>` when needed) so capture inherits the site library's `leanOptions` and runs inside `vbp`'s output lock and transaction. For low-level debugging only, a standalone non-module file invoking `#blueprint_build <Lib>.site` can be run from the command line with `lake lean` (never inside the Lean editor/LSP; note that `lake lean` applies package options rather than library `leanOptions` and bypasses `vbp`'s outer transaction).
 
 The manifest/cache files are implementation details for normal agent work; use them directly only when `vbp query` is unavailable or when debugging `vbp` itself.
 

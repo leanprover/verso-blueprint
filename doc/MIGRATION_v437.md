@@ -102,11 +102,49 @@ and `--with-html-multi` (multi-page is enabled by default; pass
 or unknown `--external-markup-render` values exit with code 2 before reading a
 Rosetta bundle).
 
-### E. Scope `maxHeartbeats` on Large Generators (If Needed)
+### E. Replace `*Main.lean` Generators with `<Lib>/Site.lean`
 
-Whole-project native assessment runs during generation. On Mathlib-heavy
-blueprints, scope a finite heartbeat budget on `main` if capture times out
-(e.g. `set_option maxHeartbeats 4000000 in def main ...`).
+`blueprint_render_model%`, `RenderModel.fromJsonString!`, `BlueprintDocument`,
+and top-level `*Main.lean` generator discovery have been replaced by
+`#blueprint_build` and library `<Lib>/Site.lean` modules:
+
+1. Replace `<Lib>Main.lean` (or `BlueprintMain.lean` / `Main.lean`) with a
+   library module `<Lib>/Site.lean` exporting `def <Lib>.site : Informal.SiteBuild`:
+   ```lean
+   module
+   public import VersoManual
+   public import VersoBlueprint.PreviewManifest
+   public import MyBlueprint.Blueprint
+
+   public section
+   open Verso Doc
+   open Verso.Genre Manual
+
+   def MyBlueprint.site : Informal.SiteBuild := fun capture args =>
+     Informal.PreviewManifest.blueprintMainWithPreviewData
+       capture (%doc MyBlueprint.Blueprint) args
+   end
+   ```
+2. Update `blueprintMain` / `blueprintMainWithPreviewData` calls to pass
+   `capture : Informal.BlueprintCapture` as the required first argument (replacing
+   the former `(model := ...)` keyword argument).
+3. Remove the old `*Main.lean` file (and any generator-only `lean_exe` entry).
+   Projects with multiple `<Lib>.Site` modules select one via
+   `lake exe vbp build --site <Lib>` (or `--site <Module>:<decl>`).
+4. Move **every** `set_option` from the old `*Main.lean` that affects capture
+   (not only `maxHeartbeats` — also `verso.blueprint.project`,
+   `verso.blueprint.policies`, `maxRecDepth`, trace options, etc.) into the site
+   library's `leanOptions` in `lakefile.lean` / `lakefile.toml`. Whole-project
+   native assessment runs during `#blueprint_build` capture under the site
+   library's `leanOptions`; rendering runs outside term elaboration and is not
+   bounded by `maxHeartbeats`. Note that a limit placed in the library's
+   `leanOptions` applies to every chapter in that library (triggering a one-time
+   rebuild of those chapters when changed), and that library `moreLeanArgs` /
+   `weakLeanArgs` do **not** reach the site build (only `leanOptions` are
+   forwarded into `ModuleSetup.options`).
+5. `lake exe vbp build` (via `#blueprint_build`) now exits with code `1`
+   whenever a site returns any nonzero exit code (reporting the site's exit code
+   in the diagnostic) or throws an exception.
 
 ### F. Add `textRoot` for Text Source Spans
 
@@ -119,10 +157,11 @@ in bounds.
 
 Existing non-module Blueprint projects continue to work without adding `module`.
 Projects that opt into Lean's `module` system (`⟨`experimental.module, true⟩`)
-can migrate formalization modules, chapters, and the book root to `module`,
-keeping the generator entry point (`*Main.lean`) non-module so
-`blueprint_render_model%` can inspect imported proof bodies, docstrings, and
-declaration ranges:
+can migrate **every** file — formalization modules, chapters, the book root, and
+`<Lib>/Site.lean` — to `module`. `lake exe vbp build` runs `#blueprint_build`
+from a disposable non-module wrapper so whole-project capture inspects imported
+proof bodies, docstrings, and declaration ranges without requiring any
+non-module file in your repository:
 
 - External declaration popups retain full signatures, docstrings, and hover
   docstrings at capture time.
@@ -130,8 +169,8 @@ declaration ranges:
   plain Verso `lean` blocks, and `{lean}`/`{name}` roles retain type hovers,
   but do **not** show docstrings of imported names on hover (and tactic
   keywords such as `simp` and `sorry` lose their hover completely because their
-  hover was only a docstring) until the planned `vbp` capture worker exists
-  (the starter `project_template` has four such labelled blocks).
+  hover was only a docstring) until full module-system server hover support
+  lands (the starter `project_template` has four such labelled blocks).
 
 ## 3. Dependency Axes, Diagnostics, and `vbp query` Changes
 

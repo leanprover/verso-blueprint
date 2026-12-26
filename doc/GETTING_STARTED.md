@@ -10,7 +10,8 @@ A Blueprint project has three moving parts:
 1. **chapter modules** (and optional compiled Lean formalization modules tagged
    with `@[blueprint]`)
 2. a **Blueprint top-level file** that assembles chapters and overview pages
-3. a **generator entry point** invoked by `lake exe vbp build` to write `_out/`
+3. a **site module** (`<Lib>/Site.lean` exporting `def <Lib>.site : Informal.SiteBuild`)
+   invoked by `lake exe vbp build` to write `_out/`
 
 ## 1. Copy the template and build
 
@@ -25,9 +26,11 @@ lake update
 lake exe vbp build
 ```
 
-`lake exe vbp build` discovers `ProjectTemplateMain.lean`, builds its imports
-with Lake, and writes the HTML site to `_out/site/html-multi/`. To preview the
-site locally in a browser:
+`lake exe vbp build` discovers `ProjectTemplate.Site` (`ProjectTemplate/Site.lean`),
+builds its imports with Lake, runs `#blueprint_build ProjectTemplate.site` from a
+disposable non-module wrapper so whole-project capture has full imported artifacts,
+and writes the HTML site to `_out/site/html-multi/`. To preview the site locally
+in a browser:
 
 ```bash
 lake exe vbp build --serve
@@ -141,31 +144,35 @@ file layout. The starter modules illustrate the core authoring patterns:
 - [Blueprint.lean](../project_template/ProjectTemplate/Blueprint.lean): top-level
   document combining `{include}`, `{includeBlueprintModule}`,
   `{blueprint_graph}`, and `{blueprint_summary}`.
-- [ProjectTemplateMain.lean](../project_template/ProjectTemplateMain.lean):
-  minimal `main` entry point calling
-  `Informal.PreviewManifest.blueprintMainWithPreviewData`. All library,
-  formalization, and chapter files under `ProjectTemplate/` use Lean's `module`
-  system, while `ProjectTemplateMain.lean` intentionally stays a non-module
-  entry point so whole-project Blueprint capture receives transitive
-  `.olean.private` and `.olean.server` artifacts (proof/definition bodies,
-  declaration source ranges, and compiled docstrings). `blueprint_render_model%`
-  raises an error if invoked from a `module` file. Inline Lean code blocks
-  inside `module` chapters are elaborated in public scope so documented
-  declarations keep their written names and stay visible to importing modules
-  (definitions remain non-exposed unless marked `@[expose]`, so later `module`
-  chapters cannot unfold them by default). External declaration popups retain
-  full hover docstrings at capture time; imported hover docstrings inside
-  inline Lean blocks and `{lean}`/`{name}` roles in `module` chapters await the
-  planned `vbp` capture worker.
+- [Site.lean](../project_template/ProjectTemplate/Site.lean):
+  library `module` exporting `ProjectTemplate.site : Informal.SiteBuild`, which
+  passes the typed `BlueprintCapture` and CLI arguments straight into
+  `Informal.PreviewManifest.blueprintMainWithPreviewData`. Every file in
+  `ProjectTemplate/` uses Lean's `module` system — no top-level non-module
+  `*Main.lean` is needed. When you run `lake exe vbp build`, `vbp` generates a
+  disposable non-module wrapper in `/tmp` that imports `ProjectTemplate.Site`
+  and runs `#blueprint_build ProjectTemplate.site`, so whole-project Blueprint
+  capture receives transitive `.olean.private` and `.olean.server` artifacts
+  (proof/definition bodies, declaration source ranges, and compiled docstrings)
+  while rendering executes outside term elaboration. `captureRenderModel` and
+  `#blueprint_build` raise an error if invoked from inside a `module` file.
+  Inline Lean code blocks inside `module` chapters are elaborated in public
+  scope so documented declarations keep their written names and stay visible to
+  importing modules (definitions remain non-exposed unless marked `@[expose]`,
+  so later `module` chapters cannot unfold them by default). External
+  declaration popups retain full hover docstrings at capture time; imported
+  hover docstrings inside inline Lean blocks and `{lean}`/`{name}` roles in
+  `module` chapters await full module-system server hover support.
 
-For low-level debugging without `vbp`, you can invoke the generator directly
-via `lake lean ProjectTemplateMain.lean -- --run ProjectTemplateMain.lean --output _out/site`.
+Always build sites through `lake exe vbp build` (pass `--site <Lib>` or
+`--site <Module>:<decl>` if a package has multiple sites); `#blueprint_build`
+refuses to run inside the Lean language server.
 
 ## 6. Adapt the template to your project
 
 1. Rename `ProjectTemplate` in `lakefile.lean` (including both
    `weak.verso.blueprint.project` and `weak.verso.blueprint.policies`), the
-   module files, and `ProjectTemplateMain.lean`.
+   module files, and `ProjectTemplate/Site.lean`.
 2. Update the title in `Blueprint.lean`.
 3. Replace the starter chapters (`Addition`, `Multiplication`, `Collatz`, and
    `Formalization/Addition`) with your own content while keeping the top-level

@@ -258,11 +258,12 @@ node or complete document identity (system, project and path), never by
 matching diagnostic text. These diagnostics do not change completion policy.
 
 Use `Assessment.run` or `Capture.observe` for reusable evidence. During
-`blueprint_render_model%`, capture can consume a fresh native check immediately
-and skip its fingerprint. It still checks dependency availability and computes
-full fingerprints for supplied evidence, reviews and dependency selections.
-The render model publishes the resulting judgments. Temporary bindings from
-the render callback must stay local to that evaluation.
+`captureRenderModel` (invoked by `#blueprint_build`), capture can consume a
+fresh native check immediately and skip its fingerprint. It still checks
+dependency availability and computes full fingerprints for supplied evidence,
+reviews and dependency selections. The render model publishes the resulting
+judgments. Temporary bindings from the render callback must stay local to that
+evaluation.
 
 For bounded performance diagnosis, `set_option trace.blueprint.capture.semantic true`
 reports each fingerprint request's roots, content scope, elapsed time, raw heartbeat delta and
@@ -279,7 +280,7 @@ Lean resource exceptions (including heartbeat exhaustion) and interrupts escape
 without returning partial observations. Its scope restores the environment,
 metavariables and info state on every exit, retaining traces for diagnosis.
 Providers share the caller's budget; observation does not reset it per request.
-The standard `BlueprintDocument` capture reuses this assessment for graph,
+The standard `#blueprint_build` capture reuses this assessment for graph,
 summary, headings and manifest queries. Declaration-panel counts describe
 the available native declaration snapshots.
 

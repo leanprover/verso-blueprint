@@ -11,8 +11,12 @@ export function readWidgetFixture(siteDir) {
   try {
     const source = "tests/WidgetGraphFixture.lean";
     const output = join(dir, "widget.json");
-    execFileSync("./scripts/lean-low-priority", ["lake", "lean", source, "--", "--run", source, output, ...(siteDir ? [siteDir] : [])], {
+    const env = { ...process.env, VBP_WIDGET_OUTPUT: output };
+    if (siteDir) env.VBP_WIDGET_SITE_DIR = siteDir;
+    else delete env.VBP_WIDGET_SITE_DIR;
+    execFileSync("./scripts/lean-low-priority", ["lake", "lean", source], {
       cwd: new URL("../", import.meta.url),
+      env,
       encoding: "utf8", maxBuffer: 8 * 1024 * 1024,
     });
     return JSON.parse(readFileSync(output, "utf8"));

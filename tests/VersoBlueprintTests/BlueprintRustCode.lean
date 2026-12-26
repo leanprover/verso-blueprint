@@ -73,8 +73,8 @@ pub fn broken( -> i32 { 1 }
 
 /-- info: true -/
 #guard_msgs in
-#eval! do
-  let out ← renderManualDocHtmlString manualImpls rustInlineDoc
+#eval withCapturedModel fun model => do
+  let out ← renderManualDocHtmlString manualImpls rustInlineDoc (model := model)
   pure <|
     hasSubstr out "Inline Rust attachment." &&
     hasSubstr out "Rust code for rust_inline" &&
@@ -85,8 +85,8 @@ pub fn broken( -> i32 { 1 }
 
 /-- info: true -/
 #guard_msgs in
-#eval! do
-  let out ← renderManualDocHtmlString manualImpls rustInvalidDoc
+#eval withCapturedModel fun model => do
+  let out ← renderManualDocHtmlString manualImpls rustInvalidDoc (model := model)
   pure <|
     hasSubstr out "Broken Rust attachment." &&
     hasSubstr out "Rust code for rust_invalid" &&
@@ -138,8 +138,8 @@ pub fn bad() {}
 
 /-- info: true -/
 #guard_msgs in
-#eval! do
-  let out ← renderManualDocHtmlString manualImpls multiLanguageForeignDoc
+#eval withCapturedModel fun model => do
+  let out ← renderManualDocHtmlString manualImpls multiLanguageForeignDoc (model := model)
   pure <|
     hasSubstr out ">Rust<span class=\"bp_code_for\"> code for Definition" &&
     hasSubstr out ">Rocq<span class=\"bp_code_for\"> code for Definition" &&
