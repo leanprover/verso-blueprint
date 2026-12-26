@@ -146,7 +146,9 @@ The entry's `sourceLocation` stays available for navigation.
 `TypedPopup` looks up a group's ordered keys in the loaded manifest, applies
 sparse occurrence changes and requests the required chunks concurrently.
 A rich inline member can request its own fragment. The group fails as a unit
-if a required member is unavailable. The host can fetch a fragment directly.
+if a required member is unavailable. The host returns the stored fragment or a missing value. Lean reads the store
+status on a miss and uses the panel's message renderer to distinguish an
+absent entry from a failed load. A subsequent request retries a failed load.
 The page controller and label lookup require the matching generated-site VIR
 resources served over HTTP.
 

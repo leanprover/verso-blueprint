@@ -79,13 +79,7 @@ class PreviewRuntimeTests(unittest.TestCase):
         slide_assets = (BLUEPRINT_SRC / "Slides" / "Assets.lean").read_text(
             encoding="utf-8"
         )
-        base = (BLUEPRINT_SRC / "Commands" / "preview-runtime-base.mjs").read_text(
-            encoding="utf-8"
-        )
         data = (BLUEPRINT_SRC / "Commands" / "preview-runtime-data.mjs").read_text(
-            encoding="utf-8"
-        )
-        render = (BLUEPRINT_SRC / "Commands" / "preview-runtime-render.mjs").read_text(
             encoding="utf-8"
         )
         hydration = (
@@ -117,20 +111,15 @@ class PreviewRuntimeTests(unittest.TestCase):
         self.assertNotIn("ClassicPreviewAdapter", slide_assets)
         self.assertNotIn("import VersoBlueprint.BrowserAsset", common)
         self.assertNotIn("BrowserAsset", slide_assets)
-        self.assertIn("function readHtml(entry)", base)
-        self.assertIn("function escapeHtml(text)", base)
         self.assertNotIn("setFetchJson", data)
         self.assertNotIn("resetStores", data)
         self.assertNotIn("function blueprintGraphApi()", data)
         self.assertNotIn("function callBlueprintGraphCore(name, args, fallback)", data)
         self.assertNotIn("function callRuntimeGraphCore(name, args, fallback)", common)
-        self.assertIn("async function resolveBlueprintPreview(previewKey, dataApi)", render)
-        self.assertIn("function renderHtmlInto(target, html, options)", render)
         self.assertIn("function hydrateRenderedPreview(root, options)", hydration)
         self.assertIn("function renderBlueprintMath(root, options)", hydration)
         self.assertIn("function registerPreviewHydrator(name, fn)", hydration)
         self.assertIn("function setTemplatePreviewDescriptorBinder(fn)", hydration)
-        self.assertIn("async function resolveBlueprintPreview(previewKey, dataApi)", render)
         self.assertIn("export function startPageUi(preview)", page_ui_vir)
         self.assertIn("export function createPreviewSurfaceViaVir(options)", page_ui_vir)
         self.assertIn("export function bindAnchoredPopoverViaVir(options)", page_ui_vir)
@@ -140,6 +129,7 @@ class PreviewRuntimeTests(unittest.TestCase):
             page_ui_vir,
         )
         for deleted_js in (
+            BLUEPRINT_SRC / "Commands" / "preview-runtime-render.mjs",
             BLUEPRINT_SRC / "Commands" / "preview-runtime-source-metadata.mjs",
             BLUEPRINT_SRC / "Commands" / "block-parts.mjs",
             BLUEPRINT_SRC / "Commands" / "open-target-details.mjs",
@@ -153,7 +143,6 @@ class PreviewRuntimeTests(unittest.TestCase):
         for helper in (
             "function loadBlueprintStoreForApi(store, options)",
             "function previewKey(label, facet)",
-            "async function resolveBlueprintPreview(previewKey, dataApi)",
             "function renderBlueprintMath(root)",
             "function createPreviewSurface(options)",
             "function bindTemplatePreview(options)",

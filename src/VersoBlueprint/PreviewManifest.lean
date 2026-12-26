@@ -673,8 +673,6 @@ private def previewRuntimeBaseModuleFilename : String := "preview-runtime-base.m
 
 private def previewRuntimeDataModuleFilename : String := "preview-runtime-data.mjs"
 
-private def previewRuntimeRenderModuleFilename : String := "preview-runtime-render.mjs"
-
 private def previewRuntimeHydrationModuleFilename : String := "preview-runtime-hydration.mjs"
 
 private def previewRuntimeApiModuleFilename : String := "preview-runtime-api.mjs"
@@ -682,8 +680,6 @@ private def previewRuntimeApiModuleFilename : String := "preview-runtime-api.mjs
 private def previewRuntimeBaseModuleMjs : String := include_str "Commands/preview-runtime-base.mjs"
 
 private def previewRuntimeDataModuleMjs : String := include_str "Commands/preview-runtime-data.mjs"
-
-private def previewRuntimeRenderModuleMjs : String := include_str "Commands/preview-runtime-render.mjs"
 
 private def previewRuntimeHydrationModuleMjs : String := include_str "Commands/preview-runtime-hydration.mjs"
 
@@ -698,7 +694,6 @@ private def previewRuntimeChunksModuleMjs : String := include_str "Commands/prev
 private def previewRuntimeModules : Array (String × String) := #[
   (previewRuntimeBaseModuleFilename, previewRuntimeBaseModuleMjs),
   (previewRuntimeDataModuleFilename, previewRuntimeDataModuleMjs),
-  (previewRuntimeRenderModuleFilename, previewRuntimeRenderModuleMjs),
   (previewRuntimeHydrationModuleFilename, previewRuntimeHydrationModuleMjs),
   (previewRuntimeApiModuleFilename, previewRuntimeApiModuleMjs),
   ("preview-runtime-chunks.mjs", previewRuntimeChunksModuleMjs),

@@ -249,8 +249,8 @@ def unmountReactRoot (rootRef : RuntimeRef (Option Lean.Vir.React.Root)) : DomM 
     Lean.Vir.React.Root.unmount root
 
 /-- Put `content` in a panel `body`. A React node renders through the root in `rootRef`,
-created with `rootPrefix` on first use; a fragment replaces that root and renders with
-the host's `renderHtmlInto` and `renderOpts?`. -/
+created with `rootPrefix` on first use. Unmount before inserting a generated
+fragment and run the page hydrators only for nonempty content. -/
 def renderPreviewContent (bridge : HostBridge) (rootRef : RuntimeRef (Option Lean.Vir.React.Root))
     (rootPrefix : String) (body : Element) (content : PreviewContent)
     (renderOpts? : Option Js.Any := none) : DomM Unit := do
@@ -266,10 +266,12 @@ def renderPreviewContent (bridge : HostBridge) (rootRef : RuntimeRef (Option Lea
     Lean.Vir.React.Root.render root node
   | .inr html =>
     unmountReactRoot rootRef
+    if html.isEmpty then return ← clearChildren body
+    body.setInnerHTML (← jsStr html)
     let opts ← match renderOpts? with
       | some o => pure o
       | none => toAny <$> js%{}
-    bridge.renderHtmlInto.callVoid body (← jsStr html) opts
+    bridge.hydrate.callVoid body opts
 
 /-- Managed preview surface wrapping a `.bp_preview_panel` DOM shell. -/
 structure PreviewSurface where

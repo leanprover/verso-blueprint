@@ -664,7 +664,6 @@ _INSPECT_PANEL_JS = """() => {
         '.bp_external_decl_error',
         '.bp_external_decl_render_error',
         '.bp_preview_message[data-bp-preview-message="error"]',
-        '.bp_html_cache_preview_notice',
     ];
     const diagnosticClasses = diagnosticSelectors.filter(sel => Boolean(body.querySelector(sel)));
     return {
