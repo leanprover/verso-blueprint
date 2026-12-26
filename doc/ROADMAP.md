@@ -169,11 +169,15 @@ Update or remove each row when the second implementation disappears (see
 - Revisit external declaration footer/status semantics once out-of-workspace
   declarations distinguish declaration completeness from dependency
   completeness.
-- Design facet-aware materialization for persisted informal proof bodies and
-  decide whether `{includeBlueprintModule}` renders them by default, whether
-  explicit Blueprint prose overrides an imported docstring fallback, and
-  whether `{includeBlueprintModule}` should support `only`/`except` filters and
-  interleaved module prose.
+- Design unified role-indexed facet-body materialization (replacing the
+  statement-only `RenderNode.defaultStatement` / `Attribute.Placement` /
+  `Rosetta` split instead of bolting on a parallel `defaultProof` field as in
+  closed `#683`) after Realization PRs A–C settle: decide whether
+  `{graftNode}` and `{includeBlueprintModule}` materialize imported informal
+  proof bodies uniformly for both chapter-authored and attribute-backed
+  proofs, whether explicit Blueprint prose overrides an imported docstring
+  fallback, and whether `{includeBlueprintModule}` should support
+  `only`/`except` filters and interleaved module prose.
 - Design attribute-side `parent`/owner/tag/effort/priority metadata without
   duplicating statement-block validation.
 - Extract/upstream structural `Lean.Doc` conversion before designing typed
