@@ -172,7 +172,7 @@ private def runChecks (codeOnlyPlacedModel localIsabelleModel : Informal.RenderM
       sanitizedBundleJson.contains "Unc.thy" && sanitizedBundleJson.contains "FwdUnc.thy" &&
       sanitizedBundleJson.contains "Tok.thy" && sanitizedBundleJson.contains "Cov.thy")
 
-  -- 3c. End-to-end native `blueprintMainWithPreviewData --rosetta-bundle` replay
+  -- 3c. End-to-end native `Informal.buildSite --rosetta-bundle` replay
   -- renders single-page HTML, multi-page HTML, and TeX without leaking host
   -- paths or allowing raw verbatim breakout in TeX.
   let renderTmpDir : System.FilePath :=
@@ -183,14 +183,14 @@ private def runChecks (codeOnlyPlacedModel localIsabelleModel : Informal.RenderM
     IO.FS.writeFile synthBundlePath (toJson synthBundle).pretty
     let outDir := renderTmpDir / "site"
     let (streamOut, exitCode) ← IO.FS.withIsolatedStreams <|
-      Informal.PreviewManifest.blueprintMainWithPreviewData
+      Informal.buildSite
+        { model := localIsabelleModel }
         localIsabelleDoc.toPart
         ["--output", outDir.toString, "--with-html-single", "--with-html-multi", "--with-tex",
          "--rosetta-bundle", synthBundlePath.toString, "--rosetta-source-dir", "tests",
          "--rosetta-package-src-dir", "VersoBlueprint=tests"]
         (extensionImpls := by exact extension_impls%)
-        (model := localIsabelleModel)
-    assertTrue s!"native blueprintMainWithPreviewData replay succeeded: {streamOut}" (exitCode == 0)
+    assertTrue s!"native Informal.buildSite replay succeeded: {streamOut}" (exitCode == 0)
     let htmlSingle ← IO.FS.readFile (outDir / "html-single" / "index.html")
     let htmlMulti ← IO.FS.readFile (outDir / "html-multi" / "index.html")
     let tex ← IO.FS.readFile (outDir / "tex" / "main.tex")
@@ -362,13 +362,13 @@ private def runChecks (codeOnlyPlacedModel localIsabelleModel : Informal.RenderM
     IO.FS.writeFile emptyBundlePath (toJson ({ contexts := #[], requests := #[] } : Rosetta.Bundle)).pretty
     let placedValidDir := renderTmpDir / "placed-valid-site"
     let (placedValidOut, placedValidCode) ← IO.FS.withIsolatedStreams <|
-      Informal.PreviewManifest.blueprintMainWithPreviewData
+      Informal.buildSite
+        { model := localIsabelleModel }
         placedOnlyDoc.toPart
         ["--output", placedValidDir.toString, "--with-html-single", "--with-html-multi", "--without-tex",
          "--rosetta-bundle", placedBundlePath.toString, "--rosetta-source-dir", "tests",
          "--rosetta-package-src-dir", "VersoBlueprint=tests"]
         (extensionImpls := by exact extension_impls%)
-        (model := localIsabelleModel)
     assertTrue s!"placement-only replay with valid bundle succeeded: {placedValidOut}" (placedValidCode == 0)
     for (name, relPath) in #[("single", "html-single/index.html"), ("multi", "html-multi/index.html")] do
       let html ← IO.FS.readFile (placedValidDir / relPath)
@@ -380,13 +380,13 @@ private def runChecks (codeOnlyPlacedModel localIsabelleModel : Informal.RenderM
         (html.contains "Analysis context: isabelle")
     let placedEmptyDir := renderTmpDir / "placed-empty-site"
     let (placedEmptyOut, placedEmptyCode) ← IO.FS.withIsolatedStreams <|
-      Informal.PreviewManifest.blueprintMainWithPreviewData
+      Informal.buildSite
+        { model := localIsabelleModel }
         placedOnlyDoc.toPart
         ["--output", placedEmptyDir.toString, "--with-html-single", "--without-html-multi", "--without-tex",
          "--rosetta-bundle", emptyBundlePath.toString, "--rosetta-source-dir", "tests",
          "--rosetta-package-src-dir", "VersoBlueprint=tests"]
         (extensionImpls := by exact extension_impls%)
-        (model := localIsabelleModel)
     assertTrue s!"placement-only replay with empty bundle failed with exit 1 (got {placedEmptyCode}: {placedEmptyOut})"
       (placedEmptyCode == 1 && placedEmptyOut.contains "missing analysis")
     assertTrue "rejected placement-only replay wrote no output directory" (!(← placedEmptyDir.pathExists))
@@ -535,23 +535,23 @@ private def runChecks (codeOnlyPlacedModel localIsabelleModel : Informal.RenderM
     IO.FS.writeFile exBundlePath (toJson excerptBundle).pretty
     let pendingDir := excerptTmpDir / "pending"
     let (pendingOut, pendingCode) ← IO.FS.withIsolatedStreams <|
-      Informal.PreviewManifest.blueprintMainWithPreviewData
+      Informal.buildSite
+        { model := localIsabelleModel }
         excerptPart
         ["--output", pendingDir.toString, "--with-html-single", "--without-html-multi", "--without-tex"]
         (extensionImpls := by exact extension_impls%)
-        (model := localIsabelleModel)
     assertTrue s!"un-enriched excerpt render succeeded: {pendingOut}" (pendingCode == 0)
     let pendingHtml ← IO.FS.readFile (pendingDir / "html-single" / "index.html")
     assertTrue "un-enriched Block.lspSource emits data-rosetta-pending"
       (pendingHtml.contains "data-rosetta-pending=\"true\"")
     let replayedDir := excerptTmpDir / "replayed"
     let (replayedOut, replayedCode) ← IO.FS.withIsolatedStreams <|
-      Informal.PreviewManifest.blueprintMainWithPreviewData
+      Informal.buildSite
+        { model := localIsabelleModel }
         excerptPart
         ["--output", replayedDir.toString, "--with-html-single", "--with-html-multi", "--with-tex",
          "--rosetta-bundle", exBundlePath.toString, "--rosetta-source-dir", "tests"]
         (extensionImpls := by exact extension_impls%)
-        (model := localIsabelleModel)
     assertTrue s!"replayed excerpt render succeeded: {replayedOut}" (replayedCode == 0)
     for (name, relPath) in #[("single", "html-single/index.html"), ("multi", "html-multi/index.html")] do
       let html ← IO.FS.readFile (replayedDir / relPath)

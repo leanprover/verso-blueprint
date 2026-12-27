@@ -1,3 +1,4 @@
+import VersoBlueprint.SiteBuild
 import VersoBlueprintTests.BlueprintSourceIdentity
 import VersoBlueprintTests.FrontierFixture
 
@@ -6,11 +7,11 @@ open Verso.VersoBlueprintTests.BlueprintSourceIdentity
 
 -- Export the actual integration fixture through Lean's serializers, not a
 -- hand-written JSON facsimile. The schema and instances come from one build.
-def main (args : List String) : IO Unit := do
-  let [output] := args
-    | throw <| IO.userError "Usage: SourceIdentityMain.lean OUTPUT.json"
+def exportFixture : Informal.SiteBuild := fun capture _ => do
+  let some output ← IO.getEnv "VBP_SOURCE_IDENTITY_OUTPUT"
+    | throw <| IO.userError "Missing VBP_SOURCE_IDENTITY_OUTPUT environment variable"
   let cases ← sourceCases.mapM fun (name, source) => do
-    let snapshot ← render source
+    let snapshot ← render capture.model source
     pure <| Json.mkObj [("name", toJson name), ("manifest", toJson snapshot.files.manifest)]
   let popupRows : Array VersoBlueprint.DeclSnippet.DeclPopupItem := #[
     .snippet { chunkName := "decls-0-abc.json", revision := "abc", recordKey := "Foo.bar" }
@@ -65,3 +66,6 @@ def main (args : List String) : IO Unit := do
     ("schema", PreviewManifest.schemaJson), ("cases", toJson cases),
     ("popupRows", toJson popupRows), ("statusCases", toJson statuses), ("frontier", toJson frontier)
   ]).compress
+  return 0
+
+#blueprint_build exportFixture

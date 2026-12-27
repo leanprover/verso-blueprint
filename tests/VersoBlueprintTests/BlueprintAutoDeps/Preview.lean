@@ -253,8 +253,8 @@ dependencies: {uses "auto.demo.statement_target"}[],
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let out ← renderManualDocHtmlString manualImpls autoDepsPreviewDoc
+  withCapturedModel fun model => do
+    let out ← renderManualDocHtmlString manualImpls autoDepsPreviewDoc (model := model)
     pure <|
       hasSubstr out "auto.demo.type_source" &&
       hasSubstr out "auto.demo.statement_target" &&

@@ -41,11 +41,6 @@ deriving Inhabited, FromJson, ToJson
 def RenderModel.projectTexPrelude (model : RenderModel) : String :=
   Macros.joinChunks model.projectTexPreludeChunks
 
-def RenderModel.fromJsonString! (serialized : String) : RenderModel :=
-  match Json.parse serialized >>= fromJson? with
-  | .error error => panic! s!"Invalid Blueprint render model: {error}"
-  | .ok model => model
-
 def RenderModel.resolveStatementBlocks? (model : RenderModel) (ref : StatementBlocksRef) :
     Option Realizations.Capture.PreparedBlocks :=
   ref.resolve? model.docstringBlocks.lookup?
@@ -67,9 +62,12 @@ def RenderModel.install (model : RenderModel) (state : TraverseState) : Traverse
 def RenderModel.withExtensions (model : RenderModel) (impls : ExtensionImpls) : ExtensionImpls :=
   TraversalIndex.withInitializer impls model.install
 
-/-- A document paired with its complete project rendering context. -/
-structure BlueprintDocument where
-  text : Part Manual
+/-- Captured project rendering data passed to a project's `site` function by
+`#blueprint_build`. -/
+structure BlueprintCapture where
   model : RenderModel
+
+/-- Entry point signature for a Blueprint site built by `lake exe vbp build`. -/
+abbrev SiteBuild := BlueprintCapture → List String → IO UInt32
 
 end Informal

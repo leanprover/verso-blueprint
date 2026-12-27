@@ -14,7 +14,7 @@ the captured facts under the configured policies before returning the admitted
 registry, selected dependency edges and diagnostics in one snapshot.
 A checked native declaration, an independently specified proposition and correspondence with prose are separate
 requirements. Missing source or unresolved dependencies remain explicit. The normal
-`BlueprintDocument` capture supplies the same admitted snapshot to the graph,
+`#blueprint_build` capture supplies the same admitted snapshot to the graph,
 summary, headings and query manifest. A structural/import conflict rejects the
 whole capture; it does not publish a partial project.
 

@@ -49,7 +49,7 @@ internals. Regenerate site artifacts and update callers together when changing
   and the transitive sorry-analysis semantics matrix and kernel theorem
   boundary.
 - [Generated Data Files, Manifest, and Rendering API](reference/manifest-and-render.md):
-  `-verso-data/` layout, `BlueprintDocument`, `RenderModel`,
+  `-verso-data/` layout, `BlueprintCapture`, `SiteBuild`, `RenderModel`,
   `RenderingResolution`, `HtmlDocument.traverse`, `PreparedRendererState`,
   `PreviewResources`, `buildPreviewDataFiles`, source provenance JSON,
   `PreviewManifest.File`/`Index` helpers, `declPopupItems`/`typedBody`, and

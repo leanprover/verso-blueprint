@@ -51,7 +51,7 @@ def traverseManualDocBlocksAndState
     (impls : ExtensionImpls)
     (doc : Doc.VersoDoc Genre.Manual)
     (logError : String → IO Unit := fun message => throw <| IO.userError message)
-    (model : Informal.RenderModel := by exact blueprint_render_model%) :
+    (model : Informal.RenderModel) :
     IO (Array (Doc.Block Genre.Manual) × TraverseState) :=
   Informal.traverseManualBlocks (collectBlocks doc.toPart) (model.withExtensions impls) logError
 
@@ -72,7 +72,7 @@ def renderManualBlocksTeXWithState (impls : ExtensionImpls)
 def renderManualDocHtmlAndState
     (impls : ExtensionImpls)
     (doc : Doc.VersoDoc Genre.Manual)
-    (model : Informal.RenderModel := by exact blueprint_render_model%) : IO (Output.Html × TraverseState) := do
+    (model : Informal.RenderModel) : IO (Output.Html × TraverseState) := do
   let opts : Doc.Html.Options := {
     headerLevel := 1
   }
@@ -95,19 +95,19 @@ def renderManualDocHtmlAndState
   pure (html, st)
 
 def renderManualDocHtml (impls : ExtensionImpls) (doc : Doc.VersoDoc Genre.Manual)
-    (model : Informal.RenderModel := by exact blueprint_render_model%) : IO Output.Html := do
+    (model : Informal.RenderModel) : IO Output.Html := do
   let (html, _st) ← renderManualDocHtmlAndState impls doc (model := model)
   pure html
 
 def renderManualDocHtmlStringAndState
     (impls : ExtensionImpls)
     (doc : Doc.VersoDoc Genre.Manual)
-    (model : Informal.RenderModel := by exact blueprint_render_model%) : IO (String × TraverseState) := do
+    (model : Informal.RenderModel) : IO (String × TraverseState) := do
   let (html, st) ← renderManualDocHtmlAndState impls doc (model := model)
   pure (html.render, st)
 
 def renderManualDocHtmlString (impls : ExtensionImpls) (doc : Doc.VersoDoc Genre.Manual)
-    (model : Informal.RenderModel := by exact blueprint_render_model%) : IO String := do
+    (model : Informal.RenderModel) : IO String := do
   let html ← renderManualDocHtml impls doc (model := model)
   pure html.render
 
@@ -115,7 +115,7 @@ def buildManualPreviewDataFiles
     (impls : ExtensionImpls)
     (doc : Doc.VersoDoc Genre.Manual)
     (logError : String → IO Unit := fun _ => pure ())
-    (model : Informal.RenderModel := by exact blueprint_render_model%) :
+    (model : Informal.RenderModel) :
     IO Informal.PreviewManifest.Files := do
   let (_html, st) ← renderManualDocHtmlStringAndState impls doc (model := model)
   Informal.PreviewManifest.buildPreviewDataFiles impls logError
@@ -163,11 +163,6 @@ def stageProofCoverageReview (node : Lean.Name) (prerequisiteName? : Option Lean
       required := #[if prerequisiteName?.isSome then live.key else review] }]
     claims := #[{ key := claim, interpretation := "Proof correspondence", required := #[review] }]
     requirements := if prerequisiteName?.isSome then #[retired, live] else #[retired] }
-
-/-- Use the implicit formalization policy despite the test library's empty policy option. -/
-elab "default_formalization_model%" : term =>
-  Lean.withOptions (·.erase `verso.blueprint.policies) do
-    Lean.Elab.Term.elabTerm (← `(blueprint_render_model%)) none
 
 /-- Capture a typed `RenderModel` using the implicit formalization policy despite
 the test library's empty policy option. -/

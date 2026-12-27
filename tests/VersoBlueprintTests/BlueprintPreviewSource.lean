@@ -255,9 +255,6 @@ Text after the embedded graph.
   let selection? := Informal.PreviewSource.capturedSelection? (← getEnv)
     (Name.mkSimple "preview.embedded_graph") snapshot
   let model ← Informal.captureRenderModel
-  let quotedModel : Informal.RenderModel := blueprint_render_model%
-  unless toJson model == toJson quotedModel do
-    throwError "captureRenderModel and blueprint_render_model% produced different models"
   let html := (← renderManualSelectionHtml extension_impls% selection? model).render
   unless hasSubstr html "Text before the embedded graph." &&
       hasSubstr html "bp_graph_canvas" && hasSubstr html "Text after the embedded graph." do

@@ -226,15 +226,15 @@ statement judgment. Introducing `sorry` still prevents final completion.
 Explicitly selected proof content does change its binding.
 Evidence, current-review selections and evaluation state do not enter the binding.
 
-During `blueprint_render_model%`, a generated native declaration check can
-consume a fresh observation in the same checked environment without computing
-a reusable fingerprint. Capture first resolves the source inventory, policies
-and uses. If any other contract selects the object, including a review of a
-whole translation endpoint, capture computes the same semantic descriptors
-as replay. Supplied evidence also forces the exact binding. The remaining
-declarations still undergo native checks and the same semantic dependency
-walk for unavailable bodies and source diagnostics. Only successful walks
-can supply cached availability in that environment.
+During `captureRenderModel` (invoked by `#blueprint_build`), a generated native
+declaration check can consume a fresh observation in the same checked
+environment without computing a reusable fingerprint. Capture first resolves the
+source inventory, policies and uses. If any other contract selects the object,
+including a review of a whole translation endpoint, capture computes the same
+semantic descriptors as replay. Supplied evidence also forces the exact binding.
+The remaining declarations still undergo native checks and the same semantic
+dependency walk for unavailable bodies and source diagnostics. Only successful
+walks can supply cached availability in that environment.
 
 The render model exports outcomes. Its temporary bindings never serve as
 review or replay evidence. `Capture.observe`, `Capture.collect` and

@@ -24,13 +24,13 @@ private def manualImpls : ExtensionImpls := extension_impls%
 
 -- The generator sees the attachment after both documents and their overview
 -- commands have been compiled. Every rendered view must use the final semantics.
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let expected : Array Informal.Data.UseRef := #[
     { label := `proof_dep, intent := .technical },
     { label := `statement_dep }
   ]
   for (doc, withGraph) in #[(graphDoc, true), (graphFreeDoc, false)] do
-    let files ← buildManualPreviewDataFiles manualImpls doc
+    let files ← buildManualPreviewDataFiles manualImpls doc (model := model)
     let some statement := files.manifest.findEntry? "key_theorem--statement"
       | throw <| IO.userError "Missing statement preview"
     let some proof := files.manifest.findEntry? "key_theorem--proof"
@@ -65,8 +65,7 @@ private def manualImpls : ExtensionImpls := extension_impls%
     throwError "Final environment lost the late dependency"
 
 -- Traversal resolves nested occurrences without rewriting their compiled payloads.
-#eval show IO Unit from do
-  let model : Informal.RenderModel := blueprint_render_model%
+#eval withCapturedModel fun model => do
   let occurrence : Informal.BlockOccurrence := {
     label := `key_theorem
     role := .proof
@@ -164,9 +163,8 @@ The filled proof supplies the public link for this label.
 
 end ProofOnlyXrefControl
 
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let marker := "OmittedStatementMarker7391"
-  let model : Informal.RenderModel := blueprint_render_model%
   let (html, state) ← renderManualDocHtmlStringAndState manualImpls proofOnlyXrefProofDoc (model := model)
   let files ← buildManualPreviewDataFiles manualImpls proofOnlyXrefProofDoc (model := model)
   let some renderNode := Informal.TraversalIndex.Nodes.node? state `proof_only_xref_node
@@ -232,8 +230,6 @@ theorem codeOnlyRetraversalThm : True := trivial
 {blueprint_node "code_only_retraversal"}
 :::::::
 
-private def modelBeforePlacementOverride : RenderModel := blueprint_render_model%
-
 #docs (Genre.Manual) placementRetraversalOverride "New default statement" :=
 :::::::
 :::theorem "placement_retraversal"
@@ -245,9 +241,26 @@ RemovedPlacementStatementMarker.
 :::
 :::::::
 
-private def modelAfterPlacementOverride : RenderModel := blueprint_render_model%
+private def captureWithoutProse (labels : Array Lean.Name) :
+    Lean.Elab.Term.TermElabM RenderModel :=
+  Lean.withoutModifyingEnv do
+    Lean.modifyEnv fun env =>
+      Informal.Environment.informalExt.modifyState env fun st =>
+        labels.foldl (init := st) fun st label =>
+          match st.inventory.get? label with
+          | some node =>
+            let sources := node.sources.filter fun s =>
+              match s.payload with
+              | .prose _ => false
+              | _ => true
+            { st with inventory := st.inventory.insert label { node with sources } }
+          | none => st
+    Informal.captureRenderModel
 
-#eval show IO Unit from do
+#eval show Lean.Elab.Term.TermElabM Unit from do
+  let modelBeforePlacementOverride ← captureWithoutProse #[`placement_retraversal, `code_only_retraversal]
+  let modelAfterPlacementOverride ← Informal.captureRenderModel
+  liftM (m := IO) do
   let label := `placement_retraversal
   let key := PreviewCache.statementKey label
   let oldText := "OriginalAttributePlacementMarker"
@@ -282,7 +295,10 @@ private def modelAfterPlacementOverride : RenderModel := blueprint_render_model%
       !(xref.getObjVal? TraversalIndex.ResolvedPlacements.spec.name.toString).isOk do
     throw <| IO.userError "Placement digest is missing or leaked into public xrefs"
 
-#eval show IO Unit from do
+#eval show Lean.Elab.Term.TermElabM Unit from do
+  let modelBeforePlacementOverride ← captureWithoutProse #[`placement_retraversal, `code_only_retraversal]
+  let modelAfterPlacementOverride ← Informal.captureRenderModel
+  liftM (m := IO) do
   let label := `code_only_retraversal
   let key := PreviewCache.statementKey label
   let marker := "RemovedPlacementStatementMarker"
@@ -322,8 +338,6 @@ theorem innerPlacementThm : True := trivial
 @[blueprint "graft_id_sibling" (docstring := false)]
 theorem siblingPlacementThm : True := trivial
 
-private def initialPlacementModel : RenderModel := blueprint_render_model%
-
 #docs (Genre.Manual) nestedPlacementSource "Reusable nested placement" :=
 :::::::
 :::theorem "graft_id_outer"
@@ -342,8 +356,10 @@ See {bpref "graft_id_outer"}[].
 {blueprint_node "graft_id_sibling" +compact}
 :::::::
 
-#eval show IO Unit from do
-  let model : RenderModel := blueprint_render_model%
+#eval show Lean.Elab.Term.TermElabM Unit from do
+  let initialPlacementModel ← captureWithoutProse #[`graft_id_outer]
+  let model ← Informal.captureRenderModel
+  liftM (m := IO) do
   let fail (message : String) : IO Unit := throw <| IO.userError message
   let checkTargets (state : TraverseState) := do
     let xref := PreviewManifest.buildPublicXrefJson state
@@ -436,8 +452,7 @@ SelfGraftStatementMarker.
 {blueprint_node "graft_sibling_control"}
 :::::::
 
-#eval show IO Unit from do
-  let model : RenderModel := blueprint_render_model%
+#eval withCapturedModel fun model => do
   let errors ← IO.mkRef (#[] : Array String)
   let (blocks, state) ← traverseManualDocBlocksAndState manualImpls graftCycleAndSiblings
     (model := model) (logError := fun message => errors.modify (·.push message))

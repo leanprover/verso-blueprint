@@ -58,8 +58,8 @@ Query text is escaped in the rendered link.
 /-- info: true -/
 #guard_msgs in
 #eval
-  show IO Bool from do
-    let out ← renderManualDocHtmlString manualImpls metadataPanelDoc
+  withCapturedModel fun model => do
+    let out ← renderManualDocHtmlString manualImpls metadataPanelDoc (model := model)
     pure (
       hasSubstr out "class=\"bp_metadata_panel\"" &&
       hasSubstr out "Alice Example" &&
@@ -83,8 +83,8 @@ Query text is escaped in the rendered link.
     )
 
 -- Page rendering and manifest metadata share the complete owner/triage record.
-#eval show IO Unit from do
-  let files ← buildManualPreviewDataFiles manualImpls metadataPanelDoc
+#eval withCapturedModel fun model => do
+  let files ← buildManualPreviewDataFiles manualImpls metadataPanelDoc (model := model)
   let some entry := files.manifest.previews.find? (·.authoredLabel == "def:meta.panel")
     | throw <| IO.userError "Missing metadata preview"
   unless entry.ownerUrl == some "https://example.com/alice" &&

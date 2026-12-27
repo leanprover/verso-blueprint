@@ -13,11 +13,11 @@ open Verso.VersoBlueprintTests.Blueprint.Support
 private def literateBlueprintText : Doc.Part Genre.Manual := (%doc VersoBlueprintTests.BlueprintImportedContributions.LiterateDoc)
 #test_blueprint "imported-literate-attachments" literateBlueprintText
 
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let forward := literateBlueprintText
   for part in #[forward, { forward with subParts := forward.subParts.reverse }] do
     let doc : Doc.VersoDoc Genre.Manual := .mk (fun _ => part) "{}"
-    let (html, state) ← renderManualDocHtmlStringAndState extension_impls% doc
+    let (html, state) ← renderManualDocHtmlStringAndState extension_impls% doc (model := model)
     let source : Source.Ref := {
       document := "literate-notes"
       spans := #[{ page := "1", text := some {
@@ -66,9 +66,9 @@ private def literateBlueprintText : Doc.Part Genre.Manual := (%doc VersoBlueprin
 -- Text spans are checked against their document's files when the manifest is built:
 -- the document needs a textRoot, the file must exist under it, and the lines must
 -- lie within the file.
-#eval show IO Unit from do
+#eval withCapturedModel fun model => do
   let doc : Doc.VersoDoc Genre.Manual := .mk (fun _ => literateBlueprintText) "{}"
-  let (_, state) ← renderManualDocHtmlStringAndState extension_impls% doc
+  let (_, state) ← renderManualDocHtmlStringAndState extension_impls% doc (model := model)
   let key := PreviewCache.key `key_theorem .statement
   let some preview := TraversalIndex.TraversalPreviews.entry? state key
     | throw <| IO.userError "Missing statement occurrence"
@@ -132,8 +132,7 @@ theorem omittedMixedSorry : True := by sorry
 ```
 :::::::
 
-#eval show IO Unit from do
-  let model : RenderModel := blueprint_render_model%
+#eval withCapturedModel fun model => do
   let errors ← IO.mkRef (#[] : Array String)
   let (blocks, state) ← traverseManualDocBlocksAndState extension_impls% omittedCodeStatements
     (fun error => errors.modify (·.push error)) (model := model)

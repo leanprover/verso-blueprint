@@ -70,7 +70,6 @@ See {bpref "source_identity_primary"}[the first statement].
 {blueprint_graph}
 :::::::
 
-private def model : RenderModel := blueprint_render_model%
 private def impls : ExtensionImpls := extension_impls%
 
 -- Edit only Level 1 before traversal. Keeping one authored AST fixes source-code
@@ -95,7 +94,7 @@ structure Snapshot where
   files : PreviewManifest.Files
   html : String
 
-def render (source : Source.Ref) : IO Snapshot := do
+def render (model : RenderModel) (source : Source.Ref) : IO Snapshot := do
   let (html, state) ← renderManualDocHtmlStringAndState impls (← withSource source) (model := model)
   let files ← PreviewManifest.buildPreviewDataFiles impls
     (fun error => throw <| IO.userError error) (PreviewManifest.PreparedPreviewState.prepare state)
@@ -125,8 +124,8 @@ private def xrefTargets (state : TraverseState) : Except String Json := do
     targets.mapM fun target => do
       return (← target.getObjValAs? String "address", ← target.getObjValAs? String "id"))
 
-#eval show IO Unit from do
-  let baseline ← render originalSource
+#eval withCapturedModel fun model => do
+  let baseline ← render model originalSource
   unless !baseline.files.graphs.isEmpty do
     throw <| IO.userError "Identity fixture must exercise a finalized graph"
   let some primary := baseline.files.manifest.findEntry? "source_identity_primary--statement"
@@ -146,7 +145,7 @@ private def xrefTargets (state : TraverseState) : Except String Json := do
     throw <| IO.userError "Declaration and occurrence ranges lost their distinct owners"
   let baselineTargets ← IO.ofExcept (xrefTargets baseline.state)
   for (name, source) in sourceCases do
-    let result ← render source
+    let result ← render model source
     -- All semantic entry fields except provenance must be invariant, including
     -- labels, facets, titles, hrefs, Lean keys, code facts, and Level 2 markup.
     let identities (snapshot : Snapshot) := toJson <|

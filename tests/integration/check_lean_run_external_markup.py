@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -12,19 +13,17 @@ PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         output = Path(tmp) / "site"
+        env = os.environ.copy()
+        env["VBP_EXTERNAL_MARKUP_OUTPUT"] = str(output)
         subprocess.run(
             [
                 "./scripts/lean-low-priority",
                 "lake",
                 "lean",
                 "tests/LeanRunExternalMarkupMain.lean",
-                "--",
-                "--run",
-                "tests/LeanRunExternalMarkupMain.lean",
-                "--output",
-                str(output),
             ],
             cwd=PACKAGE_ROOT,
+            env=env,
             check=True,
         )
         cache_path = output / "html-multi" / "-verso-data" / "blueprint-html-cache.json"
