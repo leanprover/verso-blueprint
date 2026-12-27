@@ -4,10 +4,10 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 import RosettaDocs.ForeignPanels
-import VersoBlueprint.PreviewManifest
+import VersoBlueprint.Site
 
 open Informal
 
 def RosettaDocs.foreignPanelsSite : Informal.SiteBuild := fun capture args =>
-  Informal.PreviewManifest.blueprintMainWithPreviewData capture RosettaDocs.foreignPanelsPart args
+  Informal.buildSite capture RosettaDocs.foreignPanelsPart args
     (config := { emitTeX := true })

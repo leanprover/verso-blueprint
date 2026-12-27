@@ -62,11 +62,10 @@ def RenderModel.install (model : RenderModel) (state : TraverseState) : Traverse
 def RenderModel.withExtensions (model : RenderModel) (impls : ExtensionImpls) : ExtensionImpls :=
   TraversalIndex.withInitializer impls model.install
 
-/-- Captured project rendering data plus environment-backed docstring lookup,
-passed to a project's `site` function by `#blueprint_build`. -/
+/-- Captured project rendering data passed to a project's `site` function by
+`#blueprint_build`. -/
 structure BlueprintCapture where
   model : RenderModel
-  docstring? : Name → IO (Option String) := fun _ => pure none
 
 /-- Entry point signature for a Blueprint site built by `lake exe vbp build`. -/
 abbrev SiteBuild := BlueprintCapture → List String → IO UInt32

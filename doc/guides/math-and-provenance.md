@@ -109,7 +109,7 @@ the Markdown source, and its Lean preview keys and `codeData` still refer to
 `Nat.add_zero`. Because the directive has no authored Verso body, rendered pages
 and the HTML cache use a source-backed Markdown fragment for the visible body;
 pass `"--external-markup-render", "source"` in your `<Lib>/Site.lean` call to
-`blueprintMainWithPreviewData` to force escaped source, or
+`Informal.buildSite` to force escaped source, or
 `"--external-markup-render", "none"` to disable that fragment (`lake exe vbp build`
 does not forward `--external-markup-render`).
 
@@ -170,7 +170,7 @@ Current behavior:
   metadata for a bodyless/source-backed node but the exported manifest entry no
   longer carries it
 - In `<Lib>/Site.lean`, pass `"--external-markup-render", "source"` to
-  `blueprintMainWithPreviewData` to render escaped source text, or use
+  `Informal.buildSite` to render escaped source text, or use
   `"none"` to omit the source-backed HTML cache body. `vbp build` does
   not forward this flag. If a mode is missing or unknown, the site function
   returns 2. `vbp build` reports that code, exits 1 and preserves the previous

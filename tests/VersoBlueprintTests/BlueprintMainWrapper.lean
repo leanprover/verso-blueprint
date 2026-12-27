@@ -378,7 +378,7 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
         throw <| IO.userError s!"Unsupported HTML output reached generation: {messages}"
   for flag in ["--delay-html-single", "--resume-html-single", "--delay-html-multi", "--resume-html-multi"] do
     let (messages, code) ← IO.FS.withIsolatedStreams <|
-      PreviewManifest.blueprintMainWithPreviewData { model } pdfSmokeDoc.toPart
+      Informal.buildSite { model } pdfSmokeDoc.toPart
         [flag, file.toString] extension_impls% (config := cfg)
     unless code == 2 && hasSubstr messages s!"Unknown option {flag}" &&
         !hasSubstr PreviewManifest.helpText flag && !(← cfg.destination.pathExists) &&
@@ -392,7 +392,7 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
   let replay := ["--rosetta-bundle", (root / "missing.bundle").toString]
   let obsolete := { cfg with emitHtmlMulti := EmitHtml.resumeFrom file }
   let run (config : RenderConfig) (args : List String) := IO.FS.withIsolatedStreams <|
-    PreviewManifest.blueprintMainWithPreviewData { model } pdfSmokeDoc.toPart args extension_impls% (config := config)
+    Informal.buildSite { model } pdfSmokeDoc.toPart args extension_impls% (config := config)
   for (config, args, diagnostic) in #[
       (cfg, ["--depth", "abc"], "Expected a natural number"),
       (cfg, ["--external-markup-render", "markdwon"], "Unknown value"),
@@ -601,7 +601,7 @@ private def checkRecoveryVisibility (backup : System.FilePath) (page : String) :
 #eval withCapturedModel fun model => do
   for flag in ["--dump-manifest", "--dump-html-cache"] do
     let (messages, code) ← IO.FS.withIsolatedStreams <|
-      Informal.PreviewManifest.blueprintMainWithPreviewData { model } pdfSmokeDoc.toPart
+      Informal.buildSite { model } pdfSmokeDoc.toPart
         [flag] extension_impls% (config := { maxTraversals := 0 })
     unless code != 0 && hasSubstr messages "has not converged" &&
         !hasSubstr messages "\"previews\"" && !hasSubstr messages "\"entries\"" do
@@ -649,7 +649,7 @@ This statement has a pending native proof.
   let destination ← freshBlueprintMainWrapperRoot "invalid-prepared-manifest"
   for options in #[[], ["--dump-manifest"]] do
     let (messages, code) ← IO.FS.withIsolatedStreams <|
-      PreviewManifest.blueprintMainWithPreviewData { model := inconsistent } text options extension_impls%
+      Informal.buildSite { model := inconsistent } text options extension_impls%
         (config := { cfg with destination })
     unless code != 0 && hasSubstr messages "Invalid Blueprint manifest: finishNative proof action" &&
         !(← destination.pathExists) && !hasSubstr messages "\"previews\"" do

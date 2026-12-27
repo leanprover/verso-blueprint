@@ -23,12 +23,12 @@ For every $n$, **source** text can back a Blueprint node.
 ```
 :::::::
 
-def buildSite : Informal.SiteBuild := fun capture _ => do
+def externalMarkupSite : Informal.SiteBuild := fun capture _ => do
   let some output ← IO.getEnv "VBP_EXTERNAL_MARKUP_OUTPUT"
     | throw <| IO.userError "Missing VBP_EXTERNAL_MARKUP_OUTPUT environment variable"
-  Informal.PreviewManifest.blueprintMainWithPreviewData
+  Informal.buildSite
     capture
     externalMarkdownLeanRunDoc.toPart
     ["--output", output]
 
-#blueprint_build buildSite
+#blueprint_build externalMarkupSite

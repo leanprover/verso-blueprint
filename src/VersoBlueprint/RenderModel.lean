@@ -91,16 +91,11 @@ def captureRenderModel : Lean.Elab.Term.TermElabM RenderModel := do
   checkCaptureEnvironment
   Realizations.Assessment.elabRender RenderModel.ofSnapshot
 
-/-- Capture the project's typed `RenderModel` together with an environment-backed
-docstring lookup for site builders invoked via `#blueprint_build`. -/
+/-- Capture the project's typed `RenderModel` for site builders invoked via
+`#blueprint_build`. -/
 def captureBlueprint : Lean.Elab.Term.TermElabM BlueprintCapture := do
   let model ← captureRenderModel
-  let env ← getEnv
-  let opts ← getOptions
-  return {
-    model
-    docstring? := fun decl => Lean.findDocString? env decl (options := opts)
-  }
+  return { model }
 
 end Informal
 

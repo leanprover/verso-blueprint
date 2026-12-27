@@ -757,7 +757,7 @@ Current behavior:
   `VersoBlueprint.Rosetta.Analysis` module (`analyzeBlueprintWithRosetta`,
   `analyzeIsabelleBlueprint`, `saveRosettaBundle`) and Rosetta's
   `Rosetta.ProverProfiles.IsabelleSessionConfig`
-- every Blueprint generator built on `blueprintMainWithPreviewData` natively
+- every Blueprint site built on `Informal.buildSite` natively
   supports offline replay via `lake exe vbp build --rosetta-bundle analysis.json`
   (or `--rosetta-bundle <file>`, repeatable `--rosetta-source-dir <dir>`, and
   repeatable `--rosetta-package-src-dir <pkg>=<dir>` on the generator directly),

@@ -18,7 +18,7 @@ python3 tests/lsp/check_vbp_replay.py
 ```
 
 `check_vbp_replay.py` creates downstream projects using standard
-`Informal.PreviewManifest.blueprintMainWithPreviewData` (including a custom
+`Informal.buildSite` (including a custom
 `srcDir = "manual"` project and a sibling path dependency) and synthetic Bundle
 rev 3 fixtures. It checks HTML and TeX replay, Blueprint query invariance,
 shared-cache cross-checkout relocation, graft HTML ID uniqueness, and rejection
@@ -31,7 +31,7 @@ The live Isabelle/HOL Blueprint example exercises
 `Informal.RosettaAnalysis.analyzeIsabelleBlueprint` (sharing one
 `isabelle vscode_server` session across `"isabelle"` code panels + fact
 references and `"isabelle-terms"` term references) and replays the saved bundle
-into HTML and TeX via native `blueprintMainWithPreviewData --rosetta-bundle`:
+into HTML and TeX via native `Informal.buildSite --rosetta-bundle`:
 
 ```sh
 python3 tests/lsp/check_isabelle_blueprint.py \

@@ -634,7 +634,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
       twoFiles.graphs.size == 2 &&
       twoFiles.graphs.any (·.nodes.map (·.label) == #[`custom_assessed]) do
     throw <| IO.userError "A second graph block or a selection changed the catalog or the selected nodes"
-  -- Real page generators (`blueprintMain` and `blueprintMainWithPreviewData`)
+  -- Real page generators (`blueprintMain` and `Informal.buildSite`)
   -- with their normal loggers must reject incoherent project-graph tuples before
   -- serializing `<script class="bp-graph-data">`,
   -- while accepting the coherent `(ready, none, "statement")` control.
@@ -681,14 +681,14 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     expectUnpublished plainBadCfg
     let previewBadCfg := mkCfg "preview-bad"
     let (previewBadOut, previewBadCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMainWithPreviewData { model := projectModel incoherentModel } graphDoc ["--external-markup-render", "none"] impls
+      Informal.buildSite { model := projectModel incoherentModel } graphDoc ["--external-markup-render", "none"] impls
         (config := previewBadCfg)
     unless previewBadCode != 0 &&
         previewBadOut.contains "graph '" &&
         previewBadOut.contains "custom_assessed" &&
         previewBadOut.contains "actionable proof requires an incomplete proof" do
       throw <| IO.userError
-        s!"Preview blueprintMainWithPreviewData failed to reject incoherent graph: code={previewBadCode}, out={previewBadOut}"
+        s!"Preview Informal.buildSite failed to reject incoherent graph: code={previewBadCode}, out={previewBadOut}"
     expectUnpublished previewBadCfg
     -- 2. Valid control `(ready, none, "statement")`: both generators succeed and emit valid GraphData.
     let plainGoodCfg := mkCfg "plain-good"
@@ -707,11 +707,11 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
       throw <| IO.userError "Plain blueprintMain control lost expected node status tuple"
     let previewGoodCfg := mkCfg "preview-good"
     let (previewGoodOut, previewGoodCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMainWithPreviewData { model := projectModel readyModel } graphDoc ["--external-markup-render", "none"] impls
+      Informal.buildSite { model := projectModel readyModel } graphDoc ["--external-markup-render", "none"] impls
         (config := previewGoodCfg)
     unless previewGoodCode == 0 do
       throw <| IO.userError
-        s!"Preview blueprintMainWithPreviewData rejected valid control graph: code={previewGoodCode}, out={previewGoodOut}"
+        s!"Preview Informal.buildSite rejected valid control graph: code={previewGoodCode}, out={previewGoodOut}"
     let previewGoodHtml ← IO.FS.readFile (previewGoodCfg.destination / "html-single" / "index.html")
     unless previewGoodHtml.contains (toJson plainDecoded).compress do
       throw <| IO.userError "Preview generator changed the embedded graph"
@@ -748,11 +748,11 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
       throw <| IO.userError "Plain blueprintMain valid-first duplicate did not keep the first record"
     let previewDupValidCfg := mkCfg "preview-dup-valid"
     let (previewDupValidOut, previewDupValidCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMainWithPreviewData { model := projectModel dupValidFirst } graphDoc ["--external-markup-render", "none"]
+      Informal.buildSite { model := projectModel dupValidFirst } graphDoc ["--external-markup-render", "none"]
         impls (config := previewDupValidCfg)
     unless previewDupValidCode == 0 do
       throw <| IO.userError
-        s!"Preview blueprintMainWithPreviewData rejected valid-first duplicate: code={previewDupValidCode}, out={previewDupValidOut}"
+        s!"Preview Informal.buildSite rejected valid-first duplicate: code={previewDupValidCode}, out={previewDupValidOut}"
     let previewDupHtml ← IO.FS.readFile (previewDupValidCfg.destination / "html-single" / "index.html")
     unless previewDupHtml.contains (toJson plainDupDecoded).compress do
       throw <| IO.userError "Preview generator changed the canonicalized duplicate graph"
@@ -767,12 +767,12 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     expectUnpublished plainDupInvalidCfg
     let previewDupInvalidCfg := mkCfg "preview-dup-invalid"
     let (previewDupInvalidOut, previewDupInvalidCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMainWithPreviewData { model := projectModel dupInvalidFirst } graphDoc ["--external-markup-render", "none"]
+      Informal.buildSite { model := projectModel dupInvalidFirst } graphDoc ["--external-markup-render", "none"]
         impls (config := previewDupInvalidCfg)
     unless previewDupInvalidCode != 0 &&
         previewDupInvalidOut.contains "actionable proof requires an incomplete proof" do
       throw <| IO.userError
-        s!"Preview blueprintMainWithPreviewData accepted invalid-first duplicate: code={previewDupInvalidCode}, out={previewDupInvalidOut}"
+        s!"Preview Informal.buildSite accepted invalid-first duplicate: code={previewDupInvalidCode}, out={previewDupInvalidOut}"
     expectUnpublished previewDupInvalidCfg
 
 end Verso.VersoBlueprintTests.BlueprintPreviewSchema

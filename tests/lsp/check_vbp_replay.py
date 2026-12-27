@@ -378,7 +378,7 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
         '```\n'
         ':::::::\n'
         'def ManualLib.site : Informal.SiteBuild := fun capture args =>\n'
-        '  Informal.PreviewManifest.blueprintMainWithPreviewData capture genDoc.toPart args\n'
+        '  Informal.buildSite capture genDoc.toPart args\n'
         f'-- replay-run: {run_tag}\n'
     )
     (gen_collision_dir / "manual/ManualLib/Site.lean").write_text(gen_src)
@@ -436,8 +436,9 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
     )
     (loose_dir / "manual/ManualLib/Site.lean").write_text(
         'import ManualLib.Chapter\n'
+        'import VersoBlueprint.Site\n'
         'def ManualLib.site : Informal.SiteBuild := fun capture args =>\n'
-        '  Informal.PreviewManifest.blueprintMainWithPreviewData capture looseDoc.toPart args\n'
+        '  Informal.buildSite capture looseDoc.toPart args\n'
     )
     (loose_dir / "lakefile.toml").write_text(
         'name = "LooseDriver"\n'

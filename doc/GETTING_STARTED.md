@@ -145,9 +145,9 @@ file layout. The starter modules illustrate the core authoring patterns:
   document combining `{include}`, `{includeBlueprintModule}`,
   `{blueprint_graph}`, and `{blueprint_summary}`.
 - [Site.lean](../project_template/ProjectTemplate/Site.lean):
-  library `module` exporting `ProjectTemplate.site : Informal.SiteBuild`, which
-  passes the typed `BlueprintCapture` and CLI arguments straight into
-  `Informal.PreviewManifest.blueprintMainWithPreviewData`. Every file in
+  library `module` importing `VersoBlueprint.Site` and exporting
+  `ProjectTemplate.site : Informal.SiteBuild`, which passes the typed
+  `BlueprintCapture` and CLI arguments straight into `Informal.buildSite`. Every file in
   `ProjectTemplate/` uses Lean's `module` system — no top-level non-module
   `*Main.lean` is needed. When you run `lake exe vbp build`, `vbp` generates a
   disposable non-module wrapper in `/tmp` that imports `ProjectTemplate.Site`

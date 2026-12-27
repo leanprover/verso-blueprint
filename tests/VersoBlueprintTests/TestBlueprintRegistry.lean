@@ -46,7 +46,7 @@ macro "#test_blueprint " slug:str doc:term : command =>
   `(run_cmd do
       if let some output ← registerSite $slug then
         let capture ← liftTermElabM Informal.captureBlueprint
-        let status ← Informal.PreviewManifest.blueprintMainWithPreviewData
+        let status ← Informal.buildSite
           capture $doc ["--output", output] extension_impls%
         unless status == 0 do
           throwError "Rendering test blueprint '{($slug : String)}' failed with status {status}")

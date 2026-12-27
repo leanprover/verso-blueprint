@@ -13,20 +13,13 @@ Minimal example:
 ```lean
 module
 
-public import VersoManual
-public import VersoBlueprint.PreviewManifest
+public import VersoBlueprint.Site
 public import ProjectTemplate.Blueprint
 
 public section
 
-open Verso Doc
-open Verso.Genre Manual
-
 def ProjectTemplate.site : Informal.SiteBuild := fun capture args =>
-  Informal.PreviewManifest.blueprintMainWithPreviewData
-    capture
-    (%doc ProjectTemplate.Blueprint)
-    args
+  Informal.buildSite capture (%doc ProjectTemplate.Blueprint) args
 
 end
 ```
@@ -43,7 +36,7 @@ public entry points, read-through aliases, command aliases, or old rendering
 paths. When an interface changes, update the in-repository callers, tests,
 examples, and documentation together; downstream projects can migrate when
 they update their pinned Blueprint revision. Site modules should call
-`Informal.PreviewManifest.blueprintMainWithPreviewData` directly.
+`Informal.buildSite` directly (imported from `VersoBlueprint.Site`).
 
 For normal local and CI usage, prefer the project helper:
 
@@ -100,7 +93,7 @@ separate side effect.
 
 The site renders each requested HTML layout in one invocation. To produce
 both layouts, pass `--with-html-single --with-html-multi` to
-`blueprintMainWithPreviewData`. For single-page output alone use
+`Informal.buildSite`. For single-page output alone use
 `--with-html-single --without-html-multi`. To share a finished build, copy the
 complete site directory.
 
@@ -154,7 +147,7 @@ and `texlive-plain-generic`. With `lake exe vbp build`,
 `--pdf` implies TeX generation automatically; if you need TeX output under
 `_out/site/tex/` without compiling a PDF, pass `"--with-tex"` (or set
 `config := { emitTeX := true }`) in your `<Lib>/Site.lean` call to
-`blueprintMainWithPreviewData` (`vbp build` itself does not accept `--with-tex`).
+`Informal.buildSite` (`vbp build` itself does not accept `--with-tex`).
 
 ### HTML and PDF Feature Support
 

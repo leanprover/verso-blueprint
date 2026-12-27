@@ -47,7 +47,7 @@ Addition combines two natural numbers.
 /-- Render a real site and read the selected occurrences and resolved references
 from its published manifest and typed chunks, just as a site consumer would. -/
 private def sitePanels (capture : BlueprintCapture) (destination : System.FilePath) : IO (Array Json) := do
-  let code ← PreviewManifest.blueprintMainWithPreviewData capture facetDoc.toPart
+  let code ← Informal.buildSite capture facetDoc.toPart
     ["--external-markup-render", "none"] extension_impls%
     (config := { destination, emitTeX := false, emitHtmlSingle := .immediately, emitHtmlMulti := .no })
   unless code == 0 do throw (IO.userError s!"Failed to generate statement site ({code})")

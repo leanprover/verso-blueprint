@@ -69,15 +69,15 @@ run_cmd liftCoreM do
   Realizations.Authoring.expectNative `requestedProof `requested ``Requested
   Realizations.Authoring.expectNative `checkedProof `checked ``Requested
 
-def buildSite : Informal.SiteBuild := fun capture args => do
+def frontierSite : Informal.SiteBuild := fun capture args => do
   let envVar := match args with
     | ["off"] => "VBP_FRONTIER_OFF"
     | _ => "VBP_FRONTIER_ON"
   let some out ← IO.getEnv envVar
     | throw <| IO.userError s!"Missing {envVar} environment variable"
-  Informal.PreviewManifest.blueprintMainWithPreviewData capture frontierDoc.toPart ["--output", out]
+  Informal.buildSite capture frontierDoc.toPart ["--output", out]
 
-#blueprint_build buildSite "on"
+#blueprint_build frontierSite "on"
 
 set_option verso.blueprint.policies "[]" in
-#blueprint_build buildSite "off"
+#blueprint_build frontierSite "off"

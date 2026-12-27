@@ -301,10 +301,9 @@ The same flow can be read as four contracts:
    are not mathematical review content.
 
 2. **Environment to traversal.**
-   `#blueprint_build` captures a typed `BlueprintCapture` (holding `RenderModel`
-   and an environment-backed docstring lookup) in elaboration after importing
-   the project's `<Lib>.Site` module, then invokes `SiteBuild` (`blueprintMain`
-   / `blueprintMainWithPreviewData`) directly in `IO` without JSON
+   `#blueprint_build` captures a typed `BlueprintCapture` (holding `RenderModel`)
+   in elaboration after importing the project's `<Lib>.Site` module, then
+   invokes `SiteBuild` (`Informal.buildSite`) directly in `IO` without JSON
    round-tripping or carrying a Lean environment into the site's library
    modules. The model initializes Verso's traversal state through a standard
    extension initializer, before visiting any chapter, title, or nested block.
@@ -389,8 +388,8 @@ The same flow can be read as four contracts:
    PR-link metadata. JSON schema generation flattens inherited fields using the
    same field enumeration as Lean's derived JSON instances.
 
-   `BlueprintCapture` pairs the captured `RenderModel` with an environment-backed
-   docstring lookup for `SiteBuild` entry points. Captured summaries cover the selected project;
+   `BlueprintCapture` carries the captured `RenderModel` for `SiteBuild` entry
+   points. Captured summaries cover the selected project;
    graph and relation enumeration distinguish rendered occurrences from other
    captured nodes. An empty model is an empty rendering context, not a bypass
    for stale chapter metadata. See [the API guide](API.md) for direct traversal
@@ -611,7 +610,7 @@ layers. The useful split is:
 
 ```mermaid
 flowchart TD
-  manualMain["Manual site generator<br/>PreviewManifest.blueprintMainWithPreviewData"]
+  manualMain["Manual site generator<br/>Informal.buildSite"]
   versoEmit["Verso Manual HTML emitters<br/>single-page and multi-page output"]
   informalManual["Informal Manual block renderer<br/>Informal.Block.toHtml"]
   commandRenderers["Command/inline renderers<br/>graph, summary, bibliography, math, cite, code"]
@@ -668,8 +667,8 @@ The current paths are:
 
 | Path | Entry point | Data input | Shared assembly point | Output |
 | --- | --- | --- | --- | --- |
-| Normal Manual site pages | `Informal.PreviewManifest.blueprintMainWithPreviewData` | `Environment.State` plus `TraverseState` | `Informal.Block.Render.renderInformalBlockModel` for informal blocks; command-specific renderers for graph, summary, and bibliography | generated Manual HTML pages and assets |
-| Preview manifest/cache emission | `Informal.PreviewManifest.emitBlueprintPreviewData` via `blueprintMainWithPreviewData` | checked document and its retained prepared `Files` | resource preparation before pages, paired export after pages | `blueprint-manifest.json`, `blueprint-html-cache.json`, merged hover docs |
+| Normal Manual site pages | `Informal.buildSite` | `Environment.State` plus `TraverseState` | `Informal.Block.Render.renderInformalBlockModel` for informal blocks; command-specific renderers for graph, summary, and bibliography | generated Manual HTML pages and assets |
+| Preview manifest/cache emission | `Informal.PreviewManifest.emitBlueprintPreviewData` via `Informal.buildSite` | checked document and its retained prepared `Files` | resource preparation before pages, paired export after pages | `blueprint-manifest.json`, `blueprint-html-cache.json`, merged hover docs |
 | Manual attribute placement | `{blueprint_node}` for an untraversed attribute node, or `{includeBlueprintModule}` for a module catalog | `Attribute.Placement` plan from persistent node/catalog data and statement blocks | `Block.blueprintGraftNode` uses shared traversal registration and rendering with explicit code visibility | one visible occurrence, its traversal entries, and its emitted destinations |
 | Manual same-document graft | `Informal.Graft.renderManualGraftNode` through `{blueprint_node}` in Manual | checked selected facet and node metadata from `RenderingResolution`, whether authored directly or attribute-materialized | `Informal.Graft.renderNodeWithContent` | grafted Manual HTML block |
 | Slides graft node | `Informal.Slides.slidesMainWithBlueprintPreviews` plus `Informal.Slides.renderBlueprintSlideNode` | serialized manifest/cache files copied from the Blueprint site | `Informal.Graft.renderNodeFromManifestCache` then `renderNodeWithContent` | static slide-node HTML plus slide assets |
@@ -1117,9 +1116,9 @@ instead of silently using stale local preview HTML.
 
 ### Blueprint render entry point
 
-`Informal.PreviewManifest.blueprintMainWithPreviewData` resolves the requested
+`Informal.buildSite` resolves the requested
 site or dump before replaying Rosetta data. It shares render configuration
-parsing and site emission with `blueprintMain`.
+parsing and site emission with `PreviewManifest.blueprintMain`.
 
 - Blueprint owns its extra CLI flags, asset configuration, stylesheet order
   during page emission, preview data and public xref filtering.

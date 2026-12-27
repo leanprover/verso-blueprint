@@ -45,10 +45,10 @@ In practice:
 
 Generator-side data flow is capture, traversal, then rendering and private site data.
 `#blueprint_build` captures a typed `Informal.BlueprintCapture` (containing the
-project's `Informal.RenderModel` plus an environment-backed docstring lookup)
-in a non-module elaboration environment after importing `<Lib>.Site`, then
-invokes the site's `Informal.SiteBuild` function (`BlueprintCapture → List String → IO UInt32`)
-outside term elaboration. `blueprintMain` and `blueprintMainWithPreviewData`
+project's `Informal.RenderModel`) in a non-module elaboration environment after
+importing `<Lib>.Site`, then invokes the site's `Informal.SiteBuild` function
+(`BlueprintCapture → List String → IO UInt32`) outside term elaboration.
+`Informal.buildSite` (and the internal `PreviewManifest.blueprintMain` helper)
 take that `capture : Informal.BlueprintCapture` directly as their first
 argument. Compiled chapter blocks contain `BlockOccurrence` values with a label,
 statement/proof facet, source location, presentation settings and an optional
@@ -62,12 +62,15 @@ metadata from this registry. `BlockData` is a temporary resolved view, not a
 second serialized node store. `BlockMetadata` supplies the common fields used by
 both rendering nodes and manifest entries, including ownership and PR links.
 
-A project's site module exports a `SiteBuild` function:
+A project's site module imports `VersoBlueprint.Site` and exports a `SiteBuild`
+function:
 
 ```lean
+import VersoBlueprint.Site
+import MyProject.Blueprint
+
 def MyProject.site : Informal.SiteBuild := fun capture args =>
-  Informal.PreviewManifest.blueprintMainWithPreviewData
-    capture (%doc MyProject.Blueprint) args
+  Informal.buildSite capture (%doc MyProject.Blueprint) args
 ```
 
 Direct Verso callers use `capture.model.withExtensions impls` for traversal,
@@ -288,12 +291,12 @@ adjacent parts of the same block and constructs the `PreparedPreviewState`
 relation indexes. Each `BlueprintExtraStep` receives the resulting wrapper.
 Custom steps read `text`, `config`, `mode` and `state` from it.
 
-`blueprintMainWithPreviewData` also fills `previewFiles?` once before page
+`Informal.buildSite` also fills `previewFiles?` once before page
 emission. The standard graph HTML renderer consumes those finalized graphs;
 post-render export writes the same manifest/cache pair and merges hover docs only
 after Verso has written the page hover table. `emitBlueprintPreviewData` consumes
 this prepared result and no longer accepts extension implementations or markup
-configuration. Use `blueprintMainWithPreviewData` to request preparation, rather
+configuration. Use `Informal.buildSite` to request preparation, rather
 than adding the exporter to plain `blueprintMain`'s extra steps. Plain generation
 leaves `previewFiles?` absent and performs no preview resource rendering.
 

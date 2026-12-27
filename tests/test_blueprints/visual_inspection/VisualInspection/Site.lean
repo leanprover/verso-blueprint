@@ -1,12 +1,8 @@
-import VersoManual
-import VersoBlueprint.PreviewManifest
+import VersoBlueprint.Site
 import VisualInspection.Blueprint
 
-open Verso Doc
-open Verso.Genre Manual
-
 def VisualInspection.site : Informal.SiteBuild := fun capture args =>
-  Informal.PreviewManifest.blueprintMainWithPreviewData
+  Informal.buildSite
     capture
     (%doc VisualInspection.Blueprint)
     args

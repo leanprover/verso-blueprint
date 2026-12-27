@@ -83,12 +83,10 @@ Add a library site module `Blueprint/Site.lean` inside `lean_lib Blueprint`:
 
 ```lean
 import Blueprint.Blueprint
-import VersoBlueprint.PreviewManifest
-
-open Informal.PreviewManifest
+import VersoBlueprint.Site
 
 def Blueprint.site : Informal.SiteBuild := fun capture args =>
-  blueprintMainWithPreviewData capture (%doc Blueprint.Blueprint) args
+  Informal.buildSite capture (%doc Blueprint.Blueprint) args
 ```
 
 Then warm Mathlib's cache and build the site:

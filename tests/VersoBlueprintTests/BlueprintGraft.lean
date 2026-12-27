@@ -1102,7 +1102,7 @@ end CanonicalSpellingFixture
     let config : Verso.Genre.Manual.RenderConfig := {
       destination := outDir, emitHtmlSingle := .no, features := {} }
     let (output, code) ← IO.FS.withIsolatedStreams <|
-      Informal.PreviewManifest.blueprintMainWithPreviewData
+      Informal.buildSite
         capture manualGraftMarginChaptersDoc.toPart [] manualImpls (config := config)
     unless code == 0 do
       throw <| IO.userError s!"Failed to render two-chapter margin graft fixture: {output}"

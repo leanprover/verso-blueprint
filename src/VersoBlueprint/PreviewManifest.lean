@@ -3235,7 +3235,9 @@ private def parsePreviewOptions (config : RenderConfig) (args : List String) :
   let config ← parseRenderConfigOptions config args
   return { config, rosetta, externalMarkup, pdf, dump? }
 
-def blueprintMainWithPreviewData
+/-- Build a Blueprint site (HTML, TeX/PDF, preview manifest, and HTML cache)
+from a typed `BlueprintCapture` provided by `#blueprint_build`. -/
+def _root_.Informal.buildSite
     (capture : BlueprintCapture)
     (text : Part Manual)
     (options : List String)

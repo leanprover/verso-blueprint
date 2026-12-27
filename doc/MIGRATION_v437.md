@@ -109,23 +109,21 @@ and top-level `*Main.lean` generator discovery have been replaced by
 `#blueprint_build` and library `<Lib>/Site.lean` modules:
 
 1. Replace `<Lib>Main.lean` (or `BlueprintMain.lean` / `Main.lean`) with a
-   library module `<Lib>/Site.lean` exporting `def <Lib>.site : Informal.SiteBuild`:
+   library module `<Lib>/Site.lean` importing `VersoBlueprint.Site` and
+   exporting `def <Lib>.site : Informal.SiteBuild`:
    ```lean
    module
-   public import VersoManual
-   public import VersoBlueprint.PreviewManifest
+   public import VersoBlueprint.Site
    public import MyBlueprint.Blueprint
 
    public section
-   open Verso Doc
-   open Verso.Genre Manual
 
    def MyBlueprint.site : Informal.SiteBuild := fun capture args =>
-     Informal.PreviewManifest.blueprintMainWithPreviewData
-       capture (%doc MyBlueprint.Blueprint) args
+     Informal.buildSite capture (%doc MyBlueprint.Blueprint) args
    end
    ```
-2. Update `blueprintMain` / `blueprintMainWithPreviewData` calls to pass
+2. Replace `Informal.PreviewManifest.blueprintMainWithPreviewData` calls with
+   `Informal.buildSite` (imported from `VersoBlueprint.Site`) and pass
    `capture : Informal.BlueprintCapture` as the required first argument (replacing
    the former `(model := ...)` keyword argument).
 3. Remove the old `*Main.lean` file (and any generator-only `lean_exe` entry).

@@ -3,8 +3,6 @@ module
 public import Verso
 public import VersoManual
 public import VersoBlueprint
-public import VersoBlueprint.Commands.Graph
-public import VersoBlueprint.Commands.Summary
 public import ProjectTemplate.Chapters.Addition
 public import ProjectTemplate.Chapters.Collatz
 public import ProjectTemplate.Chapters.Multiplication

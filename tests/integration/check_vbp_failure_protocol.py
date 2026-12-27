@@ -257,7 +257,7 @@ def main() -> int:
         )
 
         # End-to-end post-render failure handoff: if a site renders a revised
-        # manual with `blueprintMainWithPreviewData` and then fails in a post-render
+        # manual with `Informal.buildSite` and then fails in a post-render
         # step (returns 17), `#blueprint_build` exits 1 with `site build failed with exit code 17`
         # and `vbp build` keeps the published tree byte-for-byte until a subsequent
         # full build exits 0. Also verify canonical `new-parent/../site` resolution and
@@ -302,7 +302,7 @@ def main() -> int:
                 "    if mode == \"wrong-dest\" then [\"--output\", \"other-site\"]\n"
                 "    else if mode == \"wrong-case-dest\" then [\"--output\", \"Site\"]\n"
                 "    else args\n"
-                "  let code ← Informal.PreviewManifest.blueprintMainWithPreviewData capture doc renderArgs\n"
+                "  let code ← Informal.buildSite capture doc renderArgs\n"
                 "    (by exact extension_impls%) (config := cfg)\n"
                 "  if code != 0 then return code\n"
                 # Observe provenance while the staging tree and handoff still exist.
@@ -536,7 +536,7 @@ def ColdLock.direct : Informal.SiteBuild := fun _ _ => do
 
 def ColdLock.site : Informal.SiteBuild := fun capture args => do
   expectConflict
-  Informal.PreviewManifest.blueprintMainWithPreviewData capture doc.toPart args
+  Informal.buildSite capture doc.toPart args
     (by exact extension_impls%) (config := { htmlDepth := 2, emitHtmlSingle := .no, features := {} })
 """,
                 encoding="utf-8",
@@ -685,7 +685,7 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
                 "def LibA.site : Informal.SiteBuild := fun capture args => do\n"
                 "  IO.println \"LIVE_STDOUT_MARKER\"\n"
                 "  IO.eprintln \"LIVE_STDERR_MARKER\"\n"
-                "  Informal.PreviewManifest.blueprintMainWithPreviewData capture docA.toPart args\n"
+                "  Informal.buildSite capture docA.toPart args\n"
                 "    (config := { emitHtmlSingle := .no, features := {} })\n",
                 encoding="utf-8",
             )
@@ -697,7 +697,7 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
                 ":::theorem \"libbad.thm\"\nA theorem.\n:::\n"
                 ":::::::\n"
                 "def LibBadPolicy.site : Informal.SiteBuild := fun capture args =>\n"
-                "  Informal.PreviewManifest.blueprintMainWithPreviewData capture docBad.toPart args\n"
+                "  Informal.buildSite capture docBad.toPart args\n"
                 "    (config := { emitHtmlSingle := .no, features := {} })\n",
                 encoding="utf-8",
             )
@@ -809,7 +809,7 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
                 ":::theorem \"libwarn.thm\"\nA theorem.\n:::\n"
                 ":::::::\n"
                 "def LibWarn.site : Informal.SiteBuild := fun capture args =>\n"
-                "  Informal.PreviewManifest.blueprintMainWithPreviewData capture docWarn.toPart args\n"
+                "  Informal.buildSite capture docWarn.toPart args\n"
                 "    (config := { emitHtmlSingle := .no, features := {} })\n",
                 encoding="utf-8",
             )
@@ -862,7 +862,7 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
                 ":::theorem \"liblow.thm\" (lean := \"Nat.add_assoc\")\nA theorem.\n:::\n"
                 ":::::::\n"
                 "def LibLowBudget.site : Informal.SiteBuild := fun capture args =>\n"
-                "  Informal.PreviewManifest.blueprintMainWithPreviewData capture docLow.toPart args\n"
+                "  Informal.buildSite capture docLow.toPart args\n"
                 "    (config := { emitHtmlSingle := .no, features := {} })\n",
                 encoding="utf-8",
             )
@@ -979,8 +979,9 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
             )
             (explicit_roots_proj / "ExplicitLib/Site.lean").write_text(
                 "import ExplicitLib.Contents\n"
+                "import VersoBlueprint.Site\n"
                 "def ExplicitLib.site : Informal.SiteBuild := fun capture args =>\n"
-                "  Informal.PreviewManifest.blueprintMainWithPreviewData capture contentsDoc.toPart args\n"
+                "  Informal.buildSite capture contentsDoc.toPart args\n"
                 "    (config := { emitHtmlSingle := .no, features := {} })\n",
                 encoding="utf-8",
             )

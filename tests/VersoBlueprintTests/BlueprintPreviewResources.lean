@@ -373,7 +373,7 @@ private def readFiles (root : System.FilePath) : IO EmittedFiles := do
       seen.set true
     renders.set 0
     let (messages, code) ← IO.FS.withIsolatedStreams <|
-      PreviewManifest.blueprintMainWithPreviewData { model } text
+      Informal.buildSite { model } text
         ["--external-markup-render", "none", "--verbose"] impls (config := cfg)
         (extraSteps := [step])
     unless code == 0 && (← renders.get) == 2 && (← seen.get) do
@@ -831,7 +831,7 @@ Fourth emitter group member.
       throw <| IO.userError s!"Plain generation dropped custom Block.informal hook in {rel}"
   let ordinaryCfg := { cfg with destination := root / "prepared-ordinary" }
   let (_, ordCode) ← IO.FS.withIsolatedStreams <|
-    PreviewManifest.blueprintMainWithPreviewData { model } part [] impls (config := ordinaryCfg)
+    Informal.buildSite { model } part [] impls (config := ordinaryCfg)
   unless ordCode == 0 do
     throw <| IO.userError s!"Prepared ordinary group generation failed with exit code {ordCode}"
   checkTables ordinaryCfg.destination false
@@ -861,7 +861,7 @@ Fourth emitter group member.
   let wrappedPart := { part with subParts := part.subParts.map wrapChapter }
   let wrappedCfg := { cfg with destination := root / "prepared-discarded-first" }
   let (_, wrappedCode) ← IO.FS.withIsolatedStreams <|
-    PreviewManifest.blueprintMainWithPreviewData { model } wrappedPart [] hideOnceImpls
+    Informal.buildSite { model } wrappedPart [] hideOnceImpls
       (config := wrappedCfg)
   unless wrappedCode == 0 do
     throw <| IO.userError s!"Prepared wrapped group generation failed with exit code {wrappedCode}"

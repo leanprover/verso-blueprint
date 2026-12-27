@@ -4,7 +4,7 @@
 references through LSP. Its Lean/Std core owns sessions, versioned documents,
 source projection, and saved results. The separate `verso-rosetta` package owns
 Manual authoring and rendering. Neither depends on Blueprint. VBP integrates
-offline replay directly into `VersoBlueprint` and `blueprintMainWithPreviewData`
+offline replay directly into `VersoBlueprint` and `Informal.buildSite`
 while keeping live language-server execution in the optional
 `VersoBlueprint.Rosetta.Analysis` module.
 
@@ -27,11 +27,11 @@ while keeping live language-server execution in the optional
 4. Save that bundle with `Informal.RosettaAnalysis.saveRosettaBundle`, then build
    any Blueprint normally with `lake exe vbp build --rosetta-bundle analysis.json`
    (or pass `--rosetta-bundle analysis.json` directly to a generator calling
-   `Informal.PreviewManifest.blueprintMainWithPreviewData`). Replay and HTML/TeX
+   `Informal.buildSite`). Replay and HTML/TeX
    generation require no running language server and no `Lake` workspace loading
    inside core `VersoBlueprint`.
 
-Without `--rosetta-bundle`, `blueprintMainWithPreviewData` runs the standard
+Without `--rosetta-bundle`, `Informal.buildSite` runs the standard
 Blueprint build and renders unanalyzed foreign panels with their lexical/plain
 fallback. Supplying `--rosetta-bundle` validates the bundle, resolves authored
 Lean modules (`--rosetta-source-dir` alone suffices for standalone Rosetta

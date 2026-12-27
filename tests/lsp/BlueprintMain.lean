@@ -72,7 +72,7 @@ private def withCppLanguageId (bundle : Bundle) (langId : String) : Bundle :=
       if c.key.startsWith "cpp" then { c with languageId := langId } else c }
 
 private def runReplayCheck (part : Verso.Doc.Part Verso.Genre.Manual) (args : List String) : IO UInt32 :=
-  Informal.PreviewManifest.blueprintMainWithPreviewData { model := {} } part args
+  Informal.buildSite { model := {} } part args
     (extensionImpls := by exact extension_impls%)
     (config := { emitTeX := true })
     (rosettaPackageSrcDirs := #[("RosettaReplayFixture", ".")])
