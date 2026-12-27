@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -649,6 +650,89 @@ def check_non_manual_blueprint_module_errors(proj: Path) -> None:
             raise SystemExit(f"Case 6 expected clean diagnostic for {lib}: {result!r}")
 
 
+def check_document_rebuild(proj: Path) -> None:
+    """Warm builds must recheck external evidence even when the Lean inputs stay fixed."""
+    fixture = PACKAGE_ROOT / "tests/test_blueprints/visual_inspection"
+    relative = "Rocq/Insertion.v"
+    source = proj / relative
+    write_lakefile(
+        proj,
+        '[[lean_lib]]\nname = "VisualInspection"\n[lean_lib.leanOptions]\n'
+        'weak.verso.blueprint.project = "VisualInspection"\n',
+    )
+    for path in ("VisualInspection/Chapters/CardLinks.lean", relative):
+        (proj / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(fixture / path, proj / path)
+    # Stage the mock approval once, when Lake compiles the site module.
+    (proj / "VisualInspection/Site.lean").write_text(
+        """import VersoBlueprint.Site
+import VisualInspection.Chapters.CardLinks
+
+run_cmd VisualInspection.CardLinks.stageCompleteMockReview
+
+def VisualInspection.site : Informal.SiteBuild := fun capture args =>
+  Informal.buildSite capture (%doc VisualInspection.Chapters.CardLinks) args
+""", encoding="utf-8")
+
+    def query(selector: str, *flags: str) -> dict:
+        result = run_vbp(proj, "query", "--site", "out-document", selector, "links_sort", *flags)
+        if result.returncode:
+            raise SystemExit(f"Document query failed: {result!r}")
+        return json.loads(result.stdout)
+
+    def build() -> dict:
+        result = run_vbp(proj, "build", "--output", "out-document")
+        if result.returncode:
+            raise SystemExit(f"Document rebuild failed: {result!r}")
+        return query("realizations", "--full")["realizations"]
+
+    def link(data: dict, name: str) -> dict:
+        key = {"authored": {"project": "VisualInspection", "name": name}}
+        match, = (row for row in data["links"] if row["key"] == key)
+        return match
+
+    def verify(data: dict, standing: str) -> tuple[str, dict]:
+        review = link(data, "rocqVerified")
+        if review["standing"] != standing:
+            raise SystemExit(f"Expected {standing} for the Rocq review: {review!r}")
+        docs = [(r["role"], doc) for r in data["realizations"] if r["key"]["format"] == "rocq"
+                for doc in r["documents"]]
+        if sorted(role for role, _ in docs) != ["proof", "statement"] or docs[0][1] != docs[1][1]:
+            raise SystemExit("Expected one shared Rocq selection on both roles")
+        doc = docs[0][1]
+        contents = source.read_bytes()
+        if (doc["text"].encode() != contents or doc["byteCount"] != len(contents)
+                or doc["digest"] != hashlib.sha256(contents).hexdigest()):
+            raise SystemExit("Rebuilt document does not match the current Rocq source")
+        return doc["selection"], link(data, "prose")
+
+    # Change only a comment, keeping path and byte count identical.
+    original = source.read_bytes()
+    source.write_bytes(original + b"\n(* A *)\n")
+    control = verify(build(), "complete")
+    source.write_bytes(original + b"\n(* B *)\n")
+    edited = build()
+    if verify(edited, "review-out-of-date") != control:
+        raise SystemExit("External edit changed the selection or independent prose review")
+    for row in edited["realizations"]:
+        for doc in row["documents"]:
+            doc.pop("text", None)
+    if edited != query("realizations")["realizations"]:
+        raise SystemExit("Compact and full reads disagree after an external edit")
+
+    # A missing source publishes a diagnostic and blocks the review.
+    source.unlink()
+    review = link(build(), "rocqVerified")
+    issues = query("status")["validation"]["sourceDiagnostics"]
+    if review["claims"][0]["requirements"][0]["localStatus"] != "blocked" or not any(
+        issue["code"] == "source-unavailable" and issue["subject"] == relative for issue in issues
+    ):
+        raise SystemExit(f"Missing Rocq evidence should block the review: {review!r}, {issues!r}")
+    source.write_bytes(original + b"\n(* A *)\n")
+    if verify(build(), "complete") != control:
+        raise SystemExit("Restoring the evidence changed the selection or independent prose review")
+
+
 def check_policy_inference(proj: Path) -> None:
     """Infer from local registrations only, while retaining dependency rules."""
     dep = proj / "PolicyDep"
@@ -737,6 +821,7 @@ def main() -> int:
         check_exact_roots(root)
         check_default_diagnostics_and_rollback(root)
         check_non_manual_blueprint_module_errors(root)
+        check_document_rebuild(root)
 
         # The extra path dependency needs its own Lake manifest.
         policy_book = root / "policy-book"
@@ -744,7 +829,7 @@ def main() -> int:
         (policy_book / "lean-toolchain").write_text(LEAN_TOOLCHAIN, encoding="utf-8")
         check_policy_inference(policy_book)
 
-    print("Default-site discovery, parity, precedence, diagnostics, and rollback checks passed.")
+    print("Default-site discovery, parity, precedence, diagnostics, rollback and external rebuild checks passed.")
     return 0
 
 
