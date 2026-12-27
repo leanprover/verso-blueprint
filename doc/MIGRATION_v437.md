@@ -122,8 +122,8 @@ and top-level `*Main.lean` generator discovery have been replaced by
      Informal.buildSite capture (%doc MyBlueprint.Blueprint) args
    end
    ```
-2. Replace `Informal.PreviewManifest.blueprintMainWithPreviewData` calls with
-   `Informal.buildSite` (imported from `VersoBlueprint.Site`) and pass
+2. Replace `blueprintMain` / `Informal.PreviewManifest.blueprintMainWithPreviewData`
+   calls with `Informal.buildSite` (imported from `VersoBlueprint.Site`) and pass
    `capture : Informal.BlueprintCapture` as the required first argument (replacing
    the former `(model := ...)` keyword argument).
 3. Remove the old `*Main.lean` file (and any generator-only `lean_exe` entry).
