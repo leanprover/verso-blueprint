@@ -144,9 +144,13 @@ class ModuleBoundaryTests(unittest.TestCase):
             (template_root / "ProjectTemplateMain.lean").exists(),
             "project_template must not keep a legacy ProjectTemplateMain.lean generator",
         )
+        self.assertFalse(
+            (template_root / "ProjectTemplate" / "Site.lean").exists(),
+            "project_template should rely on default ProjectTemplate.Blueprint discovery without a Site.lean",
+        )
         self.assertTrue(
-            (template_root / "ProjectTemplate" / "Site.lean").is_file(),
-            "project_template must declare ProjectTemplate/Site.lean",
+            (template_root / "ProjectTemplate" / "Blueprint.lean").is_file(),
+            "project_template must declare ProjectTemplate/Blueprint.lean",
         )
         non_modules: list[str] = []
         lib_files = [

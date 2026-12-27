@@ -8,8 +8,8 @@ The template keeps only the essential moving parts:
 
 - chapter files with Blueprint directives, code attachments, and grafted views
 - a compiled Lean module with `@[blueprint]` declarations
-- a Blueprint top-level file with dependency graph and progress summary pages
-- a minimal site entry point (`ProjectTemplate/Site.lean`) invoked by `lake exe vbp build`
+- a Blueprint top-level file (`ProjectTemplate/Blueprint.lean`) with dependency
+  graph and progress summary pages, discovered directly by `lake exe vbp build`
 - a local check script (`scripts/ci-pages.sh`) and GitHub Pages workflows
 
 ## File Layout
@@ -27,7 +27,6 @@ project_template/
   ProjectTemplate.lean
   ProjectTemplate/
     Blueprint.lean
-    Site.lean
     Chapters/
       Addition.lean
       Multiplication.lean
@@ -55,11 +54,10 @@ Key files:
   `@[blueprint]` declarations become a generated chapter via
   `{includeBlueprintModule}`.
 - `ProjectTemplate/Blueprint.lean`: Blueprint top-level file assembling
-  chapters, `{blueprint_graph}`, and `{blueprint_summary}`.
-- `ProjectTemplate/Site.lean`: minimal `module` site entry point defining
-  `ProjectTemplate.site` for `lake exe vbp build`. Every source file under
-  `ProjectTemplate/` uses Lean's `module` system; `vbp build` handles
-  whole-project capture automatically.
+  chapters, `{blueprint_graph}`, and `{blueprint_summary}`. Every source file
+  under `ProjectTemplate/` uses Lean's `module` system, and `lake exe vbp build`
+  discovers `ProjectTemplate.Blueprint` directly with no `Site.lean` or
+  standalone `*Main.lean` file required.
 - `source/addition-source.pdf`: small committed source-document fixture for the
   addition chapter's source chip and preview.
 - `scripts/ci-pages.sh` and `.github/workflows/{blueprint-pages,pages}.yml`:
@@ -90,10 +88,11 @@ lake update
 lake exe vbp build
 ```
 
-`lake exe vbp build` discovers `ProjectTemplate.Site` (`ProjectTemplate.site`),
-builds its imports, runs whole-project capture, and writes
-`_out/site/html-multi/` (no standalone `*Main.lean` file or generator executable
-target is required).
+`lake exe vbp build` discovers `ProjectTemplate.Blueprint`, builds its imports,
+runs whole-project capture, and writes `_out/site/html-multi/` (no `Site.lean`,
+standalone `*Main.lean`, or generator executable target is required; add an
+optional `ProjectTemplate/Site.lean` only if you want custom layout, asset, or
+post-render hooks).
 
 Useful local commands:
 
@@ -106,9 +105,8 @@ lake exe vbp query stats     # inspect generated progress counts
 
 3. Rename `ProjectTemplate` to your project name in `lakefile.lean` (updating
    both `weak.verso.blueprint.project` and `weak.verso.blueprint.policies`) and
-   the module files (`ProjectTemplate.lean`, `ProjectTemplate/Blueprint.lean`,
-   `ProjectTemplate/Site.lean`), then replace the starter chapters with your own
-   content.
+   the module files (`ProjectTemplate.lean`, `ProjectTemplate/Blueprint.lean`),
+   then replace the starter chapters with your own content.
 
 ## GitHub Pages
 

@@ -5,8 +5,11 @@
 A standard project has:
 
 - chapter modules with `#doc (Manual) ...` content
-- a top-level Blueprint module that includes chapters and overview pages
-- a site module `<Lib>/Site.lean` exporting `def <Lib>.site : Informal.SiteBuild`
+- a top-level Blueprint module (`<Lib>/Blueprint.lean`) that includes chapters
+  and overview pages, discovered directly by `lake exe vbp build`
+- an optional site module `<Lib>/Site.lean` exporting
+  `def <Lib>.site : Informal.SiteBuild` only when customizing layout, assets,
+  or extra post-render steps
 
 Keep this structure unless the user asks for a project reorganization.
 

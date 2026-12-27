@@ -46,8 +46,9 @@ In practice:
 Generator-side data flow is capture, traversal, then rendering and private site data.
 `#blueprint_build` captures a typed `Informal.BlueprintCapture` (containing the
 project's `Informal.RenderModel`) in a non-module elaboration environment after
-importing `<Lib>.Site`, then invokes the site's `Informal.SiteBuild` function
-(`BlueprintCapture → List String → IO UInt32`) outside term elaboration.
+importing `<Lib>.Blueprint` (default) or `<Lib>.Site` (custom), then invokes
+the `Informal.SiteBuild` function (`BlueprintCapture → List String → IO UInt32`)
+outside term elaboration.
 `Informal.buildSite` (and the internal `PreviewManifest.blueprintMain` helper)
 take that `capture : Informal.BlueprintCapture` directly as their first
 argument. Compiled chapter blocks contain `BlockOccurrence` values with a label,
@@ -62,8 +63,9 @@ metadata from this registry. `BlockData` is a temporary resolved view, not a
 second serialized node store. `BlockMetadata` supplies the common fields used by
 both rendering nodes and manifest entries, including ownership and PR links.
 
-A project's site module imports `VersoBlueprint.Site` and exports a `SiteBuild`
-function:
+Standard projects expose `<Lib>/Blueprint.lean` with no `Site.lean` needed.
+Projects with custom options or hooks add an optional `<Lib>/Site.lean`
+importing `VersoBlueprint.Site` and exporting a `SiteBuild` function:
 
 ```lean
 import VersoBlueprint.Site

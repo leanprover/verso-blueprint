@@ -102,15 +102,29 @@ and `--with-html-multi` (multi-page is enabled by default; pass
 or unknown `--external-markup-render` values exit with code 2 before reading a
 Rosetta bundle).
 
-### E. Replace `*Main.lean` Generators with `<Lib>/Site.lean`
+### E. Retire `*Main.lean` Generators (Default `<Lib>/Blueprint.lean` or Optional `<Lib>/Site.lean`)
 
 `blueprint_render_model%`, `RenderModel.fromJsonString!`, `BlueprintDocument`,
 and top-level `*Main.lean` generator discovery have been replaced by
-`#blueprint_build` and library `<Lib>/Site.lean` modules:
+`#blueprint_build` and library-based discovery:
 
-1. Replace `<Lib>Main.lean` (or `BlueprintMain.lean` / `Main.lean`) with a
-   library module `<Lib>/Site.lean` importing `VersoBlueprint.Site` and
-   exporting `def <Lib>.site : Informal.SiteBuild`:
+1. **Standard projects (no `Site.lean` needed):** if your library `MyBlueprint`
+   exposes its Verso Manual document at `MyBlueprint/Blueprint.lean`
+   (`#doc (Manual) ...`) and uses the default multi-page site settings, simply
+   delete the old `*Main.lean` file (and any generator-only `lean_exe` entry)
+   and run `lake exe vbp build`. `vbp build` discovers `MyBlueprint.Blueprint`
+   automatically and builds it with `Informal.buildSite`.
+   - If the repository also keeps a harmless standalone Lean script importing
+     `VersoBlueprint.PreviewManifest` (which triggers the legacy-Main safety
+     check when no `<Lib>/Site.lean` is present), pass
+     `lake exe vbp build --site MyBlueprint` to select `MyBlueprint.Blueprint`
+     explicitly.
+2. **Custom projects (optional `<Lib>/Site.lean`):** if your project customizes
+   `RenderConfig` (depth, TOC, single-page, TeX), adds assets or
+   `BlueprintExtraStep` hooks, or uses a root document outside
+   `<Lib>/Blueprint.lean`, replace `<Lib>Main.lean` with a library module
+   `<Lib>/Site.lean` importing `VersoBlueprint.Site` and exporting
+   `def <Lib>.site : Informal.SiteBuild`:
    ```lean
    module
    public import VersoBlueprint.Site
@@ -122,13 +136,18 @@ and top-level `*Main.lean` generator discovery have been replaced by
      Informal.buildSite capture (%doc MyBlueprint.Blueprint) args
    end
    ```
-2. Replace `blueprintMain` / `Informal.PreviewManifest.blueprintMainWithPreviewData`
-   calls with `Informal.buildSite` (imported from `VersoBlueprint.Site`) and pass
-   `capture : Informal.BlueprintCapture` as the required first argument (replacing
-   the former `(model := ...)` keyword argument).
+   - Replace `blueprintMain` / `Informal.PreviewManifest.blueprintMainWithPreviewData`
+     calls with `Informal.buildSite` (imported from `VersoBlueprint.Site`) and
+     pass `capture : Informal.BlueprintCapture` as the required first argument
+     (replacing the former `(model := ...)` keyword argument).
+   - If a `<Lib>/Site.lean` file exists, `vbp` selects it and never falls back
+     to `<Lib>/Blueprint.lean` (a missing or mistyped `<Lib>.site` is an error
+     so custom configuration is never silently dropped).
 3. Remove the old `*Main.lean` file (and any generator-only `lean_exe` entry).
-   Projects with multiple `<Lib>.Site` modules select one via
-   `lake exe vbp build --site <Lib>` (or `--site <Module>:<decl>`).
+   Projects with multiple `<Lib>.Site` modules (or multiple default
+   `<Lib>.Blueprint` libraries) select one via `lake exe vbp build --site <Lib>`
+   (or `--site <Module>:<decl>`). One custom `<Lib>.Site` wins automatically
+   over default `<Other>.Blueprint` candidates in other libraries.
 4. Move **every** `set_option` from the old `*Main.lean` that affects capture
    (not only `maxHeartbeats` — also `verso.blueprint.project`,
    `verso.blueprint.policies`, `maxRecDepth`, trace options, etc.) into the site
@@ -156,7 +175,7 @@ in bounds.
 Existing non-module Blueprint projects continue to work without adding `module`.
 Projects that opt into Lean's `module` system (`⟨`experimental.module, true⟩`)
 can migrate **every** file — formalization modules, chapters, the book root, and
-`<Lib>/Site.lean` — to `module`. `lake exe vbp build` runs `#blueprint_build`
+any optional `<Lib>/Site.lean` — to `module`. `lake exe vbp build` runs `#blueprint_build`
 from a disposable non-module wrapper so whole-project capture inspects imported
 proof bodies, docstrings, and declaration ranges without requiring any
 non-module file in your repository:

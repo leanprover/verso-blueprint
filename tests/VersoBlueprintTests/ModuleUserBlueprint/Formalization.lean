@@ -22,6 +22,9 @@ def exposedDef (n : Nat) : Nat := n + 2
 
 private theorem privateHelper (n : Nat) : hiddenDef n = n + 1 := rfl
 
+-- `#blueprint_build default` must keep `default` non-reserved in `module` importers.
+private def defaultKeywordCheck : Nat := (default : Nat)
+
 /-- Proved theorem depending on a private helper and a non-exposed definition. -/
 @[blueprint "mod.user.proved" (autoDeps := true)]
 theorem provedThm (n : Nat) : hiddenDef n = n + 1 :=

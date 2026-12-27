@@ -77,9 +77,26 @@ lean_lib Blueprint where
 > unresolved or ambiguous `(lean := "...")` references into build errors instead
 > of warnings, catching renamed Lean declarations automatically in CI.
 
-### 3. Add a site module and build with `vbp`
+### 3. Build with `vbp` (optional `Blueprint/Site.lean`)
 
-Add a library site module `Blueprint/Site.lean` inside `lean_lib Blueprint`:
+If `lean_lib Blueprint` exposes its Verso Manual book at
+`Blueprint/Blueprint.lean`, no `Site.lean` is required — warm Mathlib's cache
+and build directly:
+
+```bash
+lake exe cache get
+lake exe vbp build
+```
+
+`lake exe vbp build` discovers `Blueprint.Blueprint` automatically, builds
+**only its imports**, and runs `#blueprint_build` in a disposable non-module
+wrapper using `Blueprint`'s `leanOptions` — so it does not require
+`lean_lib Blueprint` to have the same name as `package MyProject` and does not
+rebuild unrelated targets.
+
+If you need custom layout, assets, extra post-render steps, or a root document
+at a different module name (for example `Blueprint.Contents`), add an optional
+`Blueprint/Site.lean` inside `lean_lib Blueprint`:
 
 ```lean
 import Blueprint.Blueprint
@@ -88,20 +105,6 @@ import VersoBlueprint.Site
 def Blueprint.site : Informal.SiteBuild := fun capture args =>
   Informal.buildSite capture (%doc Blueprint.Blueprint) args
 ```
-
-Then warm Mathlib's cache and build the site:
-
-```bash
-lake exe cache get
-lake exe vbp build
-```
-
-`lake exe vbp build` discovers `Blueprint.Site` (`Blueprint/Site.lean`)
-automatically, builds **only its imports**, and runs
-`#blueprint_build Blueprint.site` in a disposable non-module wrapper using
-`Blueprint`'s `leanOptions` — so it does not require `lean_lib Blueprint` to
-have the same name as `package MyProject` and does not rebuild unrelated
-targets.
 
 ## Option B: Nested `blueprint/` Subpackage
 
@@ -120,8 +123,8 @@ my-project/
     lean-toolchain        # matches root (or pinned independently)
     Blueprint/
       Blueprint.lean
-      Site.lean
       Chapters/
+      # Optional: add Site.lean only for custom layout, assets, or hooks
 ```
 
 In `blueprint/lakefile.lean`:
@@ -186,5 +189,5 @@ If you use Option B (nested `blueprint/`), run `scripts/ci-pages.sh` from
 | Mathlib linter errors inside Verso `.lean` chapters | Package-wide `linter.mathlibStandardSet` or style linters apply to `Blueprint` | Disable those linters on `lean_lib Blueprint` (Option A) or move the blueprint into `blueprint/` (Option B). |
 | `doc-gen4` fails or indexes Verso chapter internals | `doc-gen4` and `VersoBlueprint` share the same root package | Keep `doc-gen4` in a separate `docbuild/` subpackage (standard Mathlib layout) or use Option B. |
 | Renamed Lean theorem silently stays linked as a warning | `verso.blueprint.externalCode.strictResolve` defaults to `false` | Add `⟨\`weak.verso.blueprint.externalCode.strictResolve, true⟩` to `leanOptions` so unresolved/ambiguous `(lean := ...)` names fail the build. |
-| `lake exe vbp build` cannot find the site module | Missing `<Lib>/Site.lean` in any root `lean_lib` | Add `<Lib>/Site.lean` exporting `def <Lib>.site : Informal.SiteBuild` inside your Blueprint library (or pass `--site <Lib>` / `--site <Module>:<decl>` if multiple sites exist). |
+| `lake exe vbp build` cannot find the site or Blueprint document | Missing `<Lib>/Blueprint.lean` (and no `<Lib>/Site.lean`) in any root `lean_lib` | Add `<Lib>/Blueprint.lean` with a `#doc (Manual)` document, or add `<Lib>/Site.lean` exporting `def <Lib>.site : Informal.SiteBuild` (pass `--site <Lib>` / `--site <Module>:<decl>` if multiple sites exist). |
 | `experimental.module` warnings when mixing module and non-module files | Different `module` settings across libraries | Keep `Blueprint` on matching `lean-toolchain` (`v4.37.0`+ has `VersoBlueprint` migrated to `module`), or isolate in Option B if your library cannot enable `experimental.module`. |

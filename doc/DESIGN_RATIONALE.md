@@ -302,11 +302,12 @@ The same flow can be read as four contracts:
 
 2. **Environment to traversal.**
    `#blueprint_build` captures a typed `BlueprintCapture` (holding `RenderModel`)
-   in elaboration after importing the project's `<Lib>.Site` module, then
-   invokes `SiteBuild` (`Informal.buildSite`) directly in `IO` without JSON
-   round-tripping or carrying a Lean environment into the site's library
-   modules. The model initializes Verso's traversal state through a standard
-   extension initializer, before visiting any chapter, title, or nested block.
+   in elaboration after importing the project's `<Lib>.Blueprint` (default) or
+   `<Lib>.Site` (custom) module, then invokes `SiteBuild` (`Informal.buildSite`)
+   directly in `IO` without JSON round-tripping or carrying a Lean environment
+   into the site's library modules. The model initializes Verso's traversal
+   state through a standard extension initializer, before visiting any chapter,
+   title, or nested block.
 
    Compiled chapters contain labels and `BlockOccurrence` records. Bodies,
    authored source references, source locations, folding and numbering policies

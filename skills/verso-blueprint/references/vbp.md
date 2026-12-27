@@ -51,15 +51,17 @@ Defaults:
 
 ## Build And Serve
 
-`discover` reports the Lake-backed package, discovered site module (`siteModule`), site declaration (`siteDecl`), site source file (`siteFile`), and default output paths. Fields ending in `Guess`, such as `topLevelBlueprintModuleGuess` and `chapterCandidateGuesses`, are convention-based hints for agents and may be null or incomplete. The JSON includes `"apiStability":"unstable"` and a `discoveryErrors` array. When Lake workspace discovery fails or no `<Lib>.Site` module can be found, package and site fields are null and `discoveryErrors` explains why.
+`discover` reports the Lake-backed package, discovered site or default document module (`siteModule`), custom site declaration (`siteDecl`, which is `null` for a default `<Lib>.Blueprint` site), source file (`siteFile`), and default output paths. Fields ending in `Guess`, such as `topLevelBlueprintModuleGuess` and `chapterCandidateGuesses`, are convention-based hints for agents and may be null or incomplete. The JSON includes `"apiStability":"unstable"` and a `discoveryErrors` array. When Lake workspace discovery fails or no `<Lib>.Site` or `<Lib>.Blueprint` module can be found, package and site fields are null and `discoveryErrors` explains why.
 
-`build` discovers `<Lib>.Site` / `<Lib>.site` (or selects one via `--site <name>`), builds its imports with Lake, and runs `#blueprint_build <siteDecl>` from a disposable non-module wrapper with the site library's `leanOptions`:
+`build` discovers `<Lib>.Site` / `<Lib>.site`, or defaults to `<Lib>.Blueprint` when no custom site or legacy Main file is present (select explicitly via `--site <name>`), builds its imports with Lake, and runs `#blueprint_build` from a disposable non-module wrapper with the owning library's `leanOptions`:
 
 ```lean
 import VersoBlueprint.SiteBuild
-import <Lib>.Site
-#blueprint_build <Lib>.site "--output" "<output>"
+import <Lib>.Blueprint
+#blueprint_build default <Lib>.Blueprint "--output" "<output>"
 ```
+
+When a custom `<Lib>/Site.lean` is present, the wrapper runs `#blueprint_build <Lib>.site "--output" "<output>"` instead.
 
 `build --verbose` passes `--verbose` through to the site build, enabling
 Blueprint generation phase progress. `build` resolves the final destination and
