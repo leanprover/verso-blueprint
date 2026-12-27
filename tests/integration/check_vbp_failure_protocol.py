@@ -274,7 +274,7 @@ def main() -> int:
                 '[[lean_lib]]\nname = "PostRender"\n'
                 '[lean_lib.leanOptions]\n'
                 'weak.verso.blueprint.project = "PostRenderFixture"\n'
-                'weak.verso.blueprint.policies = "[{\\"kind\\":\\"formalization\\",\\"sourceOrigin\\":\\"PostRenderFixture\\",\\"sourceFormat\\":\\"verso\\",\\"targetOrigin\\":\\"PostRenderFixture\\",\\"targetFormat\\":\\"lean\\"}]"\n',
+                'weak.verso.blueprint.standardPolicy = true\n',
                 encoding="utf-8",
             )
             (post_fail / "PostRender").mkdir()
@@ -635,7 +635,7 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
 
             # Capture-worker cutover contract: library-level leanOptions beat
             # package-level leanOptions, multi-site ambiguity and --site selection,
-            # pre-capture warning/error/limit locations point to Site.lean (never the
+            # pre-capture error/limit locations point to Site.lean (never the
             # disposable wrapper), wrong site type / unknown name / thrown exception
             # fail cleanly, `#blueprint_build` refuses to run inside Elab.inServer,
             # duplicate `<Lib>.Site` across two libraries reports ambiguity, and
@@ -643,31 +643,23 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
             worker_proj = root / "capture-worker-contracts"
             worker_proj.mkdir()
             (worker_proj / "lean-toolchain").write_text(LEAN_TOOLCHAIN, encoding="utf-8")
-            lib_policy = json.dumps([{
-                "kind": "formalization",
-                "sourceOrigin": "LibProject",
-                "sourceFormat": "verso",
-                "targetOrigin": "LibProject",
-                "targetFormat": "lean",
-            }])
             (worker_proj / "lakefile.toml").write_text(
                 'name = "CaptureWorkerContracts"\n'
                 f'packagesDir = {json.dumps(str(PACKAGE_ROOT / ".lake" / "packages"), ensure_ascii=False)}\n'
                 '[leanOptions]\n'
                 'weak.verso.blueprint.project = "PkgProject"\n'
-                'weak.verso.blueprint.policies = "[]"\n'
+                'weak.verso.blueprint.standardPolicy = false\n'
                 'maxHeartbeats = 50000\n'
                 '[[require]]\nname = "VersoBlueprint"\n'
                 f'path = {json.dumps(str(PACKAGE_ROOT), ensure_ascii=False)}\n'
                 '[[lean_lib]]\nname = "LibA"\n'
                 '[lean_lib.leanOptions]\n'
                 'weak.verso.blueprint.project = "LibProject"\n'
-                f'weak.verso.blueprint.policies = {json.dumps(lib_policy)}\n'
+                'weak.verso.blueprint.standardPolicy = true\n'
                 'maxHeartbeats = 200000\n'
                 '[[lean_lib]]\nname = "LibBadPolicy"\n'
                 '[lean_lib.leanOptions]\n'
-                'weak.verso.blueprint.project = "BadPolicyProject"\n'
-                'weak.verso.blueprint.policies = "{not-json"\n',
+                'weak.verso.blueprint.project = "BadPolicyProject"\n',
                 encoding="utf-8",
             )
             for subdir in ("LibA", "LibBadPolicy"):
@@ -691,6 +683,12 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
             )
             (worker_proj / "LibBadPolicy/Site.lean").write_text(
                 "import VersoBlueprint\n"
+                "import VersoBlueprint.Realizations.Authoring\n"
+                "open Informal.Realizations\n"
+                "run_cmd Lean.Elab.Command.liftCoreM do\n"
+                "  Authoring.configureProject `BadPolicyProject\n"
+                "  let rule := TranslationPolicy.standard `BadPolicyProject\n"
+                "  Authoring.stage `invalid { policies := #[{ rule with targetFormat := `rocq }] }\n"
                 "open Verso Genre Manual Informal\n"
                 "#docs (Manual) docBad \"Lib Bad\" :=\n"
                 ":::::::\n"
@@ -774,19 +772,20 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
             ):
                 raise SystemExit(f"thrown site exception did not fail cleanly: {r_throws!r}")
 
-            # 6. Pre-capture malformed policy error points to LibBadPolicy/Site.lean, not wrapper.
+            # 6. Pre-capture invalid policy error points to LibBadPolicy/Site.lean, not wrapper.
             r_bad_pol = run_worker("--site", "LibBadPolicy", "--output", "out-bad-pol")
             bad_out = r_bad_pol.stdout + r_bad_pol.stderr
             if (
                 r_bad_pol.returncode != 1
+                or "Unsupported policy direction" not in bad_out
                 or "LibBadPolicy/Site.lean" not in bad_out
                 or "VbpBuildWrapper.lean" in bad_out
                 or (worker_proj / "out-bad-pol").exists()
             ):
-                raise SystemExit(f"malformed policy diagnostic leaked wrapper or missed Site.lean: {r_bad_pol!r}")
+                raise SystemExit(f"invalid policy diagnostic leaked wrapper or missed Site.lean: {r_bad_pol!r}")
 
-            # 7. Pre-capture warning (in a project without explicit `verso.blueprint.policies`)
-            #    exists, appears exactly once, points to LibWarn/Site.lean, and never names wrapper.
+            # 7. The default adds requests quietly. Stale weak options must not
+            #    silently turn the standard rule back on for an opted-out project.
             warn_proj = root / "capture-worker-warn"
             warn_proj.mkdir()
             (warn_proj / "lean-toolchain").write_text(LEAN_TOOLCHAIN, encoding="utf-8")
@@ -822,22 +821,23 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
                 capture_output=True,
                 timeout=180,
             )
-            warn_out = r_warn.stdout + r_warn.stderr
-            implicit_msg = "Blueprint selected the implicit Verso-to-Lean policy for 'WarnProject'"
-            if r_warn.returncode != 0:
-                raise SystemExit(f"LibWarn build unexpectedly failed: {r_warn!r}")
-            if (
-                warn_out.count(implicit_msg) != 1
-                or "LibWarn/Site.lean" not in warn_out
-                or "warning:" not in warn_out
-                or "VbpBuildWrapper.lean" in warn_out
-            ):
-                raise SystemExit(f"LibWarn pre-capture warning failed location/count checks: {warn_out!r}")
+            if r_warn.returncode != 0 or "implicit Verso-to-Lean policy" in r_warn.stdout + r_warn.stderr:
+                raise SystemExit(f"unexpected diagnostics for the standard rule: {r_warn!r}")
+            manifest = json.loads((warn_proj / "out-warn/html-multi/-verso-data/blueprint-manifest.json").read_text())
+            if not manifest["frontier"]["actions"]:
+                raise SystemExit("the default rule did not request any work")
+            with (warn_proj / "lakefile.toml").open("a", encoding="utf-8") as lakefile:
+                lakefile.write('weak.verso.blueprint.policies = "[]"\n')
+            retired = subprocess.run(
+                [str(LEAN_LOW_PRIORITY), "lake", "env", str(VBP), "build", "--output", "out-retired"],
+                cwd=warn_proj, env=fixture_env(), check=False, text=True, capture_output=True, timeout=180,
+            )
+            if (retired.returncode != 1 or "standardPolicy" not in retired.stderr
+                    or (warn_proj / "out-retired").exists()):
+                raise SystemExit(f"missing policy migration diagnostic: {retired!r}")
 
-            # 8. Capture hitting maxHeartbeats is caught by tryCatchRuntimeEx, preserves
-            #    earlier capture warnings and MessageData context (no missing-context lazy
-            #    placeholder), points at Site.lean, never leaks the wrapper, and hints to
-            #    raise the limit in the site library's leanOptions.
+            # 8. Capture hitting maxHeartbeats preserves MessageData context,
+            #    points at Site.lean and hints to raise the library limit.
             low_hb_proj = root / "capture-worker-low-hb"
             low_hb_proj.mkdir()
             (low_hb_proj / "lean-toolchain").write_text(LEAN_TOOLCHAIN, encoding="utf-8")
@@ -881,11 +881,10 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
                 or "LibLowBudget/Site.lean" not in low_hb_out
                 or "VbpBuildWrapper.lean" in low_hb_out
                 or "invalid MessageData.lazy" in low_hb_out
-                or "Blueprint selected the implicit Verso-to-Lean policy for 'LowBudgetProject'" not in low_hb_out
                 or "leanOptions" not in low_hb_out
                 or (low_hb_proj / "out-low-hb").exists()
             ):
-                raise SystemExit(f"low-heartbeat capture failure leaked wrapper, lost context/earlier warning, or missed hint: {r_low_hb!r}")
+                raise SystemExit(f"low-heartbeat capture failure leaked wrapper, lost context, or missed hint: {r_low_hb!r}")
 
             # 9. `#blueprint_build` refuses to execute when Elab.inServer is true.
             in_server_wrapper = root / "InServerWrapper.lean"
@@ -964,7 +963,7 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
                 'roots = ["ExplicitLib.Contents", "ExplicitLib.Site"]\n'
                 '[lean_lib.leanOptions]\n'
                 'weak.verso.blueprint.project = "ExplicitRootsProject"\n'
-                'weak.verso.blueprint.policies = "[]"\n',
+                'weak.verso.blueprint.standardPolicy = false\n',
                 encoding="utf-8",
             )
             (explicit_roots_proj / "ExplicitLib").mkdir()

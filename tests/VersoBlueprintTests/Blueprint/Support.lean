@@ -164,16 +164,16 @@ def stageProofCoverageReview (node : Lean.Name) (prerequisiteName? : Option Lean
     claims := #[{ key := claim, interpretation := "Proof correspondence", required := #[review] }]
     requirements := if prerequisiteName?.isSome then #[retired, live] else #[retired] }
 
-/-- Capture a typed `RenderModel` using the implicit formalization policy despite
-the test library's empty policy option. -/
+/-- Capture a typed `RenderModel` using the standard formalization policy despite
+the test library disabling it. -/
 def captureDefaultFormalizationModel : Lean.Elab.Term.TermElabM Informal.RenderModel :=
-  Lean.withOptions (·.erase `verso.blueprint.policies) Informal.captureRenderModel
+  Lean.withOptions (·.erase `verso.blueprint.standardPolicy) Informal.captureRenderModel
 
 /-- Capture a typed `RenderModel` at the call site and run an `IO` test body with it. -/
 def withCapturedModel (k : Informal.RenderModel → IO α) : Lean.Elab.Term.TermElabM α := do
   liftM (k (← Informal.captureRenderModel))
 
-/-- Capture a typed `RenderModel` under the implicit formalization policy and run an `IO`
+/-- Capture a typed `RenderModel` under the standard formalization policy and run an `IO`
 test body with it. -/
 def withDefaultFormalizationModel (k : Informal.RenderModel → IO α) : Lean.Elab.Term.TermElabM α := do
   liftM (k (← captureDefaultFormalizationModel))

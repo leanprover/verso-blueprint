@@ -15,7 +15,7 @@ namespace BlueprintFrontierExcerpt
 
 set_option doc.verso true
 set_option verso.blueprint.project "Probe"
-set_option verso.blueprint.policies "[]"
+set_option verso.blueprint.standardPolicy false
 
 #docs (Manual) book "Excerpt" :=
 :::::::

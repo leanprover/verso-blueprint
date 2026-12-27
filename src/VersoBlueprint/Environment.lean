@@ -28,17 +28,15 @@ register_option verso.blueprint.project : String := {
   descr := "Explicit logical project for ordinary Blueprint sources and native associations"
 }
 
-register_option verso.blueprint.policies : String := {
-  defValue := ""
-  descr := "Project-wide Blueprint translation policies as a JSON array, with [] disabling the implicit policy"
+register_option verso.blueprint.standardPolicy : Bool := {
+  defValue := true
+  descr := "Add the project's standard Verso-to-Lean rule to all authored Blueprint policies"
 }
 
 def configuredProject (options : Options) : Option Name :=
   let value := (verso.blueprint.project.get options).trimAscii.toString
   let project := value.toName
   if !project.isAnonymous && project.toString == value then some project else none
-
-initialize policyWarnings : EnvExtension NameSet ← registerEnvExtension (pure {})
 
 /--
 Elaboration-time builder for the single currently open directive.
@@ -461,24 +459,16 @@ def sourceProject? [Monad n] [MonadEnv n] [MonadOptions n] : n (Option Name) := 
     if owner == moduleName then return some project
   return configuredProject (← getOptions)
 
-/-- Resolve the project-wide defaults once, before running any source providers.
-An explicit empty list suppresses the fallback while preserving imported rules. -/
+/-- Select rules before observation. The switch controls only the local standard
+rule. Imported and locally authored rules always apply. -/
 def configuredPolicies (state : State) : CoreM (Except Realizations.Diagnostic (Array Realizations.TranslationPolicy)) := do
-  let options ← getOptions
-  let option := if options.contains `verso.blueprint.policies then some (verso.blueprint.policies.get options) else none
-  let selected ← match Realizations.Policies.parseOption option with
-    | .ok value => pure value
-    | .error issue => return .error issue
-  let env ← getEnv
-  let projects := (← sourceProject?).map (#[·]) |>.getD (state.rootProjects env)
-  match Realizations.Policies.effective selected (state.authoringRecords.flatMap (·.authored.policies)) projects with
-  | .error issue => return .error issue
-  | .ok (policies, fallback) =>
-    if let some project := fallback then
-      unless (policyWarnings.getState env).contains project do
-        modifyEnv fun env => policyWarnings.modifyState env (·.insert project)
-        logWarning m!"Blueprint selected the implicit Verso-to-Lean policy for '{project}'. Set 'verso.blueprint.policies' explicitly to configure it."
-    return .ok policies
+  let projects ←
+    if verso.blueprint.standardPolicy.get (← getOptions) then
+      match ← sourceProject? with
+      | some project => pure #[project]
+      | none => pure (state.rootProjects (← getEnv))
+    else pure #[]
+  return Realizations.Policies.effective (state.authoringRecords.flatMap (·.authored.policies)) projects
 
 /-- Resolve context at the producing site, never from an importing query. -/
 def sourceProject : CoreM Name := do

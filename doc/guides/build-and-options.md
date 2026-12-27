@@ -233,10 +233,10 @@ options must be quoted in `set_option`):
   - canonical logical project name recorded on authored and compiled Blueprint
     sources (normally set package-wide via `weak.verso.blueprint.project` in
     `lakefile.lean`)
-- `verso.blueprint.policies` (`String`, default `""`)
-  - JSON array of project realization/correspondence policies (normally set
-    package-wide via `weak.verso.blueprint.policies` in `lakefile.lean`;
-    pass `"[]"` for no policies)
+- `verso.blueprint.standardPolicy` (`Bool`, default `true`)
+  - Adds the project's standard Verso-to-Lean rule. Set it to `false` to use
+    only authored rules, including imports. See
+    [Translation policies](lean-integration.md#translation-policies).
 - `verso.blueprint.autoDeps` (`Bool`, default `false`)
   - enables automatic dependency inference to associated Lean declarations for
     tagged declarations, inline Lean blocks, and `(lean := ...)` statements in

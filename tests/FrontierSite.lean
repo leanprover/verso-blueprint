@@ -8,7 +8,7 @@ open Informal
 def Requested : Prop := True
 
 set_option verso.blueprint.project "FrontierFixture"
-set_option verso.blueprint.policies "[{\"kind\":\"formalization\",\"sourceOrigin\":\"FrontierFixture\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"FrontierFixture\",\"targetFormat\":\"lean\"}]"
+set_option verso.blueprint.standardPolicy true
 
 #docs (Manual) frontierDoc "Reaching proof citations" :=
 :::::::
@@ -79,5 +79,5 @@ def frontierSite : Informal.SiteBuild := fun capture args => do
 
 #blueprint_build frontierSite "on"
 
-set_option verso.blueprint.policies "[]" in
+set_option verso.blueprint.standardPolicy false in
 #blueprint_build frontierSite "off"

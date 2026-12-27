@@ -91,35 +91,30 @@ private def expand (input : Input) (policies : Array TranslationPolicy := #[poli
     (rejects { live with source := live.source.push ⟨native other `statement, .context⟩ })
 
 #eval show IO Unit from do
-  let strict := "{\"kind\":\"formalization\",\"sourceOrigin\":\"PolicyProject\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"PolicyProject\",\"targetFormat\":\"lean\"}"
-  let parse (s : String) := Policies.parseOption (some s)
-  let r := Policies.effective none #[] #[]
-  expect "absent policy with no project preserves project-free concepts"
-    (r.toOption == some (#[], none))
-  expect "one project has a fallback, and [] suppresses it"
-    ((Policies.effective none #[] #[policy.sourceOrigin]).toOption.any (fun (ps, fallback) =>
-       ps.size == 1 && fallback == some policy.sourceOrigin) &&
-      (parse "[]").toOption == some (some #[]) &&
-      (Policies.effective (some #[]) #[] #[policy.sourceOrigin]).toOption == some (#[], none))
-  expect "multiple projects need explicit authority"
-    ((Policies.effective none #[] #[`a, `b]).isOk == false)
-  expect "explicit [] leaves imported policies active"
-    ((Policies.effective (some #[]) #[policy] #[`a, `b]).toOption.any (fun (ps, _) => ps.size == 1))
-  let .ok (some #[parsed]) := parse ("[" ++ strict ++ "]")
-    | throw <| IO.userError "Strict parser rejected an ordinary policy"
-  for json in #["not JSON", "{}", "[{}]", "[" ++ strict.replace "\"lean\"" "\"lean\",\"extra\":true" ++ "]",
-      "[" ++ strict.replace "\"formalization\"" "\"invalid\"" ++ "]"] do
-    expect "invalid option syntax, required fields and kinds are rejected" (!(parse json).isOk)
-  let foreign := { parsed with targetFormat := `rocq }
-  let reflexive := { parsed with targetFormat := `verso }
-  for invalid in #[foreign, reflexive, { parsed with sourceOrigin := .anonymous }] do
-    expect "the same semantic check rejects invalid option and imported policies"
-      (!(Policies.effective (some #[invalid]) #[] #[]).isOk &&
-        !(Policies.effective none #[invalid] #[]).isOk)
-  let lhs := Policies.effective (some #[policy]) #[otherReviewer, policy] #[]
-  let rhs := Policies.effective (some #[policy]) #[policy, otherReviewer, policy] #[]
-  expect "policy union is order-independent and deduplicated under repeated imports"
-    (lhs.toOption == rhs.toOption && lhs.toOption.any (fun (ps, _) => ps.size == 2))
+  let project := policy.sourceOrigin
+  let standard := { policy with requireReview := none, nodeKinds := canonical policy.nodeKinds }
+  let dep := { standard with sourceOrigin := `Dep, targetOrigin := `Dep }
+  let narrow := { standard with nodeKinds := #[.definition] }
+  expect "no selected project adds no rule" ((Policies.effective #[]).toOption == some #[])
+  expect "one project selects exactly the standard rule"
+    ((Policies.effective #[] #[project, project]).toOption == some #[standard])
+  for rule in #[dep, narrow] do
+    expect "imported and narrower rules cannot switch off the standard rule"
+      ((Policies.effective #[rule] #[project]).toOption == some (canonical #[standard, rule]))
+    expect "disabling the standard rule preserves authored rules"
+      ((Policies.effective #[rule]).toOption == some #[rule])
+  for imported in #[#[], #[dep]] do
+    expect "multiple projects need explicit authority even with imported rules"
+      (!(Policies.effective imported #[`a, `b]).isOk)
+  for invalid in #[{ policy with targetFormat := `rocq }, { policy with targetFormat := `verso },
+      { policy with sourceOrigin := .anonymous }, { policy with requireReview := some (`criterion, .anonymous) }] do
+    expect "invalid authored rules fail with or without the standard rule"
+      (!(Policies.effective #[invalid]).isOk && !(Policies.effective #[invalid] #[project]).isOk)
+  let lhs := Policies.effective #[otherReviewer, policy] #[project]
+  let rhs := Policies.effective #[policy, standard, otherReviewer, policy] #[project]
+  expect "normalize before merging standard, reviewed and repeated rules"
+    (lhs.toOption == rhs.toOption && lhs.toOption == some (canonical
+      #[standard, { policy with nodeKinds := standard.nodeKinds }, { otherReviewer with nodeKinds := standard.nodeKinds }]))
 
 private def parseOptOut (json : String) : Except String PolicyOptOut :=
   (Json.parse json).bind fromJson?
@@ -561,6 +556,7 @@ run_cmd liftTermElabM do
         introduces := true, kind := some .definition, sources := #[text, code] }
       | throwError "Policy test registration failed"
     Authoring.configureProject policy.targetOrigin
+    Authoring.stage `reviewRule { policies := #[policy] }
     if let some binding := prior then
       Authoring.stage `approval {
         reviews := #[{
@@ -583,9 +579,9 @@ run_cmd liftTermElabM do
           "The published review did not follow the selected body"
       return ({} : Informal.RenderModel)
     return binding
-  withOptions (·.set `verso.blueprint.policies (toJson #[policy]).compress) do
+  withOptions (·.setBool `verso.blueprint.standardPolicy true) do
     let original ← evaluate 1 none
-    let same ← evaluate 1 (some original)
+    let same ← withOptions (·.setBool `verso.blueprint.standardPolicy false) <| evaluate 1 (some original)
     let changed ← evaluate 2 (some original)
     verify (original == same && original != changed) "Changing only the implementation must stale the review"
 
@@ -596,13 +592,17 @@ private def captureRaw (raw : Capture.Raw) (policies : Array TranslationPolicy :
 
 -- One replayable inventory, three selections. No new provider calls or
 -- source edits can explain the differences between these registries.
-set_option verso.blueprint.policies "malformed" in
 run_cmd liftTermElabM do
+  withoutModifyingEnv do
+    Authoring.configureProject policy.sourceOrigin
+    Authoring.stage `invalid { policies := #[{ policy with targetFormat := `rocq }] }
+    let .ok _ ← Capture.collect (.ofState (← Environment.resolvedState))
+      | throwError "Capture validated a policy"
+    let .error issues ← Assessment.run | throwError "Configured assessment ignored an invalid policy"
+    verify (issues.any (·.code == DiagnosticCode.invalidTranslationPolicy))
+      "Expected an invalid policy diagnostic from the configured assessment"
   let raw := Capture.Raw.ofState (← Environment.resolvedState)
-  let .ok facts ← Capture.collect raw | throwError "Capture consulted the policy option"
-  let .error issues ← Assessment.run | throwError "Configured assessment ignored a malformed policy"
-  verify (issues.any (·.code == DiagnosticCode.invalidTranslationPolicy))
-    "Expected an invalid policy diagnostic from the configured assessment"
+  let .ok facts ← Capture.collect raw | throwError "Could not capture observations"
   let evaluate (rules : Array TranslationPolicy) : TermElabM Assessment.Snapshot := do
     match Elaboration.evaluate facts rules with
     | .error issues => throwError "Elaboration failed: {repr issues}"

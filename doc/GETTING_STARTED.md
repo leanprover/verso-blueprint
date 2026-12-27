@@ -57,31 +57,30 @@ lake exe vbp query stats
 lake exe vbp query work-queue
 ```
 
-## 2. Configure the package name and policies
+## 2. Configure the project name
 
 Open [project_template/lakefile.lean](../project_template/lakefile.lean). It
 defines `package ProjectTemplate` and `lean_lib ProjectTemplate` (no separate
-generator `lean_exe` target is needed) and sets three Blueprint options in
+generator `lean_exe` target is needed) and sets two Blueprint options in
 `leanOptions` (shown below renamed to `MyProject`):
 
 ```lean
 leanOptions := #[
   ⟨`experimental.module, true⟩,
   ⟨`weak.verso.blueprint.project, "MyProject"⟩,
-  ⟨`weak.verso.blueprint.externalCode.strictResolve, true⟩,
-  ⟨`weak.verso.blueprint.policies,
-    "[{\"kind\":\"formalization\",\"sourceOrigin\":\"MyProject\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"MyProject\",\"targetFormat\":\"lean\"}]"⟩
+  ⟨`weak.verso.blueprint.externalCode.strictResolve, true⟩
 ]
 ```
 
 - `weak.verso.blueprint.project` sets the canonical logical project name shared
-  across all chapters and the generator.
+  across all chapters and the site build.
 - `weak.verso.blueprint.externalCode.strictResolve` turns unresolved or
   ambiguous `(lean := "...")` references into elaboration errors instead of
   warnings, catching renamed declarations early in CI.
-- `weak.verso.blueprint.policies` declares the default correspondence policy
-  between your Verso prose and Lean formalization. Update both options together
-  when renaming `ProjectTemplate` so the origin names stay aligned.
+
+By default, Blueprint requests Lean counterparts for Verso statements in this
+project. See [Translation policies](guides/lean-integration.md#translation-policies)
+to narrow the rule or require reviews.
 
 > [!TIP]
 > Adding a Blueprint to an existing Mathlib repository instead of starting from
@@ -164,13 +163,13 @@ refuses to run inside the Lean language server.
 
 ## 6. Adapt the template to your project
 
-1. Rename `ProjectTemplate` in `lakefile.lean` (including both
-   `weak.verso.blueprint.project` and `weak.verso.blueprint.policies`) and the
-   module files (`ProjectTemplate.lean`, `ProjectTemplate/Blueprint.lean`).
+1. Rename `ProjectTemplate` in `lakefile.lean` (including
+   `weak.verso.blueprint.project`), the `ProjectTemplate/` directory,
+   `ProjectTemplate.lean` and all module imports and references.
 2. Update the title in `Blueprint.lean`.
 3. Replace the starter chapters (`Addition`, `Multiplication`, `Collatz`, and
-   `Formalization/Addition`) with your own content while keeping the top-level
-   and generator structure.
+   `Formalization/Addition`) with your own content. Keep `Blueprint.lean` as the
+   top-level document for automatic discovery.
 
 ## Next Steps
 

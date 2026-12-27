@@ -25,28 +25,10 @@ structure TranslationPolicy where
   requireReview : Option (Name × Name) := none
   deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
 
-private def optionalField [FromJson α] (j : Json) (field : String) (fallback : α) : Except String α :=
-  if (j.getObjVal? field).isOk then j.getObjValAs? α field else pure fallback
-
-def TranslationPolicy.fromJsonValue? (j : Json) : Except String TranslationPolicy := do
-  let fields ← j.getObj?
-  let allowed := #["kind", "sourceOrigin", "sourceFormat", "targetOrigin", "targetFormat",
-    "nodeKinds", "includeProof", "requireReview"]
-  for (field, _) in fields.toArray do
-    unless allowed.contains field do throw s!"Unknown translation policy field '{field}'"
-  let policy : TranslationPolicy := {
-    kind := ← j.getObjValAs? PolicyKind "kind"
-    sourceOrigin := ← j.getObjValAs? Name "sourceOrigin"
-    sourceFormat := ← j.getObjValAs? Name "sourceFormat"
-    targetOrigin := ← j.getObjValAs? Name "targetOrigin"
-    targetFormat := ← j.getObjValAs? Name "targetFormat" }
-  return { policy with
-    nodeKinds := ← optionalField j "nodeKinds" policy.nodeKinds
-    includeProof := ← optionalField j "includeProof" policy.includeProof
-    requireReview := ← optionalField j "requireReview" policy.requireReview }
-
-instance : FromJson TranslationPolicy where
-  fromJson? := TranslationPolicy.fromJsonValue?
+/-- The ordinary Verso-to-Lean rule for one logical project. -/
+def TranslationPolicy.standard (project : Name) : TranslationPolicy :=
+  { kind := .formalization, sourceOrigin := project, sourceFormat := `verso
+    targetOrigin := project, targetFormat := `lean }
 
 namespace Policies
 
@@ -69,24 +51,17 @@ private def validate (policy : TranslationPolicy) : Except Diagnostic Translatio
     throw (fail "Policy review criterion and reviewer must be nonempty")
   return { policy with nodeKinds := canonical policy.nodeKinds }
 
-def parseOption (config : Option String) : Except Diagnostic (Option (Array TranslationPolicy)) :=
-  config.mapM fun json =>
-    ((Json.parse json).bind fromJson?).mapError fun message =>
-      issue DiagnosticCode.invalidTranslationPolicy "verso.blueprint.policies" message
-
-/-- Resolve option authority and imported declarations together. The returned
-project, if any, identifies the effective fallback for the warning. -/
-def effective (option : Option (Array TranslationPolicy)) (imported : Array TranslationPolicy)
-    (projects : Array Name) : Except Diagnostic (Array TranslationPolicy × Option Name) := do
-  let explicit ← (imported ++ option.getD #[]).mapM validate
-  if option.isSome || !explicit.isEmpty then return (canonical explicit, none)
-  match canonical (projects.filter (! ·.isAnonymous)) with
-  | #[] => return (#[], none)
-  | #[project] => return (#[{
-      kind := .formalization, sourceOrigin := project, sourceFormat := `verso
-      targetOrigin := project, targetFormat := `lean }], some project)
-  | projects => throw (issue DiagnosticCode.invalidTranslationPolicy projects
-      "Multiple configured projects require an explicit translation policy")
+/-- Combine all authored rules with the standard rule for the selected project.
+Pass no candidates when the standard rule is disabled or replaying explicit rules.
+Normalize every rule before deduplication, including the standard rule. -/
+def effective (rules : Array TranslationPolicy) (standardProjects : Array Name := #[]) :
+    Except Diagnostic (Array TranslationPolicy) := do
+  let selected ← match canonical (standardProjects.filter (! ·.isAnonymous)) with
+    | #[] => pure rules
+    | #[project] => pure (rules.push (.standard project))
+    | projects => throw (issue DiagnosticCode.invalidTranslationPolicy projects
+        "Multiple Blueprint projects. Set verso.blueprint.project or disable verso.blueprint.standardPolicy.")
+  return canonical (← selected.mapM validate)
 
 def Obligation.key (obligation : Obligation) : TranslationKey := .policy obligation
 

@@ -79,11 +79,10 @@ non-`<Lib>.Blueprint` root module can add an optional **site module**
 (`<Lib>/Site.lean` importing `VersoBlueprint.Site` and exporting
 `def <Lib>.site : Informal.SiteBuild`).
 
-Set your package's logical project name and formalization policy once in
-`lakefile.lean`'s `leanOptions` (`weak.verso.blueprint.project` and
-`weak.verso.blueprint.policies`), as shown in
-[project_template/lakefile.lean](./project_template/lakefile.lean). See
-[Getting Started](doc/GETTING_STARTED.md) for the full walkthrough.
+Set `weak.verso.blueprint.project` once in your package's `leanOptions`.
+The standard rule requests Lean counterparts for your project's Verso statements.
+See the [template Lakefile](./project_template/lakefile.lean) and
+[Getting Started](doc/GETTING_STARTED.md) for a walkthrough.
 
 ## Core Capabilities at a Glance
 

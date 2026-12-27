@@ -498,7 +498,7 @@ def assess (facts : Facts) (policies : Array TranslationPolicy) : Except (Array 
 /-- Evaluate one inventory with authored and explicitly supplied policies.
 The implicit project default belongs to the environment entry point. -/
 def evaluate (facts : Facts) (extra : Array TranslationPolicy := #[]) : Except (Array Diagnostic) Snapshot := do
-  let (selected, _) ← (Policies.effective (some extra) (facts.authored.flatMap (·.authored.policies)) #[]).mapError (#[·])
+  let selected ← (Policies.effective (facts.authored.flatMap (·.authored.policies) ++ extra)).mapError (#[·])
   assess facts selected
 
 end Informal.Realizations.Elaboration

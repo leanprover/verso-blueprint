@@ -60,13 +60,13 @@ open Lean Elab Command Term Informal Realizations Validation
 open Verso Verso.Genre.Manual
 
 -- Imported PkgA registrations contain two logical project names. Neither
--- may seed implicit policy in a fresh PkgB module.
+-- may seed standard policy in a fresh PkgB module.
 run_cmd liftTermElabM do
   let env ← getEnv
   let state := Environment.informalExt.getState env
   unless !state.projectsByModule.isEmpty && (state.rootProjects env).isEmpty do
-    throwError "Foreign registration projects leaked into implicit policy selection"
-  let .ok snapshot ← Assessment.run | throwError "Imported projects made implicit policy ambiguous"
+    throwError "Foreign registration projects leaked into standard policy selection"
+  let .ok snapshot ← Assessment.run | throwError "Imported projects made standard policy ambiguous"
   if snapshot.completionItems.any (·.policy.isSome) then
     throwError "A foreign project generated root policies"
 
@@ -87,7 +87,7 @@ run_cmd liftTermElabM do
     setEnv before
 
 set_option verso.blueprint.project "PkgB"
-set_option verso.blueprint.policies "[]"
+set_option verso.blueprint.standardPolicy false
 
 @[blueprint "edition" (docstring := false)]
 theorem editionB : True := trivial

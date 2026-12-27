@@ -87,11 +87,11 @@ def check_parity_and_extensions(proj: Path) -> None:
         "[leanOptions]\n"
         'experimental.module = true\n'
         'weak.verso.blueprint.project = "PkgFallback"\n'
-        'weak.verso.blueprint.policies = "[]"\n'
+        'weak.verso.blueprint.standardPolicy = false\n'
         '[[lean_lib]]\nname = "ParityLib"\n'
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "LibOverride"\n'
-        'weak.verso.blueprint.policies = "[{\\"kind\\":\\"formalization\\",\\"sourceOrigin\\":\\"LibOverride\\",\\"sourceFormat\\":\\"verso\\",\\"targetOrigin\\":\\"LibOverride\\",\\"targetFormat\\":\\"lean\\"}]"\n',
+        'weak.verso.blueprint.standardPolicy = true\n',
     )
     (proj / "ParityLib").mkdir()
     (proj / "ParityLib/Extension.lean").write_text(
@@ -196,11 +196,14 @@ def check_parity_and_extensions(proj: Path) -> None:
     if '<span class="parity-custom-ext">custom extension body</span>' not in index_html:
         raise SystemExit("Case 1 custom Verso extension missing from default-site HTML")
 
-    manifest_text = (proj / "out-default/html-multi/-verso-data/blueprint-manifest.json").read_text(
-        encoding="utf-8"
-    )
-    if '"LibOverride"' not in manifest_text or '"PkgFallback"' in manifest_text:
-        raise SystemExit(f"Case 1 library leanOptions did not override package leanOptions: {manifest_text[:500]}")
+    # Origin alone comes from the chapter. Check that the library's enabled
+    # standard rule also reached capture, overriding the package's false.
+    manifest = json.loads(default_files["html-multi/-verso-data/blueprint-manifest.json"])
+    policies = [row["spec"]["policy"]["obligation"] for row in manifest["frontier"]["relations"]
+                if "policy" in row["spec"]]
+    if not policies or any(o["source"]["origin"] != "LibOverride" or o["target"]["origin"] != "LibOverride"
+                           for o in policies):
+        raise SystemExit(f"Case 1 expected library policy and project overrides: {policies!r}")
 
 
 def check_broken_site_never_falls_back(proj: Path) -> None:
@@ -210,7 +213,7 @@ def check_broken_site_never_falls_back(proj: Path) -> None:
         '[[lean_lib]]\nname = "BrokenLib"\n'
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "BrokenProj"\n'
-        'weak.verso.blueprint.policies = "[]"\n',
+        'weak.verso.blueprint.standardPolicy = false\n',
     )
     (proj / "BrokenLib").mkdir()
     (proj / "BrokenLib/Blueprint.lean").write_text(
@@ -255,7 +258,7 @@ def check_legacy_and_harmless_preview_manifest(proj: Path) -> None:
         '[[lean_lib]]\nname = "LegacyLib"\n'
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "LegacyProj"\n'
-        'weak.verso.blueprint.policies = "[]"\n'
+        'weak.verso.blueprint.standardPolicy = false\n'
         '[[lean_exe]]\nname = "nested-old-gen"\nsrcDir = "exe"\nroot = "LegacyMain"\n'
         '[[lean_exe]]\nname = "root-old-gen"\nroot = "Main"\n',
     )
@@ -299,7 +302,7 @@ def check_legacy_and_harmless_preview_manifest(proj: Path) -> None:
         '[[lean_lib]]\nname = "LegacyLib"\n'
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "LegacyProj"\n'
-        'weak.verso.blueprint.policies = "[]"\n',
+        'weak.verso.blueprint.standardPolicy = false\n',
     )
     (proj / "InspectManifest.lean").write_text(
         "import VersoBlueprint.PreviewManifest\n"
@@ -328,7 +331,7 @@ def check_legacy_and_harmless_preview_manifest(proj: Path) -> None:
         '[[lean_lib]]\nname = "Manual"\nroots = ["Book"]\n'
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "LegacyPrefixProj"\n'
-        'weak.verso.blueprint.policies = "[]"\n',
+        'weak.verso.blueprint.standardPolicy = false\n',
     )
     (proj / "Book").mkdir()
     (proj / "Book/Blueprint.lean").write_text(
@@ -360,11 +363,11 @@ def check_multi_library_and_owners(proj: Path) -> None:
         '[[lean_lib]]\nname = "LibCustom"\n'
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "MixedCustom"\n'
-        'weak.verso.blueprint.policies = "[]"\n'
+        'weak.verso.blueprint.standardPolicy = false\n'
         '[[lean_lib]]\nname = "LibDefault"\n'
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "MixedDefault"\n'
-        'weak.verso.blueprint.policies = "[]"\n',
+        'weak.verso.blueprint.standardPolicy = false\n',
     )
     (proj / "LibCustom").mkdir()
     (proj / "LibCustom/Blueprint.lean").write_text(
@@ -457,7 +460,7 @@ def check_exact_roots(proj: Path) -> None:
         'roots = ["ExplicitDef.Chapter", "ExplicitDef.Blueprint"]\n'
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "ExplicitDefault"\n'
-        'weak.verso.blueprint.policies = "[]"\n',
+        'weak.verso.blueprint.standardPolicy = false\n',
     )
     (proj / "ExplicitDef").mkdir()
     (proj / "ExplicitDef/Chapter.lean").write_text(
@@ -531,12 +534,12 @@ def check_exact_roots(proj: Path) -> None:
 
 def check_default_diagnostics_and_rollback(proj: Path) -> None:
     """Case 5: synthetic capture failure reports doc file+line, preserves chapter spans & previous site."""
-    good_lakefile = (
+    write_lakefile(
+        proj,
         '[[lean_lib]]\nname = "DiagLib"\n'
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "DiagProject"\n'
     )
-    write_lakefile(proj, good_lakefile)
     (proj / "DiagLib").mkdir()
     (proj / "DiagLib/Chapter.lean").write_text(
         f"-- fixture: {proj.name}\n"
@@ -553,46 +556,52 @@ def check_default_diagnostics_and_rollback(proj: Path) -> None:
     # Multi-block book where the final block sits far down the file; default-mode
     # synthetic diagnostics must still report `DiagLib/Blueprint.lean:1:0`
     # (never the last block or the generated wrapper).
-    (proj / "DiagLib/Blueprint.lean").write_text(
-        "-- line 1\n"
-        "-- line 2\n"
+    book = proj / "DiagLib/Blueprint.lean"
+    imports = (
         "import Verso\n"
         "import VersoManual\n"
         "import VersoBlueprint\n"
+        "import VersoBlueprint.Realizations.Authoring\n"
         "import DiagLib.Chapter\n"
-        "open Verso.Genre Manual Informal\n"
+        "open Verso.Genre Manual Informal Informal.Realizations\n"
+    )
+    document = (
         '#doc (Manual) "Diag Book" =>\n\n'
         "Intro paragraph.\n\n"
         "{include 0 DiagLib.Chapter}\n\n"
         "# Trailing Section\n\n"
-        "Trailing paragraph far from line 1.\n",
-        encoding="utf-8",
+        "Trailing paragraph far from line 1.\n"
     )
+    book.write_text(imports + document, encoding="utf-8")
 
     r_ok = run_vbp(proj, "build", "--output", "out-diag")
     ok_out = r_ok.stdout + r_ok.stderr
     if (
         r_ok.returncode != 0
-        or "DiagLib/Blueprint.lean:1:0:" not in ok_out
-        or "Blueprint selected the implicit Verso-to-Lean policy for 'DiagProject'" not in ok_out
-        or "DiagLib/Chapter.lean" not in ok_out
+        or "DiagLib/Chapter.lean:7:" not in ok_out
+        or "MissingDefaultChapterDecl" not in ok_out
         or "VbpBuildWrapper.lean" in ok_out
     ):
         raise SystemExit(
-            f"Case 5a default build warnings/locations wrong (expected Blueprint.lean:1:0 and Chapter.lean): {r_ok!r}"
+            f"Case 5a expected the chapter diagnostic at its original source: {r_ok!r}"
         )
 
     before_snap = snapshot_tree(proj / "out-diag")
 
-    # Introduce a synthetic capture failure via invalid library policies option.
-    write_lakefile(
-        proj,
-        good_lakefile + 'weak.verso.blueprint.policies = "not-valid-json"\n',
+    # This rule elaborates, then fails during capture. An invalid Lake
+    # setting would fail before the document's location is available.
+    invalid_rule = (
+        "run_cmd Lean.Elab.Command.liftCoreM do\n"
+        "  Authoring.configureProject `DiagProject\n"
+        "  let rule := TranslationPolicy.standard `DiagProject\n"
+        "  Authoring.stage `invalid { policies := #[{ rule with targetFormat := `rocq }] }\n"
     )
+    book.write_text(imports + invalid_rule + document, encoding="utf-8")
     r_fail = run_vbp(proj, "build", "--output", "out-diag")
     fail_out = r_fail.stdout + r_fail.stderr
     if (
-        r_fail.returncode == 0
+        r_fail.returncode != 1
+        or "Unsupported policy direction" not in fail_out
         or "DiagLib/Blueprint.lean:1:0:" not in fail_out
         or "VbpBuildWrapper.lean" in fail_out
     ):

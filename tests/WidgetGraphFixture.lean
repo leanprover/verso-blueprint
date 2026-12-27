@@ -9,7 +9,7 @@ import VersoBlueprint.PreviewBody
 open Lean Informal Informal.Widget Verso Verso.Genre.Manual
 
 set_option verso.blueprint.project "VersoBlueprintTests"
-set_option verso.blueprint.policies "[]"
+set_option verso.blueprint.standardPolicy false
 
 #docs (Genre.Manual) facetDoc "Typed previews" :=
 :::::::

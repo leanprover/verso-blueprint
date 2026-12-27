@@ -618,6 +618,11 @@ capture while preserving all imports, dynamic libraries, and plugins.
 private def prepareSiteCommand
     (target : SiteTarget) (opts : BuildOptions) (wrapperFile : FilePath) :
     IO (IO.Process.SpawnArgs × Option FilePath) := do
+  -- Lean discards unknown weak options. An old "[]" must not silently enable requests.
+  let options := target.mod.leanOptions
+  if options.values.contains `weak.verso.blueprint.policies || options.values.contains `verso.blueprint.policies then
+    throw <| IO.userError
+      "Remove verso.blueprint.policies from the Lakefile. The standard rule is on by default. For [] set weak.verso.blueprint.standardPolicy to false. Import custom rules from Lean."
   let args := siteBuildArgs opts.output opts.verbose ++ pdfGeneratorArgs opts
   let args ← match opts.rosettaBundle? with
     | some bundle => do
@@ -648,7 +653,7 @@ private def prepareSiteCommand
   | some setupFile =>
       try
         let setup ← Lean.ModuleSetup.load setupFile
-        let updated := { setup with options := target.mod.leanOptions }
+        let updated := { setup with options }
         IO.FS.writeFile setupFile (toJson updated).compress
         return (spawnArgs, some setupFile)
       catch err =>

@@ -710,6 +710,43 @@ pass its own native check and still fail this requirement. Removing the
 attachment leaves the request pending again. A misspelled attachment, an
 unknown node or multiple competing proof declarations is an error.
 
+## Translation policies
+
+The standard rule requests Lean counterparts for Verso statements of theorems,
+lemmas, propositions, corollaries and definitions in the selected project.
+For a theorem, it also requests proof coverage even without a Verso proof.
+Imported and locally authored rules always apply. Matching requests share one
+obligation, and each distinct reviewer still has a separate review.
+
+For example, to request formalization and review only for theorems, set
+``⟨`weak.verso.blueprint.standardPolicy, false⟩`` in the package's `leanOptions`
+and put this rule in `MyProject/Policy.lean`.
+
+```lean
+module
+
+public meta import VersoBlueprint.Realizations.Authoring
+open Informal.Realizations
+
+run_cmd Lean.Elab.Command.liftCoreM do
+  Authoring.configureProject `MyProject
+  let rule := TranslationPolicy.standard `MyProject
+  Authoring.stage `theorems { policies := #[{
+    rule with nodeKinds := #[.theorem], requireReview := some (`faithful, `Alice) }] }
+```
+
+Import `MyProject.Policy` in each chapter that needs it. Importing it only in
+the book leaves separately compiled chapter previews without the rule. Keep
+the switch on to add this review while retaining the other standard requests.
+For translation across logical projects, set `targetOrigin` on the rule to
+the target realization's origin. Lake package names alone do not determine it.
+
+`Authoring.configureProject` takes precedence over `verso.blueprint.project`
+in that module. Without either, assessment uses the single project found in
+the root package's registrations. If none is found, only authored rules apply. With
+several, select one explicitly or disable `verso.blueprint.standardPolicy`,
+even when rules are imported. Use `policyOptOuts` for individual nodes.
+
 ## Captured Assessments and Queries
 
 When a site builds, Blueprint captures ordinary Lean registrations, authored proof requests, and configured policies into one admitted snapshot. See [CLI Query Reference](../reference/cli-query.md) for `lake exe vbp query` workflows and [Completeness and Realizations API](../reference/completeness-and-realizations.md) for the Lean capture and completion contracts.
