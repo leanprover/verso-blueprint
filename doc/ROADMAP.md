@@ -91,7 +91,7 @@ Open work:
   and measure handle and Wasm memory retention across repeated mounts and
   chunk evictions.
 - [ ] **Unified `DomScope` RAII lifetime owner and next VIR pin adoption**
-  (follow-up to `#714`, `#721`–`#726`): adopt `lean-vir` `#406`, `#407`
+  (follow-up to `#714`, `#721`–`#726`, `#732`): adopt `lean-vir` `#406`, `#407`
   (`UPC-0046`, usable with today's lifetime guard or inside `DomScope`),
   `#408`, `#410`, and `#411` (`10de3ab0`); make `DomScope` own an `AbortSignal`
   from creation with `on`, `onSettled`, `signal.delay?`, `child`, and
@@ -99,19 +99,17 @@ Open work:
   open listeners (and separating inline/relation teardown so an inline error
   cannot skip relation cleanup). Give each surface, relation panel opening,
   and template root a child scope to remove the five hand-managed hide timers
-  and fix the pre-existing graph-variant hover-timer leak, reused-graph
-  remount stale controller, and module-global hydrator leak across explicit
-  page disposal/remount.
-- [ ] **Self-describing store outcomes and public VIR dismiss stack**
-  (follow-up to `#724`–`#726`): track self-describing manifest/HTML-cache
-  outcomes in [#731](https://github.com/leanprover/verso-blueprint/pull/731)
-  (using the existing promise contract — entry, `null` for missing, or
-  rejection on failure — to remove `readManifestStatus`,
-  `readHtmlCacheStatus`, and string-literal `"ready"` / `"error"` checks in
-  `TypedPopup.lean`); once [`UPC-0047`](./roadmap/cards/UPC-0047-vir-public-dismiss-layer/README.md)
-  lands in `lean-vir`, move Escape and outside-press dismissal onto VIR's
-  shared dismiss stack and remove `isDismissEscape` and the four `document`
-  `keydown` listeners.
+  (complementing the immediate lifetime fixes in
+  [#732](https://github.com/leanprover/verso-blueprint/pull/732) for graph
+  hover timers, context-scoped hydration, and retired-graph remount).
+- [ ] **Public VIR dismiss stack**
+  (follow-up to `#724`–`#726`; self-describing store outcomes landed in
+  [#731](https://github.com/leanprover/verso-blueprint/pull/731)): now that
+  [`UPC-0047`](./roadmap/cards/UPC-0047-vir-public-dismiss-layer/README.md)
+  has landed in `lean-vir` (`#413`, `Vir.UI.addDismissLayer`), move Escape and
+  outside-press dismissal onto VIR's shared dismiss stack and remove
+  `isDismissEscape` and the four `document` `keydown` listeners when bumping
+  the `lean-vir` pin.
 - [ ] **Post-`#726` VIR page-UI hygiene:** extract a pure `Lru` value from
   `PageUi/Chunks.lean` for native `#guard` tests; remove redundant
   `ChunkLocator.revision` (already embedded in `chunkName`); split
