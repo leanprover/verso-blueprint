@@ -145,20 +145,11 @@ file layout. The starter modules illustrate the core authoring patterns:
   summary show an in-progress state.
 - [Blueprint.lean](../project_template/ProjectTemplate/Blueprint.lean): top-level
   document combining `{include}`, `{includeBlueprintModule}`,
-  `{blueprint_graph}`, and `{blueprint_summary}`. Every file in
-  `ProjectTemplate/` uses Lean's `module` system — no `Site.lean` or top-level
-  non-module `*Main.lean` is needed. When you run `lake exe vbp build`, `vbp`
-  discovers `ProjectTemplate.Blueprint` automatically and generates a disposable
-  non-module wrapper in `/tmp` that imports `VersoBlueprint.Site` and
-  `ProjectTemplate.Blueprint`, then runs `#blueprint_build` with
-  `Informal.buildSite`, so whole-project Blueprint capture receives transitive
-  `.olean.private` and `.olean.server` artifacts (proof/definition bodies,
-  declaration source ranges, and compiled docstrings) while rendering executes
-  outside term elaboration. Add an optional `<Lib>/Site.lean` only if you want
-  custom layout, assets, or post-render hooks (see
-  [The Site Module](guides/build-and-options.md#the-site-module)).
-  `captureRenderModel` and `#blueprint_build` raise an error if invoked from
-  inside a `module` file.
+  `{blueprint_graph}`, and `{blueprint_summary}`. Run `lake exe vbp build` to build
+  this document directly. The template needs neither a generator executable
+  nor a `Site.lean` file. Add [a custom site](guides/build-and-options.md#the-site-module)
+  for layout changes, extra assets or post-render hooks.
+  All chapters use Lean's `module` system.
   Inline Lean code blocks inside `module` chapters are elaborated in public
   scope so documented declarations keep their written names and stay visible to
   importing modules (definitions remain non-exposed unless marked `@[expose]`,

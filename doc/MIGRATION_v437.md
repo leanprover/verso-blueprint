@@ -140,9 +140,10 @@ and top-level `*Main.lean` generator discovery have been replaced by
      calls with `Informal.buildSite` (imported from `VersoBlueprint.Site`) and
      pass `capture : Informal.BlueprintCapture` as the required first argument
      (replacing the former `(model := ...)` keyword argument).
-   - If a `<Lib>/Site.lean` file exists, `vbp` selects it and never falls back
-     to `<Lib>/Blueprint.lean` (a missing or mistyped `<Lib>.site` is an error
-     so custom configuration is never silently dropped).
+   - If Lake lists individual module roots, include `<Lib>.Site` in its owning
+     library. It can be a different library from the one that owns the document.
+     A sibling `Site.lean` outside the declared roots or a missing or mistyped
+     `<Lib>.site` is an error. The build never silently falls back to the default.
 3. Remove the old `*Main.lean` file (and any generator-only `lean_exe` entry).
    Projects with multiple `<Lib>.Site` modules (or multiple default
    `<Lib>.Blueprint` libraries) select one via `lake exe vbp build --site <Lib>`

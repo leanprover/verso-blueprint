@@ -162,8 +162,9 @@ rendered targets or preview candidates. Preview titles use document numbers
 only for traversed nodes; source-only entries retain their labels.
 `Nodes.allEntries` includes every
 captured node, while `Nodes.entries` includes only traversed occurrences for
-numbering and relation indexes. Multi-site packages expose separate `<Lib>/Site.lean`
-modules and select one with `lake exe vbp build --site <Lib>` (or `<Module>:<decl>`).
+numbering and relation indexes. In a multi-site package, `lake exe vbp build
+--site <Lib>` selects the custom `<Lib>.Site` or the default `<Lib>.Blueprint`.
+Use `--site <Module>:<decl>` to name a specific custom entry point.
 `Nodes.capturedData?` resolves captured metadata even without an occurrence;
 `Nodes.renderedData?` requires a traversed occurrence and target. `Nodes.display?`
 and `BlockData.display` produce a transient `NodeDisplay` with an optional document

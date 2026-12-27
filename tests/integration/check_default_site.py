@@ -62,28 +62,32 @@ def normalize_build_stamp(rel_path: str, raw: bytes) -> bytes:
     return raw
 
 
-def write_lakefile(project_dir: Path, body: str) -> None:
-    (project_dir / "lean-toolchain").write_text(LEAN_TOOLCHAIN, encoding="utf-8")
-    (project_dir / "lakefile.toml").write_text(
-        body.replace("__PACKAGES_DIR__", json.dumps(str(PACKAGE_ROOT / ".lake" / "packages"), ensure_ascii=False))
-        .replace("__VBP_PATH__", json.dumps(str(PACKAGE_ROOT), ensure_ascii=False)),
+def write_lakefile(project: Path, body: str) -> None:
+    (project / "lakefile.toml").write_text(
+        'name = "SiteDiscovery"\n'
+        f'packagesDir = {json.dumps(str(PACKAGE_ROOT / ".lake" / "packages"), ensure_ascii=False)}\n'
+        '[[require]]\nname = "VersoBlueprint"\n'
+        f'path = {json.dumps(str(PACKAGE_ROOT), ensure_ascii=False)}\n'
+        + body,
         encoding="utf-8",
     )
 
 
-def check_parity_and_extensions(root: Path) -> None:
+def discover(project: Path) -> dict:
+    result = run_vbp(project, "discover", timeout=90)
+    if result.returncode != 0:
+        raise SystemExit(f"discover failed: {result!r}")
+    return json.loads(result.stdout)
+
+
+def check_parity_and_extensions(proj: Path) -> None:
     """Case 1: deterministic parity with/without Site.lean, custom extension, library options."""
-    proj = root / "parity-proj"
-    proj.mkdir()
     write_lakefile(
         proj,
-        'name = "ParityProj"\n'
-        "packagesDir = __PACKAGES_DIR__\n"
         "[leanOptions]\n"
         'experimental.module = true\n'
         'weak.verso.blueprint.project = "PkgFallback"\n'
         'weak.verso.blueprint.policies = "[]"\n'
-        '[[require]]\nname = "VersoBlueprint"\npath = __VBP_PATH__\n'
         '[[lean_lib]]\nname = "ParityLib"\n'
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "LibOverride"\n'
@@ -143,10 +147,7 @@ def check_parity_and_extensions(root: Path) -> None:
 
     site_file.unlink()
 
-    r_disc = run_vbp(proj, "discover", timeout=90)
-    if r_disc.returncode != 0:
-        raise SystemExit(f"Case 1 default discover failed: {r_disc!r}")
-    disc = json.loads(r_disc.stdout)
+    disc = discover(proj)
     if (
         disc.get("siteModule") != "ParityLib.Blueprint"
         or disc.get("siteDecl") is not None
@@ -202,15 +203,10 @@ def check_parity_and_extensions(root: Path) -> None:
         raise SystemExit(f"Case 1 library leanOptions did not override package leanOptions: {manifest_text[:500]}")
 
 
-def check_broken_site_never_falls_back(root: Path) -> None:
+def check_broken_site_never_falls_back(proj: Path) -> None:
     """Case 2: P/Site.lean without a valid P.site is an error, never falls through to P.Blueprint."""
-    proj = root / "broken-site-proj"
-    proj.mkdir()
     write_lakefile(
         proj,
-        'name = "BrokenSiteProj"\n'
-        "packagesDir = __PACKAGES_DIR__\n"
-        '[[require]]\nname = "VersoBlueprint"\npath = __VBP_PATH__\n'
         '[[lean_lib]]\nname = "BrokenLib"\n'
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "BrokenProj"\n'
@@ -227,8 +223,7 @@ def check_broken_site_never_falls_back(root: Path) -> None:
     site_file = proj / "BrokenLib/Site.lean"
     site_file.write_text("def BrokenLib.siteConfig : Nat := 1\n", encoding="utf-8")
 
-    r_disc = run_vbp(proj, "discover", timeout=90)
-    disc = json.loads(r_disc.stdout)
+    disc = discover(proj)
     if disc.get("siteModule") != "BrokenLib.Site" or disc.get("siteDecl") != "BrokenLib.site":
         raise SystemExit(f"Case 2 discover fell through instead of selecting BrokenLib.Site: {disc!r}")
 
@@ -253,15 +248,10 @@ def check_broken_site_never_falls_back(root: Path) -> None:
         raise SystemExit(f"Case 2 mistyped P.site did not fail cleanly: {r_wrong!r}")
 
 
-def check_legacy_and_harmless_preview_manifest(root: Path) -> None:
+def check_legacy_and_harmless_preview_manifest(proj: Path) -> None:
     """Case 3: nested legacy lean_exe blocks default, dedups files, and --site P overrides harmless script."""
-    proj = root / "legacy-proj"
-    proj.mkdir()
     write_lakefile(
         proj,
-        'name = "LegacyProj"\n'
-        "packagesDir = __PACKAGES_DIR__\n"
-        '[[require]]\nname = "VersoBlueprint"\npath = __VBP_PATH__\n'
         '[[lean_lib]]\nname = "LegacyLib"\n'
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "LegacyProj"\n'
@@ -306,9 +296,6 @@ def check_legacy_and_harmless_preview_manifest(root: Path) -> None:
     (proj / "Main.lean").unlink()
     write_lakefile(
         proj,
-        'name = "LegacyProj"\n'
-        "packagesDir = __PACKAGES_DIR__\n"
-        '[[require]]\nname = "VersoBlueprint"\npath = __VBP_PATH__\n'
         '[[lean_lib]]\nname = "LegacyLib"\n'
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "LegacyProj"\n'
@@ -336,32 +323,22 @@ def check_legacy_and_harmless_preview_manifest(root: Path) -> None:
     # Distinct library name vs root prefix (`lean_lib Manual`, `roots = ["Book"]`,
     # `Book/Blueprint.lean`): the legacy hint must suggest `--site Book` (not
     # `--site Manual`), and that suggested command must succeed.
-    prefixed = root / "legacy-root-prefix-proj"
-    prefixed.mkdir()
     write_lakefile(
-        prefixed,
-        'name = "LegacyPrefixProj"\n'
-        "packagesDir = __PACKAGES_DIR__\n"
-        '[[require]]\nname = "VersoBlueprint"\npath = __VBP_PATH__\n'
+        proj,
         '[[lean_lib]]\nname = "Manual"\nroots = ["Book"]\n'
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "LegacyPrefixProj"\n'
         'weak.verso.blueprint.policies = "[]"\n',
     )
-    (prefixed / "Book").mkdir()
-    (prefixed / "Book/Blueprint.lean").write_text(
+    (proj / "Book").mkdir()
+    (proj / "Book/Blueprint.lean").write_text(
         "import Verso\nimport VersoManual\nimport VersoBlueprint\n"
         "open Verso.Genre Manual Informal\n"
         '#doc (Manual) "Root Prefix Book" =>\n'
         ':::theorem "book.thm"\nBody.\n:::\n',
         encoding="utf-8",
     )
-    (prefixed / "InspectManifest.lean").write_text(
-        "import VersoBlueprint.PreviewManifest\n"
-        "#eval IO.println Informal.PreviewManifest.schemaString\n",
-        encoding="utf-8",
-    )
-    r_pref_blocked = run_vbp(prefixed, "build", "--output", "out-pref-blocked", timeout=90)
+    r_pref_blocked = run_vbp(proj, "build", "--output", "out-pref-blocked", timeout=90)
     pref_out = r_pref_blocked.stdout + r_pref_blocked.stderr
     if (
         r_pref_blocked.returncode == 0
@@ -369,21 +346,17 @@ def check_legacy_and_harmless_preview_manifest(root: Path) -> None:
         or "--site Manual" in pref_out
     ):
         raise SystemExit(f"Case 3b legacy hint used library name instead of root prefix Book: {r_pref_blocked!r}")
-    r_pref_ok = run_vbp(prefixed, "build", "--site", "Book", "--output", "out-pref-ok")
-    if r_pref_ok.returncode != 0 or not (prefixed / "out-pref-ok/html-multi/index.html").is_file():
+    r_pref_ok = run_vbp(proj, "build", "--site", "Book", "--output", "out-pref-ok")
+    (proj / "InspectManifest.lean").unlink()
+    if r_pref_ok.returncode != 0 or not (proj / "out-pref-ok/html-multi/index.html").is_file():
         raise SystemExit(f"Case 3b suggested --site Book failed: {r_pref_ok!r}")
 
 
-def check_multi_library_and_owners(root: Path) -> None:
+def check_multi_library_and_owners(proj: Path) -> None:
     """Case 4: custom wins over default, two defaults fail, conflicting owners fail, explicit roots work."""
     # 4a. One custom site + one default library: custom wins automatically; --site selects default.
-    mixed = root / "mixed-proj"
-    mixed.mkdir()
     write_lakefile(
-        mixed,
-        'name = "MixedProj"\n'
-        "packagesDir = __PACKAGES_DIR__\n"
-        '[[require]]\nname = "VersoBlueprint"\npath = __VBP_PATH__\n'
+        proj,
         '[[lean_lib]]\nname = "LibCustom"\n'
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "MixedCustom"\n'
@@ -393,22 +366,22 @@ def check_multi_library_and_owners(root: Path) -> None:
         'weak.verso.blueprint.project = "MixedDefault"\n'
         'weak.verso.blueprint.policies = "[]"\n',
     )
-    (mixed / "LibCustom").mkdir()
-    (mixed / "LibCustom/Blueprint.lean").write_text(
+    (proj / "LibCustom").mkdir()
+    (proj / "LibCustom/Blueprint.lean").write_text(
         "import Verso\nimport VersoManual\nimport VersoBlueprint\n"
         "open Verso.Genre Manual Informal\n"
         '#doc (Manual) "Custom Book" =>\n'
         "CUSTOM-BOOK-MARKER\n",
         encoding="utf-8",
     )
-    (mixed / "LibCustom/Site.lean").write_text(
+    (proj / "LibCustom/Site.lean").write_text(
         "import VersoBlueprint.Site\nimport LibCustom.Blueprint\n"
         "def LibCustom.site : Informal.SiteBuild := fun capture args =>\n"
         "  Informal.buildSite capture (%doc LibCustom.Blueprint) args\n",
         encoding="utf-8",
     )
-    (mixed / "LibDefault").mkdir()
-    (mixed / "LibDefault/Blueprint.lean").write_text(
+    (proj / "LibDefault").mkdir()
+    (proj / "LibDefault/Blueprint.lean").write_text(
         "import Verso\nimport VersoManual\nimport VersoBlueprint\n"
         "open Verso.Genre Manual Informal\n"
         '#doc (Manual) "Default Book" =>\n'
@@ -416,26 +389,31 @@ def check_multi_library_and_owners(root: Path) -> None:
         encoding="utf-8",
     )
 
-    r_disc = run_vbp(mixed, "discover", timeout=90)
-    disc = json.loads(r_disc.stdout)
+    disc = discover(proj)
     if disc.get("siteModule") != "LibCustom.Site" or disc.get("siteDecl") != "LibCustom.site":
         raise SystemExit(f"Case 4a custom site did not win over default: {disc!r}")
 
-    r_auto = run_vbp(mixed, "build", "--output", "out-auto")
+    unknown = run_vbp(proj, "build", "--site", "Unknown")
+    if unknown.returncode != 1 or any(
+        name not in unknown.stderr for name in ("LibCustom.Site", "LibDefault.Blueprint")
+    ):
+        raise SystemExit(f"Unknown selector should list custom and default sites: {unknown!r}")
+
+    r_auto = run_vbp(proj, "build", "--output", "out-auto")
     if r_auto.returncode != 0 or "CUSTOM-BOOK-MARKER" not in (
-        mixed / "out-auto/html-multi/index.html"
+        proj / "out-auto/html-multi/index.html"
     ).read_text(encoding="utf-8"):
         raise SystemExit(f"Case 4a automatic build did not render LibCustom: {r_auto!r}")
 
-    r_sel = run_vbp(mixed, "build", "--site", "LibDefault", "--output", "out-default")
+    r_sel = run_vbp(proj, "build", "--site", "LibDefault", "--output", "out-selected")
     if r_sel.returncode != 0 or "DEFAULT-BOOK-MARKER" not in (
-        mixed / "out-default/html-multi/index.html"
+        proj / "out-selected/html-multi/index.html"
     ).read_text(encoding="utf-8"):
         raise SystemExit(f"Case 4a explicit --site LibDefault failed: {r_sel!r}")
 
     # 4b. Remove custom site -> two defaults -> automatic fails listing both, --site LibDefault works.
-    (mixed / "LibCustom/Site.lean").unlink()
-    r_two = run_vbp(mixed, "build", "--output", "out-two", timeout=90)
+    (proj / "LibCustom/Site.lean").unlink()
+    r_two = run_vbp(proj, "build", "--output", "out-two", timeout=90)
     two_out = r_two.stdout + r_two.stderr
     if (
         r_two.returncode == 0
@@ -445,89 +423,106 @@ def check_multi_library_and_owners(root: Path) -> None:
     ):
         raise SystemExit(f"Case 4b two defaults did not report ambiguity: {r_two!r}")
 
-    r_two_sel = run_vbp(mixed, "build", "--site", "LibCustom", "--output", "out-two-custom")
+    r_two_sel = run_vbp(proj, "build", "--site", "LibCustom", "--output", "out-two-custom")
     if r_two_sel.returncode != 0 or "CUSTOM-BOOK-MARKER" not in (
-        mixed / "out-two-custom/html-multi/index.html"
+        proj / "out-two-custom/html-multi/index.html"
     ).read_text(encoding="utf-8"):
         raise SystemExit(f"Case 4b explicit --site LibCustom failed: {r_two_sel!r}")
 
     # 4c. Conflicting owners for Shared.Blueprint.
-    conflict = root / "conflict-proj"
-    conflict.mkdir()
     write_lakefile(
-        conflict,
-        'name = "ConflictProj"\n'
-        "packagesDir = __PACKAGES_DIR__\n"
-        '[[require]]\nname = "VersoBlueprint"\npath = __VBP_PATH__\n'
+        proj,
         '[[lean_lib]]\nname = "OwnerOne"\nroots = ["Shared"]\n'
         '[[lean_lib]]\nname = "OwnerTwo"\nroots = ["Shared"]\n',
     )
-    (conflict / "Shared").mkdir()
-    (conflict / "Shared/Blueprint.lean").write_text(
+    (proj / "Shared").mkdir()
+    (proj / "Shared/Blueprint.lean").write_text(
         "import Verso\nimport VersoManual\nimport VersoBlueprint\n"
         '#doc (Manual) "Shared Book" =>\nBody.\n',
         encoding="utf-8",
     )
-    r_conf_auto = run_vbp(conflict, "build", "--output", "out-conf-auto", timeout=90)
+    r_conf_auto = run_vbp(proj, "build", "--output", "out-conf-auto", timeout=90)
     conf_auto_out = r_conf_auto.stdout + r_conf_auto.stderr
     if r_conf_auto.returncode == 0 or "OwnerOne" not in conf_auto_out or "OwnerTwo" not in conf_auto_out:
         raise SystemExit(f"Case 4c automatic conflicting owners did not fail: {r_conf_auto!r}")
 
-    r_conf_sel = run_vbp(conflict, "build", "--site", "Shared", "--output", "out-conf-sel", timeout=90)
+    r_conf_sel = run_vbp(proj, "build", "--site", "Shared", "--output", "out-conf-sel", timeout=90)
     conf_sel_out = r_conf_sel.stdout + r_conf_sel.stderr
     if r_conf_sel.returncode == 0 or "OwnerOne" not in conf_sel_out or "OwnerTwo" not in conf_sel_out:
         raise SystemExit(f"Case 4c explicit conflicting owners did not fail: {r_conf_sel!r}")
 
-    # 4d. Explicit module roots (`roots = ["ExplicitDef.Chapter", "ExplicitDef.Blueprint"]`).
-    explicit = root / "explicit-default-proj"
-    explicit.mkdir()
+
+def check_exact_roots(proj: Path) -> None:
+    """The document prefix need not be a library name. Hooks may belong to another library."""
     write_lakefile(
-        explicit,
-        'name = "ExplicitDefaultProj"\n'
-        "packagesDir = __PACKAGES_DIR__\n"
-        '[[require]]\nname = "VersoBlueprint"\npath = __VBP_PATH__\n'
-        '[[lean_lib]]\nname = "ExplicitDef"\n'
+        proj,
+        '[[lean_lib]]\nname = "Manual"\n'
         'roots = ["ExplicitDef.Chapter", "ExplicitDef.Blueprint"]\n'
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "ExplicitDefault"\n'
         'weak.verso.blueprint.policies = "[]"\n',
     )
-    (explicit / "ExplicitDef").mkdir()
-    (explicit / "ExplicitDef/Chapter.lean").write_text(
+    (proj / "ExplicitDef").mkdir()
+    (proj / "ExplicitDef/Chapter.lean").write_text(
         "import Verso\nimport VersoManual\nimport VersoBlueprint\n"
         "open Verso.Genre Manual Informal\n"
         '#doc (Manual) "Explicit Chapter" =>\n'
         ':::theorem "expdef.thm"\nExplicit default chapter.\n:::\n',
         encoding="utf-8",
     )
-    (explicit / "ExplicitDef/Blueprint.lean").write_text(
+    (proj / "ExplicitDef/Blueprint.lean").write_text(
         "import Verso\nimport VersoManual\nimport VersoBlueprint\nimport ExplicitDef.Chapter\n"
         "open Verso.Genre Manual Informal\n"
         '#doc (Manual) "Explicit Default Book" =>\n'
         "{include 0 ExplicitDef.Chapter}\n",
         encoding="utf-8",
     )
-    r_exp_disc = run_vbp(explicit, "discover", timeout=90)
-    exp_disc = json.loads(r_exp_disc.stdout)
+    exp_disc = discover(proj)
     if (
         exp_disc.get("siteModule") != "ExplicitDef.Blueprint"
         or exp_disc.get("siteDecl") is not None
         or exp_disc.get("discoveryErrors") != []
     ):
         raise SystemExit(f"Case 4d explicit-roots default discover failed: {exp_disc!r}")
-    r_exp_build = run_vbp(explicit, "build", "--output", "out-exp")
-    if r_exp_build.returncode != 0 or not (explicit / "out-exp/html-multi/index.html").is_file():
+    r_exp_build = run_vbp(proj, "build", "--output", "out-exp")
+    if r_exp_build.returncode != 0 or not (proj / "out-exp/html-multi/index.html").is_file():
         raise SystemExit(f"Case 4d explicit-roots default build failed: {r_exp_build!r}")
 
+    before = snapshot_tree(proj / "out-exp")
+    (proj / "ExplicitDef/Site.lean").write_text(
+        "import VersoBlueprint.Site\nimport ExplicitDef.Blueprint\n"
+        "def ExplicitDef.site : Informal.SiteBuild := fun _ _ => do\n"
+        '  IO.eprintln "CUSTOM-HOOK"\n  return 17\n',
+        encoding="utf-8",
+    )
+    # An unowned hook must stop the build. Registering it in a second library must
+    # run it, even when automatic discovery starts from the document's library.
+    for owned in (False, True):
+        if owned:
+            with (proj / "lakefile.toml").open("a", encoding="utf-8") as lakefile:
+                lakefile.write('[[lean_lib]]\nname = "Hooks"\nroots = ["ExplicitDef.Site"]\n')
+        discovery = discover(proj)
+        if owned:
+            if (discovery["siteModule"], discovery["siteDecl"], discovery["discoveryErrors"]) != (
+                "ExplicitDef.Site", "ExplicitDef.site", []
+            ):
+                raise SystemExit(f"Missed custom hook in a separate library: {discovery!r}")
+            expected = "CUSTOM-HOOK"
+        else:
+            expected = "ExplicitDef.Site"
+            if discovery["siteModule"] or expected not in str(discovery["discoveryErrors"]):
+                raise SystemExit(f"Unowned Site.lean was ignored: {discovery!r}")
+        for selection in ([], ["--site", "ExplicitDef"]):
+            result = run_vbp(proj, "build", *selection, "--output", "out-exp")
+            if result.returncode != 1 or expected not in result.stderr:
+                raise SystemExit(f"Expected {expected} for {selection}: {result!r}")
+            if snapshot_tree(proj / "out-exp") != before:
+                raise SystemExit(f"Failed build replaced the last good site: {selection}")
 
-def check_default_diagnostics_and_rollback(root: Path) -> None:
+
+def check_default_diagnostics_and_rollback(proj: Path) -> None:
     """Case 5: synthetic capture failure reports doc file+line, preserves chapter spans & previous site."""
-    proj = root / "diag-proj"
-    proj.mkdir()
     good_lakefile = (
-        'name = "DiagProj"\n'
-        "packagesDir = __PACKAGES_DIR__\n"
-        '[[require]]\nname = "VersoBlueprint"\npath = __VBP_PATH__\n'
         '[[lean_lib]]\nname = "DiagLib"\n'
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "DiagProject"\n'
@@ -535,7 +530,7 @@ def check_default_diagnostics_and_rollback(root: Path) -> None:
     write_lakefile(proj, good_lakefile)
     (proj / "DiagLib").mkdir()
     (proj / "DiagLib/Chapter.lean").write_text(
-        f"-- fixture: {root.name}\n"
+        f"-- fixture: {proj.name}\n"
         "import Verso\n"
         "import VersoManual\n"
         "import VersoBlueprint\n"
@@ -600,67 +595,31 @@ def check_default_diagnostics_and_rollback(root: Path) -> None:
         raise SystemExit("Case 5b failed default-mode rebuild modified previously published site")
 
 
-def check_non_manual_blueprint_module_errors(root: Path) -> None:
+def check_non_manual_blueprint_module_errors(proj: Path) -> None:
     """Case 6: P/Blueprint.lean without `#doc (Manual)` (or wrong genre) fails cleanly at P/Blueprint.lean:1:0."""
-    # 6a. Plain Lean module with no `#doc`.
-    no_doc = root / "no-doc-proj"
-    no_doc.mkdir()
-    write_lakefile(
-        no_doc,
-        'name = "NoDocProj"\n'
-        "packagesDir = __PACKAGES_DIR__\n"
-        '[[require]]\nname = "VersoBlueprint"\npath = __VBP_PATH__\n'
-        '[[lean_lib]]\nname = "NoDocLib"\n',
-    )
-    (no_doc / "NoDocLib").mkdir()
-    (no_doc / "NoDocLib/Blueprint.lean").write_text(
-        "import VersoBlueprint\n"
-        "theorem plainHelper : True := trivial\n",
-        encoding="utf-8",
-    )
-    r_no_doc = run_vbp(no_doc, "build", "--output", "out-no-doc")
-    no_doc_out = r_no_doc.stdout + r_no_doc.stderr
-    if (
-        r_no_doc.returncode == 0
-        or (no_doc / "out-no-doc").exists()
-        or "NoDocLib/Blueprint.lean:1:0:" not in no_doc_out
-        or "has no `#doc (Manual)` document" not in no_doc_out
-        or "NoDocLib/Site.lean" not in no_doc_out
-        or "VbpBuildWrapper.lean" in no_doc_out
-        or "sorryAx" in no_doc_out
-    ):
-        raise SystemExit(f"Case 6a missing #doc error not clean: {r_no_doc!r}")
-
-    # 6b. Wrong Verso genre (`#doc (Slides)` instead of `#doc (Manual)`).
-    wrong_genre = root / "wrong-genre-proj"
-    wrong_genre.mkdir()
-    write_lakefile(
-        wrong_genre,
-        'name = "WrongGenreProj"\n'
-        "packagesDir = __PACKAGES_DIR__\n"
-        '[[require]]\nname = "VersoBlueprint"\npath = __VBP_PATH__\n'
-        '[[lean_lib]]\nname = "WrongGenreLib"\n',
-    )
-    (wrong_genre / "WrongGenreLib").mkdir()
-    (wrong_genre / "WrongGenreLib/Blueprint.lean").write_text(
-        "import VersoBlueprint.Slides\n"
-        "open VersoSlides\n"
-        '#doc (Slides) "Not a Manual" =>\n'
-        "Slide body.\n",
-        encoding="utf-8",
-    )
-    r_wrong = run_vbp(wrong_genre, "build", "--output", "out-wrong-genre")
-    wrong_out = r_wrong.stdout + r_wrong.stderr
-    if (
-        r_wrong.returncode == 0
-        or (wrong_genre / "out-wrong-genre").exists()
-        or "WrongGenreLib/Blueprint.lean:1:0:" not in wrong_out
-        or "is not a `#doc (Manual)` document" not in wrong_out
-        or "WrongGenreLib/Site.lean" not in wrong_out
-        or "VbpBuildWrapper.lean" in wrong_out
-        or "sorryAx" in wrong_out
-    ):
-        raise SystemExit(f"Case 6b wrong-genre #doc error not clean: {r_wrong!r}")
+    cases = [
+        ("NoDocLib", "import VersoBlueprint\ntheorem plainHelper : True := trivial\n",
+         "has no `#doc (Manual)` document"),
+        ("WrongGenreLib", 'import VersoBlueprint.Slides\nopen VersoSlides\n#doc (Slides) "Not a Manual" =>\nSlide body.\n',
+         "is not a `#doc (Manual)` document"),
+    ]
+    for lib, source, diagnostic in cases:
+        write_lakefile(proj, f'[[lean_lib]]\nname = "{lib}"\n')
+        (proj / lib).mkdir()
+        (proj / lib / "Blueprint.lean").write_text(source, encoding="utf-8")
+        output = f"out-{lib}"
+        result = run_vbp(proj, "build", "--output", output)
+        text = result.stdout + result.stderr
+        if (
+            result.returncode == 0
+            or (proj / output).exists()
+            or f"{lib}/Blueprint.lean:1:0:" not in text
+            or diagnostic not in text
+            or f"{lib}/Site.lean" not in text
+            or "VbpBuildWrapper.lean" in text
+            or "sorryAx" in text
+        ):
+            raise SystemExit(f"Case 6 expected clean diagnostic for {lib}: {result!r}")
 
 
 def main() -> int:
@@ -670,11 +629,15 @@ def main() -> int:
         raise SystemExit("Expected populated .lake/packages directory.")
 
     with tempfile.TemporaryDirectory(prefix="vbp-default-site-") as tmp:
+        # Keep one Lake workspace so each dependency's lakefile is compiled once.
+        # Each scenario declares its own modules and uses distinct output paths.
         root = Path(tmp)
+        (root / "lean-toolchain").write_text(LEAN_TOOLCHAIN, encoding="utf-8")
         check_parity_and_extensions(root)
         check_broken_site_never_falls_back(root)
         check_legacy_and_harmless_preview_manifest(root)
         check_multi_library_and_owners(root)
+        check_exact_roots(root)
         check_default_diagnostics_and_rollback(root)
         check_non_manual_blueprint_module_errors(root)
 

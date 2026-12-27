@@ -28,22 +28,14 @@ private unsafe def evalSiteUnsafe (name : Name) : TermElabM SiteBuild :=
 @[implemented_by evalSiteUnsafe]
 private opaque evalSite (name : Name) : TermElabM SiteBuild
 
-private unsafe def evalManualDocUnsafe (name : Name) :
-    TermElabM (Verso.Doc.VersoDoc Verso.Genre.Manual) :=
-  evalConst (Verso.Doc.VersoDoc Verso.Genre.Manual) name
+-- Elaborate the same term as a handwritten site. Verso supplies the document
+-- projection and the default extension implementations in the importing module.
+private unsafe def evalDefaultSiteUnsafe (doc : Ident) : TermElabM SiteBuild := do
+  Term.evalTerm SiteBuild (mkConst ``SiteBuild)
+    (← `(fun capture args => Informal.buildSite capture (%doc $doc) args))
 
-@[implemented_by evalManualDocUnsafe]
-private opaque evalManualDoc (name : Name) :
-    TermElabM (Verso.Doc.VersoDoc Verso.Genre.Manual)
-
-private unsafe def evalExtensionImplsUnsafe (expr : Expr) :
-    TermElabM Verso.Genre.Manual.ExtensionImpls :=
-  Meta.evalExpr Verso.Genre.Manual.ExtensionImpls
-    (mkConst ``Verso.Genre.Manual.ExtensionImpls) expr
-
-@[implemented_by evalExtensionImplsUnsafe]
-private opaque evalExtensionImpls (expr : Expr) :
-    TermElabM Verso.Genre.Manual.ExtensionImpls
+@[implemented_by evalDefaultSiteUnsafe]
+private opaque evalDefaultSite (doc : Ident) : TermElabM SiteBuild
 
 private def resolveSiteLocation (ref : Syntax) (name? : Option Name := none) :
     CoreM (String × Position) := do
@@ -123,17 +115,15 @@ private def runBlueprintBuild (ref : Syntax) (args : Array (TSyntax `str))
         }
         return none)
   let some (build, capture, siteLoc) := ready | return
-  let prevStdout ← IO.setStdout processStdout
-  let prevStderr ← IO.setStderr processStderr
-  let result : Except IO.Error UInt32 ←
-    try
-      let cliArgs := args.toList.map (·.getString)
-      liftIO <| (try Except.ok <$> build capture cliArgs catch err => pure (Except.error err))
-    finally
-      processStdout.flush
-      processStderr.flush
-      discard <| IO.setStdout prevStdout
-      discard <| IO.setStderr prevStderr
+  let result : Except IO.Error UInt32 ← liftIO <|
+    IO.withStdout processStdout <| IO.withStderr processStderr do
+      try
+        return .ok (← build capture (args.toList.map (·.getString)))
+      catch err =>
+        return .error err
+      finally
+        processStdout.flush
+        processStderr.flush
   match result with
   | .ok 0 => pure ()
   | .ok code =>
@@ -183,13 +173,7 @@ elab "#blueprint_build " &"default " docMod:ident args:str* : command => do
     unless ← Meta.isDefEq info.type expectedType do
       throwErrorAt docMod
         m!"`{modName}` is not a `#doc (Manual)` document (got `{info.type}`). Use `#doc (Manual)`, or add `{siteHint}`."
-    let doc ← evalManualDoc docConst
-    let implsExpr ← Term.elabTerm (← `(extension_impls%))
-      (some (mkConst ``Verso.Genre.Manual.ExtensionImpls))
-    Term.synthesizeSyntheticMVarsNoPostponing
-    let impls ← evalExtensionImpls implsExpr
-    return fun capture cliArgs =>
-      Informal.buildSite capture doc.toPart cliArgs (extensionImpls := impls)
+    evalDefaultSite docMod
 
 elab "#blueprint_build " site:ident args:str* : command => do
   runBlueprintBuild site args fun siteLocRef => do

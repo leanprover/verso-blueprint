@@ -13,7 +13,7 @@ When a project customizes layout (`RenderConfig`), adds assets or
 add an optional library module `<Lib>/Site.lean` exporting
 `def <Lib>.site : Informal.SiteBuild` (`Informal.BlueprintCapture → List String → IO UInt32`).
 
-Minimal custom site example:
+For example, this site writes TeX sources alongside the HTML without compiling a PDF.
 
 ```lean
 module
@@ -25,23 +25,20 @@ public section
 
 def MyBlueprint.site : Informal.SiteBuild := fun capture args =>
   Informal.buildSite capture (%doc MyBlueprint.Blueprint) args
+    (config := { emitTeX := true })
 
 end
 ```
 
-This Blueprint-provided main wrapper owns the Blueprint-specific generation
-layer around Verso's renderer. It receives the typed `BlueprintCapture`
-produced by `#blueprint_build`, injects the frontend assets required by
-Blueprint-specific rendered surfaces, applies Blueprint's preview-data and
-public-xref emission policy, and keeps downstream projects from needing to
-remember those dependencies manually.
+`Informal.buildSite` applies the Blueprint renderer, frontend assets, previews
+and public cross-references to the captured project.
 
-Blueprint does not keep compatibility layers for renamed helpers, documented
-public entry points, read-through aliases, command aliases, or old rendering
-paths. When an interface changes, update the in-repository callers, tests,
-examples, and documentation together; downstream projects can migrate when
-they update their pinned Blueprint revision. Site modules should call
-`Informal.buildSite` directly (imported from `VersoBlueprint.Site`).
+The document and its custom site can belong to different Lean libraries in the
+root package. If you list individual modules in Lake's `roots`, include
+`MyBlueprint.Site` in the library that owns the hook. A `Site.lean` next to
+the document that no library can build stops discovery. Register it with Lake
+or rename it to use the default. Run `lake exe vbp discover` to inspect the
+selected module and declaration before building.
 
 For normal local and CI usage, prefer the project helper:
 
@@ -86,9 +83,8 @@ publish it. That directory must be writable and on the same filesystem as the
 destination, with enough space for both copies. For a mounted volume, choose a
 subdirectory of the volume as the output path.
 
-During generation, ordinary `git status` ignores the temporary build files
-(the disposable `#blueprint_build` wrapper lives outside the repository in
-`/tmp`). The project's ignore rules still govern published output. If rollback
+The wrapper lives in a temporary directory. The project's ignore rules
+still govern published output. If rollback
 fails, use the recovery path in the error message to find the backup. Git may
 hide it if an ancestor directory is ignored.
 
