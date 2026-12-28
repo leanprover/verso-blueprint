@@ -142,8 +142,11 @@ and top-level `*Main.lean` generator discovery have been replaced by
      (replacing the former `(model := ...)` keyword argument).
    - If Lake lists individual module roots, include `<Lib>.Site` in its owning
      library. It can be a different library from the one that owns the document.
-     A sibling `Site.lean` outside the declared roots or a missing or mistyped
-     `<Lib>.site` is an error. The build never silently falls back to the default.
+     Ensure exactly one library owns the hook. Put shared Blueprint options
+     in the package's `leanOptions` or repeat them on the hook library, whose
+     settings drive capture. Discovery checks for an unowned `Site.lean` under
+     both the library name and the document prefix before choosing a default.
+     An unowned hook or a missing or mistyped `<Lib>.site` stops the build.
 3. Remove the old `*Main.lean` file (and any generator-only `lean_exe` entry).
    Projects with multiple `<Lib>.Site` modules (or multiple default
    `<Lib>.Blueprint` libraries) select one via `lake exe vbp build --site <Lib>`

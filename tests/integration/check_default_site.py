@@ -441,15 +441,12 @@ def check_multi_library_and_owners(proj: Path) -> None:
         '#doc (Manual) "Shared Book" =>\nBody.\n',
         encoding="utf-8",
     )
-    r_conf_auto = run_vbp(proj, "build", "--output", "out-conf-auto", timeout=90)
-    conf_auto_out = r_conf_auto.stdout + r_conf_auto.stderr
-    if r_conf_auto.returncode == 0 or "OwnerOne" not in conf_auto_out or "OwnerTwo" not in conf_auto_out:
-        raise SystemExit(f"Case 4c automatic conflicting owners did not fail: {r_conf_auto!r}")
-
-    r_conf_sel = run_vbp(proj, "build", "--site", "Shared", "--output", "out-conf-sel", timeout=90)
-    conf_sel_out = r_conf_sel.stdout + r_conf_sel.stderr
-    if r_conf_sel.returncode == 0 or "OwnerOne" not in conf_sel_out or "OwnerTwo" not in conf_sel_out:
-        raise SystemExit(f"Case 4c explicit conflicting owners did not fail: {r_conf_sel!r}")
+    for selection in ([], ["--site", "Shared"]):
+        result = run_vbp(proj, "build", *selection, "--output", "out-conf", timeout=90)
+        if result.returncode != 1 or any(
+            part not in result.stderr for part in ("OwnerOne", "OwnerTwo", "roots", "only one library owns")
+        ):
+            raise SystemExit(f"Case 4c expected conflicting library roots for {selection}: {result!r}")
 
 
 def check_exact_roots(proj: Path) -> None:
@@ -489,6 +486,18 @@ def check_exact_roots(proj: Path) -> None:
         raise SystemExit(f"Case 4d explicit-roots default build failed: {r_exp_build!r}")
 
     before = snapshot_tree(proj / "out-exp")
+    # Manual is a discovery prefix even though its declared roots are under ExplicitDef.
+    manual_hook = proj / "Manual/Site.lean"
+    manual_hook.parent.mkdir()
+    manual_hook.write_text(
+        "import VersoBlueprint.Site\ndef Manual.site : Informal.SiteBuild := fun _ _ => pure 0\n",
+        encoding="utf-8",
+    )
+    discovery = discover(proj)
+    if discovery["siteModule"] or "no root library owns `Manual.Site`" not in str(discovery["discoveryErrors"]):
+        raise SystemExit(f"Unowned hook under the library name was ignored: {discovery!r}")
+    manual_hook.unlink()
+
     (proj / "ExplicitDef/Site.lean").write_text(
         "import VersoBlueprint.Site\nimport ExplicitDef.Blueprint\n"
         "def ExplicitDef.site : Informal.SiteBuild := fun _ _ => do\n"

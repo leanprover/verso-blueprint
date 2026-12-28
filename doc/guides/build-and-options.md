@@ -34,11 +34,18 @@ end
 and public cross-references to the captured project.
 
 The document and its custom site can belong to different Lean libraries in the
-root package. If you list individual modules in Lake's `roots`, include
-`MyBlueprint.Site` in the library that owns the hook. A `Site.lean` next to
-the document that no library can build stops discovery. Register it with Lake
-or rename it to use the default. Run `lake exe vbp discover` to inspect the
-selected module and declaration before building.
+root package. Make sure exactly one library owns `MyBlueprint.Site`. For example,
+if `Hooks` lists `MyBlueprint.Site` in its Lake `roots`, give the document library
+the exact root `MyBlueprint.Blueprint` instead of the entire `MyBlueprint` namespace.
+
+Capture uses the `leanOptions` of the library that owns the hook. Settings on
+the document library alone do not carry over. Set shared Blueprint options
+package-wide or repeat them on the hook library.
+
+When choosing a default, discovery checks for `Site.lean` under the library
+names and module prefixes it searched in the root package's source directories.
+If a candidate exists but no library owns it, register it in Lake or rename it.
+Run `lake exe vbp discover` to check the selected module and declaration.
 
 For normal local and CI usage, prefer the project helper:
 

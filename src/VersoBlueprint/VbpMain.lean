@@ -305,10 +305,13 @@ private def selectSiteTarget (workspace : Lake.Workspace) (spec? : Option String
       throw s!"could not find a Blueprint site module (`<Lib>.Site`) or default Blueprint document (`<Lib>.Blueprint`) in root package '{workspace.root.prettyName}' (checked libraries: {libs}); add `<Lib>/Blueprint.lean` (or `<Lib>/Site.lean` exporting `def <Lib>.site : Informal.SiteBuild`) or select one with `--site <name>`"
   | many@(first :: _ :: _) =>
       let listed := String.intercalate ", " (many.map formatSiteTarget)
-      if let some spec := spec? then
-        throw s!"ambiguous Blueprint site '{spec}'; matched multiple root targets: {listed}"
       let kind := if first.siteDecl?.isNone then "default Blueprint documents" else "Blueprint site modules"
-      throw s!"found multiple {kind} ({listed}); select one with `--site <name>`"
+      let problem := match spec? with
+        | some spec => s!"ambiguous Blueprint site '{spec}'; matched multiple root targets: {listed}"
+        | none => s!"found multiple {kind} ({listed})"
+      if many.all (·.mod.name == first.mod.name) then
+        throw s!"{problem}. Adjust Lake library roots so only one library owns `{first.mod.name}`"
+      throw s!"{problem}. Select one with `--site <name>`"
 
 private def resolveSiteTarget (siteSpec? : Option String := none) :
     IO (Except String SiteTarget) := do
@@ -336,11 +339,12 @@ private def resolveSiteTarget (siteSpec? : Option String := none) :
     return ← select custom
   -- No library owns a buildable custom site. Distinguish an omitted root
   -- from an absent file without importing an unmanaged module.
-  for target in defaults do
-    let sibling := target.mod.leanFile.withFileName "Site.lean"
-    if ← sibling.pathExists then
-      let name := target.mod.name.getPrefix ++ `Site
-      return .error s!"no root library owns `{name}` at {sibling}. Add `{name}` to a lean_lib's roots or rename the file before building the default site"
+  for lib in workspace.root.leanLibs do
+    for rootPrefix in prefixes do
+      let name := rootPrefix ++ `Site
+      let file := Lean.modToFilePath lib.srcDir name "lean"
+      if ← file.pathExists then
+        return .error s!"no root library owns `{name}` at {file}. Add `{name}` to a lean_lib's roots or rename the file before building the default site"
   if siteSpec?.isNone then
     let legacy ← legacyMainCandidates (← IO.currentDir) workspace
     if !legacy.isEmpty then
