@@ -632,6 +632,88 @@ class TestBlueprintSlidesRuntime:
         assert_no_runtime_errors(errors)
 
 
+def test_slide_restart_uses_current_preview_context(slides_server, page: Page):
+    page.route("**/empty.html", lambda route: route.fulfill(
+        content_type="text/html", body="<!doctype html><body></body>",
+    ))
+    page.goto(f"{slides_server}/empty.html")
+    errors = record_runtime_errors(page)
+    result = page.evaluate("""async () => {
+        const {start} = await import('./-verso-data/Slides/blueprint-slides.mjs');
+        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const {startPageUi, disposePageUi, currentPageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const listeners = {ready: new Set(), slidechanged: new Set()};
+        window.Reveal = {
+            on(name, fn) { listeners[name].add(fn); },
+            off(name, fn) { listeners[name].delete(fn); }
+        };
+        const first = createPagePreview();
+        const results = [];
+        let retired = [];
+        for (const [preview, base] of [[first, '/first'], [createPagePreview(), ''], [first, '/again']]) {
+            document.body.innerHTML = '<section><div class="bp_slide_node"><a href="chapter/">Chapter</a></div></section>';
+            const node = document.querySelector('.bp_slide_node');
+            if (base) node.dataset.bpSiteBase = base;
+            startPageUi(preview);
+            let calls = 0;
+            preview.registerPreviewHydrator('count', () => calls++);
+            start(preview);
+            start(preview);
+            const event = {currentSlide: node.parentElement};
+            for (const callback of retired) callback(event);
+            const popup = document.createElement('div');
+            popup.innerHTML = '<a href="other/">Other</a>';
+            preview.hydrate(popup);
+            const callbacks = [...listeners.ready, ...listeners.slidechanged];
+            for (const callback of callbacks) callback(event);
+            results.push([node.firstChild.pathname, popup.firstChild.pathname, calls,
+                          listeners.ready.size, listeners.slidechanged.size, currentPageUi() === null]);
+            disposePageUi();
+            for (const callback of callbacks) callback(event);
+            if (listeners.ready.size || listeners.slidechanged.size) throw new Error('Reveal listeners leaked');
+            retired = callbacks;
+        }
+        return results;
+    }""")
+    # Startup, the popup, ready and slidechanged each hydrate once, even before VIR loads.
+    assert result == [
+        ["/first/chapter/", "/first/other/", 4, 1, 1, True],
+        ["/chapter/", "/other/", 4, 1, 1, True],
+        ["/again/chapter/", "/again/other/", 4, 1, 1, True],
+    ]
+    assert_no_runtime_errors(errors)
+
+
+def test_slide_links_do_not_depend_on_graft_order(slides_server, page: Page):
+    page.route("**/empty.html", lambda route: route.fulfill(
+        content_type="text/html", body="<!doctype html><body></body>",
+    ))
+    page.goto(f"{slides_server}/empty.html")
+    links = page.evaluate("""async () => {
+        const {start} = await import('./-verso-data/Slides/blueprint-slides.mjs');
+        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const {startPageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        document.body.innerHTML = `
+            <div class="bp_slide_node" data-bp-site-base="/a"><a href="x">A</a></div>
+            <div class="bp_slide_node"><a href="x">Default</a></div>
+            <div class="bp_slide_node" data-bp-site-base="/b"><a href="x">B</a></div>`;
+        const preview = createPagePreview();
+        startPageUi(preview);
+        const deck = start(preview);
+        const popup = document.createElement('div');
+        popup.innerHTML = '<a href="x">Outside</a>';
+        const paths = [];
+        for (let i = 0; i < 2; i++) {
+            await deck.hydrate(document);
+            preview.hydrate(popup);
+            paths.push([...document.links, popup.firstChild].map(a => a.pathname));
+            document.body.replaceChildren(...Array.from(document.body.children).reverse());
+        }
+        return paths;
+    }""")
+    assert links == [["/a/x", "/x", "/b/x", "/x"], ["/b/x", "/x", "/a/x", "/x"]]
+
+
 def test_slide_hydration_propagates_graph_mount_failure(slides_server, page: Page):
     """Awaited hydration rejects. Reveal callbacks report failures locally."""
     errors = []
@@ -650,6 +732,7 @@ def test_slide_hydration_propagates_graph_mount_failure(slides_server, page: Pag
             graph.className = 'bp_graph_fullwidth';
             let rejectMount;
             const runtime = start({
+                pageSignal: () => new AbortController().signal,
                 hydrate() {}, registerPreviewHydrator() {},
                 mountPageUi() { return new Promise((_, reject) => { rejectMount = reject; }); }
             });

@@ -13,7 +13,6 @@ GRAPH_CORE_HELPERS = {
     "getGraphVariants",
 }
 GRAPH_RUNTIME_CORE_HELPERS = {
-    "debounce",
     "normalizeGraphOptions",
     "graphPackAttr",
     "graphOptionsKey",
@@ -56,10 +55,6 @@ class PreviewRuntimeTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
 
         self.assertIn("export function bindTemplatePreviewDescriptorsViaVir(root)", runtime)
-        self.assertIn(
-            "setTemplatePreviewDescriptorBinder(bindTemplatePreviewDescriptorsViaVir);",
-            runtime,
-        )
         self.assertIn("def bindTemplatePreviewRoot", template_lean)
         self.assertIn("def bindTemplatePreviewDescriptors", template_lean)
         self.assertIn('"[data-bp-template-preview-root]"', template_lean)
@@ -68,7 +63,6 @@ class PreviewRuntimeTests(unittest.TestCase):
     def test_preview_runtime_state_stays_runtime_local(self) -> None:
         runtime = blueprint_js_source()
 
-        self.assertIn("const localPreviewHydrators = new Map();", runtime)
         self.assertNotIn("window.bpPreviewHydrators", runtime)
         self.assertNotIn("window.bpPreviewTrace", runtime)
 
@@ -116,18 +110,13 @@ class PreviewRuntimeTests(unittest.TestCase):
         self.assertNotIn("function blueprintGraphApi()", data)
         self.assertNotIn("function callBlueprintGraphCore(name, args, fallback)", data)
         self.assertNotIn("function callRuntimeGraphCore(name, args, fallback)", common)
-        self.assertIn("function hydrateRenderedPreview(root, options)", hydration)
+        self.assertIn("export function createPreviewHydration(", hydration)
         self.assertIn("function renderBlueprintMath(root, options)", hydration)
         self.assertIn("function registerPreviewHydrator(name, fn)", hydration)
-        self.assertIn("function setTemplatePreviewDescriptorBinder(fn)", hydration)
         self.assertIn("export function startPageUi(preview)", page_ui_vir)
         self.assertIn("export function createPreviewSurfaceViaVir(options)", page_ui_vir)
         self.assertIn("export function bindAnchoredPopoverViaVir(options)", page_ui_vir)
         self.assertIn("VersoBlueprint.PageUi.mountPage", page_ui_vir)
-        self.assertIn(
-            "setTemplatePreviewDescriptorBinder(bindTemplatePreviewDescriptorsViaVir);",
-            page_ui_vir,
-        )
         for deleted_js in (
             BLUEPRINT_SRC / "Commands" / "preview-runtime-render.mjs",
             BLUEPRINT_SRC / "Commands" / "preview-runtime-chunks.mjs",

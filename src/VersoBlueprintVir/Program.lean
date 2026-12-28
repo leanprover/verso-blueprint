@@ -92,6 +92,8 @@ public def VersoBlueprint.PageUi.mountPage
       }
       return Lean.Vir.Js.erase resObj
   return ← js%{
+    -- Graph listeners and renderers retire with the same mount as their Lean surfaces.
+    "signal" := ← ctrl.typed.bridge.lifetime.getSignal,
     "hideAll" := hideAllFn,
     "refreshTemplates" := refreshTemplatesFn,
     "placeAnchoredPanel" := placeFn,

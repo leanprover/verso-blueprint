@@ -39,27 +39,18 @@ export function trimSlashes(text, side) {
   return value;
 }
 
-export function readBlueprintBaseUrl(node, runtime = currentSlideRuntime()) {
-  if (node instanceof Element) {
-    const local = (node.getAttribute("data-bp-site-base") || "").trim();
-    if (local) return local;
-    const host = node.closest("[data-bp-site-base]");
-    if (host instanceof Element) {
-      const hostBase = (host.getAttribute("data-bp-site-base") || "").trim();
-      if (hostBase) return hostBase;
-    }
+// Grafts use their own optional siteBase. A popup outside a graft can
+// inherit an unambiguous deck base, never a previous deck's last visited URL.
+export function readBlueprintBaseUrl(root) {
+  const local = root.closest("[data-bp-site-base]");
+  if (local) return local.dataset.bpSiteBase.trim();
+  if (root.closest(".bp_slide_node")) return "";
+  const bases = new Set();
+  for (const node of root.ownerDocument.querySelectorAll(".bp_slide_node[data-bp-site-base]")) {
+    const base = node.dataset.bpSiteBase.trim();
+    if (base) bases.add(base);
   }
-  const runtimeBase =
-    runtime && typeof runtime.blueprintBaseUrl === "string"
-      ? runtime.blueprintBaseUrl
-      : "";
-  return runtimeBase.trim();
-}
-
-export function rememberBlueprintBaseUrl(node, runtime = currentSlideRuntime()) {
-  const baseUrl = readBlueprintBaseUrl(node, runtime);
-  if (baseUrl && runtime) runtime.blueprintBaseUrl = baseUrl;
-  return baseUrl;
+  return bases.size === 1 ? bases.values().next().value : "";
 }
 
 export function resolveBlueprintHref(href, baseUrl) {
@@ -89,14 +80,11 @@ export function prepareBlueprintLinks(root, baseUrl) {
   });
 }
 
-export async function hydrate(root, previewUtils, options = {}) {
+export async function hydrate(root, previewUtils) {
   const preview = ensurePreviewUtils(previewUtils);
   const scope = root && typeof root.querySelectorAll === "function" ? root : document;
-  const runtime = currentSlideRuntime(options.globalScope);
   scope.querySelectorAll(".bp_slide_node").forEach(function (node) {
     if (!(node instanceof Element)) return;
-    const baseUrl = rememberBlueprintBaseUrl(node, runtime);
-    prepareBlueprintLinks(node, baseUrl);
     preview.hydrate(node);
   });
   await renderGraphs(scope, { previewUtils: preview, refresh: true });
@@ -113,36 +101,40 @@ export function registerPreviewHydrator(previewUtils) {
 export function start(previewUtils, options = {}) {
   const preview = ensurePreviewUtils(previewUtils);
   const runtime = currentSlideRuntime(options.globalScope);
+  const signal = preview.pageSignal();
+  if (runtime.hydrate) return runtime;
+  registerPreviewHydrator(preview);
   runtime.hydrate = function (root) {
-    return hydrate(root, preview, options);
+    return signal.aborted ? Promise.resolve() : hydrate(root, preview);
   };
-  // Reveal and DOM event callbacks have no caller to await the graph work.
+
+  // Reveal can have queued a dispatch before off(). A captured callback must
+  // never hydrate a later owner, even if the same context has been remounted.
   const hydrateRoot = root => {
+    if (signal.aborted) return;
     runtime.hydrate(root || document).catch(error => {
       console.error("Blueprint slide hydration failed", error);
     });
   };
-  if (runtime.started) {
-    hydrateRoot(document);
-    return runtime;
-  }
-  runtime.started = true;
-  registerPreviewHydrator(preview);
+  const ready = event => hydrateRoot(event.currentSlide);
+  const changed = event => {
+    if (signal.aborted) return;
+    preview.hidePreviewSurfaces(document);
+    ready(event);
+  };
+  const reveal = window.Reveal;
+  reveal?.on?.("slidechanged", changed);
+  reveal?.on?.("ready", ready);
+  signal.addEventListener("abort", () => {
+    delete runtime.hydrate;
+    reveal?.off?.("slidechanged", changed);
+    reveal?.off?.("ready", ready);
+  }, { once: true });
+
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", function () {
-      hydrateRoot(document);
-    }, { once: true });
+    document.addEventListener("DOMContentLoaded", () => hydrateRoot(document), { once: true, signal });
   } else {
     hydrateRoot(document);
-  }
-  if (window.Reveal && typeof window.Reveal.on === "function") {
-    window.Reveal.on("slidechanged", function (event) {
-      preview.hidePreviewSurfaces(document);
-      hydrateRoot(event.currentSlide || document);
-    });
-    window.Reveal.on("ready", function (event) {
-      hydrateRoot(event.currentSlide || document);
-    });
   }
   return runtime;
 }
@@ -155,7 +147,6 @@ export const blueprintSlidesRuntime = {
   currentSlideRuntime,
   trimSlashes,
   readBlueprintBaseUrl,
-  rememberBlueprintBaseUrl,
   resolveBlueprintHref,
   prepareBlueprintLinks,
   hydrate,

@@ -552,7 +552,7 @@ def createExternalSurface
     toAny <$> bindPreviewTriggers scope rawOpts (defaultPanel? := some panel)
       (defaultGetBehavior? := some getBehaviorFn))
   jsSet jsSurf "bindRepositioner" (← domFn1 fun rawOpts =>
-    bindPanelRepositioner scope rawOpts (defaultOwner? := some panel))
+    bindPanelRepositioner scope rawOpts)
   jsSet jsSurf "bindDismissal" (← domFn1 fun rawOpts => do
     toAny <$> bindDismissHandlers scope rawOpts (defaultPanel? := some panel))
   let _ ← publishBehavior (← s.behaviorRef.get)

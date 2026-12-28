@@ -1,16 +1,5 @@
   // Graph command runtime helpers.
 
-  export function debounce(fn, waitMs) {
-    let timeout = null;
-    return function () {
-      const args = arguments;
-      clearTimeout(timeout);
-      timeout = setTimeout(function () {
-        fn.apply(null, args);
-      }, waitMs);
-    };
-  }
-
   function readViewportHeight() {
     return window.innerHeight || document.documentElement.clientHeight || 900;
   }
@@ -241,9 +230,6 @@
       canvasUserResized: false,
       renderToken: 0,
       renderFinalizedToken: 0,
-      windowHandlersBound: false,
-      blockResizeBound: false,
-      resizeObserver: null,
       lastBlockWidth: 0,
       lastCanvasWidth: 0,
       lastCanvasHeight: 0
@@ -320,7 +306,6 @@
   }
 
   export const graphRuntimeCore = {
-    debounce,
     normalizeGraphOptions,
     graphPackAttr,
     graphOptionsKey,
