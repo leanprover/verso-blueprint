@@ -40,7 +40,7 @@ private def mainCommandLines : List String := [
 ]
 
 private def defaultHelpLines : List String := [
-  "build discovers <Lib>.Site / <Lib>.site in the root package and writes _out/site",
+  "build discovers <Lib>.Site / <Lib>.site, or defaults to <Lib>.Blueprint, and writes _out/site",
   "--pdf builds _out/site/pdf/main.pdf from the generated TeX",
   "--verbose shows Blueprint generation phase progress during build",
   "serve serves _out/site/html-multi without rebuilding",
@@ -147,9 +147,15 @@ private def pathString (path : FilePath) : String :=
 
 private structure SiteTarget where
   workspace : Lake.Workspace
-  library : Lake.LeanLib
   mod : Lake.Module
-  siteDecl : Name
+  /-- `some decl` for a custom `<Lib>.Site` / `<Module>:<decl>` entry point;
+  `none` for the default site built from `%doc <mod>`. -/
+  siteDecl? : Option Name
+
+private def targetDisplayName (target : SiteTarget) : String :=
+  match target.siteDecl? with
+  | some decl => decl.toString
+  | none => target.mod.name.toString
 
 private def docModule? (text : String) : Option String :=
   text.splitOn "\n" |>.findSome? fun line =>
@@ -173,66 +179,84 @@ private def topLevelBlueprintModule? (siteFile : FilePath) : IO (Option String) 
     let text ← IO.FS.readFile siteFile
     topLevelBlueprintModuleFromSource? text
 
-private def legacyMainCandidates (cwd : FilePath) (packageName : String) : IO (Array FilePath) := do
+private def legacyMainCandidates (cwd : FilePath) (workspace : Lake.Workspace) :
+    IO (Array FilePath) := do
+  let packageName := workspace.root.prettyName
+  let canonCwd ← Informal.RosettaReplay.canonicalizePath cwd
   let preferred : Array FilePath := #[
-    FilePath.mk s!"{packageName}Main.lean",
-    FilePath.mk "Main.lean",
-    FilePath.mk "BlueprintMain.lean"
+    cwd / s!"{packageName}Main.lean",
+    cwd / "Main.lean",
+    cwd / "BlueprintMain.lean"
   ]
   let mut rootFiles : Array FilePath := #[]
   for entry in ← cwd.readDir do
     let name := entry.path.fileName.getD ""
     if name != "lakefile.lean" && name.endsWith ".lean" then
-      let rel := FilePath.mk name
-      if !preferred.contains rel then
-        rootFiles := rootFiles.push rel
-  let ordered := preferred ++ rootFiles.qsort (fun a b => pathString a < pathString b)
+      let full := cwd / name
+      if !preferred.contains full then
+        rootFiles := rootFiles.push full
+  let mut exeFiles : Array FilePath := #[]
+  for exe in workspace.root.leanExes do
+    exeFiles := exeFiles.push exe.root.leanFile
+  let ordered :=
+    preferred ++
+    rootFiles.qsort (fun a b => pathString a < pathString b) ++
+    exeFiles.qsort (fun a b => pathString a < pathString b)
+  let mut seen : Array String := #[]
   let mut found : Array FilePath := #[]
-  for file in ordered do
-    let full := cwd / file
+  for full in ordered do
     if ← full.pathExists then
-      try
-        let text ← IO.FS.readFile full
-        if text.contains "blueprintMain" || text.contains "blueprint_render_model%" ||
-            text.contains "PreviewManifest" then
-          found := found.push file
-      catch _ => pure ()
+      let canon ← Informal.RosettaReplay.canonicalizePath full
+      let key := canon.toString
+      if !seen.contains key then
+        seen := seen.push key
+        try
+          let text ← IO.FS.readFile full
+          if text.contains "blueprintMain" || text.contains "blueprint_render_model%" ||
+              text.contains "PreviewManifest" then
+            let display := (Informal.SourcePath.relativeWithinRoot? canonCwd canonCwd canon).getD canon.toString
+            found := found.push (FilePath.mk display)
+        catch _ => pure ()
   return found
 
-private def libRootPrefixes (lib : Lake.LeanLib) : Array Name := Id.run do
-  let mut roots : Array Name := #[lib.name]
-  for r in lib.config.roots do
-    if !roots.contains r then
-      roots := roots.push r
-  return roots
-
-private def findRootSiteModule? (lib : Lake.LeanLib) (modName : Name) :
-    IO (Option Lake.Module) := do
-  let some mod := lib.findModule? modName | return none
-  if ← mod.leanFile.pathExists then
-    return some mod
-  else
-    return none
-
-private def discoverDefaultSiteTargets (workspace : Lake.Workspace) :
-    IO (Array SiteTarget) := do
-  let mut targets : Array SiteTarget := #[]
+/-- A root can be a namespace or an exact module such as `Book.Site`.
+Collect prefixes independently of ownership: two libraries may split a book. -/
+private def sitePrefixes (workspace : Lake.Workspace) : Array Name := Id.run do
+  let mut names := #[]
   for lib in workspace.root.leanLibs do
-    for rootPrefix in libRootPrefixes lib do
-      let modName := rootPrefix ++ `Site
-      if let some mod ← findRootSiteModule? lib modName then
-        targets := targets.push {
-          workspace
-          library := lib
-          mod
-          siteDecl := rootPrefix ++ `site
-        }
+    names := names.push lib.name
+    for root in lib.config.roots do
+      names := names.push root
+      if let .str parent suffix := root then
+        if !parent.isAnonymous && (suffix == "Blueprint" || suffix == "Site") then
+          names := names.push parent
+  return names.toList.eraseDups.toArray
+
+/-- Look up a module once per possible owner. Keep distinct owners even when
+their source files coincide: their build options may differ. -/
+private def moduleTargets (workspace : Lake.Workspace) (modName : Name)
+    (siteDecl? : Option Name) : IO (Array SiteTarget) := do
+  let mut targets := #[]
+  for lib in workspace.root.leanLibs do
+    if let some mod := lib.findModule? modName then
+      if ← mod.leanFile.pathExists then
+        targets := targets.push { workspace, mod, siteDecl? }
   return targets
 
-private def formatSiteTarget (t : SiteTarget) : String :=
-  s!"{t.mod.name} ({t.siteDecl}, library {t.library.name}, {t.mod.leanFile})"
+private def conventionalTargets (workspace : Lake.Workspace) (prefixes : Array Name) :
+    IO (Array SiteTarget × Array SiteTarget) := do
+  let custom ← prefixes.flatMapM fun name =>
+    moduleTargets workspace (name ++ `Site) (some (name ++ `site))
+  let defaults ← prefixes.flatMapM fun name =>
+    moduleTargets workspace (name ++ `Blueprint) none
+  return (custom, defaults)
 
-private def parseExplicitSiteSpec (spec : String) : Except String (Name × Name) := do
+private def formatSiteTarget (t : SiteTarget) : String :=
+  match t.siteDecl? with
+  | some decl => s!"{t.mod.name} ({decl}, library {t.mod.lib.name}, {t.mod.leanFile})"
+  | none => s!"{t.mod.name} (default site, library {t.mod.lib.name}, {t.mod.leanFile})"
+
+private def parseExplicitSiteSpec (spec : String) : Except String (Name × Option Name) := do
   let trimmed := spec.trimAscii.toString
   if trimmed.isEmpty then
     throw "empty value after --site"
@@ -241,64 +265,91 @@ private def parseExplicitSiteSpec (spec : String) : Except String (Name × Name)
       let libPrefix := single.toName
       if libPrefix.isAnonymous then
         throw s!"invalid --site value '{spec}'; expected `<Lib>` or `<Module>:<decl>`"
-      return (libPrefix ++ `Site, libPrefix ++ `site)
+      return (libPrefix, none)
   | [modStr, declStr] =>
       let modName := modStr.trimAscii.toString.toName
       let declName := declStr.trimAscii.toString.toName
       if modName.isAnonymous || declName.isAnonymous then
         throw s!"invalid --site value '{spec}'; expected `<Lib>` or `<Module>:<decl>`"
-      return (modName, declName)
+      return (modName, some declName)
   | _ =>
       throw s!"invalid --site value '{spec}'; expected `<Lib>` or `<Module>:<decl>`"
 
-private def resolveExplicitSiteTarget (workspace : Lake.Workspace) (spec : String) :
-    IO (Except String SiteTarget) := do
-  let (modName, declName) ← match parseExplicitSiteSpec spec with
-    | .ok parsed => pure parsed
-    | .error err => return .error err
-  let mut candidates : Array SiteTarget := #[]
-  for lib in workspace.root.leanLibs do
-    if let some mod ← findRootSiteModule? lib modName then
-      candidates := candidates.push { workspace, library := lib, mod, siteDecl := declName }
+private def legacySiteError (workspace : Lake.Workspace) (legacy : Array FilePath)
+    (defaults : Array SiteTarget) : String :=
+  let listed := String.intercalate ", " (legacy.toList.map pathString)
+  let exampleLib :=
+    (defaults[0]?.map fun d => d.mod.name.getPrefix.toString)
+    |>.orElse (fun _ => workspace.root.leanLibs[0]?.map (·.name.toString))
+    |>.getD workspace.root.prettyName
+  let overrideHint :=
+    match defaults.toList with
+    | [d] =>
+        s!" If the listed file(s) are harmless scripts rather than an old Blueprint generator, pass `--site {d.mod.name.getPrefix}` to build the default `{d.mod.name}` site."
+    | [] => ""
+    | _ =>
+        let opts := String.intercalate ", " (defaults.toList.map fun (d : SiteTarget) => s!"`--site {d.mod.name.getPrefix}`")
+        s!" If the listed file(s) are harmless scripts rather than an old Blueprint generator, select a default blueprint explicitly ({opts})."
+  s!"found legacy Blueprint Main file(s) ({listed}) but no `<Lib>.Site` library module. Blueprint builds now use `{exampleLib}/Blueprint.lean` directly by default, or `{exampleLib}/Site.lean` exporting `def {exampleLib}.site : Informal.SiteBuild` for custom configuration; migrate and remove the old Main file (see `doc/MIGRATION_v437.md` and `doc/GETTING_STARTED.md`).{overrideHint}"
+
+private def selectSiteTarget (workspace : Lake.Workspace) (spec? : Option String)
+    (candidates : Array SiteTarget) (available : Array SiteTarget := #[]) : Except String SiteTarget := do
   match candidates.toList with
-  | [target] => return .ok target
+  | [target] => return target
   | [] =>
-      let available ← discoverDefaultSiteTargets workspace
-      let availNote :=
-        if available.isEmpty then
-          let libs := String.intercalate ", " (workspace.root.leanLibs.toList.map (·.name.toString))
-          s!"no default `<Lib>.Site` modules were found (root libraries: {if libs.isEmpty then "<none>" else libs})"
-        else
-          s!"discovered site(s): {String.intercalate ", " (available.toList.map formatSiteTarget)}"
-      return .error s!"could not resolve Blueprint site '{spec}'; {availNote}"
-  | many =>
+      let libs := String.intercalate ", " (workspace.root.leanLibs.toList.map (·.name.toString))
+      if let some spec := spec? then
+        let hint := if available.isEmpty then s!"checked libraries: {libs}"
+          else s!"discovered site(s): {String.intercalate ", " (available.toList.map formatSiteTarget)}"
+        throw s!"could not resolve Blueprint site '{spec}'; {hint}"
+      throw s!"could not find a Blueprint site module (`<Lib>.Site`) or default Blueprint document (`<Lib>.Blueprint`) in root package '{workspace.root.prettyName}' (checked libraries: {libs}); add `<Lib>/Blueprint.lean` (or `<Lib>/Site.lean` exporting `def <Lib>.site : Informal.SiteBuild`) or select one with `--site <name>`"
+  | many@(first :: _ :: _) =>
       let listed := String.intercalate ", " (many.map formatSiteTarget)
-      return .error s!"ambiguous Blueprint site '{spec}'; matched multiple root targets: {listed}"
+      let kind := if first.siteDecl?.isNone then "default Blueprint documents" else "Blueprint site modules"
+      let problem := match spec? with
+        | some spec => s!"ambiguous Blueprint site '{spec}'; matched multiple root targets: {listed}"
+        | none => s!"found multiple {kind} ({listed})"
+      if many.all (·.mod.name == first.mod.name) then
+        throw s!"{problem}. Adjust Lake library roots so only one library owns `{first.mod.name}`"
+      throw s!"{problem}. Select one with `--site <name>`"
 
 private def resolveSiteTarget (siteSpec? : Option String := none) :
     IO (Except String SiteTarget) := do
-  let cwd ← IO.currentDir
-  match ← VersoBlueprint.LakeWorkspace.loadWorkspace with
-  | .error err => return .error err
-  | .ok workspace =>
-      match siteSpec? with
-      | some spec => resolveExplicitSiteTarget workspace spec
-      | none =>
-          let candidates ← discoverDefaultSiteTargets workspace
-          match candidates.toList with
-          | [target] => return .ok target
-          | [] =>
-              let legacy ← legacyMainCandidates cwd workspace.root.prettyName
-              if !legacy.isEmpty then
-                let listed := String.intercalate ", " (legacy.toList.map pathString)
-                let exampleLib := (workspace.root.leanLibs[0]?.map (·.name.toString)).getD workspace.root.prettyName
-                return .error s!"found legacy Blueprint Main file(s) ({listed}) but no `<Lib>.Site` library module. Blueprint builds now use a library module `{exampleLib}/Site.lean` exporting `def {exampleLib}.site (capture : Informal.BlueprintCapture) (args : List String) : IO UInt32`; migrate and remove the old Main file (see `doc/MIGRATION_v437.md` and `doc/GETTING_STARTED.md`)."
-              else
-                let libs := String.intercalate ", " (workspace.root.leanLibs.toList.map (·.name.toString))
-                return .error s!"could not find a Blueprint site module (`<Lib>.Site`) in root package '{workspace.root.prettyName}' (checked libraries: {if libs.isEmpty then "<none>" else libs}); add `<Lib>/Site.lean` exporting `def <Lib>.site : Informal.SiteBuild` or select one with `--site <name>`"
-          | many =>
-              let listed := String.intercalate ", " (many.map formatSiteTarget)
-              return .error s!"found multiple Blueprint site modules ({listed}); select one with `--site <name>`"
+  let workspace ← match ← VersoBlueprint.LakeWorkspace.loadWorkspace with
+    | .error err => return .error err
+    | .ok ws => pure ws
+  let select (targets : Array SiteTarget) : IO (Except String SiteTarget) := do
+    -- Only a failed explicit lookup needs suggestions from the entire package.
+    if targets.isEmpty && siteSpec?.isSome then
+      let (custom, defaults) ← conventionalTargets workspace (sitePrefixes workspace)
+      return selectSiteTarget workspace siteSpec? targets (custom ++ defaults)
+    return selectSiteTarget workspace siteSpec? targets
+  let mut prefixes := #[]
+  if let some spec := siteSpec? then
+    match parseExplicitSiteSpec spec with
+    | .error err => return .error err
+    | .ok (modName, some decl) =>
+        let exact ← moduleTargets workspace modName (some decl)
+        return ← select exact
+    | .ok (name, none) => prefixes := #[name]
+  else
+    prefixes := sitePrefixes workspace
+  let (custom, defaults) ← conventionalTargets workspace prefixes
+  if !custom.isEmpty then
+    return ← select custom
+  -- No library owns a buildable custom site. Distinguish an omitted root
+  -- from an absent file without importing an unmanaged module.
+  for lib in workspace.root.leanLibs do
+    for rootPrefix in prefixes do
+      let name := rootPrefix ++ `Site
+      let file := Lean.modToFilePath lib.srcDir name "lean"
+      if ← file.pathExists then
+        return .error s!"no root library owns `{name}` at {file}. Add `{name}` to a lean_lib's roots or rename the file before building the default site"
+  if siteSpec?.isNone then
+    let legacy ← legacyMainCandidates (← IO.currentDir) workspace
+    if !legacy.isEmpty then
+      return .error (legacySiteError workspace legacy defaults)
+  select defaults
 
 private def competingModuleOwners (workspace : Lake.Workspace) (modName : Name) :
     Array String := Id.run do
@@ -337,14 +388,18 @@ def discover : IO UInt32 := do
     | .ok target =>
         (some target.workspace.root.prettyName,
          some target.mod.name.toString,
-         some target.siteDecl.toString,
+         target.siteDecl?.map Name.toString,
          some target.mod.leanFile,
          #[])
     | .error err => (none, none, none, none, #[err])
   let topLevel? ←
-    match siteFile? with
-    | none => pure none
-    | some file => topLevelBlueprintModule? file
+    match target? with
+    | .ok target =>
+        if target.siteDecl?.isNone then
+          pure (some target.mod.name.toString)
+        else
+          topLevelBlueprintModule? target.mod.leanFile
+    | .error _ => pure none
   let chapters ← chapterCandidates cwd packageName?
   let manifestPath ← VersoBlueprint.Vbp.manifestPathForSite VersoBlueprint.Vbp.defaultSite
   let cachePath ← VersoBlueprint.Vbp.htmlCachePathForSite VersoBlueprint.Vbp.defaultSite
@@ -531,10 +586,14 @@ private def pdfGeneratorArgs (opts : BuildOptions) : Array String :=
   | none => args
 
 /-- Source of the disposable non-module wrapper file prepared by `vbp build`. -/
-def siteWrapperSource (siteModule siteDecl : Name) (args : Array String) : String :=
+def siteWrapperSource (siteModule : Name) (siteDecl? : Option Name) (args : Array String) : String :=
   let escaped := args.map fun arg => (Json.str arg).compress
   let suffix := if escaped.isEmpty then "" else " " ++ String.intercalate " " escaped.toList
-  s!"import VersoBlueprint.SiteBuild\nimport {siteModule}\n#blueprint_build {siteDecl}{suffix}\n"
+  match siteDecl? with
+  | some siteDecl =>
+      s!"import VersoBlueprint.SiteBuild\nimport {siteModule}\n#blueprint_build {siteDecl}{suffix}\n"
+  | none =>
+      s!"import VersoBlueprint.SiteBuild\nimport {siteModule}\n#blueprint_build default {siteModule}{suffix}\n"
 
 private def setupFileArg? (args : Array String) : Option FilePath := do
   let idx ← args.idxOf? "--setup"
@@ -566,11 +625,11 @@ private def prepareSiteCommand
         for dir in ← VersoBlueprint.LakeWorkspace.sourceDirsOfWorkspace target.workspace do
           extra := extra ++ #[Informal.PreviewManifest.rosettaSourceDirFlag, dir.toString]
         for pkgTarget in ← VersoBlueprint.LakeWorkspace.packageTargetsOfWorkspace
-            target.workspace (includeExes := false) (activeLibrary? := some target.library.name) do
+            target.workspace (includeExes := false) (activeLibrary? := some target.mod.lib.name) do
           extra := extra ++ #[Informal.PreviewManifest.rosettaPackageTargetFlag, (toJson pkgTarget).compress]
         pure (args ++ extra)
     | none => pure args
-  IO.FS.writeFile wrapperFile (siteWrapperSource target.mod.name target.siteDecl args)
+  IO.FS.writeFile wrapperFile (siteWrapperSource target.mod.name target.siteDecl? args)
   let spawnArgs ←
     try
       target.workspace.runBuild do
@@ -603,7 +662,7 @@ private def runPreparedSite
     let child ← IO.Process.spawn { spawnArgs with env := spawnArgs.env ++ extraEnv }
     let code ← child.wait
     unless code == 0 do
-      IO.eprintln s!"vbp build: site build failed with exit code {code}: {target.siteDecl}"
+      IO.eprintln s!"vbp build: site build failed with exit code {code}: {targetDisplayName target}"
     pure code
   catch err =>
     IO.eprintln s!"vbp build: site build failed: {err}"

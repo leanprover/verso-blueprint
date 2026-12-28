@@ -27,3 +27,4 @@ fi
 python3 tests/integration/check_lean_run_external_markup.py
 python3 tests/integration/check_embedded_asset_cache.py
 python3 tests/integration/check_vbp_failure_protocol.py
+python3 tests/integration/check_default_site.py

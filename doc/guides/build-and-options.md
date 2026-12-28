@@ -4,39 +4,48 @@ Back to [Blueprint Manual](../MANUAL.md) · [Documentation Index](../README.md).
 
 ## The Site Module
 
-Blueprint projects expose a library module `<Lib>/Site.lean` exporting a
-`def <Lib>.site : Informal.SiteBuild` (`Informal.BlueprintCapture → List String → IO UInt32`),
-such as `ProjectTemplate/Site.lean`.
+Standard Blueprint projects that expose a Verso Manual document at
+`<Lib>/Blueprint.lean` (`#doc (Manual) ...`) need **no** `Site.lean`: `lake exe vbp build`
+discovers `<Lib>.Blueprint` directly and builds it with `Informal.buildSite`.
 
-Minimal example:
+When a project customizes layout (`RenderConfig`), adds assets or
+`BlueprintExtraStep` hooks, or uses a root document outside `<Lib>/Blueprint.lean`,
+add an optional library module `<Lib>/Site.lean` exporting
+`def <Lib>.site : Informal.SiteBuild` (`Informal.BlueprintCapture → List String → IO UInt32`).
+
+For example, this site writes TeX sources alongside the HTML without compiling a PDF.
 
 ```lean
 module
 
 public import VersoBlueprint.Site
-public import ProjectTemplate.Blueprint
+public import MyBlueprint.Blueprint
 
 public section
 
-def ProjectTemplate.site : Informal.SiteBuild := fun capture args =>
-  Informal.buildSite capture (%doc ProjectTemplate.Blueprint) args
+def MyBlueprint.site : Informal.SiteBuild := fun capture args =>
+  Informal.buildSite capture (%doc MyBlueprint.Blueprint) args
+    (config := { emitTeX := true })
 
 end
 ```
 
-This Blueprint-provided main wrapper owns the Blueprint-specific generation
-layer around Verso's renderer. It receives the typed `BlueprintCapture`
-produced by `#blueprint_build`, injects the frontend assets required by
-Blueprint-specific rendered surfaces, applies Blueprint's preview-data and
-public-xref emission policy, and keeps downstream projects from needing to
-remember those dependencies manually.
+`Informal.buildSite` applies the Blueprint renderer, frontend assets, previews
+and public cross-references to the captured project.
 
-Blueprint does not keep compatibility layers for renamed helpers, documented
-public entry points, read-through aliases, command aliases, or old rendering
-paths. When an interface changes, update the in-repository callers, tests,
-examples, and documentation together; downstream projects can migrate when
-they update their pinned Blueprint revision. Site modules should call
-`Informal.buildSite` directly (imported from `VersoBlueprint.Site`).
+The document and its custom site can belong to different Lean libraries in the
+root package. Make sure exactly one library owns `MyBlueprint.Site`. For example,
+if `Hooks` lists `MyBlueprint.Site` in its Lake `roots`, give the document library
+the exact root `MyBlueprint.Blueprint` instead of the entire `MyBlueprint` namespace.
+
+Capture uses the `leanOptions` of the library that owns the hook. Settings on
+the document library alone do not carry over. Set shared Blueprint options
+package-wide or repeat them on the hook library.
+
+When choosing a default, discovery checks for `Site.lean` under the library
+names and module prefixes it searched in the root package's source directories.
+If a candidate exists but no library owns it, register it in Lake or rename it.
+Run `lake exe vbp discover` to check the selected module and declaration.
 
 For normal local and CI usage, prefer the project helper:
 
@@ -50,8 +59,11 @@ lake exe vbp query [--site <dir>] <selector>
 - `vbp discover` inspects how `vbp` locates the project site module and chapters
   without running a build.
 - `vbp build --site <name>` selects a site when a package exposes multiple
-  `<Lib>.Site` modules or alternate site declarations (`<Lib>` or
-  `<Module>:<decl>`).
+  `<Lib>.Site` modules, multiple default `<Lib>.Blueprint` libraries, or
+  alternate site declarations (`<Lib>` or `<Module>:<decl>`). Passing
+  `--site <Lib>` uses `<Lib>.Site` if present and otherwise deliberately builds
+  `<Lib>.Blueprint` (even if a harmless script in the repo imports
+  `VersoBlueprint.PreviewManifest`).
 - `vbp build --rosetta-bundle <file>` attaches offline Rosetta foreign-code
   analysis and automatically forwards `--rosetta-source-dir` and
   `--rosetta-package-target` from Lake metadata. When invoking
@@ -66,9 +78,10 @@ lake exe vbp query [--site <dir>] <selector>
   beginning with `-` with `./`. Argument errors exit with code 2 before loading
   the project or generated data.
 
-`build` discovers `<Lib>.Site` / `<Lib>.site`, uses Lake to build its imports
+`build` discovers `<Lib>.Site` / `<Lib>.site` (or defaults to `<Lib>.Blueprint`
+when no custom site or legacy Main file exists), uses Lake to build its imports
 and prepare a disposable non-module wrapper running `#blueprint_build` with the
-site library's `leanOptions`, and executes it under a fresh temporary output
+library's `leanOptions`, and executes it under a fresh temporary output
 directory, publishing the result only after the site exits successfully. A
 failed rebuild leaves the last successful site available, including when a
 project check fails after rendering. Only requested formats change. The site
@@ -77,9 +90,8 @@ publish it. That directory must be writable and on the same filesystem as the
 destination, with enough space for both copies. For a mounted volume, choose a
 subdirectory of the volume as the output path.
 
-During generation, ordinary `git status` ignores the temporary build files
-(the disposable `#blueprint_build` wrapper lives outside the repository in
-`/tmp`). The project's ignore rules still govern published output. If rollback
+The wrapper lives in a temporary directory. The project's ignore rules
+still govern published output. If rollback
 fails, use the recovery path in the error message to find the backup. Git may
 hide it if an ancestor directory is ignored.
 

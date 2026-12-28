@@ -449,9 +449,14 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
       #["--output", "_out/site"] &&
     VersoBlueprint.Vbp.Main.siteBuildArgs "_out/site" true ==
       #["--output", "_out/site", "--verbose"] &&
-    VersoBlueprint.Vbp.Main.siteWrapperSource `ProjectTemplate.Site `ProjectTemplate.site
+    VersoBlueprint.Vbp.Main.siteWrapperSource `ProjectTemplate.Site (some `ProjectTemplate.site)
         #["--output", "_out/site"] ==
       "import VersoBlueprint.SiteBuild\nimport ProjectTemplate.Site\n#blueprint_build ProjectTemplate.site \"--output\" \"_out/site\"\n" &&
+    VersoBlueprint.Vbp.Main.siteWrapperSource `ProjectTemplate.Blueprint none
+        #["--output", "_out/site"] ==
+      "import VersoBlueprint.SiteBuild\nimport ProjectTemplate.Blueprint\n#blueprint_build default ProjectTemplate.Blueprint \"--output\" \"_out/site\"\n" &&
+    -- `#blueprint_build default` must keep `default` non-reserved for importers.
+    (default : Nat) == 0 &&
     (match VersoBlueprint.Vbp.Main.parseBuildOptions ["--site", "ProjectTemplate", "--output", "_out/custom"] {} with
       | .ok opts => opts.site? == some "ProjectTemplate" && opts.output.toString == "_out/custom"
       | .error _ => false) &&

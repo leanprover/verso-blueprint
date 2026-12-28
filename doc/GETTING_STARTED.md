@@ -5,13 +5,15 @@ previewing, and querying your first Blueprint site.
 
 ## What You Are Building
 
-A Blueprint project has three moving parts:
+A standard Blueprint project has two moving parts:
 
 1. **chapter modules** (and optional compiled Lean formalization modules tagged
    with `@[blueprint]`)
-2. a **Blueprint top-level file** that assembles chapters and overview pages
-3. a **site module** (`<Lib>/Site.lean` exporting `def <Lib>.site : Informal.SiteBuild`)
-   invoked by `lake exe vbp build` to write `_out/`
+2. a **Blueprint top-level file** (`<Lib>/Blueprint.lean`) that assembles
+   chapters and overview pages, discovered directly by `lake exe vbp build`
+
+Projects that need custom layout, assets, or post-render hooks can add an
+optional `<Lib>/Site.lean` module.
 
 ## 1. Copy the template and build
 
@@ -26,11 +28,11 @@ lake update
 lake exe vbp build
 ```
 
-`lake exe vbp build` discovers `ProjectTemplate.Site` (`ProjectTemplate/Site.lean`),
-builds its imports with Lake, runs `#blueprint_build ProjectTemplate.site` from a
-disposable non-module wrapper so whole-project capture has full imported artifacts,
-and writes the HTML site to `_out/site/html-multi/`. To preview the site locally
-in a browser:
+`lake exe vbp build` discovers `ProjectTemplate.Blueprint`
+(`ProjectTemplate/Blueprint.lean`), builds its imports with Lake, runs
+`#blueprint_build` from a disposable non-module wrapper so whole-project capture
+has full imported artifacts, and writes the HTML site to `_out/site/html-multi/`.
+To preview the site locally in a browser:
 
 ```bash
 lake exe vbp build --serve
@@ -143,19 +145,11 @@ file layout. The starter modules illustrate the core authoring patterns:
   summary show an in-progress state.
 - [Blueprint.lean](../project_template/ProjectTemplate/Blueprint.lean): top-level
   document combining `{include}`, `{includeBlueprintModule}`,
-  `{blueprint_graph}`, and `{blueprint_summary}`.
-- [Site.lean](../project_template/ProjectTemplate/Site.lean):
-  library `module` importing `VersoBlueprint.Site` and exporting
-  `ProjectTemplate.site : Informal.SiteBuild`, which passes the typed
-  `BlueprintCapture` and CLI arguments straight into `Informal.buildSite`. Every file in
-  `ProjectTemplate/` uses Lean's `module` system — no top-level non-module
-  `*Main.lean` is needed. When you run `lake exe vbp build`, `vbp` generates a
-  disposable non-module wrapper in `/tmp` that imports `ProjectTemplate.Site`
-  and runs `#blueprint_build ProjectTemplate.site`, so whole-project Blueprint
-  capture receives transitive `.olean.private` and `.olean.server` artifacts
-  (proof/definition bodies, declaration source ranges, and compiled docstrings)
-  while rendering executes outside term elaboration. `captureRenderModel` and
-  `#blueprint_build` raise an error if invoked from inside a `module` file.
+  `{blueprint_graph}`, and `{blueprint_summary}`. Run `lake exe vbp build` to build
+  this document directly. The template needs neither a generator executable
+  nor a `Site.lean` file. Add [a custom site](guides/build-and-options.md#the-site-module)
+  for layout changes, extra assets or post-render hooks.
+  All chapters use Lean's `module` system.
   Inline Lean code blocks inside `module` chapters are elaborated in public
   scope so documented declarations keep their written names and stay visible to
   importing modules (definitions remain non-exposed unless marked `@[expose]`,
@@ -171,8 +165,8 @@ refuses to run inside the Lean language server.
 ## 6. Adapt the template to your project
 
 1. Rename `ProjectTemplate` in `lakefile.lean` (including both
-   `weak.verso.blueprint.project` and `weak.verso.blueprint.policies`), the
-   module files, and `ProjectTemplate/Site.lean`.
+   `weak.verso.blueprint.project` and `weak.verso.blueprint.policies`) and the
+   module files (`ProjectTemplate.lean`, `ProjectTemplate/Blueprint.lean`).
 2. Update the title in `Blueprint.lean`.
 3. Replace the starter chapters (`Addition`, `Multiplication`, `Collatz`, and
    `Formalization/Addition`) with your own content while keeping the top-level

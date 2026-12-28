@@ -65,16 +65,19 @@ lake exe vbp query metadata
 
 ## Current Project Shape
 
-Today a Blueprint project owns three parts:
+A standard Blueprint project owns two parts:
 
 - **chapter modules** containing the mathematical exposition and Blueprint
   directives
-- a **Blueprint top-level file** that includes chapters, projected
-  `@[blueprint]` modules, and overview pages (`{blueprint_graph}`,
-  `{blueprint_summary}`)
-- a **site module** (`<Lib>/Site.lean` exporting `def <Lib>.site : Informal.SiteBuild`)
-  invoked by `lake exe vbp build` to resolve forward references, compute
-  metadata, and write `_out/`
+- a **Blueprint top-level file** (`<Lib>/Blueprint.lean`) that includes
+  chapters, projected `@[blueprint]` modules, and overview pages
+  (`{blueprint_graph}`, `{blueprint_summary}`), discovered directly by
+  `lake exe vbp build`
+
+Projects that customize layout, assets, extra post-render steps, or use a
+non-`<Lib>.Blueprint` root module can add an optional **site module**
+(`<Lib>/Site.lean` importing `VersoBlueprint.Site` and exporting
+`def <Lib>.site : Informal.SiteBuild`).
 
 Set your package's logical project name and formalization policy once in
 `lakefile.lean`'s `leanOptions` (`weak.verso.blueprint.project` and
@@ -206,8 +209,9 @@ The repository includes an agent-facing skill under
 [`skills/verso-blueprint/`](./skills/verso-blueprint/) for local coding agents.
 
 `lake exe vbp build` is the normal Blueprint generation interface for projects.
-It discovers the project's `<Lib>.Site` module, asks Lake to build its imports,
-and runs `#blueprint_build <Lib>.site` in a disposable non-module wrapper.
+It discovers the project's `<Lib>.Site` module (or defaults to `<Lib>.Blueprint`
+when no custom `Site.lean` is present), asks Lake to build its imports, and
+runs `#blueprint_build` in a disposable non-module wrapper.
 Treat `vbp` query JSON as an unstable agent interface, not a public
 compatibility contract and not part of the documented integration API.
 
