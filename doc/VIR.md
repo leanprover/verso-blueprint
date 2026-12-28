@@ -20,8 +20,8 @@ programs and both JavaScript hosts together when updating VIR or Cast.
 A JavaScript callback can throw any value. Live page callbacks preserve that
 value through the native promise chain. The widget boundary and preview
 stores convert it to readable text only when reporting a failure.
-The [page bridge](../src/VersoBlueprintVir/PageUi/Dom.lean) passes its mount
-signal to VIR's `DomM.onSettled` so neither callback can enter Lean after
+The [page scope](../src/VersoBlueprintVir/PageUi/Dom.lean) passes its signal
+to VIR's `DomM.onSettled` so neither callback can enter Lean after
 disposal. A live panel still checks that the result matches its current
 selection. [UPC-0046](roadmap/cards/UPC-0046-vir-promise-lifetime/README.md)
 records the lifetime tests.
@@ -170,7 +170,17 @@ If a callback throws, the remaining callbacks still run. Enable `bp-debug-previe
 to see the callback name and error. Hydration does not await returned promises.
 The document claim has an abort signal from startup, even on a page that never
 loads VIR. Disposing it removes the bootstrap and Reveal listeners and makes
-queued events inert. The mounted Lean controller owns its own shorter lifetime.
+queued events inert.
+
+Each Lean mount owns a `DomScope`. Its listeners, requests, graph bindings and
+hide timers share the mount's abort signal. An open relation panel also stops
+listening when it closes. Each hover interaction keeps one cancellable delay
+through VIR's `AbortSignal.delay?`. Entering the panel, pinning it or replacing
+the delay cancels the previous timer. Content arriving after the pointer
+leaves preserves the scheduled hide. A failed mount releases its partial
+bindings before a retry. Disposal aborts callbacks first, then releases
+resources in reverse order, even when a cleanup throws.
+
 Treat the returned entries as immutable.
 Publish the manifest, HTML cache and program resources from the same build.
 

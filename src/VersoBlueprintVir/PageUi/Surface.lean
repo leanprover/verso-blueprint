@@ -14,8 +14,6 @@ public section
 /-!
 Shared preview panel shell construction, slot management, diagnostic markup,
 and `hidePreviewSurfaces` dismissal registry in `DomM`.
-
-Replaces `src/VersoBlueprint/Commands/preview-runtime-surface.mjs`.
 -/
 
 namespace VersoBlueprint.Vir.PageUi
@@ -403,7 +401,7 @@ def PreviewSurface.showPreview (s : PreviewSurface) (resolve : PreviewResolver) 
 hides it and then runs `onHide`; `hidePreviewSurfaces` closes it the same way. -/
 def createPreviewSurface
     (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
-    (scope : DomScope) (panel : Element)
+    (panel : Element)
     (titleSelector : String := ".bp_preview_panel_title")
     (headerLabelSelector : String := "")
     (bodySelector : String := ".bp_preview_panel_body")
@@ -445,10 +443,13 @@ def createPreviewSurface
     requestRef, onClose := dismissAction
   }
   surfaceRef.set (some surf)
+  -- Unmount even a partially initialized surface, without calling the owner's
+  -- interactive close handler or restoring focus into a page being retired.
+  bridge.scope.addDisposer surf.hideContent
   let _ ← surf.setBehavior initialBehavior
   -- A shell may outlive its controller. Release its close handler with the owner.
   if let some btn := closeButton? then
-    scope.on btn "click" fun ev => do
+    bridge.scope.on btn "click" fun ev => do
       unless (← behaviorRef.get).isPinned do return ()
       ev.preventDefault
       ev.stopPropagation
@@ -475,7 +476,7 @@ surface)` when given and otherwise renders it as HTML; `showPreview({previewKey,
 headingHref, headingTitle, anchor, onShown})` shows a preview key through `resolvePreview`. -/
 def createExternalSurface
     (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
-    (scope : DomScope) (resolvePreview : PreviewResolver) (opts : Js.Any) : DomM Js.Any := do
+    (resolvePreview : PreviewResolver) (opts : Js.Any) : DomM Js.Any := do
   let some panel ← jsElementField? opts "panel"
     | return ← jsNull
   let defaultBehavior ← match ← jsFieldOpt opts "defaults" with
@@ -485,12 +486,11 @@ def createExternalSurface
   let renderBody? : Option (Js.Function3 Element Js.Any Js.Any Unit) ← jsFnField? opts "renderBody"
   let onHide? : Option (Js.Function1 Js.Any Unit) ← jsFnField? opts "onHide"
   let jsSurf ← Js.Object.empty
-  let some s ← createPreviewSurface bridge tracker registry scope panel
+  let some s ← createPreviewSurface bridge tracker registry panel
       (defaultBehavior := defaultBehavior) (placementOpts := placementOpts) (boundary? := boundary?)
       (onHide := if let some fn := onHide? then fn.callVoid (toAny jsSurf) else pure ())
     | return ← jsNull
-  -- Page teardown hides the panel without running the page script's callbacks.
-  scope.addDisposer s.hideContent
+  let scope := bridge.scope
 
   let publishBehavior (b : PanelBehavior) : DomM Js.Object := do
     let obj ← behaviorToJsObject b

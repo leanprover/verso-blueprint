@@ -27,10 +27,81 @@ open scoped Lean.Vir.Js
 open Lean.Vir.Browser
 open VersoBlueprint.Runtime.PopupPlacement
 
+/-- One lifetime for DOM listeners, timers, promise callbacks and owned resources.
+An opening that ends before its page gets a signal that aborts with either. -/
+structure DomScope where
+  signal : AbortSignal
+  private abort : DomM Unit
+  private disposers : RuntimeRef (Array (DomM Unit))
+
+def DomScope.create (parent? : Option DomScope := none) : DomM DomScope := do
+  let controller ← AbortController.create
+  let own ← controller.getSignal
+  let signal ← match parent? with
+    | none => pure own
+    | some parent => AbortSignal.any (← js#[parent.signal, own])
+  return { signal, abort := controller.abort, disposers := ← RuntimeRef.new #[] }
+
+def DomScope.addDisposer (scope : DomScope) (cleanup : DomM Unit) : DomM Unit := do
+  if ← scope.signal.aborted then cleanup
+  else scope.disposers.modify (·.push cleanup)
+
+/-- Detach the stack before aborting so even a reentrant dispose runs it once.
+No listener or timer can observe the ensuing cleanup. Drain in reverse order,
+reporting the first error only after giving every resource a turn. -/
+def DomScope.dispose (scope : DomScope) : DomM Unit := do
+  let disposers ← scope.disposers.modifyGet fun arr => (arr, #[])
+  try
+    scope.abort
+  finally
+    let mut failure := none
+    for cleanup in disposers.reverse do
+      try cleanup
+      catch e => if failure.isNone then failure := some e
+    if let some e := failure then throw e
+
+/-- A failed mount has no caller to dispose the partially bound page. -/
+def DomScope.mount (setup : DomScope → DomM α) : DomM α := do
+  let scope ← DomScope.create
+  try setup scope
+  catch e =>
+    scope.dispose
+    throw e
+
+/-- Delegated pointer and focus handlers also accept synthetic base events. -/
+def DomScope.on (scope : DomScope) (target : EventTarget) (name : String)
+    (handler : Event → DomM Unit) (capture : Bool := false) : DomM Unit := do
+  target.addEventListener name handler capture (signal := scope.signal)
+
+/-- Narrow once at the native boundary using VIR's event map. -/
+def DomScope.onKeydown (scope : DomScope) (target : EventTarget)
+    (handler : KeyboardEvent → DomM Unit) : DomM Unit := do
+  target.addEventListener "keydown" handler (signal := scope.signal)
+
+/-- A popup owns at most one pending hide. VIR cancels the native timer on
+abort. Clear it earlier when a new hover supersedes it and forget the handle
+before calling the action, which can itself schedule another hide. -/
+structure HideTimer where
+  private signal : AbortSignal
+  private pending : RuntimeRef (Option Timeout)
+
+def DomScope.hideTimer (scope : DomScope) : DomM HideTimer := do
+  return { signal := scope.signal, pending := ← RuntimeRef.new none }
+
+def HideTimer.cancel (timer : HideTimer) : DomM Unit := do
+  if let some tok ← timer.pending.modifyGet fun cur => (cur, none) then
+    unless ← timer.signal.aborted do Timer.clearTimeout tok
+
+def HideTimer.schedule (timer : HideTimer) (hide : DomM Unit) (delay : Float := 180) :
+    DomM Unit := do
+  timer.cancel
+  let tok? ← timer.signal.delay? (do timer.pending.set none; hide) delay
+  timer.pending.set tok?
+
 /-- Browser services supplied when mounting the page controller. -/
 structure HostBridge where
   /-- Page lifetime, independent of individual surface requests. -/
-  lifetime : AbortController
+  scope : DomScope
   /-- Entry lookups fulfill with an entry or null and reject with a normalized load error. -/
   loadFragment : Js.Function1 Js.String (Js.Promise Js.Any)
   /-- `hydrate(root, renderMath)`. The relation shell only needs its links bound. -/
@@ -165,7 +236,7 @@ def jsTruthy (v : Js.Any) : RuntimeM Bool := do
 def jsSet {α : Type} [JsHandleView α] (obj : @& Js.Object) (name : String) (val : α) : RuntimeM Unit := do
   Js.Object.set obj (← jsStr name) (toAny val)
 
-def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
+def parseHostBridge (scope : DomScope) (obj : @& Js.Object) : DomM HostBridge := do
   let getFn {α : Type} [JsHandleView α] (name : String) : DomM α := do
     let raw ← Js.Object.get obj (← jsStr name)
     return JsHandleView.unsafeCast raw
@@ -176,7 +247,7 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
     else
       return none
   return {
-    lifetime := ← AbortController.create
+    scope
     loadFragment := ← getFn "loadFragment"
     hydrate := ← getFn "hydrate"
     ensureReactHost := ← getFn "ensureReactHost"
@@ -190,10 +261,10 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
 
 /-- All page requests use VIR's pre-entry lifetime guard. A live surface
 still checks that the result belongs to its current selection. -/
-def HostBridge.onSettled (bridge : HostBridge) {α : Type} [JsHandleView α]
+def DomScope.onSettled (scope : DomScope) {α : Type} [JsHandleView α]
     (promise : Js.Promise α) (onFulfilled : α → DomM Unit) (onRejected : Lean.Vir.Error → DomM Unit) :
     DomM (Js.Promise Js.Undefined) := do
-  DomM.onSettled promise onFulfilled onRejected (signal := some (← bridge.lifetime.getSignal))
+  DomM.onSettled promise onFulfilled onRejected (signal := some scope.signal)
 
 def setAttr (el : @& Element) (name value : String) : DomM Unit := do
   el.setAttribute (← jsStr name) (← jsStr value)
@@ -374,52 +445,5 @@ def escapeHtml (text : String) : String := Id.run do
 def focusElement (el : @& Element) : DomM Unit := do
   if let some htmlEl ← el.as? HTMLElement then
     htmlEl.focus
-
-/-- Lightweight RAII disposer stack for DOM listeners and observers.
-Disposers run in LIFO order with `MonadFinally` isolation, and `dispose` is idempotent. -/
-structure DomScope where
-  listeners : RuntimeRef (Option AbortController)
-  disposersRef : RuntimeRef (Array (DomM Unit))
-
-def DomScope.create : DomM DomScope := do
-  return { listeners := ← RuntimeRef.new none, disposersRef := ← RuntimeRef.new #[] }
-
-def DomScope.addDisposer (scope : DomScope) (cleanup : DomM Unit) : DomM Unit :=
-  scope.disposersRef.modify (·.push cleanup)
-
-def DomScope.dispose (scope : DomScope) : DomM Unit := do
-  -- A relation panel reuses its scope when it opens again. Reentrant registrations
-  -- also belong to the next lifetime, outside the stack being drained.
-  scope.listeners.set none
-  let disposers ← scope.disposersRef.modifyGet fun arr => (arr, #[])
-  let rec runReverse : Nat → DomM Unit
-    | 0 => pure ()
-    | k + 1 =>
-      if h : k < disposers.size then
-        try
-          disposers[k]
-        finally
-          runReverse k
-      else
-        runReverse k
-  runReverse disposers.size
-
-/-- One signal per lifetime, shared by all listeners in the scope. -/
-private def DomScope.signal (scope : DomScope) : DomM AbortSignal := do
-  if let some controller ← scope.listeners.get then return ← controller.getSignal
-  let controller ← AbortController.create
-  scope.listeners.set (some controller)
-  scope.addDisposer controller.abort
-  controller.getSignal
-
-/-- Delegated pointer and focus handlers also accept synthetic base events. -/
-def DomScope.on (scope : DomScope) (target : EventTarget) (name : String)
-    (handler : Event → DomM Unit) (capture : Bool := false) : DomM Unit := do
-  target.addEventListener name handler capture (signal := ← scope.signal)
-
-/-- Narrow once at the native boundary using VIR's event map. -/
-def DomScope.onKeydown (scope : DomScope) (target : EventTarget)
-    (handler : KeyboardEvent → DomM Unit) : DomM Unit := do
-  target.addEventListener "keydown" handler (signal := ← scope.signal)
 
 end VersoBlueprint.Vir.PageUi

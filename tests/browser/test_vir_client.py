@@ -1111,6 +1111,74 @@ def test_page_ui_claims_one_site_until_disposed(page, vir_client_site):
     }
 
 
+def test_failed_mount_releases_earlier_bindings_before_retry(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const {disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const preview = createPagePreview();
+        const root = document.body.appendChild(document.createElement('div'));
+        root.dataset.bpTemplatePreviewRoot = '';
+        root.dataset.bpTemplatePreviewTriggerSelector = 'button';
+        root.dataset.bpTemplatePreviewAllowHtmlCache = 'true';
+        root.dataset.bpTemplatePreviewPanelClass = 'retry-probe';
+        root.appendChild(document.createElement('button'));
+        const broken = document.body.appendChild(root.cloneNode(true));
+        broken.dataset.bpTemplatePreviewTriggerSelector = '[';
+        const state = () => [
+            root.hasAttribute('data-bp-template-preview-bound'),
+            document.querySelectorAll('.retry-probe').length,
+        ];
+        let rejected = false;
+        try { await preview.mountPageUi(); } catch { rejected = true; }
+        const failed = state();
+        broken.remove();
+        await preview.mountPageUi();
+        const mounted = state();
+        disposePageUi();
+        return {rejected, failed, mounted, retired: state()};
+    }""")
+    assert result == {
+        "rejected": True, "failed": [False, 0], "mounted": [True, 1], "retired": [False, 0],
+    }
+
+
+def test_page_abort_precedes_cleanup_and_faults_do_not_skip_siblings(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const preview = createPagePreview();
+        const controller = await preview.mountPageUi();
+        const events = [];
+        const trigger = document.body.appendChild(document.createElement('button'));
+        const make = title => {
+            const panel = preview.createPreviewPanel({parent: document.body});
+            const surface = preview.createPreviewSurface({panel});
+            surface.show(title, title);
+            return surface;
+        };
+        const first = make('first');
+        first.bindTriggers({eventRoot: trigger, show: () => events.push('trigger')});
+        const second = make('second');
+        const fault = new Error('test cleanup failure');
+        second.panel.querySelector('.bp_preview_panel_body').replaceChildren = () => {
+            events.push([controller.signal.aborted, first.panel.hidden]);
+            trigger.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+            throw fault;
+        };
+        trigger.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+        const live = events.pop();
+        let propagated = false;
+        try { controller.dispose(); } catch (error) { propagated = error === fault; }
+        controller.dispose();
+        return {live, events, propagated, hidden: first.panel.hidden,
+            empty: !first.panel.querySelector('.bp_preview_panel_body').hasChildNodes()};
+    }""")
+    assert result == {
+        "live": "trigger", "events": [[True, False]], "propagated": True, "hidden": True, "empty": True,
+    }
+
+
 def test_named_hydrators_follow_page_context(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     calls = page.evaluate("""async () => {

@@ -34,7 +34,7 @@ def Request.start (bridge : HostBridge) (promise : Js.Promise Js.Any)
   let complete (value : Option α) : DomM Unit := do
     result.set value
     finish value
-  let ready ← bridge.onSettled promise
+  let ready ← bridge.scope.onSettled promise
     (fun raw => do
       let value ← try decode raw catch e => do
         complete none
@@ -55,7 +55,7 @@ def ChunkCache.create (store : ChunkStore) (decode : Js.Any → RuntimeM (Except
     DomM (ChunkCache α) := do
   return { store, decode, pending := ← RuntimeRef.new [], recent := ← RuntimeRef.new [] }
 
-/-- Page disposal aborts the bridge before dropping these references. A new
+/-- Page disposal aborts the scope before dropping these references. A new
 mount has fresh caches, so an old completion cannot replace its entries. -/
 def ChunkCache.clear (cache : ChunkCache α) : DomM Unit := do
   cache.pending.set []
@@ -74,7 +74,7 @@ def ChunkCache.load (cache : ChunkCache α) (bridge : HostBridge) (loc : ChunkLo
     return .done (some value)
   if let some request := (← cache.pending.get).lookup key then return request
   let path ← jsStr (cache.store.directory ++ "/" ++ key)
-  let promise ← bridge.fetchChunk.call path (← bridge.lifetime.getSignal)
+  let promise ← bridge.fetchChunk.call path bridge.scope.signal
   let request ← Request.start bridge promise
     (fun raw => do
       match ← cache.decode raw with

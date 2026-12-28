@@ -12,8 +12,6 @@ public section
 
 /-!
 Declarative `[data-bp-template-preview-root]` binding in Lean `DomM`.
-
-Replaces `src/VersoBlueprint/Commands/preview-runtime-template.mjs`.
 -/
 
 namespace VersoBlueprint.Vir.PageUi
@@ -52,38 +50,18 @@ private structure TemplateCtx where
   allowHtmlCache : Bool
   templates : Array (String × String)
   activeTriggerRef : RuntimeRef (Option Element)
-  hideTimerRef : RuntimeRef (Option Timeout)
-  hideGenRef : RuntimeRef Nat
+  hideTimer : HideTimer
   surfaceRef : RuntimeRef (Option PreviewSurface)
 
-private def TemplateCtx.cancelHide (ctx : TemplateCtx) : DomM Unit := do
-  ctx.hideGenRef.modify (· + 1)
-  if let some tok ← ctx.hideTimerRef.get then
-    ctx.hideTimerRef.set none
-    Timer.clearTimeout tok
-
 private def TemplateCtx.hidePanel (ctx : TemplateCtx) : DomM Unit := do
-  ctx.cancelHide
+  ctx.hideTimer.cancel
   ctx.activeTriggerRef.set none
   if let some surf ← ctx.surfaceRef.get then
     surf.hideContent
 
-private def TemplateCtx.scheduleHide (ctx : TemplateCtx) : DomM Unit := do
-  ctx.cancelHide
-  let some surface ← ctx.surfaceRef.get | return ()
-  let cur ← surface.behaviorRef.get
-  if !cur.isHover then
-    ctx.hidePanel
-    return ()
-  let gen ← ctx.hideGenRef.modifyGet fun g => (g + 1, g + 1)
-  let tok ← Timer.setTimeout (do
-    if (← ctx.hideGenRef.get) == gen then
-      ctx.hidePanel) (180 : Float)
-  ctx.hideTimerRef.set (some tok)
-
 private def TemplateCtx.showTrigger (ctx : TemplateCtx) (trigger : Element) : DomM Unit := do
   let some surface ← ctx.surfaceRef.get | return ()
-  ctx.cancelHide
+  ctx.hideTimer.cancel
   let key ← getAttrTrimmed trigger ctx.keyAttr
   if key.isEmpty then
     ctx.hidePanel
@@ -119,7 +97,7 @@ private def TemplateCtx.handleTriggerLeave (ctx : TemplateCtx) (ev : Event) : Do
   if !cur.isHover then return ()
   let related? ← eventRelatedTarget? ev
   if ← shouldKeepOpen related? (some trigger) (some ctx.panel) then return ()
-  ctx.scheduleHide
+  ctx.hideTimer.schedule ctx.hidePanel
 
 private def TemplateCtx.handlePanelLeave (ctx : TemplateCtx) (ev : Event) : DomM Unit := do
   let some surface ← ctx.surfaceRef.get | return ()
@@ -127,12 +105,12 @@ private def TemplateCtx.handlePanelLeave (ctx : TemplateCtx) (ev : Event) : DomM
   if !cur.isHover then return ()
   let related? ← eventRelatedTarget? ev
   if ← shouldKeepOpen related? (← ctx.activeTriggerRef.get) (some ctx.panel) then return ()
-  ctx.scheduleHide
+  ctx.hideTimer.schedule ctx.hidePanel
 
 /-- Bind a single `[data-bp-template-preview-root]` element. -/
 def bindTemplatePreviewRoot
     (typed : TypedPreviews) (tracker : PlacementTracker) (registry : DismissRegistry)
-    (scope : DomScope) (root : Element) : DomM Bool := do
+    (root : Element) : DomM Bool := do
   let bridge := typed.bridge
   if (← getAttr root "data-bp-template-preview-bound") == "1" then
     return false
@@ -155,15 +133,17 @@ def bindTemplatePreviewRoot
 
   let defaultBehavior := PanelBehavior.make mode placement
   let panel ← createPreviewPanel "" panelClass eyebrow closeLabel defaultBehavior.mode defaultBehavior.placement none true
+  let scope := bridge.scope
+  -- The descriptor survives a page remount, but this controller owns its panel.
+  scope.addDisposer panel.remove
   let ctx : TemplateCtx := {
     typed, panel, triggerSelector, keyAttr, titleAttr, allowHtmlCache, templates
     activeTriggerRef := ← RuntimeRef.new none
-    hideTimerRef := ← RuntimeRef.new none
-    hideGenRef := ← RuntimeRef.new 0
+    hideTimer := ← scope.hideTimer
     surfaceRef := ← RuntimeRef.new none
   }
 
-  let some surface ← createPreviewSurface bridge tracker registry scope panel
+  let some surface ← createPreviewSurface bridge tracker registry panel
       (defaultBehavior := defaultBehavior)
       (onClose? := some ctx.hidePanel)
     | return false
@@ -198,25 +178,18 @@ def bindTemplatePreviewRoot
       if ← matchesSel target "a[href], a[href] *" then ctx.hidePanel
   scope.on root "mouseout" ctx.handleTriggerLeave
   scope.on root "focusout" ctx.handleTriggerLeave
-  scope.on panel "mouseenter" fun _ => ctx.cancelHide
-  scope.on panel "focusin" fun _ => ctx.cancelHide
+  scope.on panel "mouseenter" fun _ => ctx.hideTimer.cancel
+  scope.on panel "focusin" fun _ => ctx.hideTimer.cancel
   scope.on panel "mouseleave" ctx.handlePanelLeave
   scope.on panel "focusout" ctx.handlePanelLeave
-  -- The descriptor survives a page remount, but this controller owns its panel.
-  scope.addDisposer do
-    try
-      ctx.hidePanel
-    finally
-      panel.remove
-      removeAttr root "data-bp-template-preview-bound"
-
+  scope.addDisposer (removeAttr root "data-bp-template-preview-bound")
   setAttr root "data-bp-template-preview-bound" "1"
   return true
 
 /-- Bind all `[data-bp-template-preview-root]` descriptors under `root?` (or `document`). -/
 def bindTemplatePreviewDescriptors
     (typed : TypedPreviews) (tracker : PlacementTracker) (registry : DismissRegistry)
-    (scope : DomScope) (root? : Option Element := none) : DomM Nat := do
+    (root? : Option Element := none) : DomM Nat := do
   let roots ← match root? with
     | some r => do
       let mut arr : Array Element := #[]
@@ -228,7 +201,7 @@ def bindTemplatePreviewDescriptors
       docQuerySelAllArray doc "[data-bp-template-preview-root]"
   let mut count : Nat := 0
   for r in roots do
-    if ← bindTemplatePreviewRoot typed tracker registry scope r then
+    if ← bindTemplatePreviewRoot typed tracker registry r then
       count := count + 1
   return count
 
