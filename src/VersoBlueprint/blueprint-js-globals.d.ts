@@ -8,6 +8,7 @@ declare global {
     bpTexPreludeTable?: Record<string, string>;
     Reveal?: {
       on?: (event: string, fn: (event: { currentSlide?: Element }) => void) => void;
+      off?: (event: string, fn: (event: { currentSlide?: Element }) => void) => void;
     };
   }
 

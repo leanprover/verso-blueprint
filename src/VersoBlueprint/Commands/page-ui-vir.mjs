@@ -10,13 +10,10 @@ import { pageTexPrelude, projectTexPrelude } from "./preview-runtime-hydration.m
 
 let pageOwner = null;
 let mountPromise = null;
-let mountGeneration = 0;
 let mountedController = null;
 let mountedProgram = null;
 let mountedCreateMathComponent = null;
-let bootstrapBound = false;
 let cleanupBootstrap = null;
-let hashListenerBound = false;
 let unregisterBeforeDispose = null;
 let cachedMathPrelude = null;
 let cachedMathComponent = null;
@@ -35,16 +32,6 @@ function openHashDetails() {
   }
 }
 
-function bindPageLifecycle() {
-  if (!unregisterBeforeDispose) {
-    unregisterBeforeDispose = registerBeforeProgramDispose(disposePageUi);
-  }
-  if (!hashListenerBound && typeof window !== "undefined") {
-    window.addEventListener("hashchange", openHashDetails);
-    hashListenerBound = true;
-  }
-}
-
 function resolveMathComponentForPrelude(preview, explicitPrelude) {
   if (typeof mountedCreateMathComponent !== "function") return null;
   if (typeof katex !== "object" || katex === null || typeof katex.renderToString !== "function") {
@@ -59,7 +46,7 @@ function resolveMathComponentForPrelude(preview, explicitPrelude) {
   return cachedMathComponent;
 }
 
-function buildHostBridge(preview, expectedGen) {
+function buildHostBridge(preview, pageSignal) {
   const { dataApi } = preview;
 
   function reportChunkFailure(path, error) {
@@ -67,11 +54,11 @@ function buildHostBridge(preview, expectedGen) {
   }
 
   async function ensureReactHostReady() {
-    if (expectedGen !== mountGeneration) {
+    if (pageSignal.aborted) {
       throw new Error("Blueprint PageUi generation superseded");
     }
     const host = await ensureBlueprintReactHost();
-    if (expectedGen !== mountGeneration) {
+    if (pageSignal.aborted) {
       throw new Error("Blueprint PageUi generation superseded");
     }
     mountedCreateMathComponent = host && host.createMathComponent ? host.createMathComponent : null;
@@ -106,37 +93,44 @@ export function currentPageUi() {
     : null;
 }
 
-export function assertPageOwner(preview) {
-  if (!preview?.dataApi || pageOwner !== preview) {
+// This lifetime begins before the lazy VIR mount. Slides and bootstrap events
+// must also stop if the document is released without ever loading the program.
+export function pageUiSignal(preview) {
+  if (!preview?.dataApi || pageOwner?.preview !== preview) {
     throw new Error("Blueprint document belongs to another preview context or has been disposed");
   }
+  return pageOwner.lifetime.signal;
 }
 
 function claimPage(preview) {
   if (!preview?.dataApi) throw new Error("Missing Blueprint page context");
-  if (pageOwner) assertPageOwner(preview);
-  else pageOwner = preview;
+  if (pageOwner) return pageUiSignal(preview);
+  const lifetime = new AbortController();
+  pageOwner = { preview, lifetime };
+  unregisterBeforeDispose = registerBeforeProgramDispose(disposePageUi);
+  if (typeof window !== "undefined") {
+    window.addEventListener("hashchange", openHashDetails, { signal: lifetime.signal });
+  }
+  return lifetime.signal;
 }
 
 export async function ensurePageUiMounted(preview) {
-  claimPage(preview);
+  const signal = claimPage(preview);
   if (mountedController) return mountedController;
   if (!mountPromise) {
-    const gen = mountGeneration;
-    bindPageLifecycle();
     mountPromise = (async () => {
       const ready = await getBlueprintProgram();
-      if (gen !== mountGeneration) return null;
+      if (signal.aborted) return null;
       mountedController = ready.program.call(
         "VersoBlueprint.PageUi.mountPage",
-        buildHostBridge(preview, gen)
+        buildHostBridge(preview, signal)
       );
       mountedProgram = ready.program;
       cleanupBootstrap?.();
       cleanupBootstrap = null;
       return mountedController;
     })().catch(error => {
-      if (gen === mountGeneration) mountPromise = null;
+      if (!signal.aborted) mountPromise = null;
       throw error;
     });
   }
@@ -153,8 +147,7 @@ function installLazyBootstrap(preview) {
   if (typeof document === "undefined" || !(document.body instanceof Element)) return;
   document.body.setAttribute("data-bp-inline-preview-bound", "1");
   openHashDetails();
-  if (bootstrapBound || mountedController) return;
-  bootstrapBound = true;
+  if (cleanupBootstrap || mountedController) return;
 
   const cleanup = () => {
     document.removeEventListener("mouseover", onPointerOrFocus);
@@ -165,7 +158,7 @@ function installLazyBootstrap(preview) {
 
   const wakeAnd = (fn) => {
     preview.mountPageUi().then(ctrl => {
-      if (ctrl) fn(ctrl);
+      if (ctrl && !ctrl.signal.aborted) fn(ctrl);
     }).catch((error) => {
       previewDebug("pageUi.bootstrapFailed", {
         error: failureMessage(error)
@@ -240,21 +233,20 @@ function installLazyBootstrap(preview) {
 
 export function startPageUi(preview) {
   if (typeof document === "undefined") return;
-  claimPage(preview);
-  bindPageLifecycle();
+  const signal = claimPage(preview);
   if (document.readyState === "loading") {
-    const generation = mountGeneration;
     document.addEventListener("DOMContentLoaded", () => {
-      if (generation === mountGeneration) installLazyBootstrap(preview);
-    }, { once: true });
+      installLazyBootstrap(preview);
+    }, { once: true, signal });
   } else {
     installLazyBootstrap(preview);
   }
 }
 
 export function disposePageUi() {
-  mountGeneration += 1;
+  const owner = pageOwner;
   pageOwner = null;
+  owner?.lifetime.abort();
   mountPromise = null;
   if (unregisterBeforeDispose) {
     const unregister = unregisterBeforeDispose;
@@ -265,11 +257,6 @@ export function disposePageUi() {
     cleanupBootstrap();
     cleanupBootstrap = null;
   }
-  if (hashListenerBound && typeof window !== "undefined") {
-    window.removeEventListener("hashchange", openHashDetails);
-    hashListenerBound = false;
-  }
-  bootstrapBound = false;
   // The controller owns pending requests, typed caches and React roots.
   if (mountedController) {
     const ctrl = mountedController;

@@ -1082,7 +1082,10 @@ rather than page-local template bodies:
    for data access, fragment insertion, diagnostics and hydration. Lean/VIR
    owns panel lifetime, placement, dismissal and template binding.
 4. The slide entrypoint imports the page runtime and registers slide link
-   hydration. The page module owns one preview context per site. The data
+   hydration once for grafts and popups. The graft owns its optional link base.
+   A popup outside a graft can use the current deck's only explicit base.
+   Reveal callbacks belong to the document claim and retire even if the Lean
+   controller never mounted. The page module owns one preview context per site. The data
    provider stays fixed for the lifetime of that context so pending requests
    cannot switch to another site's manifest or fragments.
 5. Pages and slides pass that context to `Commands/graph.mjs`. Graph rendering
