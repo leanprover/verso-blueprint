@@ -99,7 +99,7 @@ Open work:
   open listeners (and separating inline/relation teardown so an inline error
   cannot skip relation cleanup). Give each surface, relation panel opening,
   and template root a child scope to remove the five hand-managed hide timers
-  (complementing the immediate lifetime fixes in
+  (building on the immediate lifetime fixes landed in
   [#732](https://github.com/leanprover/verso-blueprint/pull/732) for graph
   hover timers, context-scoped hydration, and retired-graph remount).
 - [ ] **Public VIR dismiss stack**
