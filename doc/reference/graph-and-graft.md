@@ -130,8 +130,11 @@ frontier, independent of graph block count or selection. Each embedded record
 contains `schemaVersion`, `nodes`, `edges`, `groups`, and `variants`, with
 status enums, dependency axes, preview keys, hrefs when traversal resolved
 them, and visual metadata for renderers that want Blueprint's default styling.
-Graph schema version 12 exports the full legend and, when applicable, the group
-legend in `legends`. A client-created graph uses the same legend as the site.
+Graph schema version 13 exports the full legend and, when applicable, the group
+legend in `legends`, and includes `cluster` and `transitiveReduction` initial
+toggle options on each render variant (each variant's `dot` carries all clusters
+and edges, marking transitively redundant edges with
+`class="bp_graph_edge_transitive"`). A client-created graph uses the same legend as the site.
 The visual fields `gradientangle` and `tooltip` may be omitted. Every node
 carries `statementStatus`, `proofStatus`, and `actionableStage`. An unresolved
 endpoint has both statuses `unassessed` and a null `actionableStage`. An associated

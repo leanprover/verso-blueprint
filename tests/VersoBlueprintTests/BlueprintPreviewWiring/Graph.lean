@@ -98,10 +98,19 @@ Base statement for graph preview mode option coverage.
       hasSubstr out "class=\"bp_graph_options_popover\"" &&
       hasSubstr out "class=\"bp_graph_controls_select bp_graph_direction_select\"" &&
       hasSubstr out "class=\"bp_graph_pack_input\"" &&
+      hasSubstr out "class=\"bp_graph_cluster_input\"" &&
+      hasSubstr out "class=\"bp_graph_transitive_reduction_input\"" &&
       hasSubstr out "data-bp-graph-direction=\"TB\"" &&
       hasSubstr out "data-bp-graph-pack=\"false\"" &&
+      hasSubstr out "data-bp-graph-cluster=\"true\"" &&
+      hasSubstr out "data-bp-graph-transitive-reduction=\"false\"" &&
       hasSubstr out "data-bp-graph-default-pack=\"false\"" &&
-      hasSubstr out "\"options\":{\"direction\":\"TB\",\"pack\":false}" &&
+      hasSubstr out "data-bp-graph-default-cluster=\"true\"" &&
+      hasSubstr out "data-bp-graph-default-transitive-reduction=\"false\"" &&
+      hasSubstr out "\"direction\":\"TB\"" &&
+      hasSubstr out "\"pack\":false" &&
+      hasSubstr out "\"cluster\":true" &&
+      hasSubstr out "\"transitiveReduction\":false" &&
       hasSubstr out "data-bp-tex-prelude-id" &&
       !hasSubstr out "data-bp-tex-prelude=\"" &&
       !hasSubstr out "bp_preview_tex_prelude" &&
@@ -163,7 +172,10 @@ Base statement for graph preview mode option coverage.
       hasSubstr out "data-bp-graph-default-direction=\"LR\"" &&
       hasSubstr out "data-bp-graph-default-pack=\"false\"" &&
       (hasSubstr out "selected value=\"LR\"" || hasSubstr out "value=\"LR\" selected") &&
-      hasSubstr out "\"options\":{\"direction\":\"LR\",\"pack\":false}" &&
+      hasSubstr out "\"direction\":\"LR\"" &&
+      hasSubstr out "\"pack\":false" &&
+      hasSubstr out "\"cluster\":true" &&
+      hasSubstr out "\"transitiveReduction\":false" &&
       hasSubstr out "rankdir=LR;" &&
       hasSubstr out "pack=false;" &&
       !hasSubstr out "dotByDirection"

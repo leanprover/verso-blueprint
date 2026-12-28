@@ -183,7 +183,7 @@ void manifestFile.groups[0]?.entries;
 
 const graph = getGraphData(document);
 if (graph) {
-  const schemaVersion: 12 = graph.schemaVersion;
+  const schemaVersion: 13 = graph.schemaVersion;
   const legends: ("full" | "group")[] = graph.legends.map((legend) => legend.kind);
   const tooltip: string | null | undefined = graph.nodes[0]?.visual.tooltip;
   const stage: "statement" | "implementation" | "proof" | null | undefined = graph.nodes[0]?.actionableStage;

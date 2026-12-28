@@ -82,6 +82,8 @@ instance : FromArgVal Informal.HoverRender.PreviewPlacement Verso.Doc.Elab.DocEl
 structure BlueprintGraphConfig where
   direction : Option GraphDirection := none
   pack : Option Bool := none
+  cluster : Option Bool := none
+  transitiveReduction : Option Bool := none
   preview : Option Informal.HoverRender.PreviewMode := none
   previewPlacement : Option Informal.HoverRender.PreviewPlacement := none
 
@@ -90,6 +92,8 @@ instance : FromArgs BlueprintGraphConfig Verso.Doc.Elab.DocElabM where
     BlueprintGraphConfig.mk <$>
       .named' `direction true <*>
       .named' `pack true <*>
+      .named' `cluster true <*>
+      .named' `transitiveReduction true <*>
       .named' `preview true <*>
       .named' `previewPlacement true
 
@@ -109,12 +113,23 @@ def parseGraphDirection (cfg : BlueprintGraphConfig) : Verso.Doc.Elab.DocElabM G
 
 def parseGraphOptions (cfg : BlueprintGraphConfig) : Verso.Doc.Elab.DocElabM GraphOptions := do
   let direction ← parseGraphDirection cfg
+  let opts ← getOptions
   let pack :=
     cfg.pack.getD <|
-      (← getOptions).get
+      opts.get
         verso.blueprint.graph.defaultPack.name
         verso.blueprint.graph.defaultPack.defValue
-  pure { direction, pack }
+  let cluster :=
+    cfg.cluster.getD <|
+      opts.get
+        verso.blueprint.graph.defaultCluster.name
+        verso.blueprint.graph.defaultCluster.defValue
+  let transitiveReduction :=
+    cfg.transitiveReduction.getD <|
+      opts.get
+        verso.blueprint.graph.defaultTransitiveReduction.name
+        verso.blueprint.graph.defaultTransitiveReduction.defValue
+  pure { direction, pack, cluster, transitiveReduction }
 
 def parseGraphPreviewMode
     (cfg : BlueprintGraphConfig) : Verso.Doc.Elab.DocElabM Informal.HoverRender.PreviewMode := do

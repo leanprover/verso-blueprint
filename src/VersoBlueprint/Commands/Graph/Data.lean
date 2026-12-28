@@ -43,6 +43,16 @@ register_option verso.blueprint.graph.defaultPack : Bool := {
   descr := "Default Graphviz component packing for `blueprint_graph` when `(pack := ...)` is omitted"
 }
 
+register_option verso.blueprint.graph.defaultCluster : Bool := {
+  defValue := true
+  descr := "Default group clustering for `blueprint_graph` when `(cluster := ...)` is omitted"
+}
+
+register_option verso.blueprint.graph.defaultTransitiveReduction : Bool := {
+  defValue := false
+  descr := "Default transitive reduction (hiding shortcut edges) for `blueprint_graph` when `(transitiveReduction := ...)` is omitted"
+}
+
 register_option verso.blueprint.graph.defaultPreviewMode : String := {
   defValue := "pinned"
   descr := "Default preview behavior for `blueprint_graph` when `(preview := ...)` is omitted (`pinned` or `hover`)"
@@ -154,6 +164,8 @@ private def renderGraphHtml (s : Verso.Genre.Manual.TraverseState) (id : Multi.I
       let graphViewSelectId : String := graphControlId "--view"
       let graphDirectionSelectId : String := graphControlId "--direction"
       let graphPackInputId : String := graphControlId "--pack"
+      let graphClusterInputId : String := graphControlId "--cluster"
+      let graphTransitiveReductionInputId : String := graphControlId "--transitive-reduction"
       let graphPreviewModeSelectId : String := graphControlId "--preview-mode"
       let graphPreviewPlacementSelectId : String := graphControlId "--preview-placement"
       let graphLegendPanelId : String := graphControlId "--legend"
@@ -167,6 +179,12 @@ private def renderGraphHtml (s : Verso.Genre.Manual.TraverseState) (id : Multi.I
       let graphPackChecked : Array (String × String) :=
         if options.pack then #[("checked", "checked")] else #[]
       let graphPackDefault : String := if options.pack then "true" else "false"
+      let graphClusterChecked : Array (String × String) :=
+        if options.cluster then #[("checked", "checked")] else #[]
+      let graphClusterDefault : String := if options.cluster then "true" else "false"
+      let graphTransitiveReductionChecked : Array (String × String) :=
+        if options.transitiveReduction then #[("checked", "checked")] else #[]
+      let graphTransitiveReductionDefault : String := if options.transitiveReduction then "true" else "false"
       let previewModeDefault : String := previewMode.dataValue
       let graphPreviewModeOptions : Array Output.Html := #[
         if previewMode == .pinned then
@@ -251,6 +269,24 @@ private def renderGraphHtml (s : Verso.Genre.Manual.TraverseState) (id : Multi.I
                   {...graphPackChecked}/>
                 <span>Pack disconnected components</span>
               </label>
+              <label class="bp_graph_option_toggle bp_graph_cluster_toggle" for={graphClusterInputId}>
+                <input
+                  id={graphClusterInputId}
+                  type="checkbox"
+                  class="bp_graph_cluster_input"
+                  data-bp-graph-default-cluster={graphClusterDefault}
+                  {...graphClusterChecked}/>
+                <span>Group nodes in clusters</span>
+              </label>
+              <label class="bp_graph_option_toggle" for={graphTransitiveReductionInputId}>
+                <input
+                  id={graphTransitiveReductionInputId}
+                  type="checkbox"
+                  class="bp_graph_transitive_reduction_input"
+                  data-bp-graph-default-transitive-reduction={graphTransitiveReductionDefault}
+                  {...graphTransitiveReductionChecked}/>
+                <span>Hide transitive edges</span>
+              </label>
               <label class="bp_graph_controls_label" for={graphPreviewModeSelectId}>Preview</label>
               <select
                 id={graphPreviewModeSelectId}
@@ -273,6 +309,8 @@ private def renderGraphHtml (s : Verso.Genre.Manual.TraverseState) (id : Multi.I
             class="bp_graph_canvas"
             data-bp-graph-direction={options.direction.rankdir}
             data-bp-graph-pack={graphPackDefault}
+            data-bp-graph-cluster={graphClusterDefault}
+            data-bp-graph-transitive-reduction={graphTransitiveReductionDefault}
           >
             <script type="application/json" class="bp-graph-data">
               {.raw publicGraphDataJson}

@@ -8,6 +8,7 @@ import {
 const {
   debounce,
   normalizeGraphOptions,
+  graphBoolAttr,
   graphPackAttr,
   graphOptionsKey,
   graphLayoutMode,
@@ -43,9 +44,55 @@ function dotWithGraphOptions(dot, options) {
   return updated;
 }
 
+function dotHasClusters(dot) {
+  return /^\s*subgraph\s+"cluster_[^"]*"\s*\{/m.test(String(dot || ""));
+}
+
+function dotWithoutClusters(dot) {
+  const lines = String(dot || "").split("\n");
+  const out = [];
+  let clusterDepth = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (/^subgraph\s+"cluster_[^"]*"\s*\{$/.test(trimmed)) {
+      clusterDepth += 1;
+      continue;
+    }
+    if (clusterDepth > 0) {
+      if (trimmed === "}") {
+        clusterDepth -= 1;
+        continue;
+      }
+      if (/^(?:label|style|color|penwidth)=.*;$/.test(trimmed)) {
+        continue;
+      }
+      out.push("  " + trimmed);
+      continue;
+    }
+    out.push(line);
+  }
+  return out.join("\n");
+}
+
+function dotWithoutTransitiveEdges(dot) {
+  return String(dot || "")
+    .split("\n")
+    .filter(function (line) { return !/\bclass="bp_graph_edge_transitive"/.test(line); })
+    .join("\n");
+}
+
 function dotForVariantOptions(variant, options) {
   if (!variant || typeof variant !== "object") return "";
-  return dotWithGraphOptions(variant.dot, options);
+  const normalized = normalizeGraphOptions(options);
+  let dot = dotWithGraphOptions(variant.dot, normalized);
+  if (!normalized.cluster && dotHasClusters(dot)) {
+    dot = dotWithoutClusters(dot);
+  }
+  if (normalized.transitiveReduction) {
+    dot = dotWithoutTransitiveEdges(dot);
+  }
+  return dot;
 }
 
 // Runtime graph-data rendering consumes Lean-computed variants from public GraphData,
@@ -149,6 +196,8 @@ export async function createGraphBlock(graphData, options) {
   const graphViewSelectId = graphControlId(encodedKey, "--view");
   const graphDirectionSelectId = graphControlId(encodedKey, "--direction");
   const graphPackInputId = graphControlId(encodedKey, "--pack");
+  const graphClusterInputId = graphControlId(encodedKey, "--cluster");
+  const graphTransitiveReductionInputId = graphControlId(encodedKey, "--transitive-reduction");
   const graphPreviewModeSelectId = graphControlId(encodedKey, "--preview-mode");
   const graphPreviewPlacementSelectId = graphControlId(encodedKey, "--preview-placement");
   const graphLegendPanelId = graphControlId(encodedKey, "--legend");
@@ -223,6 +272,36 @@ export async function createGraphBlock(graphData, options) {
   packLabel.appendChild(packInput);
   packLabel.appendChild(createEl(doc, "span", {}, "Pack disconnected components"));
   optionsBody.appendChild(packLabel);
+  const clusterLabel = createEl(doc, "label", {
+    class: "bp_graph_option_toggle bp_graph_cluster_toggle",
+    for: graphClusterInputId
+  });
+  const clusterInput = createEl(doc, "input", {
+    id: graphClusterInputId,
+    type: "checkbox",
+    class: "bp_graph_cluster_input",
+    "data-bp-graph-default-cluster": graphBoolAttr(graphOptions.cluster, true),
+    checked: graphOptions.cluster
+  });
+  clusterInput.checked = !!graphOptions.cluster;
+  clusterLabel.appendChild(clusterInput);
+  clusterLabel.appendChild(createEl(doc, "span", {}, "Group nodes in clusters"));
+  optionsBody.appendChild(clusterLabel);
+  const trLabel = createEl(doc, "label", {
+    class: "bp_graph_option_toggle",
+    for: graphTransitiveReductionInputId
+  });
+  const trInput = createEl(doc, "input", {
+    id: graphTransitiveReductionInputId,
+    type: "checkbox",
+    class: "bp_graph_transitive_reduction_input",
+    "data-bp-graph-default-transitive-reduction": graphBoolAttr(graphOptions.transitiveReduction, false),
+    checked: graphOptions.transitiveReduction
+  });
+  trInput.checked = !!graphOptions.transitiveReduction;
+  trLabel.appendChild(trInput);
+  trLabel.appendChild(createEl(doc, "span", {}, "Hide transitive edges"));
+  optionsBody.appendChild(trLabel);
   optionsBody.appendChild(createEl(doc, "label", { class: "bp_graph_controls_label", for: graphPreviewModeSelectId }, "Preview"));
   const previewModeSelect = createEl(doc, "select", {
     id: graphPreviewModeSelectId,
@@ -247,7 +326,9 @@ export async function createGraphBlock(graphData, options) {
   const canvas = createEl(doc, "div", {
     class: "bp_graph_canvas",
     "data-bp-graph-direction": graphOptions.direction,
-    "data-bp-graph-pack": graphPackAttr(graphOptions.pack)
+    "data-bp-graph-pack": graphPackAttr(graphOptions.pack),
+    "data-bp-graph-cluster": graphBoolAttr(graphOptions.cluster, true),
+    "data-bp-graph-transitive-reduction": graphBoolAttr(graphOptions.transitiveReduction, false)
   });
   appendJsonScript(doc, canvas, "bp-graph-data", Object.assign({}, data, { variants: variants }));
   block.appendChild(canvas);
@@ -577,6 +658,9 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
       const selector = graphBlock.querySelector(".bp_graph_view_select");
       const directionSelector = graphBlock.querySelector(".bp_graph_direction_select");
       const packInput = graphBlock.querySelector(".bp_graph_pack_input");
+      const clusterInput = graphBlock.querySelector(".bp_graph_cluster_input");
+      const clusterToggle = graphBlock.querySelector(".bp_graph_cluster_toggle");
+      const transitiveReductionInput = graphBlock.querySelector(".bp_graph_transitive_reduction_input");
       const previewModeSelector = graphBlock.querySelector(".bp_graph_preview_mode_select");
       const previewPlacementSelector = graphBlock.querySelector(".bp_graph_preview_placement_select");
       const previewPanelNode = ensureGraphPreviewPanel(
@@ -676,10 +760,18 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
           : graphContainer.attr("data-bp-graph-direction"),
         pack: packInput
           ? packInput.getAttribute("data-bp-graph-default-pack")
-          : graphContainer.attr("data-bp-graph-pack")
+          : graphContainer.attr("data-bp-graph-pack"),
+        cluster: clusterInput
+          ? clusterInput.getAttribute("data-bp-graph-default-cluster")
+          : graphContainer.attr("data-bp-graph-cluster"),
+        transitiveReduction: transitiveReductionInput
+          ? transitiveReductionInput.getAttribute("data-bp-graph-default-transitive-reduction")
+          : graphContainer.attr("data-bp-graph-transitive-reduction")
       });
       if (directionSelector) directionSelector.value = activeOptions.direction;
       if (packInput) packInput.checked = activeOptions.pack;
+      if (clusterInput) clusterInput.checked = activeOptions.cluster;
+      if (transitiveReductionInput) transitiveReductionInput.checked = activeOptions.transitiveReduction;
       syncLegend(graphBlock, activeKey);
       const legendPopover = bindLegendPopover(previewUtils, graphBlock);
       const optionsPopover = bindOptionsPopover(previewUtils, graphBlock);
@@ -835,12 +927,20 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
             : activeOptions.direction,
           pack: Object.prototype.hasOwnProperty.call(rawNextOptions, "pack")
             ? rawNextOptions.pack
-            : activeOptions.pack
+            : activeOptions.pack,
+          cluster: Object.prototype.hasOwnProperty.call(rawNextOptions, "cluster")
+            ? rawNextOptions.cluster
+            : activeOptions.cluster,
+          transitiveReduction: Object.prototype.hasOwnProperty.call(rawNextOptions, "transitiveReduction")
+            ? rawNextOptions.transitiveReduction
+            : activeOptions.transitiveReduction
         });
         if (graphOptionsKey(normalized) === graphOptionsKey(activeOptions)) return;
         activeOptions = normalized;
         if (directionSelector) directionSelector.value = normalized.direction;
         if (packInput) packInput.checked = normalized.pack;
+        if (clusterInput) clusterInput.checked = normalized.cluster;
+        if (transitiveReductionInput) transitiveReductionInput.checked = normalized.transitiveReduction;
         renderGraph();
       };
 
@@ -850,6 +950,14 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
 
       const switchPack = function (nextPack) {
         switchGraphOptions({ pack: nextPack });
+      };
+
+      const switchCluster = function (nextCluster) {
+        switchGraphOptions({ cluster: nextCluster });
+      };
+
+      const switchTransitiveReduction = function (nextValue) {
+        switchGraphOptions({ transitiveReduction: nextValue });
       };
 
       const scheduleRender = debounce(function () {
@@ -862,6 +970,9 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
         const optionsKey = graphOptionsKey(options);
         const dot = dotForVariantOptions(activeVariant, options);
         if (!activeVariant || !dot) return;
+        if (clusterToggle) {
+          clusterToggle.hidden = !dotHasClusters(activeVariant.dot);
+        }
         graphState.renderToken += 1;
         const renderToken = graphState.renderToken;
         syncLegend(graphBlock, activeVariant.key);
@@ -908,6 +1019,11 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
         graphState.renderedOptionsKey = optionsKey;
         graphRoot.setAttribute("data-bp-active-direction", options.direction);
         graphRoot.setAttribute("data-bp-active-pack", graphPackAttr(options.pack));
+        graphRoot.setAttribute("data-bp-active-cluster", graphBoolAttr(options.cluster, true));
+        graphRoot.setAttribute(
+          "data-bp-active-transitive-reduction",
+          graphBoolAttr(options.transitiveReduction, false)
+        );
         gv
           .zoom(true)
           .width(width)
@@ -939,6 +1055,16 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
       if (packInput) {
         packInput.addEventListener("change", function () {
           switchPack(packInput.checked);
+        });
+      }
+      if (clusterInput) {
+        clusterInput.addEventListener("change", function () {
+          switchCluster(clusterInput.checked);
+        });
+      }
+      if (transitiveReductionInput) {
+        transitiveReductionInput.addEventListener("change", function () {
+          switchTransitiveReduction(transitiveReductionInput.checked);
         });
       }
       if (previewModeSelector) {
