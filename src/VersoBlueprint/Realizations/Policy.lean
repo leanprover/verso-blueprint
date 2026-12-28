@@ -53,15 +53,18 @@ private def validate (policy : TranslationPolicy) : Except Diagnostic Translatio
 
 /-- Combine all authored rules with the standard rule for the selected project.
 Pass no candidates when the standard rule is disabled or replaying explicit rules.
-Normalize every rule before deduplication, including the standard rule. -/
-def effective (rules : Array TranslationPolicy) (standardProjects : Array Name := #[]) :
+Resolve provenance only for invalid rules, before normalization and deduplication. -/
+def effective (rules : Array TranslationPolicy) (standardProjects : Array Name := #[])
+    (provenanceFor : TranslationPolicy → Array Provenance := fun _ => #[]) :
     Except Diagnostic (Array TranslationPolicy) := do
   let selected ← match canonical (standardProjects.filter (! ·.isAnonymous)) with
     | #[] => pure rules
     | #[project] => pure (rules.push (.standard project))
     | projects => throw (issue DiagnosticCode.invalidTranslationPolicy projects
         "Multiple Blueprint projects. Set verso.blueprint.project or disable verso.blueprint.standardPolicy.")
-  return canonical (← selected.mapM validate)
+  let normalized ← selected.mapM fun rule =>
+    (validate rule).mapError fun err => { err with provenance := provenanceFor rule }
+  return canonical normalized
 
 def Obligation.key (obligation : Obligation) : TranslationKey := .policy obligation
 
@@ -137,10 +140,10 @@ private structure ObligationData where
 private def obligations (input : Input) (policies : Array TranslationPolicy)
     (destinationRoles : DestinationRoles) (models : Array Realization) :
     Std.HashMap Obligation ObligationData := Id.run do
+  if policies.isEmpty then return {}
   let nodes := Std.HashMap.ofArray (input.nodes.map fun record => (record.value.label, record.value))
   let documents := Std.HashMap.ofArray (input.documents.map fun record => (record.value.key, record.value))
   let objects := Std.HashMap.ofArray (input.objects.map fun record => (record.value.key, record.value))
-  if policies.isEmpty then return {}
   let proseSources := models.foldl (init := ({} : Std.HashSet RealizationKey)) fun keys model =>
     if proseDeliveryReady model (documents[·]?) (objects[·]?) then keys.insert model.key else keys
   let leanSources := models.foldl (init := ({} : Std.HashSet RealizationKey)) fun keys model =>

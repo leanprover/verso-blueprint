@@ -611,9 +611,9 @@ private def removeIfExists (path : FilePath) : IO Unit := do
 
 /--
 Prepare a disposable non-module wrapper file through Lake's `prepareLeanCommand`,
-then replace only `ModuleSetup.options` in Lake's temporary setup file with the
-selected site module's `leanOptions` so library-level Blueprint options reach
-capture while preserving all imports, dynamic libraries, and plugins.
+then give it the selected module's library options and package identity.
+Lake leaves external files outside any package. Capture needs the owning
+package to distinguish local project registrations from dependencies.
 -/
 private def prepareSiteCommand
     (target : SiteTarget) (opts : BuildOptions) (wrapperFile : FilePath) :
@@ -653,7 +653,7 @@ private def prepareSiteCommand
   | some setupFile =>
       try
         let setup ← Lean.ModuleSetup.load setupFile
-        let updated := { setup with options }
+        let updated := { setup with options, package? := target.mod.pkg.id? }
         IO.FS.writeFile setupFile (toJson updated).compress
         return (spawnArgs, some setupFile)
       catch err =>

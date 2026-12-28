@@ -718,6 +718,17 @@ For a theorem, it also requests proof coverage even without a Verso proof.
 Imported and locally authored rules always apply. Matching requests share one
 obligation, and each distinct reviewer still has a separate review.
 
+| What you want | `standardPolicy` | Additional authoring |
+| --- | --- | --- |
+| Standard Lean counterparts | Leave on | None |
+| Standard requests plus a review | Leave on | Import the review rule |
+| Only the rules you author or import | Set to `false` | Import the desired rules |
+| No policy-generated requests | Set to `false` | Omit authored and imported rules |
+| Exempt a particular node | Leave on | Set its `policyOptOuts` |
+
+Setting `standardPolicy` to `false` only removes the implicit rule. An imported
+rule still applies even when it comes from a dependency package.
+
 For example, to request formalization and review only for theorems, set
 ``⟨`weak.verso.blueprint.standardPolicy, false⟩`` in the package's `leanOptions`
 and put this rule in `MyProject/Policy.lean`.
@@ -735,17 +746,20 @@ run_cmd Lean.Elab.Command.liftCoreM do
     rule with nodeKinds := #[.theorem], requireReview := some (`faithful, `Alice) }] }
 ```
 
-Import `MyProject.Policy` in each chapter that needs it. Importing it only in
-the book leaves separately compiled chapter previews without the rule. Keep
-the switch on to add this review while retaining the other standard requests.
+Import `MyProject.Policy` in a shared chapter prelude or in each chapter
+that needs it. Importing it only in the book leaves separately compiled
+chapter previews without the rule. Keep the switch on to add this review
+while retaining the other standard requests.
 For translation across logical projects, set `targetOrigin` on the rule to
 the target realization's origin. Lake package names alone do not determine it.
 
 `Authoring.configureProject` takes precedence over `verso.blueprint.project`
 in that module. Without either, assessment uses the single project found in
-the root package's registrations. If none is found, only authored rules apply. With
-several, select one explicitly or disable `verso.blueprint.standardPolicy`,
-even when rules are imported. Use `policyOptOuts` for individual nodes.
+the root package's registrations. Both default and custom site builds use the
+package owning the selected module. Registrations in dependency packages do
+not participate in this choice. If no local project is found, only authored
+rules apply. With several, select one explicitly or disable
+`verso.blueprint.standardPolicy`, even when rules are imported.
 
 ## Captured Assessments and Queries
 

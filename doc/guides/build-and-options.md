@@ -78,16 +78,18 @@ lake exe vbp query [--site <dir>] <selector>
   beginning with `-` with `./`. Argument errors exit with code 2 before loading
   the project or generated data.
 
-`build` discovers `<Lib>.Site` / `<Lib>.site` (or defaults to `<Lib>.Blueprint`
-when no custom site or legacy Main file exists), uses Lake to build its imports
-and prepare a disposable non-module wrapper running `#blueprint_build` with the
-library's `leanOptions`, and executes it under a fresh temporary output
-directory, publishing the result only after the site exits successfully. A
-failed rebuild leaves the last successful site available, including when a
-project check fails after rendering. Only requested formats change. The site
-stages output in the nearest existing parent directory and uses renames to
-publish it. That directory must be writable and on the same filesystem as the
-destination, with enough space for both copies. For a mounted volume, choose a
+`build` discovers `<Lib>.Site` / `<Lib>.site` or defaults to `<Lib>.Blueprint`
+when no custom site or legacy Main file exists. Lake builds the imports and
+prepares a disposable wrapper for `#blueprint_build`. The wrapper inherits
+the selected module's package identity and library `leanOptions`.
+
+The site builds in a fresh temporary directory. `vbp` publishes the result
+only after the site exits successfully. A failed rebuild leaves the last
+successful site available, including when a project check fails after
+rendering. Only requested formats change. The site stages output in the
+nearest existing parent directory and uses renames to publish it. That
+directory must be writable and on the same filesystem as the destination,
+with enough space for both copies. For a mounted volume, choose a
 subdirectory of the volume as the output path.
 
 The wrapper lives in a temporary directory. The project's ignore rules

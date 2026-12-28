@@ -596,11 +596,14 @@ run_cmd liftTermElabM do
   withoutModifyingEnv do
     Authoring.configureProject policy.sourceOrigin
     Authoring.stage `invalid { policies := #[{ policy with targetFormat := `rocq }] }
-    let .ok _ ← Capture.collect (.ofState (← Environment.resolvedState))
+    let .ok facts ← Capture.collect (.ofState (← Environment.resolvedState))
       | throwError "Capture validated a policy"
+    let some record := facts.authored.back? | throwError "Missing policy author"
     let .error issues ← Assessment.run | throwError "Configured assessment ignored an invalid policy"
-    verify (issues.any (·.code == DiagnosticCode.invalidTranslationPolicy))
-      "Expected an invalid policy diagnostic from the configured assessment"
+    let .error replay := Elaboration.evaluate facts | throwError "Replay ignored an invalid policy"
+    verify (issues == replay && issues.any fun issue =>
+      issue.code == DiagnosticCode.invalidTranslationPolicy && issue.provenance == #[record.provenance])
+      "Assessment and replay must identify the author of the invalid rule"
   let raw := Capture.Raw.ofState (← Environment.resolvedState)
   let .ok facts ← Capture.collect raw | throwError "Could not capture observations"
   let evaluate (rules : Array TranslationPolicy) : TermElabM Assessment.Snapshot := do

@@ -62,9 +62,9 @@ def normalize_build_stamp(rel_path: str, raw: bytes) -> bytes:
     return raw
 
 
-def write_lakefile(project: Path, body: str) -> None:
+def write_lakefile(project: Path, body: str, *, name: str = "SiteDiscovery") -> None:
     (project / "lakefile.toml").write_text(
-        'name = "SiteDiscovery"\n'
+        f'name = "{name}"\n'
         f'packagesDir = {json.dumps(str(PACKAGE_ROOT / ".lake" / "packages"), ensure_ascii=False)}\n'
         '[[require]]\nname = "VersoBlueprint"\n'
         f'path = {json.dumps(str(PACKAGE_ROOT), ensure_ascii=False)}\n'
@@ -78,6 +78,22 @@ def discover(project: Path) -> dict:
     if result.returncode != 0:
         raise SystemExit(f"discover failed: {result!r}")
     return json.loads(result.stdout)
+
+
+def write_module_site(lib: Path) -> Path:
+    site = lib / "Site.lean"
+    site.write_text(
+        f"module\npublic import VersoBlueprint.Site\npublic import {lib.name}.Blueprint\n"
+        f"public def {lib.name}.site : Informal.SiteBuild := fun capture args =>\n"
+        f"  Informal.buildSite capture (%doc {lib.name}.Blueprint) args\n",
+        encoding="utf-8",
+    )
+    return site
+
+
+def policy_obligations(manifest: dict) -> list[dict]:
+    return [row["spec"]["policy"]["obligation"] for row in manifest["frontier"]["relations"]
+            if "policy" in row["spec"]]
 
 
 def check_parity_and_extensions(proj: Path) -> None:
@@ -130,16 +146,7 @@ def check_parity_and_extensions(proj: Path) -> None:
         "{blueprint_summary}\n",
         encoding="utf-8",
     )
-    site_file = proj / "ParityLib/Site.lean"
-    site_file.write_text(
-        "module\n\n"
-        "public import VersoBlueprint.Site\n"
-        "public import ParityLib.Blueprint\n\n"
-        "public section\n\n"
-        "def ParityLib.site : Informal.SiteBuild := fun capture args =>\n"
-        "  Informal.buildSite capture (%doc ParityLib.Blueprint) args\n",
-        encoding="utf-8",
-    )
+    site_file = write_module_site(proj / "ParityLib")
 
     r_custom = run_vbp(proj, "build", "--output", "out-custom")
     if r_custom.returncode != 0:
@@ -199,8 +206,7 @@ def check_parity_and_extensions(proj: Path) -> None:
     # Origin alone comes from the chapter. Check that the library's enabled
     # standard rule also reached capture, overriding the package's false.
     manifest = json.loads(default_files["html-multi/-verso-data/blueprint-manifest.json"])
-    policies = [row["spec"]["policy"]["obligation"] for row in manifest["frontier"]["relations"]
-                if "policy" in row["spec"]]
+    policies = policy_obligations(manifest)
     if not policies or any(o["source"]["origin"] != "LibOverride" or o["target"]["origin"] != "LibOverride"
                            for o in policies):
         raise SystemExit(f"Case 1 expected library policy and project overrides: {policies!r}")
@@ -561,11 +567,10 @@ def check_default_diagnostics_and_rollback(proj: Path) -> None:
         "import Verso\n"
         "import VersoManual\n"
         "import VersoBlueprint\n"
-        "import VersoBlueprint.Realizations.Authoring\n"
         "import DiagLib.Chapter\n"
-        "open Verso.Genre Manual Informal Informal.Realizations\n"
     )
     document = (
+        "open Verso.Genre Manual Informal\n"
         '#doc (Manual) "Diag Book" =>\n\n'
         "Intro paragraph.\n\n"
         "{include 0 DiagLib.Chapter}\n\n"
@@ -590,18 +595,22 @@ def check_default_diagnostics_and_rollback(proj: Path) -> None:
 
     # This rule elaborates, then fails during capture. An invalid Lake
     # setting would fail before the document's location is available.
-    invalid_rule = (
+    (proj / "DiagLib/Rules.lean").write_text(
+        "import VersoBlueprint.Realizations.Authoring\n"
+        "open Informal.Realizations\n"
         "run_cmd Lean.Elab.Command.liftCoreM do\n"
         "  Authoring.configureProject `DiagProject\n"
         "  let rule := TranslationPolicy.standard `DiagProject\n"
-        "  Authoring.stage `invalid { policies := #[{ rule with targetFormat := `rocq }] }\n"
+        "  Authoring.stage `invalid { policies := #[{ rule with targetFormat := `rocq }] }\n",
+        encoding="utf-8",
     )
-    book.write_text(imports + invalid_rule + document, encoding="utf-8")
+    book.write_text(imports + "import DiagLib.Rules\n" + document, encoding="utf-8")
     r_fail = run_vbp(proj, "build", "--output", "out-diag")
     fail_out = r_fail.stdout + r_fail.stderr
     if (
         r_fail.returncode != 1
         or "Unsupported policy direction" not in fail_out
+        or "DiagLib.Rules" not in r_fail.stdout
         or "DiagLib/Blueprint.lean:1:0:" not in fail_out
         or "VbpBuildWrapper.lean" in fail_out
     ):
@@ -640,6 +649,76 @@ def check_non_manual_blueprint_module_errors(proj: Path) -> None:
             raise SystemExit(f"Case 6 expected clean diagnostic for {lib}: {result!r}")
 
 
+def check_policy_inference(proj: Path) -> None:
+    """Infer from local registrations only, while retaining dependency rules."""
+    dep = proj / "PolicyDep"
+    lib = proj / "PolicyBook"
+    dep.mkdir()
+    lib.mkdir()
+    write_lakefile(dep, '[[lean_lib]]\nname = "Foreign"\n', name="PolicyDep")
+    library = (
+        '[[require]]\nname = "PolicyDep"\npath = "PolicyDep"\n'
+        '[[lean_lib]]\nname = "PolicyBook"\n[lean_lib.leanOptions]\n'
+    )
+    write_lakefile(proj, library)
+    imports = "module\npublic import Verso\npublic import VersoManual\npublic import VersoBlueprint\n"
+    for origin in ("Foreign", "A", "B"):
+        directory = dep if origin == "Foreign" else lib
+        rule = (
+            "public meta import VersoBlueprint.Realizations.Authoring\n"
+            "open Informal.Realizations\n"
+            "run_cmd Lean.Elab.Command.liftCoreM do\n"
+            "  Authoring.configureProject `Foreign\n"
+            "  Authoring.stage `rule { policies := #[TranslationPolicy.standard `Foreign] }\n"
+        ) if origin == "Foreign" else ""
+        (directory / f"{origin}.lean").write_text(
+            imports + rule + "open Verso.Genre Manual Informal\n"
+            f'set_option verso.blueprint.project "{origin}"\n'
+            f'#doc (Manual) "{origin}" =>\n:::theorem "goal{origin}"\nA theorem.\n:::\n',
+            encoding="utf-8",
+        )
+
+    def book(*chapters: str) -> None:
+        (lib / "Blueprint.lean").write_text(
+            imports + "".join(f"public import {chapter}\n" for chapter in chapters)
+            + 'open Verso.Genre Manual Informal\n#doc (Manual) "Book" =>\n'
+            + "".join(f"{{include 0 {chapter}}}\n\n" for chapter in chapters),
+            encoding="utf-8",
+        )
+
+    def check(*origins: str) -> None:
+        result = run_vbp(proj, "build", "--output", "out")
+        if result.returncode:
+            raise SystemExit(f"Policy build failed: {result!r}")
+        manifest = json.loads((proj / "out/html-multi/-verso-data/blueprint-manifest.json").read_bytes())
+        expected = sorted(
+            (f"goal{origin}", origin, f"goal{origin}", origin, slot)
+            for origin in origins for slot in ("statement", "proofCoverage")
+        )
+        actual = sorted(
+            (row["source"]["node"], row["source"]["origin"], row["target"]["node"], row["target"]["origin"], row["slot"])
+            for row in policy_obligations(manifest)
+        )
+        if actual != expected:
+            raise SystemExit(f"Expected {expected!r}, got {actual!r}")
+
+    book("Foreign", "PolicyBook.A")
+    check("Foreign", "A")
+    write_module_site(lib)
+    check("Foreign", "A")
+    before = snapshot_tree(proj / "out")
+    book("Foreign", "PolicyBook.A", "PolicyBook.B")
+    result = run_vbp(proj, "build", "--output", "out")
+    if result.returncode != 1 or "Multiple Blueprint projects" not in result.stdout + result.stderr:
+        raise SystemExit(f"Expected ambiguous local projects: {result!r}")
+    if snapshot_tree(proj / "out") != before:
+        raise SystemExit("Ambiguous policy selection replaced the previous site")
+    write_lakefile(proj, library + 'weak.verso.blueprint.project = "B"\n')
+    check("Foreign", "B")
+    write_lakefile(proj, library + "weak.verso.blueprint.standardPolicy = false\n")
+    check("Foreign")
+
+
 def main() -> int:
     if not VBP.is_file():
         raise SystemExit(f"Expected built vbp executable at {VBP}; run `lake build vbp` first.")
@@ -647,7 +726,7 @@ def main() -> int:
         raise SystemExit("Expected populated .lake/packages directory.")
 
     with tempfile.TemporaryDirectory(prefix="vbp-default-site-") as tmp:
-        # Keep one Lake workspace so each dependency's lakefile is compiled once.
+        # Reuse the same Lake workspace for cases with identical dependencies.
         # Each scenario declares its own modules and uses distinct output paths.
         root = Path(tmp)
         (root / "lean-toolchain").write_text(LEAN_TOOLCHAIN, encoding="utf-8")
@@ -658,6 +737,12 @@ def main() -> int:
         check_exact_roots(root)
         check_default_diagnostics_and_rollback(root)
         check_non_manual_blueprint_module_errors(root)
+
+        # The extra path dependency needs its own Lake manifest.
+        policy_book = root / "policy-book"
+        policy_book.mkdir()
+        (policy_book / "lean-toolchain").write_text(LEAN_TOOLCHAIN, encoding="utf-8")
+        check_policy_inference(policy_book)
 
     print("Default-site discovery, parity, precedence, diagnostics, and rollback checks passed.")
     return 0

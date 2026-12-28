@@ -459,6 +459,15 @@ def sourceProject? [Monad n] [MonadEnv n] [MonadOptions n] : n (Option Name) := 
     if owner == moduleName then return some project
   return configuredProject (← getOptions)
 
+/-- Common selection for configured assessment and pure replay. Keep the
+authoring envelopes available for diagnostics without indexing every rule. -/
+def effectivePolicies (records : Array AuthoringRecord) (standardProjects : Array Name := #[])
+    (extra : Array Realizations.TranslationPolicy := #[]) :
+    Except Realizations.Diagnostic (Array Realizations.TranslationPolicy) :=
+  Realizations.Policies.effective (records.flatMap (·.authored.policies) ++ extra) standardProjects fun rule =>
+    Realizations.canonical <| records.filterMap fun record =>
+      if record.authored.policies.contains rule then some record.provenance else none
+
 /-- Select rules before observation. The switch controls only the local standard
 rule. Imported and locally authored rules always apply. -/
 def configuredPolicies (state : State) : CoreM (Except Realizations.Diagnostic (Array Realizations.TranslationPolicy)) := do
@@ -468,7 +477,7 @@ def configuredPolicies (state : State) : CoreM (Except Realizations.Diagnostic (
       | some project => pure #[project]
       | none => pure (state.rootProjects (← getEnv))
     else pure #[]
-  return Realizations.Policies.effective (state.authoringRecords.flatMap (·.authored.policies)) projects
+  return effectivePolicies state.authoringRecords projects
 
 /-- Resolve context at the producing site, never from an importing query. -/
 def sourceProject : CoreM Name := do
