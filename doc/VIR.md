@@ -161,6 +161,9 @@ independent sites, but exactly one owns the document UI. Page startup or an
 explicit mount claims it before any asynchronous work. Dispose the old UI
 before mounting another site. Named preview hydrators belong to the context
 that registered them. They run again when that context reclaims the document.
+Lean skips hydration for transient status messages and requests math rendering
+only for content that needs it. Each named callback runs independently. Enable
+`bp-debug-preview` to see the name and error of a failing callback.
 The document claim has an abort signal from startup, even on a page that never
 loads VIR. Disposing it removes the bootstrap and Reveal listeners and makes
 queued events inert. The mounted Lean controller owns its own shorter lifetime.

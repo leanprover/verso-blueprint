@@ -184,7 +184,7 @@ private def withPreviewHydrators (bridge : HostBridge) (isCurrent : DomM Bool)
     if let some element ← Js.cast? (target := Element) element then
       -- React can commit after the user has selected another preview.
       if !(← isCurrent) then return ()
-      bridge.hydrate.callVoid element (← jsNull)
+      bridge.hydrate.callVoid element (← JsValue.ofBool true)
       onCommitted
   return do
     let props ← js%{ "ref" := onCommit }

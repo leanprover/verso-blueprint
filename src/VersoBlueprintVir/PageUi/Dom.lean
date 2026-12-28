@@ -33,8 +33,8 @@ structure HostBridge where
   lifetime : AbortController
   /-- Entry lookups fulfill with an entry or null and reject with a normalized load error. -/
   loadFragment : Js.Function1 Js.String (Js.Promise Js.Any)
-  /-- `hydrate(root, opts)` -/
-  hydrate : Js.Function2 Element Js.Any Unit
+  /-- `hydrate(root, renderMath)`. The relation shell only needs its links bound. -/
+  hydrate : Js.Function2 Element (Js Bool) Unit
   /-- `ensureReactHost()` -> `Promise`, settled once the React host can render typed popups -/
   ensureReactHost : Js.Function0 (Js.Promise Js.Any)
   /-- `loadManifestEntry(key)` -> `Promise<ManifestEntry | null>` -/
