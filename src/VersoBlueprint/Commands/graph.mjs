@@ -1080,8 +1080,8 @@ function showGraphLoadError(graphBlock) {
   message.className = "bp_graph_load_error";
   message.setAttribute("role", "alert");
   message.textContent =
-    "The dependency graph could not be drawn because its drawing libraries " +
-    "(d3 and d3-graphviz) did not load. Check the network connection and reload the page.";
+    "The dependency graph could not be drawn because the page runtime or graph libraries " +
+    "failed to load. Check the network connection and reload the page.";
   canvas.prepend(message);
 }
 
@@ -1185,20 +1185,22 @@ function normalizeGraphRenderArgs(root, options) {
 }
 
 async function renderBlocks(previewUtils, blocks, options, pageReady = mountGraphPage(previewUtils)) {
-  // A rejected or retired mount cannot publish a warning on another page.
-  const [page, failure] = await Promise.all([
-    pageReady,
-    ensureGraphRuntimeLibraries(options).then(() => null, error => ({error}))
-  ]);
-  if (!page || page.signal.aborted) return [];
-  if (failure) {
+  // The synchronous claim succeeded. Use its lifetime even if VIR never mounts.
+  const signal = previewUtils.pageSignal();
+  let page;
+  try {
+    [page] = await Promise.all([pageReady, ensureGraphRuntimeLibraries(options)]);
+  } catch (error) {
+    if (signal.aborted) return [];
     blocks.forEach(showGraphLoadError);
-    throw failure.error;
+    throw error;
   }
+  if (!page || page.signal.aborted) return [];
   const controllers = [];
   for (const block of blocks) {
     const controller = initGraphBlock(previewUtils, block, options, page.signal);
     if (!controller) continue;
+    controller.canvas.querySelector(".bp_graph_load_error")?.remove();
     if (options.refresh) controller.render();
     controllers.push(controller);
   }

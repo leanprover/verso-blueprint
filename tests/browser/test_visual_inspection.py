@@ -357,6 +357,19 @@ def test_large_graph_keeps_the_readers_pan_across_a_resize(named_site, page: Pag
     assert_no_runtime_errors(errors)
 
 
+def test_graph_explains_when_the_page_runtime_fails_to_load(named_site, page: Page):
+    # Isolate the page engine failure from the graph library failure below.
+    page.add_init_script("window.d3 = { select: () => ({ graphviz() {} }) };")
+    page.route("**/vir/**", lambda route: route.abort())
+    url = f"{named_site('visual_inspection')}/Dependency-Graph/"
+    with page.expect_request("**/vir/**"):
+        page.goto(url)
+    message = page.locator(".bp_graph_canvas .bp_graph_load_error")
+    expect(message).to_be_visible()
+    expect(message).to_have_attribute("role", "alert")
+    expect(message).to_contain_text("page runtime")
+
+
 def test_graph_explains_when_its_libraries_fail_to_load(named_site, page: Page):
     page.route("**/cdn.jsdelivr.net/**", lambda route: route.abort())
     page.goto(f"{named_site('visual_inspection')}/Dependency-Graph/")

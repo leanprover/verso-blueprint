@@ -114,9 +114,10 @@ function claimPage(preview) {
   return lifetime.signal;
 }
 
-export async function ensurePageUiMounted(preview) {
+// Reject a foreign claim synchronously, before callers start work for this
+// document. Only the owner receives the shared program-loading promise.
+export function ensurePageUiMounted(preview) {
   const signal = claimPage(preview);
-  if (mountedController) return mountedController;
   if (!mountPromise) {
     mountPromise = (async () => {
       const ready = await getBlueprintProgram();
