@@ -42,9 +42,8 @@ project_template/
 Key files:
 
 - `lakefile.lean`: package definition (`package ProjectTemplate`,
-  `lean_lib ProjectTemplate`) plus `weak.verso.blueprint.project`,
-  `weak.verso.blueprint.externalCode.strictResolve`, and
-  `weak.verso.blueprint.policies`.
+  `lean_lib ProjectTemplate`) plus `weak.verso.blueprint.project` and
+  `weak.verso.blueprint.externalCode.strictResolve`.
 - `lake-manifest.json`: checked-in lockfile using a local `..` path pin for
   in-repo CI; run `lake update` once after copying this folder into a
   standalone repository.
@@ -103,10 +102,10 @@ lake exe vbp query stats     # inspect generated progress counts
 ./scripts/ci-pages.sh        # run the same build + output check used by CI
 ```
 
-3. Rename `ProjectTemplate` to your project name in `lakefile.lean` (updating
-   both `weak.verso.blueprint.project` and `weak.verso.blueprint.policies`) and
-   the module files (`ProjectTemplate.lean`, `ProjectTemplate/Blueprint.lean`),
-   then replace the starter chapters with your own content.
+3. Rename `ProjectTemplate` in `lakefile.lean` (including
+   `weak.verso.blueprint.project`), the `ProjectTemplate/` directory,
+   `ProjectTemplate.lean` and all module imports and references.
+   Replace the starter chapters with your own content.
 
 ## GitHub Pages
 

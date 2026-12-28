@@ -78,16 +78,18 @@ lake exe vbp query [--site <dir>] <selector>
   beginning with `-` with `./`. Argument errors exit with code 2 before loading
   the project or generated data.
 
-`build` discovers `<Lib>.Site` / `<Lib>.site` (or defaults to `<Lib>.Blueprint`
-when no custom site or legacy Main file exists), uses Lake to build its imports
-and prepare a disposable non-module wrapper running `#blueprint_build` with the
-library's `leanOptions`, and executes it under a fresh temporary output
-directory, publishing the result only after the site exits successfully. A
-failed rebuild leaves the last successful site available, including when a
-project check fails after rendering. Only requested formats change. The site
-stages output in the nearest existing parent directory and uses renames to
-publish it. That directory must be writable and on the same filesystem as the
-destination, with enough space for both copies. For a mounted volume, choose a
+`build` discovers `<Lib>.Site` / `<Lib>.site` or defaults to `<Lib>.Blueprint`
+when no custom site or legacy Main file exists. Lake builds the imports and
+prepares a disposable wrapper for `#blueprint_build`. The wrapper inherits
+the selected module's package identity and library `leanOptions`.
+
+The site builds in a fresh temporary directory. `vbp` publishes the result
+only after the site exits successfully. A failed rebuild leaves the last
+successful site available, including when a project check fails after
+rendering. Only requested formats change. The site stages output in the
+nearest existing parent directory and uses renames to publish it. That
+directory must be writable and on the same filesystem as the destination,
+with enough space for both copies. For a mounted volume, choose a
 subdirectory of the volume as the output path.
 
 The wrapper lives in a temporary directory. The project's ignore rules
@@ -233,10 +235,10 @@ options must be quoted in `set_option`):
   - canonical logical project name recorded on authored and compiled Blueprint
     sources (normally set package-wide via `weak.verso.blueprint.project` in
     `lakefile.lean`)
-- `verso.blueprint.policies` (`String`, default `""`)
-  - JSON array of project realization/correspondence policies (normally set
-    package-wide via `weak.verso.blueprint.policies` in `lakefile.lean`;
-    pass `"[]"` for no policies)
+- `verso.blueprint.standardPolicy` (`Bool`, default `true`)
+  - Adds the project's standard Verso-to-Lean rule. Set it to `false` to use
+    only authored rules, including imports. See
+    [Translation policies](lean-integration.md#translation-policies).
 - `verso.blueprint.autoDeps` (`Bool`, default `false`)
   - enables automatic dependency inference to associated Lean declarations for
     tagged declarations, inline Lean blocks, and `(lean := ...)` statements in

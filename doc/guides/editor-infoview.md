@@ -85,7 +85,7 @@ import VersoBlueprint
 open Informal
 
 set_option verso.blueprint.project "Example"
-set_option verso.blueprint.policies "[]"
+set_option verso.blueprint.standardPolicy false
 set_option doc.verso true
 
 /-- Zero is twice a natural number. -/

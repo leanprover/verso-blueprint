@@ -3096,7 +3096,7 @@ The cited helper still needs a Lean account.
 :::::::
 
 open Lean Elab Command in
-set_option verso.blueprint.policies "[{\"kind\":\"formalization\",\"sourceOrigin\":\"blueprintFixtures\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"blueprintFixtures\",\"targetFormat\":\"lean\"}]" in
+set_option verso.blueprint.standardPolicy true in
 run_cmd liftTermElabM do
   let .ok snapshot ← Assessment.run | throwError "Could not capture typed policy control"
   let root := label "frontier-complete-parent"
@@ -3126,7 +3126,7 @@ Formalizing this statement requires the helper.
 :::::::
 
 open Lean Elab Command in
-set_option verso.blueprint.policies "[{\"kind\":\"formalization\",\"sourceOrigin\":\"blueprintFixtures\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"blueprintFixtures\",\"targetFormat\":\"lean\"}]" in
+set_option verso.blueprint.standardPolicy true in
 run_cmd liftTermElabM do
   let before ← getEnv
   let parent := label "frontier-demand-parent"
@@ -3199,7 +3199,7 @@ run_cmd liftTermElabM do
 private def requestedProposition : Prop := True
 
 open Lean Elab Command in
-set_option verso.blueprint.policies "[]" in
+set_option verso.blueprint.standardPolicy false in
 run_cmd liftTermElabM do
   let before ← getEnv
   try
@@ -3256,7 +3256,7 @@ This statement cites a helper with Lean code only.
 :::::::
 
 open Lean Elab Command in
-set_option verso.blueprint.policies "[{\"kind\":\"formalization\",\"sourceOrigin\":\"blueprintFixtures\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"blueprintFixtures\",\"targetFormat\":\"lean\"}]" in
+set_option verso.blueprint.standardPolicy true in
 run_cmd liftTermElabM do
   let before ← getEnv
   let parent := label "frontier-native-only-parent"
@@ -3355,7 +3355,7 @@ run_cmd liftTermElabM do
     setEnv before
 
 open Lean Elab Command in
-set_option verso.blueprint.policies "[]" in
+set_option verso.blueprint.standardPolicy false in
 run_cmd liftTermElabM do
   let before ← getEnv
   try
@@ -5081,7 +5081,7 @@ open Verso Genre Manual Informal VersoBlueprintTests.Blueprint.Support in
 section LabelAddressContract
 
 set_option verso.blueprint.project "LabelAddressFixture"
-set_option verso.blueprint.policies "[{\"kind\":\"formalization\",\"sourceOrigin\":\"LabelAddressFixture\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"LabelAddressFixture\",\"targetFormat\":\"lean\"}]"
+set_option verso.blueprint.standardPolicy true
 
 open Verso Genre Manual Informal in
 #docs (Manual) labelAddressDoc "Label Addressing Fixture" :=

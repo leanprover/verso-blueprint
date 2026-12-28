@@ -18,7 +18,7 @@ namespace BlueprintCardLinks
 set_option doc.verso true
 set_option verso.blueprint.project "Probe"
 -- Definitions only need Lean code. A theorem's statement also needs a review.
-set_option verso.blueprint.policies "[{\"kind\":\"formalization\",\"sourceOrigin\":\"Probe\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"Probe\",\"targetFormat\":\"lean\",\"nodeKinds\":[\"definition\"]},{\"kind\":\"formalization\",\"sourceOrigin\":\"Probe\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"Probe\",\"targetFormat\":\"lean\",\"nodeKinds\":[\"theorem\"],\"requireReview\":[\"fidelity\",\"Carol\"]}]"
+set_option verso.blueprint.standardPolicy false
 
 private def ensure (condition : Bool) (message : String) : TermElabM Unit := do
   unless condition do throwError message
@@ -63,6 +63,10 @@ private def second : RequirementKey := .named (.claim (claim `across)) `second
 
 run_cmd liftCoreM do
   Authoring.configureProject `Probe
+  let rule := TranslationPolicy.standard `Probe
+  Authoring.stage `rules { policies := #[
+    { rule with nodeKinds := #[.definition] },
+    { rule with nodeKinds := #[.theorem], requireReview := some (`fidelity, `Carol) }] }
   let ends (source target : RealizationKey) (context : Array Endpoint := #[]) :=
     (#[(⟨source, .semantic⟩ : Endpoint)] ++ context, #[(⟨target, .semantic⟩ : Endpoint)])
   let links := #[(`bare, ends (prose `Linked) (code `Linked)),

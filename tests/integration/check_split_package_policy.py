@@ -29,7 +29,24 @@ theorem attrThmA : True := trivial
 end LibA
 """
 
-LIB_B = """namespace LibB
+POLICY = """module
+
+public meta import VersoBlueprint.Realizations.Authoring
+open Informal.Realizations
+
+run_cmd Lean.Elab.Command.liftCoreM do
+  Authoring.configureProject `LogicalLibB
+  let rule := TranslationPolicy.standard `LogicalLibB
+  Authoring.stage `theorems { policies := #[{
+    rule with nodeKinds := #[.theorem], requireReview := some (`faithful, `Reviewer) }] }
+"""
+
+LIB_B = """module
+
+public import SplitPolicy
+
+public section
+namespace LibB
 theorem completeB : True := trivial
 end LibB
 """
@@ -40,7 +57,7 @@ import VersoBlueprint
 open Lean Elab Command Term Informal Realizations Validation
 open Verso Verso.Genre.Manual
 
--- Default implicit policy: NO verso.blueprint.policies option is set.
+-- The imported review must compose with the manual's default rule.
 -- Logical project name intentionally differs from the Lake package name ("ManualPkg").
 set_option verso.blueprint.project "LogicalManual"
 
@@ -104,6 +121,13 @@ run_cmd liftTermElabM do
       ((env.getModuleIdxFor? `LibA.completeA).bind env.getModulePackageByIdx?) == some "LibA" &&
       ((env.getModuleIdxFor? `LibB.completeB).bind env.getModulePackageByIdx?) == some "LibB" do
     throwError "Test requires three distinct compiled Lake package identities"
+  let state ← Environment.resolvedState
+  let .ok active ← Environment.configuredPolicies state | throwError "Cannot select policies"
+  let .ok #[dep] ← withOptions (·.setBool `verso.blueprint.standardPolicy false) <|
+      Environment.configuredPolicies state | throwError "Disabling the standard rule lost the imported rule"
+  unless dep.sourceOrigin == `LogicalLibB && dep.requireReview == some (`faithful, `Reviewer) &&
+      active.size == 2 && active.contains dep && active.any (·.sourceOrigin == `LogicalManual) do
+    throwError "Expected the manual's standard rule alongside LibB's review: {repr active}"
   let snapshot ← match ← Assessment.run with
     | .ok snapshot => pure snapshot
     | .error issues => throwError "Capture rejected split-package manual: {repr issues}"
@@ -239,7 +263,7 @@ def main() -> int:
             input_path.write_text(source, encoding="utf-8")
             options = {
                 k: v for k, v in setup.get("options", {}).items()
-                if k not in ("verso.blueprint.policies", "weak.verso.blueprint.policies")
+                if k not in ("verso.blueprint.standardPolicy", "weak.verso.blueprint.standardPolicy")
             }
             config = {
                 **setup,
@@ -255,18 +279,20 @@ def main() -> int:
             return [str(path) for path in output_parts if path.is_file()]
 
         lib_a_arts = compile_module("SplitLibA", "LibA", LIB_A)
-        lib_b_arts = compile_module("SplitLibB", "LibB", LIB_B)
+        policy_arts = compile_module("SplitPolicy", "LibB", POLICY)
+        lib_b_arts = compile_module("SplitLibB", "LibB", LIB_B, imports={"SplitPolicy": [policy_arts]})
+        imports = {"SplitLibA": [lib_a_arts], "SplitLibB": [lib_b_arts], "SplitPolicy": [policy_arts]}
         manual_arts = compile_module(
             "SplitManual",
             "ManualPkg",
             MANUAL.replace("MANIFEST_PATH", json.dumps(str(manifest_path))),
-            imports={"SplitLibA": [lib_a_arts], "SplitLibB": [lib_b_arts]},
+            imports=imports,
         )
         compile_module(
             "SplitManualB",
             "SecondManualPkg",
             MANUAL_B,
-            imports={"SplitLibA": [lib_a_arts], "SplitLibB": [lib_b_arts], "SplitManual": [manual_arts]},
+            imports={**imports, "SplitManual": [manual_arts]},
         )
 
         backlog_out = run(

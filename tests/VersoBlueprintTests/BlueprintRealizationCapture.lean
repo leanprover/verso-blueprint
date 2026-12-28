@@ -2004,7 +2004,7 @@ set_option verso.blueprint.project "QueueB" in
 theorem mixedOriginStatementBlocked : True := trivial
 
 set_option verso.blueprint.project "QueueB" in
-set_option verso.blueprint.policies "[]" in
+set_option verso.blueprint.standardPolicy false in
 run_cmd liftTermElabM do
   let label := Name.mkSimple "capture-mixed-origin-statement"
   let some _ ← Environment.contribute label { uses := #[{
@@ -2034,7 +2034,7 @@ run_cmd liftTermElabM do
   let node := Name.mkSimple "capture.retired-wait"
   let badName := Name.mkSimple "foo.bar»"
   for (requirementName, claimName) in #[(`review, `forbidden), (badName, `forbidden), (`review, badName)] do
-    withoutModifyingEnv <| withOptions (·.erase `verso.blueprint.policies) do
+    withoutModifyingEnv <| withOptions (·.erase `verso.blueprint.standardPolicy) do
       Authoring.configureProject `blueprintFixtures
       Verso.VersoBlueprintTests.Blueprint.Support.stageProofCoverageReview node (some requirementName) claimName
       if requirementName == badName || claimName == badName then

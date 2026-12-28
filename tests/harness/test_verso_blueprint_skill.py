@@ -76,7 +76,7 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn("nested subproject", skill)
         authoring = (SKILL_ROOT / "references" / "authoring-patterns.md").read_text(encoding="utf-8")
         self.assertIn("addDeclarationRangesFromSyntax", authoring)
-        self.assertIn("verso.blueprint.policies", authoring)
+        self.assertIn("verso.blueprint.standardPolicy", authoring)
 
     def test_skill_has_no_separate_audit_command(self) -> None:
         for path in (

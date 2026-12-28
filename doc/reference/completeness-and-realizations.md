@@ -159,15 +159,15 @@ identity and `NativeSource.prepareDocumented` for the declaration's own comment.
 Ordinary graph and query consumers use `Assessment.run` for admitted models and
 validation evidence. For experiments on a single immutable source inventory,
 call `Capture.collect (Capture.Raw.ofState state)` with resolved inventory.
-This returns `Capture.Facts` even if project policy options are invalid.
+This returns `Capture.Facts` before validating translation policies.
 Use `Capture.plan`, `Capture.observe` and `Capture.replay` separately to
 inspect or reuse the keyed provider answers.
 Call `Elaboration.evaluate facts extra` for each additional array of translation
 policies. Authored policies apply in every run. This pure API performs no file
 reads and consults no ambient project options. `Assessment.evaluate plan answers`
 is the short form with authored rules only. The production entry point resolves
-project options, imports and the implicit default through
-`Environment.configuredPolicies` before observation.
+the [standard rule and authored rules](../guides/lean-integration.md#translation-policies)
+through `Environment.configuredPolicies` before observation.
 
 Capture resolves native declarations, including inline Lean code and named
 specifications, from the checked environment. Direct documentation comes from

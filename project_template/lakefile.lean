@@ -7,8 +7,7 @@ package ProjectTemplate where
   leanOptions := #[
     ⟨`experimental.module, true⟩,
     ⟨`weak.verso.blueprint.project, "ProjectTemplate"⟩,
-    ⟨`weak.verso.blueprint.externalCode.strictResolve, true⟩,
-    ⟨`weak.verso.blueprint.policies, "[{\"kind\":\"formalization\",\"sourceOrigin\":\"ProjectTemplate\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"ProjectTemplate\",\"targetFormat\":\"lean\"}]"⟩
+    ⟨`weak.verso.blueprint.externalCode.strictResolve, true⟩
   ]
 
 @[default_target]

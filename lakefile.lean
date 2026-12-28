@@ -171,7 +171,7 @@ lean_exe «vbp» where
 @[test_driver]
 lean_lib VersoBlueprintTests where
   srcDir := "tests"
-  leanOptions := #[⟨`weak.verso.blueprint.project, "blueprintFixtures"⟩, ⟨`weak.verso.blueprint.policies, "[]"⟩]
+  leanOptions := #[⟨`weak.verso.blueprint.project, "blueprintFixtures"⟩, ⟨`weak.verso.blueprint.standardPolicy, false⟩]
   -- Coarse test-library wiring keeps both non-Lean fixture inputs content tracked.
   needs := #[realizationFlagRocqSource, realizationFlagRocqProject]
   roots := #[

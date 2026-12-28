@@ -43,26 +43,34 @@ roll back, restore the previous `lean-toolchain`, `lakefile.lean`, and
 
 ## 2. Required Project & CLI Changes
 
-### A. Configure `verso.blueprint.project` and `verso.blueprint.policies`
+### A. Configure `verso.blueprint.project`
 
 Every module registering Blueprint sources requires a canonical logical project
-name (fatal in `v4.37`). Set both package options once in `lakefile.lean` (as
+name (fatal in `v4.37`). Set the project once in `lakefile.lean` (as
 in [project_template/lakefile.lean](../project_template/lakefile.lean)):
 
 ```lean
 package MyBlueprint where
   leanOptions := #[
     ⟨`experimental.module, true⟩,
-    ⟨`weak.verso.blueprint.project, "MyBlueprint"⟩,
-    ⟨`weak.verso.blueprint.policies,
-      "[{\"kind\":\"formalization\",\"sourceOrigin\":\"MyBlueprint\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"MyBlueprint\",\"targetFormat\":\"lean\"}]"⟩
+    ⟨`weak.verso.blueprint.project, "MyBlueprint"⟩
   ]
 ```
 
-Leaving `verso.blueprint.policies` unset falls back to the default
-Verso-to-Lean policy with a warning; pass `"[]"` to opt out explicitly.
-Individual nodes can opt out of matching policies with
-`(policyOptOuts := "[...]")`.
+Remove the JSON option `verso.blueprint.policies`. Lean silently ignores
+unrecognized `weak` options. `vbp build` rejects the retired option in the
+selected site library's Lake settings.
+
+| Previous setting | New configuration |
+| --- | --- |
+| Standard Verso-to-Lean JSON | Delete the option. The standard rule is on by default. |
+| `"[]"` | Add ``⟨`weak.verso.blueprint.standardPolicy, false⟩`` to `leanOptions`. |
+| Custom rules | [Stage them in Lean](guides/lean-integration.md#translation-policies). Disable the standard rule if the custom rules replace it. |
+
+**Check imported rules.** Previously, with no JSON option, importing a rule
+could suppress the project's default. Now both apply, so projects with a
+narrower rule may see additional requests. Setting `standardPolicy` to `false`
+keeps all authored rules. Per-node `policyOptOuts` still apply.
 
 ### B. Remove `lake exe vbp check` from Scripts and CI
 
@@ -154,7 +162,7 @@ and top-level `*Main.lean` generator discovery have been replaced by
    over default `<Other>.Blueprint` candidates in other libraries.
 4. Move **every** `set_option` from the old `*Main.lean` that affects capture
    (not only `maxHeartbeats` — also `verso.blueprint.project`,
-   `verso.blueprint.policies`, `maxRecDepth`, trace options, etc.) into the site
+   `verso.blueprint.standardPolicy`, `maxRecDepth`, trace options, etc.) into the site
    library's `leanOptions` in `lakefile.lean` / `lakefile.toml`. Whole-project
    native assessment runs during `#blueprint_build` capture under the site
    library's `leanOptions`; rendering runs outside term elaboration and is not

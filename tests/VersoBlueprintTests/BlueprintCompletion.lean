@@ -15,7 +15,7 @@ namespace BlueprintCompletion
 
 set_option doc.verso true
 set_option verso.blueprint.project "Probe"
-set_option verso.blueprint.policies "[]"
+set_option verso.blueprint.standardPolicy false
 
 def Original : Prop := ∀ n : Nat, n + 1 = Nat.succ n
 def Port : Prop := ∀ n : Nat, Nat.succ n = n + 1
@@ -338,7 +338,7 @@ run_cmd liftTermElabM do
 
 -- Options select the policies for a build. Replaying under those same
 -- policies must reproduce the selected work, including the project default.
-run_cmd liftTermElabM <| withOptions (·.erase `verso.blueprint.policies) do
+run_cmd liftTermElabM <| withOptions (·.erase `verso.blueprint.standardPolicy) do
   let .ok state ← Environment.resolveInventory.run | throwError "Could not resolve the inventory"
   let .ok policies ← Environment.configuredPolicies state | throwError "Could not select the default"
   let plan := Capture.plan (Capture.Raw.ofState state)

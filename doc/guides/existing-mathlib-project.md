@@ -53,9 +53,7 @@ package MyProject where
     ⟨`pp.unicode.fun, true⟩,
     ⟨`autoImplicit, false⟩,
     ⟨`weak.verso.blueprint.project, "MyProject"⟩,
-    ⟨`weak.verso.blueprint.externalCode.strictResolve, true⟩,
-    ⟨`weak.verso.blueprint.policies,
-      "[{\"kind\":\"formalization\",\"sourceOrigin\":\"MyProject\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"MyProject\",\"targetFormat\":\"lean\"}]"⟩
+    ⟨`weak.verso.blueprint.externalCode.strictResolve, true⟩
   ]
 
 @[default_target]
@@ -143,9 +141,7 @@ package Blueprint where
   -- packagesDir := "../.lake/packages"
   leanOptions := #[
     ⟨`weak.verso.blueprint.project, "MyProject"⟩,
-    ⟨`weak.verso.blueprint.externalCode.strictResolve, true⟩,
-    ⟨`weak.verso.blueprint.policies,
-      "[{\"kind\":\"formalization\",\"sourceOrigin\":\"MyProject\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"MyProject\",\"targetFormat\":\"lean\"}]"⟩
+    ⟨`weak.verso.blueprint.externalCode.strictResolve, true⟩
   ]
 
 @[default_target]

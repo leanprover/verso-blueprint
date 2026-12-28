@@ -19,7 +19,7 @@ namespace BlueprintOpenWork
 
 set_option doc.verso true
 set_option verso.blueprint.project "Probe"
-set_option verso.blueprint.policies "[]"
+set_option verso.blueprint.standardPolicy false
 
 private def ensure (condition : Bool) (message : String) : TermElabM Unit := do
   unless condition do throwError message
