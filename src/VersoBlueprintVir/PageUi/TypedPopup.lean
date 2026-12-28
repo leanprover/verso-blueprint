@@ -179,7 +179,7 @@ Cast renders its own formula leaves without those markers. -/
 private def withPreviewHydrators (bridge : HostBridge) (isCurrent : DomM Bool)
     (node : Lean.Vir.React.ReactM Lean.Vir.React.Node) (onCommitted : DomM Unit) :
     DomM (Lean.Vir.React.ReactM Lean.Vir.React.Node) := do
-  let onCommit ← domFn1Void fun (element : Js.Any) => do
+  let onCommit ← DomM.domCallback fun (element : Js.Any) => do
     -- React passes `null` when it detaches the element.
     if let some element ← Js.cast? (target := Element) element then
       -- React can commit after the user has selected another preview.
@@ -222,9 +222,9 @@ def TypedPreviews.resolve
     if ← isCurrent then
       display (.inr (if html.isEmpty then unavailablePreviewHtml lookupKey else html)) title
       onCommitted
-  let loadFailed (store title : String) (error : Js.Any) : DomM Unit := do
+  let loadFailed (store title : String) (error : Lean.Vir.Error) : DomM Unit := do
     if !(← isCurrent) then return ()
-    let message ← jsStringFieldD error "message" ""
+    let message ← error.message
     let detail := s!"Could not load {lookupKey}. Retry or rebuild the site."
     showHtml (previewMessageHtml "error" s!"Preview {store} unavailable."
       (if message.isEmpty then detail else s!"{detail} {message}")) title

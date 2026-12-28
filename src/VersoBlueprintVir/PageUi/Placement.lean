@@ -330,9 +330,9 @@ def bindDismissHandlers (scope : DomScope) (opts : Js.Any)
     "panel" := ← Js.Nullable.ofOption panel?,
     "closeButton" := ← Js.Nullable.ofOption closeButton?,
     "isOpen" := ← domFn0 do JsValue.ofBool (← runIsOpen),
-    "open" := ← domFn1Void runOpen,
-    "close" := ← domFn1Void runClose,
-    "toggle" := ← domFn1Void runToggle
+    "open" := ← DomM.domCallback runOpen,
+    "close" := ← DomM.domCallback runClose,
+    "toggle" := ← DomM.domCallback runToggle
   }
 
   if bindTrigger then
@@ -354,7 +354,7 @@ def bindDismissHandlers (scope : DomScope) (opts : Js.Any)
     if let some root := root? then
       scope.on doc outsideEvent fun ev => do
         if !(← runIsOpen) then return ()
-        match ← ev.targetOption with
+        match ← eventTarget? ev with
         | none => runClose (toAny ev)
         | some target =>
           if !(← elContains root target) then runClose (toAny ev)
@@ -409,11 +409,11 @@ def bindAnchoredPopover (scope : DomScope) (opts : Js.Any) : DomM Js.Any := do
     setAttr trigger "aria-expanded" (if openFlag then "true" else "false")
 
   let isOpenFn ← domFn0 do JsValue.ofBool (!(← isHidden panel))
-  let openFn ← domFn0Void (setOpen true)
-  let closeFn ← domFn0Void (setOpen false)
-  let toggleFn ← domFn0Void do setOpen (← isHidden panel)
-  let posFn ← domFn0Void position
-  let setOpenFn ← domFn1Void fun v => do setOpen (← jsTruthy v)
+  let openFn ← DomM.domAction (setOpen true)
+  let closeFn ← DomM.domAction (setOpen false)
+  let toggleFn ← DomM.domAction do setOpen (← isHidden panel)
+  let posFn ← DomM.domAction position
+  let setOpenFn ← DomM.domCallback fun v => do setOpen (← jsTruthy v)
 
   let ctrl ← js%{
     "root" := root,
@@ -500,7 +500,7 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
     | some fn => jsTruthy (← fn.call trigger ev (toAny controls))
     | none => return true
   let resolveTrig (ev : @& Event) : DomM (Option Element) := do
-    let some target ← ev.targetOption | return none
+    let some target ← eventTarget? ev | return none
     if triggerSelector.isEmpty then return some target
     if ← matchesSel target triggerSelector then return some target
     closestEl target triggerSelector
@@ -523,13 +523,13 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
     showTrigger trigger (toAny ev) true
     ev.preventDefault
 
-  jsSet controls "cancelHide" (← domFn0Void cancelHide)
-  jsSet controls "scheduleHide" (← domFn0Void scheduleHide)
-  jsSet controls "hide" (← domFn0Void hideNow)
+  jsSet controls "cancelHide" (← DomM.domAction cancelHide)
+  jsSet controls "scheduleHide" (← DomM.domAction scheduleHide)
+  jsSet controls "hide" (← DomM.domAction hideNow)
   jsSet controls "showTrigger" (← domFn3Void fun t ev force => do
     if let some el ← Js.cast? (target := Element) t then
       showTrigger el ev (← jsTruthy force))
-  jsSet controls "refresh" (← domFn0Void (pure ()))
+  jsSet controls "refresh" (← DomM.domAction (pure ()))
   if let some fn := getBehaviorCb? then jsSet controls "behavior" fn
 
   if bindPanel then

@@ -64,16 +64,9 @@ def jsNullStr (s : String) : RuntimeM (Js.Nullable Js.String) := do
 @[inline] def domFn0 {α : Type} [JsHandleView α] (f : DomM α) : DomM (Js.Function0 α) :=
   Js.Function.ofLean0 f.toRuntime
 
-@[inline] def domFn0Void (f : DomM Unit) : DomM (Js.Function0 Unit) :=
-  Js.Function.ofLean0Void f.toRuntime
-
 @[inline] def domFn1 {α β : Type} [JsHandleView α] [JsHandleView β] (f : α → DomM β) :
     DomM (Js.Function1 α β) :=
   Js.Function.ofLean fun a => (f a).toRuntime
-
-@[inline] def domFn1Void {α : Type} [JsHandleView α] (f : α → DomM Unit) :
-    DomM (Js.Function1 α Unit) :=
-  Js.Function.ofLeanVoid fun a => (f a).toRuntime
 
 @[inline] def domFn2Void {α β : Type} [JsHandleView α] [JsHandleView β]
     (f : α → β → DomM Unit) : DomM (Js.Function2 α β Unit) :=
@@ -137,13 +130,9 @@ def jsFieldOpt (obj : Js.Any) (name : String) : RuntimeM (Option Js.Any) := do
   if ← jsIsPresent raw then return some raw else return none
 
 def jsFnField? {α : Type} [JsHandleView α] (obj : Js.Any) (name : String) : RuntimeM (Option α) := do
-  match ← jsFieldOpt obj name with
-  | some raw =>
-    if ← (← Js.typeof raw).equal (← js#"function") then
-      return some (JsHandleView.unsafeCast raw)
-    else
-      return none
-  | none => return none
+  let some raw ← jsFieldOpt obj name | return none
+  unless ← Js.Function.isFunction raw do return none
+  return some (JsHandleView.unsafeCast raw)
 
 def jsStringFieldD (obj : Js.Any) (name default : String) : RuntimeM String := do
   if !(← jsIsPresent obj) then return default
@@ -199,15 +188,12 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
     resolveMathComponent? := ← getFnOpt "resolveMathComponent"
   }
 
-/-- Guard both native callbacks before entry into Lean. Keep the native chain
-so a live callback exception still rejects it. Surface freshness is separate. -/
+/-- All page requests use VIR's pre-entry lifetime guard. A live surface
+still checks that the result belongs to its current selection. -/
 def HostBridge.onSettled (bridge : HostBridge) {α : Type} [JsHandleView α]
-    (promise : Js.Promise α) (onFulfilled : α → DomM Unit) (onRejected : Js.Any → DomM Unit) :
+    (promise : Js.Promise α) (onFulfilled : α → DomM Unit) (onRejected : Lean.Vir.Error → DomM Unit) :
     DomM (Js.Promise Js.Undefined) := do
-  let signal ← bridge.lifetime.getSignal
-  promise.thenVoidWithRejection
-    (← signal.unlessAborted (← DomM.domCallback onFulfilled))
-    (← signal.unlessAborted (← DomM.domCallback onRejected))
+  DomM.onSettled promise onFulfilled onRejected (signal := some (← bridge.lifetime.getSignal))
 
 def setAttr (el : @& Element) (name value : String) : DomM Unit := do
   el.setAttribute (← jsStr name) (← jsStr value)
@@ -298,17 +284,15 @@ def readElementRect (el : @& Element) : DomM Rect := do
     bottom := ← r.getBottom
   }
 
+def eventTarget? (ev : @& Event) : DomM (Option Element) := do
+  (← ev.getTarget).as? Element
+
 def eventRelatedTarget? (ev : @& Event) : DomM (Option Element) := do
-  let target? ←
-    if let some me ← ev.as? MouseEvent then
-      pure (Js.Nullable.toOption (← me.getRelatedTarget))
-    else if let some fe ← ev.as? FocusEvent then
-      pure (Js.Nullable.toOption (← fe.getRelatedTarget))
-    else
-      pure none
-  match target? with
-  | some t => t.as? Element
-  | none => return none
+  if let some me ← ev.as? MouseEvent then
+    return ← (← me.getRelatedTarget).as? Element
+  if let some fe ← ev.as? FocusEvent then
+    return ← (← fe.getRelatedTarget).as? Element
+  return none
 
 def eventDetail (ev : @& Event) : DomM Float := do
   if let some me ← ev.as? MouseEvent then

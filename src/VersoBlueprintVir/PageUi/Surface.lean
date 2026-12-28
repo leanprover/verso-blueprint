@@ -536,9 +536,9 @@ def createExternalSurface
   jsSet jsSurf "panel" panel
   jsSet jsSurf "setBehavior" (← domFn1 fun b => do toAny <$> setBehavior b)
   jsSet jsSurf "show" (← domFn3Void showFilled)
-  jsSet jsSurf "showPreview" (← domFn1Void showPreview)
-  jsSet jsSurf "hide" (← domFn0Void s.onClose)
-  jsSet jsSurf "position" (← domFn1Void fun a => do s.position (← Js.cast? (target := Element) a))
+  jsSet jsSurf "showPreview" (← DomM.domCallback showPreview)
+  jsSet jsSurf "hide" (← DomM.domAction s.onClose)
+  jsSet jsSurf "position" (← DomM.domCallback fun a => do s.position (← Js.cast? (target := Element) a))
   jsSet jsSurf "bindTriggers" (← domFn1 fun rawOpts => do
     toAny <$> bindPreviewTriggers scope rawOpts (defaultPanel? := some panel)
       (defaultGetBehavior? := some getBehaviorFn))
