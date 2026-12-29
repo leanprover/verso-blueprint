@@ -810,7 +810,7 @@ function initGraphBlock(previewUtils, graphBlock, options, signal) {
         switchGraphOptions({ pack: nextPack });
       };
 
-      let resizeTimer, finalizeTimer;
+      let resizeTimer;
       const scheduleRender = function () {
         if (signal.aborted) return;
         clearTimeout(resizeTimer);
@@ -819,7 +819,6 @@ function initGraphBlock(previewUtils, graphBlock, options, signal) {
 
       function renderGraph() {
         if (signal.aborted) return;
-        clearTimeout(finalizeTimer);
         const activeVariant = getActiveVariant();
         const options = getActiveOptions();
         const optionsKey = graphOptionsKey(options);
@@ -827,6 +826,7 @@ function initGraphBlock(previewUtils, graphBlock, options, signal) {
         if (!activeVariant || !dot) return;
         graphState.renderToken += 1;
         const renderToken = graphState.renderToken;
+        graphRoot.removeAttribute("data-bp-graph-render");
         syncLegend(graphBlock, activeVariant.key);
         nodePreviewLifetime?.hide();
         if (groupHoverController) groupHoverController.hide();
@@ -834,22 +834,6 @@ function initGraphBlock(previewUtils, graphBlock, options, signal) {
         const width = graphRoot.clientWidth;
         const height = graphRoot.clientHeight;
         rememberGraphLayoutMeasurements(graphBlock, graphRoot, graphState);
-        const finalizeRender = function () {
-          if (signal.aborted || graphState.renderToken !== renderToken) return;
-          if (graphState.renderFinalizedToken === renderToken) return;
-          graphState.renderFinalizedToken = renderToken;
-          if (previewController) preparePreviewNodes(graphRoot, previewKeyFor);
-          attachVariantSelectors(
-            graphContainer,
-            variantsByKey,
-            activeVariant,
-            switchVariant,
-            showGroupHoverPreview,
-            groupHoverBehavior.isHover && groupHoverController
-              ? function () { groupHoverLifetime.scheduleHide(); }
-              : null
-          );
-        };
 
         if (
           (graphState.renderedVariantKey &&
@@ -873,12 +857,21 @@ function initGraphBlock(previewUtils, graphBlock, options, signal) {
           .on("end", function () {
             if (signal.aborted || graphState.renderToken !== renderToken) return;
             applyReadableInitialZoom(graphRoot, gv, graphState, activeVariant.key + "\n" + optionsKey);
-            // Marks a finished render, its zoom applied, for tooling and tests.
+            // Only Graphviz knows when the new SVG is available for binding.
+            if (previewController) preparePreviewNodes(graphRoot, previewKeyFor);
+            attachVariantSelectors(
+              graphContainer,
+              variantsByKey,
+              activeVariant,
+              switchVariant,
+              showGroupHoverPreview,
+              groupHoverBehavior.isHover && groupHoverController
+                ? function () { groupHoverLifetime.scheduleHide(); }
+                : null
+            );
             graphRoot.setAttribute("data-bp-graph-render", String(renderToken));
-            finalizeRender();
           });
         gv.renderDot(dot);
-        finalizeTimer = setTimeout(finalizeRender, 120);
       }
 
       const listen = (input, update) => input?.addEventListener("change", update, { signal });
@@ -917,7 +910,6 @@ function initGraphBlock(previewUtils, graphBlock, options, signal) {
       let observer;
       signal.addEventListener("abort", () => {
         clearTimeout(resizeTimer);
-        clearTimeout(finalizeTimer);
         observer?.disconnect();
         delete graphBlock.__bpGraphController;
         delete graphBlock.__bpGraphState;
