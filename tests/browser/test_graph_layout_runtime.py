@@ -1188,7 +1188,9 @@ class TestGraphLayoutRuntime:
             return resume;
         }""")
         page.clock.fast_forward(500)
-        expect(block.locator(".bp_graph_canvas svg")).to_have_count(0)
+        canvas = block.locator(".bp_graph_canvas")
+        expect(canvas.locator("svg")).to_have_count(0)
+        assert canvas.get_attribute("data-bp-graph-render") is None
         resume.evaluate("resume => resume()")
         resume.dispose()
         wait_for_rendered_variant(page, "full")
