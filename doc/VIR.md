@@ -244,23 +244,16 @@ including while opening. A failed startup can be retried. Explicit disposal
 remains terminal. Serve the complete generated output over HTTP.
 
 
-## Runtime graph IDs
+## Graph runtime
 
-Creating a graph from runtime data uses the same program to call
-`VersoBlueprint.HtmlId.encode : String → String`, which delegates to the existing
-native `Informal.HtmlId.key`. The browser encodes the graph key once, then composes
-its seven control IDs with browser-owned monotonic counters. No JSON encoding or
-per-character/per-control VIR calls are needed for this export. Graphviz, DOT
-options, DOM construction and layout remain in JavaScript.
-
-The graph runtime reads pre-generated IDs directly. Pages and slides share
-`Commands/graph.mjs`, which mounts the page UI for graph interactions.
-The graph module exposes rendering functions directly to the slide runtime.
-Runtime graph keys must contain valid Unicode scalar values: a JS string with a
-lone UTF-16 surrogate is rejected before the call rather than silently replaced
-by the UTF-8 boundary. Ordinary Unicode, astral characters and empty strings are
-covered by native/browser encoder tests; empty graph-data keys remain invalid
-under the graph schema.
+Graph blocks, controls, legends, and their HTML IDs are generated natively by
+Lean (`Commands/Graph/Data.lean`) using `Informal.HtmlId.key`. The browser
+graph runtime (`Commands/graph.mjs`) reads those pre-generated IDs and embedded
+`GraphData` payloads directly, mounts the shared page UI for graph interactions,
+and exposes `renderGraphBlock`, `renderGraphs`, and `startGraphRuntime` for
+generated pages and slides. Dynamic JS block construction (`createGraphBlock`,
+`renderGraphData`) and the separate `VersoBlueprint.HtmlId.encode` VIR export
+have been retired.
 
 ## External-markup application example
 

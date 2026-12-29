@@ -7,7 +7,6 @@ module
 
 meta import Vir.Attributes
 public import VersoBlueprintVir.ExternalMarkup
-import VersoBlueprint.Lib.HtmlId
 public import VersoBlueprintVir.Manifest
 public import VersoBlueprintVir.DeclSnippet
 public import VersoBlueprintVir.PageUi
@@ -23,11 +22,6 @@ public def VersoBlueprint.ExternalMarkup.selectMarkup
     (input : VersoBlueprint.ExternalMarkup.Input) :
     VersoBlueprint.ExternalMarkup.Selection :=
   VersoBlueprint.ExternalMarkup.select input
-
-/-- Reuse the native DOM-id encoding; counters and DOM construction stay in JS. -/
-@[vir_export]
-public def VersoBlueprint.HtmlId.encode (key : String) : String :=
-  Informal.HtmlId.key key
 
 open Lean.Vir
 open VersoBlueprint.Vir.PageUi

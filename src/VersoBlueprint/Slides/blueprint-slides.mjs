@@ -87,7 +87,7 @@ export async function hydrate(root, previewUtils) {
     if (!(node instanceof Element)) return;
     preview.hydrate(node);
   });
-  await renderGraphs(scope, { previewUtils: preview, refresh: true });
+  await renderGraphs(preview, { root: scope, refresh: true });
 }
 
 export function registerPreviewHydrator(previewUtils) {

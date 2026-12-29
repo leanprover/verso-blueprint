@@ -596,7 +596,7 @@ class TestGraphLayoutRuntime:
         assert result["hasSvg"]
         assert result["activeVariant"] == "full"
 
-    def test_graph_adapter_can_render_embedded_graph_data(self, server: str, page: Page):
+    def test_generated_graph_exposes_embedded_graph_data_and_matching_legend(self, server: str, page: Page):
         page.set_viewport_size({"width": 1400, "height": 900})
         goto_graph_page(page, f"{server}/Dependency-Graph/")
         wait_for_graph(page)
@@ -606,18 +606,12 @@ class TestGraphLayoutRuntime:
                 """
                 const graphRuntime = await import(new URL("-verso-data/Commands/graph.mjs", document.baseURI));
                 const graphModule = await import(new URL("-verso-data/blueprint-graph-core.mjs", document.baseURI));
+                const block = document.querySelector(".bp_graph_fullwidth");
                 const graph = graphModule.getGraphData(document);
-                if (!graph) return { ok: false, reason: "missing embedded graph" };
+                if (!block || !graph) return { ok: false, reason: "missing embedded graph" };
                 const sourceVariantKeys = Array.isArray(graph.variants)
                     ? graph.variants.map((variant) => variant.key)
                     : [];
-
-                const detached = await graphRuntime.createGraphBlock(graph, {
-                    layout: "fill",
-                    graphOptions: { direction: "LR", pack: true }
-                });
-                const detachedData = graphModule.getGraphData(detached);
-                const detachedVariants = graphModule.getGraphVariants(detached);
                 const legendMatches = (root) => graph.legends.every((legend) => {
                     const section = root?.querySelector(`.bp_graph_legend[data-bp-legend-kind="${legend.kind}"]`);
                     const note = section?.querySelector(".bp_graph_legend_note")?.textContent.trim();
@@ -630,97 +624,46 @@ class TestGraphLayoutRuntime:
                                 (item) => item.textContent.trim())) ===
                                 JSON.stringify(legend.groups[i].items.map((item) => item.label)));
                 });
-                const copiedLegend = structuredClone(graph);
-                copiedLegend.legends[0].groups[0].items[0].label = "<img data-test-legend>";
-                const escaped = await graphRuntime.createGraphBlock(copiedLegend);
-
-                const host = document.createElement("section");
-                host.id = "embedded-graph-host";
-                host.style.height = "520px";
-                host.style.marginTop = "24px";
-                document.body.appendChild(host);
-
-                const controller = await graphRuntime.renderGraphData(host, graph, {
-                    previewUtils: api,
-                    layout: "fill",
-                    graphOptions: { direction: "LR", pack: true }
+                const controlIds = Array.from(block.querySelectorAll("[id]"), (node) => node.id);
+                const associations = Array.from(block.querySelectorAll("[for], [aria-controls]")).every((node) => {
+                    const id = node.getAttribute("for") || node.getAttribute("aria-controls");
+                    return controlIds.includes(id);
                 });
-                const block = host.querySelector(".bp_graph_fullwidth");
-                await new Promise((resolve, reject) => {
-                    const startedAt = performance.now();
-                    const check = () => {
-                        const canvas = block ? block.querySelector(".bp_graph_canvas") : null;
-                        const svg = canvas ? canvas.querySelector("svg") : null;
-                        const state = block ? block.__bpGraphState || null : null;
-                        if (
-                            canvas &&
-                            svg &&
-                            state &&
-                            canvas.dataset.bpGraphRender === String(state.renderToken)
-                        ) {
-                            resolve();
-                            return;
-                        }
-                        if (performance.now() - startedAt > 5000) {
-                            reject(new Error("embedded graph data did not render"));
-                            return;
-                        }
-                        setTimeout(check, 50);
-                    };
-                    check();
-                });
-                const canvas = block ? block.querySelector(".bp_graph_canvas") : null;
-                const svg = canvas ? canvas.querySelector("svg") : null;
-                const state = block ? block.__bpGraphState || null : null;
-                const select = block ? block.querySelector(".bp_graph_view_select") : null;
-                const directionSelect = block ? block.querySelector(".bp_graph_direction_select") : null;
-                const packInput = block ? block.querySelector(".bp_graph_pack_input") : null;
+                const select = block.querySelector(".bp_graph_view_select");
+                const directionSelect = block.querySelector(".bp_graph_direction_select");
+                const packInput = block.querySelector(".bp_graph_pack_input");
                 return {
                     ok: true,
-                    moduleCreateGraphBlock: typeof graphRuntime.createGraphBlock === "function",
-                    moduleRenderGraphData: typeof graphRuntime.renderGraphData === "function",
+                    retiredCreateGraphBlock: typeof graphRuntime.createGraphBlock === "undefined",
+                    retiredRenderGraphData: typeof graphRuntime.renderGraphData === "undefined",
+                    retiredBindGraphs: typeof graphRuntime.bindGraphs === "undefined",
                     sourceVariantKeys,
-                    detachedBlock: !!detached && detached.matches(".bp_graph_fullwidth"),
-                    detachedKey: detachedData ? detachedData.key : "",
-                    detachedVariantKeys: detachedVariants.map((variant) => variant.key),
-                    detachedLegendMatches: legendMatches(detached),
-                    pageLegendMatches: legendMatches(document.querySelector(".bp_graph_fullwidth")),
-                    legendLiteralText: escaped?.querySelector(".bp_graph_legend_item")?.textContent,
-                    legendInjectedMarkup: !!escaped?.querySelector("[data-test-legend]"),
-                    hostChildCount: host.children.length,
-                    controller: !!controller && !!block && controller === block.__bpGraphController,
-                    layout: block ? (block.getAttribute("data-bp-graph-layout") || "") : "",
-                    canvasLayout: canvas ? (canvas.getAttribute("data-bp-graph-layout") || "") : "",
-                    hasSvg: !!svg,
-                    activeVariant: state ? state.renderedVariantKey : "",
+                    graphKey: graph.key,
+                    pageLegendMatches: legendMatches(block),
+                    uniqueControlIds: controlIds.length > 0 && controlIds.length === new Set(controlIds).size,
+                    associations,
                     viewCount: select ? select.options.length : 0,
                     direction: directionSelect ? directionSelect.value : "",
-                    pack: packInput ? packInput.checked : false
+                    pack: packInput ? packInput.checked : false,
+                    expectedDirection: graph.variants[0]?.options?.direction || "TB",
+                    expectedPack: !!graph.variants[0]?.options?.pack
                 };
                 """
             )
         )
 
         assert result["ok"], result
-        assert result["moduleCreateGraphBlock"]
-        assert result["moduleRenderGraphData"]
+        assert result["retiredCreateGraphBlock"]
+        assert result["retiredRenderGraphData"]
+        assert result["retiredBindGraphs"]
         assert {"full", "group"}.issubset(set(result["sourceVariantKeys"]))
-        assert result["detachedBlock"]
-        assert result["detachedKey"].startswith("graph:#<")
-        assert {"full", "group"}.issubset(set(result["detachedVariantKeys"]))
-        assert result["detachedLegendMatches"]
+        assert result["graphKey"].startswith("graph:#<")
         assert result["pageLegendMatches"]
-        assert result["legendLiteralText"] == "<img data-test-legend>"
-        assert result["legendInjectedMarkup"] is False
-        assert result["hostChildCount"] == 1
-        assert result["controller"]
-        assert result["layout"] == "fill"
-        assert result["canvasLayout"] == "fill"
-        assert result["hasSvg"]
-        assert result["activeVariant"] == "full"
+        assert result["uniqueControlIds"]
+        assert result["associations"]
         assert result["viewCount"] >= 2
-        assert result["direction"] == "LR"
-        assert result["pack"] is True
+        assert result["direction"] == result["expectedDirection"]
+        assert result["pack"] is result["expectedPack"]
 
     def test_single_page_graph_canvas_does_not_collapse(
         self,
@@ -1131,8 +1074,8 @@ class TestGraphLayoutRuntime:
         block = page.locator(".bp_graph_fullwidth").first
         rejection = block.evaluate("""async root => {
             const {createPagePreview} = await import('/-verso-data/Commands/preview-runtime-api.mjs');
-            const {bindGraphs} = await import('/-verso-data/Commands/graph.mjs');
-            try { await bindGraphs(createPagePreview(), {root}); }
+            const {renderGraphs} = await import('/-verso-data/Commands/graph.mjs');
+            try { await renderGraphs(createPagePreview(), {root}); }
             catch (error) { return error.message; }
         }""")
         assert "another preview context" in rejection
@@ -1148,20 +1091,16 @@ class TestGraphLayoutRuntime:
             const {blueprintPageRuntime: previewUtils} = await import('/-verso-data/blueprint-page-runtime.mjs');
             const {disposePageUi} = await import('/-verso-data/Commands/page-ui-vir.mjs');
             const graph = await import('/-verso-data/Commands/graph.mjs');
-            const host = document.createElement('div');
-            host.textContent = 'Keep this content';
-            document.body.appendChild(host);
             const pending = Promise.all([
                 graph.renderGraphBlock(block, {previewUtils}),
-                graph.renderGraphs(block, {previewUtils}),
-                graph.bindGraphs(previewUtils, {root: block}),
-                graph.renderGraphData(host, block.__bpGraphController.state.graphData, {previewUtils})
+                graph.renderGraphs(previewUtils, {root: block}),
+                graph.startGraphRuntime(previewUtils, {root: block})
             ]);
             disposePageUi();
-            const [one, many, bound, created] = await pending;
-            return [one === null, many.length, bound.length, created === null, host.textContent];
+            const [one, many, started] = await pending;
+            return [one === null, many.length, started.length];
         }""")
-        assert result == [True, 0, 0, True, "Keep this content"]
+        assert result == [True, 0, 0]
 
     def test_slow_graph_layout_still_binds_keyboard_previews(self, server: str, page: Page):
         """A view that has no SVG yet cannot have finished binding its nodes."""
