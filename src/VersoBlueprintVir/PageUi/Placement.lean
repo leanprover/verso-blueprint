@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprintVir.PageUi.Dom
+public import Vir.UI
 
 public section
 
@@ -258,6 +259,15 @@ def pointerWithinPanel (panel : @& Element) (ev : @& Event) : DomM Bool := do
   let rect ← readElementRect panel
   return rect.containsPoint x y
 
+/-- Hiding a panel can fire mouseover on the element uncovered under a
+stationary pointer. Its previous target is detached or in the hidden panel.
+Keep keyboard focus and real pointer entry independent of this transfer. -/
+def isDismissalTransfer (ev : @& Event) : DomM Bool := do
+  let some mouse ← ev.as? MouseEvent | return false
+  let some previous ← (← mouse.getRelatedTarget).as? Element | return false
+  if !(← previous.isConnected) then return true
+  return (← closestEl previous ".bp_preview_panel[hidden]").isSome
+
 def shouldKeepOpen (nextTarget? : Option Element)
     (trigger? panel? : Option Element) : DomM Bool := do
   let some target := nextTarget?
@@ -271,92 +281,61 @@ def shouldKeepOpen (nextTarget? : Option Element)
     if ← elContains inlinePanel target then return true
   return false
 
-/-- The graph controller binds once per mount. Its elements may outlive the scope,
-so listener presence must never be inferred from attributes on them. -/
-def bindDismissHandlers (scope : DomScope) (opts : Js.Any)
-    (defaultPanel? : Option Element := none) : DomM Js.Object := do
-  let root? ← jsElementField? opts "root"
-  let trigger? ← jsElementField? opts "trigger"
-  let panel? := (← jsElementField? opts "panel") <|> defaultPanel?
-  let closeButton? ← jsElementField? opts "closeButton"
-  let outsideEvent ← jsStringFieldD opts "outsideEvent" "click"
-  let openCb? : Option (Js.Function1 Js.Any Unit) ← jsFnField? opts "open"
-  let closeCb? : Option (Js.Function1 Js.Any Unit) ← jsFnField? opts "close"
-  let isOpenCb? : Option (Js.Function0 Js.Any) ← jsFnField? opts "isOpen"
-  let toggleCb? : Option (Js.Function1 Js.Any Unit) ← jsFnField? opts "toggle"
-  let bindTrigger := (← jsBoolFieldD opts "bindTrigger" true) && trigger?.isSome
-  let bindOutside := (← jsBoolFieldD opts "bindOutside" true) && root?.isSome
-  let bindEscape ← jsBoolFieldD opts "bindEscape" false
-  let stopPanelClick ← jsBoolFieldD opts "stopPanelClick" false
-  let preventTriggerDefault ← jsBoolFieldD opts "preventTriggerDefault" true
-  let stopTriggerClick ← jsBoolFieldD opts "stopTriggerClick" true
-  let preventCloseDefault ← jsBoolFieldD opts "preventCloseDefault" true
-  let stopCloseClick ← jsBoolFieldD opts "stopCloseClick" true
+/-- One registration per open panel. Updating its content leaves any nested
+Cast layer on top. Closing the panel removes its registration synchronously,
+and aborting the mount releases even a panel that was never closed. -/
+structure PanelDismissal where
+  private layer : RuntimeRef (Option UI.DismissLayer)
+  private signal : AbortSignal
+  private panel : Element
+  /-- Read the current trigger at event time. Docked graph previews have no
+  outside-press policy and stay open while the reader explores the graph. -/
+  private trigger : DomM (Option Element)
 
-  let runIsOpen : DomM Bool := do
-    match isOpenCb? with
-    | some fn => jsTruthy (← fn.call)
-    | none =>
-      match panel? with
-      | some p => return !(← isHidden p)
-      | none => return true
-  let runOpen (ev : Js.Any) : DomM Unit := do
-    if let some fn := openCb? then fn.callVoid ev
-  let runClose (ev : Js.Any) : DomM Unit := do
-    if let some fn := closeCb? then fn.callVoid ev
-  let runToggle (ev : Js.Any) : DomM Unit := do
-    match toggleCb? with
-    | some fn => fn.callVoid ev
-    | none => if ← runIsOpen then runClose ev else runOpen ev
+def DomScope.panelDismissal (scope : DomScope) (panel : Element)
+    (trigger : DomM (Option Element) := pure none) : DomM PanelDismissal := do
+  return { layer := ← RuntimeRef.new none, signal := scope.signal, panel, trigger }
 
-  let ctrl ← js%{
-    "root" := ← Js.Nullable.ofOption root?,
-    "trigger" := ← Js.Nullable.ofOption trigger?,
-    "panel" := ← Js.Nullable.ofOption panel?,
-    "closeButton" := ← Js.Nullable.ofOption closeButton?,
-    "isOpen" := ← domFn0 do JsValue.ofBool (← runIsOpen),
-    "open" := ← DomM.domCallback runOpen,
-    "close" := ← DomM.domCallback runClose,
-    "toggle" := ← DomM.domCallback runToggle
-  }
+def PanelDismissal.remove (d : PanelDismissal) : DomM Unit := do
+  if let some layer ← d.layer.modifyGet fun cur => (cur, none) then layer.remove
 
-  if bindTrigger then
+private def PanelDismissal.outsidePress (d : PanelDismissal) (ev : Event) : DomM Bool := do
+  -- Tab and focus restoration are handled by the panel's focus policy.
+  unless (← ev.as? PointerEvent).isSome do return false
+  let some trigger ← d.trigger | return false
+  let some target ← eventTarget? ev | return true
+  return !(← elContains trigger target) && !(← elContains d.panel target)
+
+private def PanelDismissal.escape (d : PanelDismissal) (ev : Event) : DomM Unit := do
+  if ← isHidden d.panel then return ()
+  let trigger? ← d.trigger
+  let inside ← matchesSel d.panel ":focus-within"
+  -- Leave an unrelated editor's Escape available to its own handler.
+  if !inside then
+    if let some target ← eventTarget? ev then
+      if (← closestEl target "input, textarea, [contenteditable=true], [role=textbox]").isSome then
+        if let some trigger := trigger? then
+          unless ← elContains trigger target do return ()
+        else return ()
+  ev.preventDefault
+  if inside then
     if let some trigger := trigger? then
-      scope.on trigger "click" fun ev => do
-        if preventTriggerDefault then ev.preventDefault
-        if stopTriggerClick then ev.stopPropagation
-        runToggle (toAny ev)
-  if let some closeBtn := closeButton? then
-    scope.on closeBtn "click" fun ev => do
-      if preventCloseDefault then ev.preventDefault
-      if stopCloseClick then ev.stopPropagation
-      runClose (toAny ev)
-  if stopPanelClick then
-    if let some panel := panel? then
-      scope.on panel "click" fun ev => ev.stopPropagation
-  let doc ← Document.current
-  if bindOutside then
-    if let some root := root? then
-      scope.on doc outsideEvent fun ev => do
-        if !(← runIsOpen) then return ()
-        match ← eventTarget? ev with
-        | none => runClose (toAny ev)
-        | some target =>
-          if !(← elContains root target) then runClose (toAny ev)
-  if bindEscape then
-    scope.onKeydown doc fun ev => do
-      if (← JsValue.toString (← ev.getKey)) == "Escape" then
-        if ← runIsOpen then runClose (toAny ev)
-  return ctrl
+      -- A template trigger can wrap the link that supplied keyboard focus.
+      let control ← querySel trigger "[tabindex], a[href]"
+      focusElement (control.getD trigger)
 
-/-- Bind window `resize` and capture `scroll` repositioning in `DomScope`. -/
-def bindPanelRepositioner (scope : DomScope) (opts : Js.Any) : DomM Js.Any := do
-  let some (repFn : Js.Function0 Unit) ← jsFnField? opts "reposition"
-    | return ← jsNull
-  let win ← Window.current
-  scope.on win "resize" fun _ => repFn.callVoid
-  scope.on win "scroll" (fun _ => repFn.callVoid) (capture := true)
-  return toAny (← js%{ "reposition" := repFn })
+def PanelDismissal.openPanel (d : PanelDismissal) (close : DomM Unit) : DomM Unit := do
+  if (← d.layer.get).isSome then return ()
+  let dismiss (reason : UI.DismissReason) : DomM Unit := do
+    -- VIR unregisters the layer before invoking this callback. Focus restoration
+    -- can synchronously re-enter the trigger while the current panel is live.
+    try
+      if let .escape ev := reason then d.escape ev
+    finally
+      close
+  let layer ← UI.addDismissLayer (← Document.current) d.signal dismiss
+    (onOutside := d.outsidePress)
+  d.layer.set (some layer)
 
 /-- Bind an anchored popover (used by `graph.mjs` for graph legend/options popovers). -/
 def bindAnchoredPopover (scope : DomScope) (opts : Js.Any) : DomM Js.Any := do
@@ -388,45 +367,33 @@ def bindAnchoredPopover (scope : DomScope) (opts : Js.Any) : DomM Js.Any := do
           if responsive then removeStyleProp style "left"
           setStyleProp style "right" (formatPx right)
 
-  let setOpen (openFlag : Bool) : DomM Unit := do
-    if openFlag then position
-    setHidden panel (!openFlag)
-    setAttr trigger "aria-expanded" (if openFlag then "true" else "false")
+  let dismissal ← scope.panelDismissal panel (pure (some trigger))
+  let close : DomM Unit := do
+    dismissal.remove
+    setHidden panel true
+    setAttr trigger "aria-expanded" "false"
+  let toggle : DomM Unit := do
+    unless ← isHidden panel do return ← close
+    position
+    dismissal.openPanel close
+    setHidden panel false
+    setAttr trigger "aria-expanded" "true"
+  let bindButton (button : Element) (action : DomM Unit) : DomM Unit :=
+    scope.on button "click" fun ev => do
+      ev.preventDefault
+      ev.stopPropagation
+      action
 
-  let isOpenFn ← domFn0 do JsValue.ofBool (!(← isHidden panel))
-  let openFn ← DomM.domAction (setOpen true)
-  let closeFn ← DomM.domAction (setOpen false)
-  let toggleFn ← DomM.domAction do setOpen (← isHidden panel)
-  let posFn ← DomM.domAction position
-  let setOpenFn ← DomM.domCallback fun v => do setOpen (← jsTruthy v)
-
-  let ctrl ← js%{
-    "root" := root,
-    "trigger" := trigger,
-    "panel" := panel,
-    "closeButton" := ← Js.Nullable.ofOption closeButton?,
-    "isOpen" := isOpenFn,
-    "open" := openFn,
-    "close" := closeFn,
-    "toggle" := toggleFn,
-    "position" := posFn,
-    "setOpen" := setOpenFn
-  }
-
-  setOpen false
-  scope.addDisposer (setOpen false)
-  let dismissOpts ← js%{
-    "root" := root,
-    "trigger" := trigger,
-    "panel" := panel,
-    "close" := closeFn,
-    "closeButton" := ← Js.Nullable.ofOption closeButton?,
-    "isOpen" := isOpenFn,
-    "toggle" := toggleFn,
-    "outsideEvent" := js#"pointerdown"
-  }
-  let _ ← bindDismissHandlers scope (toAny dismissOpts)
-  return toAny ctrl
+  close
+  scope.addDisposer close
+  bindButton trigger toggle
+  if let some button := closeButton? then bindButton button close
+  let reposition (_ : Event) : DomM Unit := do
+    unless ← isHidden panel do position
+  let win ← Window.current
+  scope.on win "resize" reposition
+  scope.on win "scroll" reposition (capture := true)
+  return toAny (← js%{ "close" := ← DomM.domAction close })
 
 /-- Bind delegated/direct trigger hover/focus/click/keyboard lifetimes and panel keep-open timers
 in `DomScope` (used by `graph.mjs` node & group hover previews). -/
@@ -445,7 +412,6 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
   let activateOnKeydown ← jsBoolFieldD opts "activateOnKeydown" false
   let enterRequiresHover ← jsBoolFieldD opts "enterRequiresHover" false
   let bindPanel ← jsBoolFieldD opts "bindPanel" true
-  let bindEscape ← jsBoolFieldD opts "bindEscape" false
   let hideDelay := (← jsFloatField? opts "hideDelay").getD (180 : Float)
 
   let timer ← scope.hideTimer
@@ -521,7 +487,8 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
 
   if let some root := eventRoot? then
     scope.on root "mouseover" fun ev => do
-      if let some t ← resolveTrig ev then showTrigger t (toAny ev) false
+      let some t ← resolveTrig ev | return ()
+      unless ← isDismissalTransfer ev do showTrigger t (toAny ev) false
     scope.on root "focusin" fun ev => do
       if let some t ← resolveTrig ev then showTrigger t (toAny ev) false
     scope.on root "mouseout" fun ev => do
@@ -536,11 +503,6 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
         let key ← JsValue.toString (← ev.getKey)
         if key == "Enter" || key == " " then
           if let some t ← resolveTrig ev then activateTrigger t ev
-
-  if bindEscape then
-    let doc ← Document.current
-    scope.onKeydown doc fun ev => do
-      if (← JsValue.toString (← ev.getKey)) == "Escape" then hideNow
 
   return controls
 

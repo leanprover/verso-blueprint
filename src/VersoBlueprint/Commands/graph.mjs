@@ -129,8 +129,7 @@ function bindNodePreviews(graphRoot, graphState, previewController, previewKeyFo
     getActiveTrigger: function () { return graphState.previewActiveNode; },
     activateOnClick: true,
     activateOnKeydown: true,
-    enterRequiresHover: true,
-    bindEscape: false
+    enterRequiresHover: true
   });
 }
 
@@ -412,7 +411,7 @@ function initGraphBlock(previewUtils, graphBlock, refresh, signal) {
       if (directionSelector) directionSelector.value = activeOptions.direction;
       if (packInput) packInput.checked = activeOptions.pack;
       syncLegend(graphBlock, activeKey);
-      const legendPopover = bindLegendPopover(previewUtils, graphBlock);
+      bindLegendPopover(previewUtils, graphBlock);
       const optionsPopover = bindOptionsPopover(previewUtils, graphBlock);
 
       const getActiveVariant = function () {
@@ -465,57 +464,12 @@ function initGraphBlock(previewUtils, graphBlock, refresh, signal) {
           hide: function () {
             if (groupHoverController) groupHoverController.hide();
           },
-          getActiveTrigger: function () { return graphState.groupHoverAnchorNode; },
-          bindEscape: false
+          getActiveTrigger: function () { return graphState.groupHoverAnchorNode; }
         })
         : {
           cancelHide: function () {},
           scheduleHide: function () {}
         };
-
-      const lifecycleSurface = previewController || groupHoverController;
-      if (lifecycleSurface) {
-        // Anchored preview panels are kept in place by placeAnchoredPanel; the toolbar
-        // popovers are positioned relative to the graph block and follow it here.
-        const repositionPanels = function () {
-          if (legendPopover && legendPopover.isOpen()) {
-            legendPopover.position();
-          }
-          if (optionsPopover && optionsPopover.isOpen()) {
-            optionsPopover.position();
-          }
-        };
-        lifecycleSurface.bindDismissal({
-          bindTrigger: false,
-          bindOutside: false,
-          bindEscape: true,
-          isOpen: function () {
-            return (
-              (legendPopover && legendPopover.isOpen()) ||
-              (optionsPopover && optionsPopover.isOpen()) ||
-              (
-                graphState.groupHoverController &&
-                graphState.groupHoverController.panel &&
-                !graphState.groupHoverController.panel.hidden
-              ) ||
-              (
-                graphState.previewController &&
-                graphState.previewController.panel &&
-                !graphState.previewController.panel.hidden
-              )
-            );
-          },
-          close: function () {
-            if (legendPopover) legendPopover.close();
-            if (optionsPopover) optionsPopover.close();
-            if (graphState.groupHoverController) graphState.groupHoverController.hide();
-            if (graphState.previewController) graphState.previewController.hide();
-          }
-        });
-        lifecycleSurface.bindRepositioner({
-          reposition: repositionPanels
-        });
-      }
 
       const showGroupHoverPreview = function (nodeId, nextKey, anchorNode) {
         if (!groupHoverController) return;

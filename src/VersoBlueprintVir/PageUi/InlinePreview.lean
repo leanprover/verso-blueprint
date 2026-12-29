@@ -111,21 +111,12 @@ private def applyBindingHighlight (panel : @& Element) (binding : String) (activ
       else
         cl.remove (← jsStr "binding-hl")
 
-private def isHiddenDismissalTransfer (previous : @& Element) : DomM Bool := do
-  if !(← previous.isConnected) then return true
-  return (← closestEl previous ".bp_inline_preview_panel[hidden]").isSome
-
 private def bindPanelTokenHover (scope : DomScope) (panel : Element) : DomM Unit := do
-  -- Hiding an overlapping child panel under a stationary pointer can fire a
-  -- synthetic mouseover on an uncovered Cast token (detached relatedTarget in
-  -- Chromium, hidden panel ancestor in Firefox). Filter only that transfer so
-  -- real pointer re-entry still opens the tooltip.
+  -- Keep Cast from reopening an uncovered token during the same dismissal.
   scope.on panel "mouseover" (capture := true) fun ev => do
     if let some target ← eventTarget? ev then
       if (← closestEl target "[data-verso-token-index]").isSome then
-        if let some previous ← eventRelatedTarget? ev then
-          if ← isHiddenDismissalTransfer previous then
-            ev.stopPropagation
+        if ← isDismissalTransfer ev then ev.stopPropagation
   scope.on panel "mouseover" fun ev => do
     if let some target ← eventTarget? ev then
       if let some tok ← closestEl target ".hl.lean .token[data-binding]" then
@@ -196,7 +187,13 @@ private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Element) 
     ctx.hideMain
     return ()
   ctx.activeTriggerRef.set (some trigger)
-  let isCurrent ← mainSurface.beginRequest
+  -- A link in another panel (for example the code summary) keeps Escape
+  -- with that panel until its preview is visible. Closing or replacing the
+  -- containing panel detaches the link and invalidates the pending request.
+  if (← closestEl trigger ".bp_preview_panel").isNone then
+    mainSurface.armDismissal
+  let current ← mainSurface.beginRequest
+  let isCurrent : DomM Bool := do return (← current) && (← trigger.isConnected)
   ctx.main.resolve lookupKey isCurrent (panelKey := "main") fun content _ => do
     ctx.hideChild
     setInlinePreviewHost mainSurface.panel trigger
@@ -205,10 +202,7 @@ private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Element) 
 
 private def InlineCtx.handleTriggerEnter (ctx : InlineCtx) (ev : Event) : DomM Unit := do
   let some trigger ← resolveInlineTrigger ev | return ()
-  -- Hiding a panel under a stationary pointer can fire mouseover on the
-  -- trigger underneath it. A real re-entry comes from a visible element.
-  if let some previous ← eventRelatedTarget? ev then
-    if (← ev.as? MouseEvent).isSome && (← isHiddenDismissalTransfer previous) then return ()
+  if ← isDismissalTransfer ev then return ()
   -- Only entry cancels a pending hide. A later response must respect any
   -- departure that happened while the content was loading.
   ctx.mainHide.cancel
@@ -290,11 +284,11 @@ def mountInlinePreview
     removeAttr mainPanelEl "data-bp-inline-host"
   let some mainSurface ← createPreviewSurface bridge tracker registry mainPanelEl
       (defaultBehavior := {})
-      (onClose? := some ctx.hideMain)
+      (trigger := ctx.activeTriggerRef.get) (onClose? := some ctx.hideMain)
     | return ()
   let some childSurface ← createPreviewSurface bridge tracker registry childPanelEl
       (defaultBehavior := {})
-      (onClose? := some ctx.hideChild)
+      (trigger := ctx.childActiveTriggerRef.get) (onClose? := some ctx.hideChild)
     | return ()
   ctx.mainSurfaceRef.set (some mainSurface)
   ctx.childSurfaceRef.set (some childSurface)
@@ -303,10 +297,6 @@ def mountInlinePreview
   scope.on doc "focusin" ctx.handleTriggerEnter
   scope.on doc "mouseout" ctx.handleTriggerLeave
   scope.on doc "focusout" ctx.handleTriggerLeave
-  scope.onKeydown doc fun ev => do
-    -- Either inline panel's Cast tooltip, including a pointer hover's, takes Escape first.
-    if ← isDismissEscape ev #[childSurface.panel, mainSurface.panel] then
-      if ← childSurface.isOpen then ctx.hideChild else ctx.hideMain
 
   scope.on mainSurface.panel "mouseenter" fun _ => ctx.mainHide.cancel
   scope.on mainSurface.panel "focusin" fun _ => ctx.mainHide.cancel

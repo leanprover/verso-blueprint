@@ -1188,6 +1188,26 @@ class TestGraphLayoutRuntime:
         mounts.dispose()
         assert not errors, errors
 
+    def test_escape_closes_graph_options_before_the_pinned_preview(self, server: str, page: Page):
+        page.set_viewport_size({"width": 1400, "height": 900})
+        goto_graph_page(page, f"{server}/Dependency-Graph/")
+        wait_for_rendered_variant(page, "full")
+        block = page.locator(".bp_graph_fullwidth").first
+        preview = block.locator(".bp_graph_preview")
+        options = block.locator(".bp_graph_options_popover")
+        button = block.locator(".bp_graph_options_button")
+        first_preview_node(page).press("Enter")
+        expect(preview).to_be_visible()
+        button.click()
+        expect(options).to_be_visible()
+        options.locator(".bp_graph_direction_select").focus()
+        page.keyboard.press("Escape")
+        expect(options).to_be_hidden()
+        expect(button).to_be_focused()
+        expect(preview).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(preview).to_be_hidden()
+
     def test_graph_hover_survives_travel_to_panel_after_variant_switch(self, server: str, page: Page):
         page.set_viewport_size({"width": 1400, "height": 900})
         page.clock.install()

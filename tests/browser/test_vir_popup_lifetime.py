@@ -117,6 +117,15 @@ def test_declaration_popup_preserves_diagnostic_rows(page, declaration_trigger, 
     assert not any("blueprint-html-cache.json" in url for url in requests)
 
 
+def dispatch_escape(page):
+    """Report whether the active layer consumed Escape before it reached the host."""
+    return page.evaluate("""() => {
+        const event = new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true});
+        (document.activeElement ?? document).dispatchEvent(event);
+        return event.defaultPrevented;
+    }""")
+
+
 def wait_for_first_token(tokens):
     # While the first token loads, Playwright's expect snapshots the expanded
     # summary on each missing-element retry. That can stall rendering in Firefox.
@@ -236,22 +245,22 @@ def test_escape_dismisses_cast_before_inline_preview(page, declaration_trigger, 
         }
     }""")
     expect(panel).to_be_visible()
-    # A different Cast instance elsewhere on the page cannot claim this panel.
-    page.evaluate("""() => {
-        const other = document.body.appendChild(document.createElement('span'));
-        other.dataset.versoHoverPopover = 'true';
+    # A marker without a live Cast layer must never claim a key.
+    panel.evaluate("""panel => {
+        panel.appendChild(document.createElement('span')).dataset.versoHoverPopover = 'true';
     }""")
-    page.keyboard.press("Escape")
+    assert dispatch_escape(page)
     expect(panel).to_be_hidden()
     if interaction == "child":
         expect(main).to_be_visible()
-        page.keyboard.press("Escape")
+        assert dispatch_escape(page)
     expect(main).to_be_hidden()
+    assert not dispatch_escape(page)
     if interaction == "pointer":
-        # Firefox sends a new mouseover from the hidden panel to the link
-        # exposed underneath. Only a fresh pointer entry should reopen it.
+        # Dismissal can expose another inline or summary trigger under a
+        # stationary pointer. Only a fresh entry should open a preview.
         page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
-        expect(main).to_be_hidden()
+        expect(page.locator(".bp_preview_panel:visible")).to_have_count(0)
         page.mouse.move(1, 1)
         declaration_trigger.hover()
         expect(main).to_be_visible()
@@ -614,18 +623,94 @@ def test_remounted_panel_closes_only_its_current_surface(page, external_surface)
     assert external_surface.get_attribute("data-hidden-by-user") is None
 
 
-def test_pinned_close_runs_only_the_surface_owner(page, external_surface):
-    """A dismissal binding on the panel names its own close button; it does not take the surface's."""
+def test_only_the_top_open_surface_claims_escape(page, external_surface):
+    page.evaluate(blueprint_render_api_script("""
+        surface.show('First', 'original');
+        const panel = api.createPreviewPanel({id: 'second', parent: document.body});
+        const second = api.createPreviewSurface({panel});
+        second.show('Second', 'above');
+        // Updating the underlying surface must not cover the new layer.
+        surface.show('First', 'updated');
+    """))
+    second = page.locator("#second")
+    expect(second).to_be_visible()
+    assert dispatch_escape(page)
+    expect(second).to_be_hidden()
+    expect(external_surface).to_contain_text("updated")
+    assert dispatch_escape(page)
+    expect(external_surface).to_be_hidden()
+    assert not dispatch_escape(page)
+
+
+def test_uncovering_a_summary_after_dismissal_is_not_pointer_entry(page, server):
+    page.goto(f"{server}/Preview-Relationships/")
+    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+    control = page.locator('.bp_code_summary_preview_wrap_active[role="button"]:visible').first
+    panel = page.locator(".bp_code_summary_preview_panel:visible")
+    control.evaluate("""trigger => {
+        const previous = document.querySelector('#bp-inline-preview-panel[hidden] .bp_preview_panel_body');
+        if (!previous) throw new Error('Missing hidden inline panel');
+        trigger.dispatchEvent(new MouseEvent('mouseover', {bubbles: true, relatedTarget: previous}));
+    }""")
+    expect(panel).to_have_count(0)
+    control.hover()
+    expect(panel).to_have_count(1)
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_template_escape_restores_the_control_without_reopening(page, server, pending):
+    """The first link in the code summary opens a nested declaration preview."""
+    page.goto(f"{server}/Preview-Relationships/")
+    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+    control = page.locator('.bp_code_summary_preview_wrap_active[role="button"]:visible').first
+    control.focus()
+    panel = page.locator(".bp_code_summary_preview_panel:visible")
+    expect(panel).to_have_count(1)
+    nested = page.locator("#bp-inline-preview-panel")
+
+    def enter():
+        page.keyboard.press("ArrowDown")
+        expect(panel.locator("a:focus")).to_have_count(1)
+
+    if pending:
+        with hold_preview_response(page, "/snippets/", enter):
+            expect(nested).to_be_hidden()
+            assert dispatch_escape(page)
+            expect(panel).to_have_count(0)
+    else:
+        enter()
+        nested.wait_for(state="visible", timeout=15000)
+        assert dispatch_escape(page)
+        expect(nested).to_be_hidden()
+        expect(panel.locator("a:focus")).to_have_count(1)
+        assert dispatch_escape(page)
+    expect(nested).to_be_hidden()
+    expect(control).to_be_focused()
+    expect(panel).to_have_count(0)
+    assert not dispatch_escape(page)
+
+
+def test_escape_in_an_unrelated_editor_remains_available_to_the_host(page, external_surface):
     page.evaluate("""() => {
-        const {panel} = surface;
+        document.body.appendChild(document.createElement('textarea')).focus();
+        surface.show('Hovered', 'Preview');
+    }""")
+    expect(external_surface).to_be_visible()
+    assert not dispatch_escape(page)
+    expect(external_surface).to_be_hidden()
+    expect(page.locator("textarea:focus")).to_have_count(1)
+
+
+def test_pinned_close_runs_only_the_surface_owner(page, external_surface):
+    """Clicking the close button retires the surface and its dismissal layer once."""
+    page.evaluate("""() => {
         surface.setBehavior({mode: 'pinned'});
-        surface.bindDismissal({owner: panel, close: () => panel.dataset.dismissalClosed = 'yes'});
         surface.show('Pinned', 'Body');
     }""")
     external_surface.locator(".bp_preview_panel_close").click()
     expect(external_surface).to_be_hidden()
     assert external_surface.get_attribute("data-hidden-by-user") == "yes"
-    assert external_surface.get_attribute("data-dismissal-closed") is None
+    assert not dispatch_escape(page)
 
 
 def test_superseded_react_commit_skips_hydration(page, external_surface):
@@ -727,14 +812,38 @@ def test_escape_dismisses_cast_before_relation_panel(page, relation_chip, intera
     expect(panel.locator("[data-verso-hover-anchor]")).to_have_count(0)
     expect(panel).to_be_visible()
 
-    # A tooltip of another Cast instance elsewhere on the page does not hold it.
-    page.evaluate("""() => {
-        const other = document.body.appendChild(document.createElement('span'));
-        other.dataset.versoHoverPopover = 'true';
-    }""")
-    page.keyboard.press("Escape")
+    assert dispatch_escape(page)
     expect(panel).to_be_hidden()
     expect(relation_chip).to_have_attribute("aria-expanded", "false")
+
+
+def test_relation_ignores_a_plain_keydown_event(page, relation_chip):
+    """Third-party scripts can dispatch an Event without a KeyboardEvent key."""
+    relation = open_relation_panel(page, relation_chip)
+    page.evaluate("document.dispatchEvent(new Event('keydown'))")
+    expect(relation).to_be_visible()
+    assert dispatch_escape(page)
+    expect(relation).to_be_hidden()
+
+
+def test_inline_layer_inside_a_relation_shields_its_parent(page, relation_chip):
+    relation = open_relation_panel(page, relation_chip)
+    # Use a link with a real preview key in the relation shell.
+    relation.evaluate("""panel => {
+        const link = document.querySelector('.bp_inline_preview_ref[data-bp-preview-key]');
+        const nested = panel.appendChild(link.cloneNode(true));
+        nested.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+    }""")
+    inline = page.locator("#bp-inline-preview-panel")
+    expect(inline).to_be_visible(timeout=15000)
+    inline.dispatch_event("pointerdown")
+    expect(relation).to_be_visible()
+    assert dispatch_escape(page)
+    expect(inline).to_be_hidden()
+    expect(relation).to_be_visible()
+    assert dispatch_escape(page)
+    expect(relation).to_be_hidden()
+    assert not dispatch_escape(page)
 
 
 def test_escape_from_a_focused_token_without_a_tooltip_closes_the_relation_panel(page, relation_chip):

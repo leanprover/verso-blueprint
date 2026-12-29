@@ -156,6 +156,8 @@ the original host entry and source location without cloning. Declaration
 previews already carry their generated keys and use `loadManifestEntry`
 directly. The private store no longer resolves declaration names.
 
+## Page context and lifetime
+
 Each page context captures its base URL and fetch provider once. A slide deck
 imports the same page module. Concurrent readers share the in-flight request
 for each file, and a failed fetch or decode leaves that file available for
@@ -173,10 +175,9 @@ loads VIR. Disposing it removes the bootstrap and Reveal listeners and makes
 queued events inert.
 
 Each Lean mount owns a `DomScope`. Its listeners, requests, graph bindings and
-hide timers share the mount's abort signal. An open relation panel also stops
-listening when it closes. Each hover interaction keeps one cancellable delay
-through VIR's `AbortSignal.delay?`. Entering the panel, pinning it or replacing
-the delay cancels the previous timer. Content arriving after the pointer
+hide timers share the mount's abort signal. Each hover interaction keeps
+one cancellable delay through VIR's `AbortSignal.delay?`. Entering the panel,
+pinning it or replacing the delay cancels the previous timer. Content arriving after the pointer
 leaves preserves the scheduled hide. A failed mount releases its partial
 bindings before a retry. Disposal aborts callbacks first, then releases
 resources in reverse order, even when a cleanup throws.
@@ -184,11 +185,32 @@ resources in reverse order, even when a cleanup throws.
 Treat the returned entries as immutable.
 Publish the manifest, HTML cache and program resources from the same build.
 
+### Popup dismissal
+
+Open panels and Cast tooltips share VIR's document stack. A single Escape
+dismisses the top interaction. In a nested declaration preview this can be
+the token tooltip, then the child panel, then the main panel. The next Escape
+is available to the host. A panel returns keyboard focus to its trigger if
+focus was inside. Outside presses walk down the stack until a layer keeps
+the event inside. A pinned graph preview stays open while graph controls are
+in use. Closing a panel over another trigger leaves it closed until the
+reader moves the pointer back or focuses the trigger.
+
+A top-level preview can be cancelled during its first request. A preview
+opened from inside another panel joins the stack when it becomes visible.
+Closing the containing panel first cancels the pending selection. Updating
+an open panel preserves its position under any nested tooltip. Explicit bulk
+dismissal still reaches pending surfaces through `hidePreviewSurfaces`.
+
+### Graphs and slides
+
 Graphviz can finish layout after a page is disposed or a newer render starts.
 Before writing the SVG, the canvas and group preview check that the page and
 render are still current. The preview also checks which group is open.
 At Graphviz's `end` event the controller checks ownership again, applies
 zoom and binds the nodes before marking the canvas with `data-bp-graph-render`.
+
+
 Changing graph views replaces the SVG. The canvas and panel keep one set of
 preview listeners and share the same hide timer across those changes.
 A graph block can stay in the document when its page UI is disposed. Rendering
@@ -205,6 +227,8 @@ relative links. Changing the order of the grafts cannot change the destination.
 Awaiting `VersoBlueprint.slides.hydrate(root)` waits for graph initialization.
 A failed mount rejects that promise. Startup and Reveal callbacks report
 failures to the console because the event dispatcher does not await them.
+
+## Preview lookup
 
 The browser indexes preview entries by key. It skips the node, group and
 source document catalogs. Lean builds source chips and their panel templates

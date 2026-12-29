@@ -201,10 +201,6 @@ private structure RelationCtx where
   stateRef : RuntimeRef RelationPopupState
   viewRef : RuntimeRef (Option RelationView)
   hideTimer : HideTimer
-  opening : RuntimeRef (Option DomScope)
-
-private def RelationCtx.endOpening (ctx : RelationCtx) : DomM Unit := do
-  if let some scope ← ctx.opening.modifyGet fun cur => (cur, none) then scope.dispose
 
 private def RelationCtx.withinPopup (ctx : RelationCtx) (node? : Option Element) : DomM Bool := do
   let some node := node? | return false
@@ -228,7 +224,6 @@ private def RelationCtx.closePopup (ctx : RelationCtx) : DomM Unit := do
   let hadFocus ← match Js.Nullable.toOption (← doc.getActiveElement) with
     | some active => elContains v.panel active
     | none => pure false
-  ctx.endOpening
   ctx.resetChip
   v.surface.hideContent
   let _ ← v.surface.setBehavior (PanelBehavior.make ctx.configuredMode "anchored")
@@ -362,7 +357,7 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
       (headerLabelSelector := ".bp_relation_preview_label")
       (bodySelector := ".bp_relation_preview_body")
       (defaultBehavior := PanelBehavior.make ctx.configuredMode "anchored")
-      (onClose? := some ctx.closePopup)
+      (trigger := pure (some ctx.chip)) (onClose? := some ctx.closePopup)
     | return none
   let view : RelationView := {
     panel, surface, rows
@@ -412,19 +407,11 @@ private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit :
   let effMode := (← ctx.stateRef.get).effectiveMode ctx.configuredMode
   let _ ← v.surface.setBehavior (PanelBehavior.make effMode "anchored")
   if !newlyOpened then return ()
+  v.surface.armDismissal
   setHidden v.panel false
   if !ctx.inSlide then v.surface.position (some ctx.chip)
   setAttr ctx.chip "aria-expanded" "true"
   addClass ctx.wrap "bp_relation_wrap_open"
-  let doc ← Document.current
-  -- Keep only the current opening. Repeated pins do not add page disposers.
-  let opening ← DomScope.create (some ctx.typed.bridge.scope)
-  ctx.opening.set (some opening)
-  opening.on doc "pointerdown" (capture := true) fun ev => do
-    if !(← ctx.withinPopup (← eventTarget? ev)) then ctx.closePopup
-  -- A Cast tooltip in the open panel takes Escape first.
-  opening.onKeydown doc fun ev => do
-    if ← isDismissEscape ev #[v.panel] then ctx.closePopup
   if v.rows.size >= 2 then
     if let some htmlPanel ← v.panel.as? HTMLElement then
       removeStyleProp (← htmlPanel.getStyle) "height"
@@ -456,10 +443,8 @@ private def createRelationInstance
     stateRef := ← RuntimeRef.new {}
     viewRef := ← RuntimeRef.new none
     hideTimer := ← typed.bridge.scope.hideTimer
-    opening := ← RuntimeRef.new none
   }
   typed.bridge.scope.addDisposer do
-    ctx.endOpening
     ctx.resetChip
     removeAttr chip "aria-controls"
     removeAttr wrap "data-bp-bound"
@@ -499,6 +484,7 @@ def mountRelationPanels
     inst.handleClick (← eventDetail ev)
   scope.on doc "mouseover" fun ev => do
     let some (wrap, chip) ← resolveChipWrap ev | return ()
+    if ← isDismissalTransfer ev then return ()
     let inst ← getOrCreateInstance wrap chip
     if inst.configuredMode == "hover" then
       inst.openPopup false

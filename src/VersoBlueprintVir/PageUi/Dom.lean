@@ -27,20 +27,15 @@ open scoped Lean.Vir.Js
 open Lean.Vir.Browser
 open VersoBlueprint.Runtime.PopupPlacement
 
-/-- One lifetime for DOM listeners, timers, promise callbacks and owned resources.
-An opening that ends before its page gets a signal that aborts with either. -/
+/-- One lifetime for DOM listeners, timers, promise callbacks and owned resources. -/
 structure DomScope where
   signal : AbortSignal
   private abort : DomM Unit
   private disposers : RuntimeRef (Array (DomM Unit))
 
-def DomScope.create (parent? : Option DomScope := none) : DomM DomScope := do
+def DomScope.create : DomM DomScope := do
   let controller ← AbortController.create
-  let own ← controller.getSignal
-  let signal ← match parent? with
-    | none => pure own
-    | some parent => AbortSignal.any (← js#[parent.signal, own])
-  return { signal, abort := controller.abort, disposers := ← RuntimeRef.new #[] }
+  return { signal := ← controller.getSignal, abort := controller.abort, disposers := ← RuntimeRef.new #[] }
 
 def DomScope.addDisposer (scope : DomScope) (cleanup : DomM Unit) : DomM Unit := do
   if ← scope.signal.aborted then cleanup
