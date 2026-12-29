@@ -46,33 +46,32 @@ def Request.start (bridge : HostBridge) (promise : Js.Promise Js.Any)
 /-- A page has one cache per record type. Each revisioned chunk holds many
 records, so the record key is used only after the shared request completes. -/
 structure ChunkCache (α : Type) where
-  store : ChunkStore
-  decode : Js.Any → RuntimeM (Except String α)
-  pending : RuntimeRef (List (String × Request α))
-  recent : RuntimeRef (List (String × α))
+  private mk ::
+  private bridge : HostBridge
+  private store : ChunkStore
+  private decode : Js.Any → RuntimeM (Except String α)
+  private pending : RuntimeRef (List (String × Request α))
+  private recent : RuntimeRef (RecentChunks α)
 
-def ChunkCache.create (store : ChunkStore) (decode : Js.Any → RuntimeM (Except String α)) :
-    DomM (ChunkCache α) := do
-  return { store, decode, pending := ← RuntimeRef.new [], recent := ← RuntimeRef.new [] }
+def ChunkCache.create (bridge : HostBridge) (store : ChunkStore)
+    (decode : Js.Any → RuntimeM (Except String α)) : DomM (ChunkCache α) := do
+  let pending ← RuntimeRef.new []
+  let recent ← RuntimeRef.new RecentChunks.empty
+  -- The scope aborts first. No late completion can replace a new mount's entries.
+  bridge.scope.addDisposer do
+    pending.set []
+    recent.set .empty
+  return { bridge, store, decode, pending, recent }
 
-/-- Page disposal aborts the scope before dropping these references. A new
-mount has fresh caches, so an old completion cannot replace its entries. -/
-def ChunkCache.clear (cache : ChunkCache α) : DomM Unit := do
-  cache.pending.set []
-  cache.recent.set []
-
-private def ChunkCache.capacity := 8
-
-def ChunkCache.load (cache : ChunkCache α) (bridge : HostBridge) (loc : ChunkLocator) :
+def ChunkCache.load (cache : ChunkCache α) (loc : ChunkLocator) :
     DomM (Request α) := do
   unless cache.store.isChunkName loc.chunkName && !loc.revision.isEmpty && !loc.recordKey.isEmpty do
     return .done none
   let key := loc.chunkName
-  let recent ← cache.recent.get
-  if let some value := recent.lookup key then
-    cache.recent.set ((key, value) :: recent.filter (·.1 != key))
+  if let some value ← cache.recent.modifyGet (·.getAndPromote key) then
     return .done (some value)
   if let some request := (← cache.pending.get).lookup key then return request
+  let bridge := cache.bridge
   let path ← jsStr (cache.store.directory ++ "/" ++ key)
   let promise ← bridge.fetchChunk.call path bridge.scope.signal
   let request ← Request.start bridge promise
@@ -85,7 +84,7 @@ def ChunkCache.load (cache : ChunkCache α) (bridge : HostBridge) (loc : ChunkLo
     fun value => do
       cache.pending.modify (·.filter (·.1 != key))
       if let some chunk := value then
-        cache.recent.modify fun entries => ((key, chunk) :: entries).take ChunkCache.capacity
+        cache.recent.modify (·.insert key chunk)
   cache.pending.modify ((key, request) :: ·)
   return request
 

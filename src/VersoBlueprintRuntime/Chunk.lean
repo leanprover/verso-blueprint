@@ -5,7 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 module
 
-/-! Locators for the content-hashed data chunks that the native generator writes
+/-! Locators and cache policy for the content-hashed data chunks that the native generator writes
 under `-verso-data/` and the browser VIR runtime loads on demand. `Init`-only, like
 the other `VersoBlueprintRuntime` types. -/
 
@@ -70,5 +70,23 @@ def ChunkStore.isChunkName (store : ChunkStore) (name : String) : Bool :=
         isLowerHex revision && revision.length ≤ 16 && isUnpadded revision
     | _ => false
   | _ => false
+
+/-- Decoded chunks in order of most recent use, keyed by filename within one
+store. Pending requests have their own lifetime and do not occupy a slot. -/
+structure RecentChunks (α : Type) where
+  private mk ::
+  private entries : List (String × α)
+
+def RecentChunks.empty : RecentChunks α := ⟨[]⟩
+
+def RecentChunks.insert (recent : RecentChunks α) (key : String) (value : α) : RecentChunks α :=
+  ⟨((key, value) :: recent.entries.filter (·.1 != key)).take 8⟩
+
+/-- A hit refreshes the chunk even when the caller needs a different record. -/
+def RecentChunks.getAndPromote (recent : RecentChunks α) (key : String) :
+    Option α × RecentChunks α :=
+  match recent.entries.lookup key with
+  | none => (none, recent)
+  | some value => (some value, recent.insert key value)
 
 end VersoBlueprint

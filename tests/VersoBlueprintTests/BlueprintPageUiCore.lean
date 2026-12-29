@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprint.Informal.Block.Common
 import VersoBlueprint.Lib.BrowserString
 import VersoBlueprint.PreviewManifest
+import VersoBlueprintRuntime.Chunk
 import VersoBlueprintRuntime.PopupPlacement
 import VersoBlueprintRuntime.PopupState
 
@@ -18,6 +19,25 @@ open Verso.Genre Manual
 open Verso.Output
 open VersoBlueprint.Runtime.PopupPlacement
 open VersoBlueprint.Runtime.PopupState
+
+-- Fill the store, then read one chunk many times while the others stay cold.
+private def fullStore : VersoBlueprint.RecentChunks Nat :=
+  (List.range 8).foldl (fun cache i => cache.insert (toString i) i) .empty
+
+#guard
+  let (missing, unchanged) := fullStore.getAndPromote "absent"
+  let promoted := (List.range 12).foldl (fun cache _ => (cache.getAndPromote "0").2) unchanged
+  let next := promoted.insert "8" 8
+  missing.isNone && (next.getAndPromote "0").1 == some 0 &&
+    (next.getAndPromote "1").1.isNone &&
+    (List.range 7).all fun i => (next.getAndPromote (toString (i + 2))).1 == some (i + 2)
+
+-- Replacing an entry refreshes it without consuming a second slot.
+#guard
+  let replaced := fullStore.insert "0" 100
+  (replaced.getAndPromote "1").1 == some 1 &&
+    (replaced.getAndPromote "0").1 == some 100 &&
+    ((replaced.insert "8" 8).getAndPromote "1").1.isNone
 
 private def approxEq (a b : Float) (eps : Float := 0.001) : Bool :=
   Float.abs (a - b) <= eps

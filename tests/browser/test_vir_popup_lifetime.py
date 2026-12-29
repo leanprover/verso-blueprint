@@ -194,6 +194,8 @@ def test_old_trigger_leave_cannot_hide_a_second_link_to_the_same_preview(page, d
 
 @pytest.mark.parametrize("interaction", ["pointer", "keyboard", "child"])
 def test_escape_dismisses_cast_before_inline_preview(page, declaration_trigger, interaction):
+    snippets = []
+    page.on("request", lambda r: snippets.append(r.url) if "/snippets/" in r.url else None)
     declaration_trigger.hover()
     main = page.locator("#bp-inline-preview-panel")
     panel = main
@@ -215,6 +217,8 @@ def test_escape_dismisses_cast_before_inline_preview(page, declaration_trigger, 
         page.keyboard.press("Enter")
     else:
         token.hover()
+    # Both portals read one declaration chunk, but only the active one hosts the tooltip.
+    assert len(snippets) == 1, snippets
     portal_layer = panel.locator(".bp_preview_panel_portal")
     tooltip = portal_layer.locator("[data-verso-hover-popover]")
     expect(tooltip).to_be_visible()
