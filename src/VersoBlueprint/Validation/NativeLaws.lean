@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprint.Validation.Lean
+import all VersoBlueprint.DeclarationRoles
 import all VersoBlueprint.Validation.Lean
 import all VersoBlueprint.Validation
 import all VersoBlueprint.SorryAnalysis

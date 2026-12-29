@@ -9,6 +9,7 @@ module
 public import Lean
 public import Verso
 public import VersoManual
+public import VersoBlueprint.DeclarationRoles
 public import VersoBlueprint.Lib.HtmlId
 public import VersoBlueprintRuntime.DeclSnippet
 
@@ -17,20 +18,6 @@ public section
 open Lean Meta
 
 namespace Informal
-
-namespace Data
-
-/-- Recover a declaration's original `ConstantKind` across exported module
-imports, where body-hidden theorems, definitions, and opaques appear as
-`.axiomInfo`. Non-axiom constants keep `ConstantKind.ofConstantInfo info`;
-exported `.axiomInfo` consults `Lean.getOriginalConstKind? env info.name`. -/
-def ConstantInfo.originalKind (env : Environment) (info : ConstantInfo) : Option ConstantKind :=
-  if info.isAxiom then
-    Lean.getOriginalConstKind? env info.name
-  else
-    some (ConstantKind.ofConstantInfo info)
-
-end Data
 
 abbrev ExternalDeclHtml := Verso.Output.Html
 

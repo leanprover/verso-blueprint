@@ -10,10 +10,11 @@ public import Lean.CoreM
 public import Lean.EnvExtension
 public import VersoManual
 public import VersoBlueprint.Data
+public import VersoBlueprint.DeclarationRoles
 public import VersoBlueprint.DependencyAnalysis.Core
 public import VersoBlueprint.NodeAssembly
 public import VersoBlueprint.Realizations.Policy
-public import VersoBlueprint.Validation.Lean
+public import VersoBlueprint.Validation
 
 public section
 

@@ -10,6 +10,7 @@ public meta import Lean
 meta import VersoBlueprint.Attribute.Target
 public meta import Lean.DocString.Extension
 public meta import VersoManual
+public meta import VersoBlueprint.DeclarationRoles
 public meta import VersoBlueprint.DependencyAnalysis
 public meta import VersoBlueprint.Docstring.References
 public meta import VersoBlueprint.Environment

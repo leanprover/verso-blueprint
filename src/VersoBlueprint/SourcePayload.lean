@@ -158,8 +158,7 @@ def DeclarationKind.ofConstantInfo (env : Environment) (info : ConstantInfo) : D
   else if isClass env info.name then .class
   else if isStructure env info.name then .structure
   else
-    let kernel := ConstantKind.ofConstantInfo info
-    .ofConstantKind (if info.isAxiom then (getOriginalConstKind? env info.name).getD kernel else kernel)
+    .ofConstantKind ((ConstantInfo.originalKind env info).getD (ConstantKind.ofConstantInfo info))
 
 def DeclarationKind.text : DeclarationKind → String
   | .defn => "definition"

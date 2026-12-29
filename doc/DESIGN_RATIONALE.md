@@ -1089,13 +1089,18 @@ rather than page-local template bodies:
    source-backed external-markup fragment renderer so source selection,
    MD4Lean Markdown rendering, fallback source rendering, and the source-backed
    notice shell stay out of manifest entry construction.
+   `PreviewManifest/Data.lean` owns the read-only wire types and `HtmlCache`
+   structures, `PreviewManifest/Index.lean` owns validated manifest loading,
+   indexing, graph/panel projections, and queries (`vbp` CLI and `Widget.lean`
+   import these directly without pulling in site rendering or page assets), and
    `PreviewManifest/Cli.lean` owns command-line option parsing and help text for
    the generator wrapper, leaving `PreviewManifest.lean` focused on schema,
    manifest/cache assembly, artifact emission, and the final generator entry
    point.
-3. `PreviewManifest.lean` owns browser-side runtime emission for regular Manual
-   pages. It writes `blueprint-page-runtime.mjs` plus the ESM support modules
-   for data access, fragment insertion, diagnostics and hydration. Lean/VIR
+3. `Site/BrowserAssets.lean` owns the site-only browser `.mjs` embeds, compiled
+   VIR page resource pack, and emission of `blueprint-page-runtime.mjs` plus the
+   ESM support modules for data access, fragment insertion, diagnostics and
+   hydration. Lean/VIR
    owns panel lifetime, placement, dismissal and template binding.
 4. The slide entrypoint imports the page runtime and registers slide link
    hydration once for grafts and popups. The graft owns its optional link base.
