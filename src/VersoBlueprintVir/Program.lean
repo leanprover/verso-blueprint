@@ -10,6 +10,7 @@ public import VersoBlueprintVir.ExternalMarkup
 import VersoBlueprint.Lib.HtmlId
 public import VersoBlueprintVir.Manifest
 public import VersoBlueprintVir.DeclSnippet
+public import VersoBlueprintVir.GraphDot
 public import VersoBlueprintVir.PageUi
 public import Vir.Browser
 public import Vir.Js
@@ -32,6 +33,12 @@ public def VersoBlueprint.HtmlId.encode (key : String) : String :=
 open Lean.Vir
 open VersoBlueprint.Vir.PageUi
 open VersoBlueprint.Vir.Manifest
+
+@[vir_export]
+public def VersoBlueprint.GraphDot.renderDot
+    (graphData : @& Js.Object) (variantKey : String) (options : @& Js.Any) :
+    RuntimeM String :=
+  VersoBlueprint.Vir.GraphDot.renderDotM graphData variantKey options
 
 @[vir_export]
 public def VersoBlueprint.Manifest.resolveLabel

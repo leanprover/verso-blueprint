@@ -66,6 +66,7 @@ lean_lib VersoBlueprintVirProgram where
   roots := #[
     `VersoBlueprintVir.Manual,
     `VersoBlueprintVir.DeclSnippet,
+    `VersoBlueprintVir.GraphDot,
     `VersoBlueprintVir.PageUi.Dom,
     `VersoBlueprintVir.Manifest,
     `VersoBlueprintVir.PageUi.Placement,
@@ -138,6 +139,7 @@ lean_lib VersoBlueprintRuntime where
     `VersoBlueprintRuntime.Chunk,
     `VersoBlueprintRuntime.CodeGroup,
     `VersoBlueprintRuntime.DeclSnippet,
+    `VersoBlueprintRuntime.GraphDot,
     `VersoBlueprintRuntime.PreviewBody,
     `VersoBlueprintRuntime.ManifestDefaults,
     `VersoBlueprintRuntime.ManifestPolicy,
@@ -238,6 +240,7 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.BlueprintExternalHeadingStatus,
     `VersoBlueprintTests.BlueprintGraft,
     `VersoBlueprintTests.BlueprintGraph,
+    `VersoBlueprintTests.BlueprintGraphDotParity,
     `VersoBlueprintTests.BlueprintHeaderExtras,
     `VersoBlueprintTests.BlueprintInformal,
     `VersoBlueprintTests.BlueprintProofLeanRefs,

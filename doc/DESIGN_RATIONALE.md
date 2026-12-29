@@ -77,9 +77,14 @@ Blueprint counters than the source theorem environment.
 
 Command modules are split by concern:
 
+- `VersoBlueprintRuntime/GraphDot.lean` owns the pure Graphviz DOT emitter
+  (escaping, quoting, cluster nesting, per-axis SCC-safe transitive reduction,
+  group overview aggregation, and variant rendering) shared by native
+  (`VersoBlueprint/Graph.lean` and `VersoBlueprint/Widget.lean`) and VIR
+  (`VersoBlueprintVir/GraphDot.lean`)
 - `VersoBlueprint/Graph.lean` owns the semantic and finalized graph types,
-  materialization, DOT rendering helpers, and graph-view variant construction
-  used by page graphs and compact widgets
+  materialization, and graph-view variant metadata used by page graphs and
+  compact widgets, delegating DOT emission to `VersoBlueprintRuntime/GraphDot.lean`
 - `VersoBlueprint/GraphApi.lean` owns the traversal/cache-facing API for
   storing semantic graph data and finalizing it against completed traversal
   state

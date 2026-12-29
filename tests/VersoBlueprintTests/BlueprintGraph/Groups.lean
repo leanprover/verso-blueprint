@@ -70,13 +70,6 @@ def groupedGraphTitles : Array (Name × String) := #[
   (`group_beta, "Readable Beta Source Group")
 ]
 
-def groupedGraphTitleMap : Lean.NameMap String :=
-  groupedGraphTitles.foldl (init := ({} : Lean.NameMap String)) fun acc (group, title) =>
-    acc.insert group title
-
-def groupedOverview : Array Informal.Graph.NodeData :=
-  Informal.Graph.mkParentOverviewGraph groupedGraphInput #[`group_alpha, `group_beta] groupedGraphTitleMap
-
 def groupedGraphModel : Informal.Graph.GraphModel := {
     nodes := groupedGraphInput
     groupMetadata := groupedGraphTitles.map fun (label, title) => {
@@ -95,12 +88,50 @@ def groupedVariants : Array Informal.Graph.GraphRenderVariant :=
 /-- info: true -/
 #guard_msgs in
 #eval
-  hasNodeWith groupedOverview `group_alpha (fun n =>
-    n.visual.shape == "tab" &&
-    n.displayLabel == "Readable Alpha Group Title" &&
-    n.statementUses.any (·.label == `group_beta) &&
-    n.proofUses.any (·.label == `group_beta) &&
-    n.visual.tooltip?.getD "" == "Group View: Readable Alpha Group Title (2 nodes)")
+  match groupedVariants.find? (·.key == Informal.Graph.groupVariantKey) with
+  | none => false
+  | some variant =>
+    let directDot :=
+      VersoBlueprint.Runtime.GraphDot.renderVariantDot
+        groupedGraphData.toDotInput
+        Informal.Graph.groupVariantKey
+        { direction := "TB", pack := true }
+    let alphaFill :=
+      VersoBlueprint.Runtime.GraphDot.averageHexColors
+        #[proofBackgroundFormalizedColor, proofBackgroundNeutralColor] "#e2e8f0"
+    let alphaBorder :=
+      VersoBlueprint.Runtime.GraphDot.averageHexColors
+        #[statementBorderFormalizedColor, statementBorderReadyColor] "#475569"
+    let alphaFont := VersoBlueprint.Runtime.GraphDot.fontColorForFill alphaFill
+    let betaFill :=
+      VersoBlueprint.Runtime.GraphDot.averageHexColors
+        #[proofBackgroundFormalizedAncColor, proofBackgroundFormalizedColor] "#e2e8f0"
+    let betaBorder :=
+      VersoBlueprint.Runtime.GraphDot.averageHexColors
+        #[statementBorderFormalizedColor, statementBorderFormalizedColor] "#475569"
+    let betaFont := VersoBlueprint.Runtime.GraphDot.fontColorForFill betaFill
+    let alphaLine := (variant.dot.splitOn "\n").find? (fun (line : String) => line.contains "\"group_alpha\" [")
+    let betaLine := (variant.dot.splitOn "\n").find? (fun (line : String) => line.contains "\"group_beta\" [")
+    variant.dot == directDot &&
+    (match alphaLine with
+      | some line =>
+        line.contains "shape=\"tab\"" &&
+        line.contains "label=\"Readable Alpha Group Title\"" &&
+        line.contains s!"fillcolor=\"{alphaFill}\"" &&
+        line.contains s!"color=\"{alphaBorder}\"" &&
+        line.contains s!"fontcolor=\"{alphaFont}\"" &&
+        line.contains "tooltip=\"Group View: Readable Alpha Group Title (2 nodes)\""
+      | none => false) &&
+    (match betaLine with
+      | some line =>
+        line.contains "shape=\"tab\"" &&
+        line.contains "label=\"Readable Beta Source Group\"" &&
+        line.contains s!"fillcolor=\"{betaFill}\"" &&
+        line.contains s!"color=\"{betaBorder}\"" &&
+        line.contains s!"fontcolor=\"{betaFont}\"" &&
+        line.contains "tooltip=\"Group View: Readable Beta Source Group (2 nodes)\""
+      | none => false) &&
+    variant.dot.contains "  \"group_beta\" -> \"group_alpha\" [penwidth=1.7];"
 
 /-- info: true -/
 #guard_msgs in
