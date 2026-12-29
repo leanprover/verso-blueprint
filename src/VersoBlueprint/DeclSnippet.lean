@@ -12,7 +12,6 @@ public meta import Verso
 public meta import VersoManual
 public meta import SubVerso.Highlighting.Export
 public meta import VersoBlueprintRuntime.DeclSnippet
-public meta import VersoBlueprint.ChunkStore
 public meta import VersoBlueprint.DeclSnippet.Data
 public meta import VersoBlueprint.Docstring.Manual
 public meta import VersoBlueprint.ExternalDeclRender
@@ -23,7 +22,6 @@ namespace Informal.DeclSnippet
 
 open Lean Meta
 open SubVerso.Highlighting
-open VersoBlueprint (ChunkLocator)
 open VersoBlueprint.DeclSnippet
 
 private def declKindOfConstantKind : ConstantKind → DeclKind
@@ -119,7 +117,7 @@ private def extractDeclTypeQuietly (decl : Name) :
     Core.setMessageLog savedMessages
 
 private def captureDeclSnippetInContext
-    (decl : Name) (cinfo : ConstantInfo) (st : Exporting) :
+    (decl : Name) (cinfo : ConstantInfo) :
     MetaM (ManualDeclSnippet × Exporting) := do
   let env ← getEnv
   let decl := decl.eraseMacroScopes
@@ -127,9 +125,8 @@ private def captureDeclSnippetInContext
   let sig ← Verso.Genre.Manual.Signature.forName decl
   let docstring? ← lookupDocstringBlocks? env decl none
 
-  let mut exp := st
-  let (signatureWide, exp1) := exportHighlighted sig.wide exp
-  exp := exp1
+  let (signatureWide, initial) := exportHighlighted sig.wide {}
+  let mut exp := initial
   let signatureNarrow? ←
     if sig.narrow == sig.wide then
       pure none
@@ -246,106 +243,28 @@ private def captureDeclSnippetInContext
   }
   return (snippet, exp)
 
-/-- Capture one declaration into a `ManualDeclSnippet` interning highlighted code into `st`
-inside `Informal.withCanonicalDeclRenderContext`. -/
-def captureDeclSnippetInExport
-    (decl : Name) (cinfo : ConstantInfo) (st : Exporting := {}) :
-    MetaM (Except ExternalDeclRenderError (ManualDeclSnippet × Exporting)) := do
-  try
-    let res ← Informal.withCanonicalDeclRenderContext decl <|
-      captureDeclSnippetInContext decl cinfo st
-    return .ok res
-  catch ex =>
-    return .error (.exception decl (← ex.toMessageData.toString))
-
-private def finalizeSnippet (remap : Export.Key → Option Nat) (snippet : ManualDeclSnippet) :
-    Except String ManualDeclSnippet :=
-  snippet.remapCodeIds fun k =>
+/-- Resolve a single declaration's highlighted roots into its dense export table. -/
+private def finalizePayload (raw : ManualDeclSnippet) (exp : Exporting) :
+    Except String ManualDeclPayload := do
+  let (exports, remap) ← DenseSubVersoExport.ofExport exp.toExport
+  let snippet ← raw.remapCodeIds fun k =>
     match remap k with
     | some denseId => pure denseId
     | none => throw s!"missing remapped SubVerso.Export code key: {k}"
+  let payload : ManualDeclPayload := { exports, snippet }
+  validateManualPayload payload |>.mapError (s!"invalid DeclPayload: {·}")
+  return payload
 
-/-- Capture a single declaration as a validated `ManualDeclPayload` with dense `SubVerso` arrays. -/
+/-- Capture one declaration, preserving its original kind and visibility, modifiers,
+wide and narrow signatures, Manual docstrings and inherited field projections. -/
 def captureDeclPayload (decl : Name) (cinfo : ConstantInfo) :
     MetaM (Except ExternalDeclRenderError ManualDeclPayload) := do
-  match ← captureDeclSnippetInExport decl cinfo {} with
-  | .error err => return .error err
-  | .ok (rawSnippet, exp) =>
-    match DenseSubVersoExport.ofExport exp.toExport with
-    | .error msg => return .error (.exception decl msg)
-    | .ok (exports, remap) =>
-      match finalizeSnippet remap rawSnippet with
-      | .error msg => return .error (.exception decl msg)
-      | .ok snippet =>
-        let payload : ManualDeclPayload := { exports, snippet }
-        match validateManualPayload payload with
-        | .ok () => return .ok payload
-        | .error msg => return .error (.exception decl s!"invalid DeclPayload: {msg}")
-
-/-- Capture a batch of declarations into one validated `ManualDeclChunk` sharing a single
-deduplicated `DenseSubVersoExport` table, in deterministic sorted record order. -/
-def captureDeclChunk (decls : Array (Name × ConstantInfo)) :
-    MetaM (Except ExternalDeclRenderError ManualDeclChunk) := do
-  let sorted := decls.qsort fun a b => a.1.eraseMacroScopes.toString < b.1.eraseMacroScopes.toString
-  let mut exp : Exporting := {}
-  let mut rawRecords : Array (String × ManualDeclSnippet) := #[]
-  let mut seen : Std.HashSet String := {}
-  for (decl, cinfo) in sorted do
-    let key := decl.eraseMacroScopes.toString
-    if seen.contains key then
-      continue
-    seen := seen.insert key
-    match ← captureDeclSnippetInExport decl cinfo exp with
-    | .error err => return .error err
-    | .ok (snippet, nextExp) =>
-      exp := nextExp
-      rawRecords := rawRecords.push (key, snippet)
-  match DenseSubVersoExport.ofExport exp.toExport with
-  | .error msg => return .error (.exception .anonymous msg)
-  | .ok (exports, remap) =>
-    let mut records : Array (String × ManualDeclSnippet) := Array.mkEmpty rawRecords.size
-    for (key, rawSnippet) in rawRecords do
-      match finalizeSnippet remap rawSnippet with
-      | .error msg => return .error (.exception .anonymous msg)
-      | .ok snippet => records := records.push (key, snippet)
-    let chunk : ManualDeclChunk := { exports, records }
-    match validateManualChunk chunk with
-    | .ok () => return .ok chunk
-    | .error msg => return .error (.exception .anonymous s!"invalid DeclChunk: {msg}")
-
-
-/-- Partition declarations deterministically into bounded, content-hashed `PackedDeclChunk`s
-(encoded via VIR `encodeDeclChunk`) and return the corresponding manifest locators. -/
-def packDeclChunks (decls : Array (Name × ConstantInfo)) (maxDeclsPerChunk : Nat := 32) :
-    MetaM (Except ExternalDeclRenderError (Array PackedDeclChunk × Array (String × ChunkLocator))) := do
-  let limit := max 1 maxDeclsPerChunk
-  let sorted := decls.qsort fun a b => a.1.eraseMacroScopes.toString < b.1.eraseMacroScopes.toString
-  let mut deduped : Array (Name × ConstantInfo) := #[]
-  let mut seen : Std.HashSet String := {}
-  for (decl, cinfo) in sorted do
-    let key := decl.eraseMacroScopes.toString
-    if !seen.contains key then
-      seen := seen.insert key
-      deduped := deduped.push (decl, cinfo)
-  let mut chunks : Array PackedDeclChunk := #[]
-  let mut locators : Array (String × ChunkLocator) := #[]
-  let mut start := 0
-  let mut chunkIdx := 0
-  while start < deduped.size do
-    let stop := min deduped.size (start + limit)
-    let slice := deduped.extract start stop
-    match ← captureDeclChunk slice with
-    | .error err => return .error err
-    | .ok chunk =>
-      let json := encodeDeclChunk chunk
-      let revision := VersoBlueprint.contentRevisionHex json
-      let chunkName := VersoBlueprint.declSnippetStore.chunkName chunkIdx revision
-      chunks := chunks.push { chunkName, revision, json, chunk }
-      for (key, _) in chunk.records do
-        locators := locators.push (key, { chunkName, revision, recordKey := key })
-    start := stop
-    chunkIdx := chunkIdx + 1
-  return .ok (chunks, locators)
+  try
+    let (raw, exp) ← Informal.withCanonicalDeclRenderContext decl <|
+      captureDeclSnippetInContext decl cinfo
+    return (finalizePayload raw exp).mapError (.exception decl ·)
+  catch ex =>
+    return .error (.exception decl (← ex.toMessageData.toString))
 
 end Informal.DeclSnippet
 

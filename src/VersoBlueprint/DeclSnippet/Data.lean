@@ -23,16 +23,10 @@ public import VersoBlueprint.Lib.VersoCast
 public section
 
 /-!
-Lean `MetaM` producer, deterministic bounded chunk packer, and auto-generated VIR
-`JsonSafeWriter` codecs for `VersoBlueprint.DeclSnippet` payloads over native Verso
-Manual blocks (`Verso.Doc.Block Verso.Genre.Manual`) and dense
-`SubVerso.Highlighting.Export` tables.
-
-Capture runs inside `Informal.withCanonicalDeclRenderContext` and preserves the
-original declaration kind and visibility (#549), modifiers, wide and narrow
-signatures, Manual docstrings and resolved inherited field projections.
-VIR generates the wire writers. The native `FromJson DeclPopupItem` instance
-reads the same tagged rows when loading a saved manifest.
+Native capture types, declaration packing and VIR codecs for Verso Manual blocks
+and dense `SubVerso.Highlighting.Export` tables. Chapter capture produces a payload
+per declaration. Only the merged chunks and popup rows cross the browser boundary.
+The native and browser readers share the same `json-safe-v1` codecs.
 -/
 
 namespace VersoBlueprint.DeclSnippet
@@ -265,8 +259,9 @@ def validateManualSnippet (exports : DenseSubVersoExport) (snippet : ManualDeclS
     (maxDepth : Nat := 128) : Except String Unit := do
   if snippet.decl.isEmpty then
     throw "DeclSnippet.decl must not be empty"
-  for codeId in snippet.rootCodeIds do
+  discard <| snippet.remapCodeIds fun codeId => do
     exports.checkCodeRoot codeId maxDepth
+    return codeId
 
 /-- Validate a standalone declaration payload. -/
 def validateManualPayload (payload : ManualDeclPayload) (maxDepth : Nat := 128) :
@@ -290,22 +285,11 @@ def validateManualChunk (chunk : ManualDeclChunk) (maxDepth : Nat := 128) :
 
 -- Auto-generated VIR wire codecs (`json-safe-v1`) directly from the concrete Lean types.
 run_elab do
-  Vir.Interface.JsonSafeWriter.generate `VersoBlueprint.DeclSnippet.encodeDeclPayload
-    (Lean.mkConst ``VersoBlueprint.DeclSnippet.ManualDeclPayload)
   let chunk := Lean.mkConst ``VersoBlueprint.DeclSnippet.ManualDeclChunk
   Vir.Interface.JsonSafeWriter.generate `VersoBlueprint.DeclSnippet.encodeDeclChunk chunk
   Vir.Interface.JsonSafeReader.generate `VersoBlueprint.DeclSnippet.readDeclChunk chunk
 
-/-- A serialized, content-hashed declaration chunk ready to emit to `-verso-data/snippets/`. -/
-structure PackedDeclChunk where
-  chunkName : String
-  revision : String
-  json : String
-  chunk : ManualDeclChunk
-deriving Repr, BEq
-
 end VersoBlueprint.DeclSnippet
-
 
 namespace Informal.DeclSnippet
 
@@ -314,14 +298,8 @@ open SubVerso.Highlighting
 open VersoBlueprint (ChunkLocator)
 open VersoBlueprint.DeclSnippet
 
-/-- Revisioned declaration snippet chunk carried in `RenderModel` and `TraverseState`.
-Both server-side static HTML rendering and browser `-verso-data/snippets/` chunk emission
-consume this single structured payload (`EmittedDeclChunk.json` encodes to VIR `json-safe-v1`). -/
-structure EmittedDeclChunk where
-  chunkName : String
-  revision : String
-  chunk : ManualDeclChunk
-deriving Repr, Inhabited, BEq, ToJson, FromJson
+/-- Static rendering and the browser writer share the same structured chunk. -/
+abbrev EmittedDeclChunk := VersoBlueprint.NamedChunk ManualDeclChunk
 
 /-- Encode the chunk into VIR `json-safe-v1` wire format for `-verso-data/snippets/`. -/
 def EmittedDeclChunk.json (c : EmittedDeclChunk) : String :=
@@ -491,12 +469,10 @@ mutual
       return mapped
 end
 
-/-- Merge pre-captured single-declaration `ManualDeclPayload`s into one deduplicated,
-validated `ManualDeclChunk` without requiring `MetaM` or an `Environment`. -/
-def mergeDeclPayloads (payloads : Array (Name × ManualDeclPayload)) :
+/-- Merge one sorted batch, interning highlighted code across its payloads. -/
+private def mergeDeclPayloads (payloads : Array (Name × ManualDeclPayload)) :
     Except String ManualDeclChunk := do
-  let sorted := payloads.qsort fun a b => a.1.eraseMacroScopes.toString < b.1.eraseMacroScopes.toString
-  let (records, st) ← (go sorted).run {}
+  let (records, st) ← (go payloads).run {}
   let exports : DenseSubVersoExport := {
     tokens := st.tokens
     messageContents := st.messageContents
@@ -510,72 +486,29 @@ where
   go (sorted : Array (Name × ManualDeclPayload)) :
       ChunkMergeM (Array (String × ManualDeclSnippet)) := do
     let mut records : Array (String × ManualDeclSnippet) := #[]
-    let mut seen : Std.HashSet String := {}
     for (decl, payload) in sorted do
-      let key := decl.eraseMacroScopes.toString
-      if seen.contains key then
-        continue
-      seen := seen.insert key
       let exp := payload.exports
       let fuel := exp.code.size + exp.messageContents.size + exp.goals.size + 2
-      let (remapped, _) ← (remapSnippet exp fuel payload.snippet).run (PayloadRemapCache.empty exp)
-      records := records.push (key, remapped)
+      let remap := payload.snippet.remapCodeIds (mergeCode exp fuel)
+      let (snippet, _) ← remap.run (PayloadRemapCache.empty exp)
+      records := records.push (decl.toString, snippet)
     return records
 
-  remapSnippet (exp : DenseSubVersoExport) (fuel : Nat) (snippet : ManualDeclSnippet) :
-      PayloadMergeM ManualDeclSnippet := do
-    let signatureWide ← mergeCode exp fuel snippet.signatureWide
-    let signatureNarrow? ← snippet.signatureNarrow?.mapM (mergeCode exp fuel)
-    let sections ← snippet.sections.mapM fun sec => do
-      let parents ← sec.parents.mapM (mergeCode exp fuel)
-      let members ← sec.members.mapM fun m => do
-        return { m with signature := ← mergeCode exp fuel m.signature }
-      return { sec with parents, members }
-    return { snippet with signatureWide, signatureNarrow?, sections }
-
-/-- Deterministically pack pre-captured `ManualDeclPayload`s into bounded,
-content-hashed, VIR `json-safe-v1`-encoded chunks and manifest locators. -/
-def packDeclPayloads (payloads : Array (Name × ManualDeclPayload)) (maxDeclsPerChunk : Nat := 32) :
-    Except String (Array PackedDeclChunk × Array (Name × ChunkLocator)) := do
-  let limit := max 1 maxDeclsPerChunk
-  let sorted := payloads.qsort fun a b => a.1.eraseMacroScopes.toString < b.1.eraseMacroScopes.toString
-  let mut deduped : Array (Name × ManualDeclPayload) := #[]
-  let mut seen : Std.HashSet String := {}
-  for (decl, payload) in sorted do
-    let canonical := decl.eraseMacroScopes
-    let key := canonical.toString
-    if !seen.contains key then
-      seen := seen.insert key
-      deduped := deduped.push (canonical, payload)
-  let mut chunks : Array PackedDeclChunk := #[]
-  let mut locators : Array (Name × ChunkLocator) := #[]
-  let mut start := 0
-  let mut chunkIdx := 0
-  while start < deduped.size do
-    let stop := min deduped.size (start + limit)
-    let slice := deduped.extract start stop
-    let chunk ← mergeDeclPayloads slice
-    let json := encodeDeclChunk chunk
-    let revision := VersoBlueprint.contentRevisionHex json
-    let chunkName := VersoBlueprint.declSnippetStore.chunkName chunkIdx revision
-    chunks := chunks.push { chunkName, revision, json, chunk }
-    for (decl, _) in slice do
-      let key := decl.toString
-      locators := locators.push (decl, { chunkName, revision, recordKey := key })
-    start := stop
-    chunkIdx := chunkIdx + 1
-  return (chunks, locators)
-
-/-- Build a `RenderExternalDeclSnippets` bundle from pre-captured declaration payloads. -/
+/-- Pack each canonical declaration once. Keep the structured name in the
+native lookup and use its printed form as the record key on disk. -/
 def RenderExternalDeclSnippets.ofPayloads
     (payloads : Array (Name × ManualDeclPayload)) (maxDeclsPerChunk : Nat := 32) :
     Except String RenderExternalDeclSnippets := do
-  let (packed, locators) ← packDeclPayloads payloads maxDeclsPerChunk
-  let chunks := packed.map fun c => {
-    chunkName := c.chunkName
-    revision := c.revision
-    chunk := c.chunk
-  }
+  let mut seen : Std.HashSet String := {}
+  let mut unique := #[]
+  for (decl, payload) in payloads do
+    let canonical := decl.eraseMacroScopes
+    let key := canonical.toString
+    if seen.contains key then continue
+    seen := seen.insert key
+    unique := unique.push (canonical, payload)
+  let (chunks, locators) ← VersoBlueprint.declSnippetStore.packM Name.toString
+    mergeDeclPayloads encodeDeclChunk unique maxDeclsPerChunk
   return { locators, chunks }
 
 section StaticHtml

@@ -85,7 +85,7 @@ private def hasSubstr (haystack needle : String) : Bool :=
   (haystack.splitOn needle).length > 1
 
 private def checkPayloadRoundTrip (label : String) (payload : ManualDeclPayload) : MetaM Unit := do
-  -- 1. Native Lean.Json round-trip + validation
+  -- Chapter payloads are persisted with Lean's native instances.
   let raw := (Lean.toJson payload).compress
   if hasSubstr raw "data-bp-external-hover" then
     throwError "{label}: leaked hover marker into JSON"
@@ -99,10 +99,6 @@ private def checkPayloadRoundTrip (label : String) (payload : ManualDeclPayload)
     throwError "{label}: ManualDeclPayload JSON round-trip mismatch"
   if let .error err := validateManualPayload decoded then
     throwError "{label}: validateManualPayload failed: {err}"
-  -- 2. Auto-generated VIR JsonSafeWriter produces valid JSON
-  let virRaw := encodeDeclPayload payload
-  if !(Json.parse virRaw).isOk then
-    throwError "{label}: encodeDeclPayload emitted invalid JSON"
 
 private def checkChunkRoundTrip (label : String) (chunk : ManualDeclChunk) : MetaM Unit := do
   let raw := (Lean.toJson chunk).compress
@@ -127,11 +123,8 @@ private def checkChunkRoundTrip (label : String) (chunk : ManualDeclChunk) : Met
     throwError "{label}: invalid restored VIR chunk: {err}"
 
 open Informal.TraversalIndex.ExternalDeclSnippets in
-private def checkTraversalRoundTrip (payloads : Array (Name × ManualDeclPayload)) : MetaM Unit := do
-  let .ok store := Informal.DeclSnippet.RenderExternalDeclSnippets.ofPayloads payloads (maxDeclsPerChunk := 2)
-    | throwError "Failed to pack the traversal fixture"
-  unless store.locators.size == payloads.size do
-    throwError "Expected one locator per declaration"
+private def checkTraversalRoundTrip (store : Informal.DeclSnippet.RenderExternalDeclSnippets) :
+    MetaM Unit := do
   -- Make the supplied order distinguishable from JSON object key order.
   let store := { store with chunks := store.chunks.reverse }
   let state := install (Verso.Genre.Manual.TraverseState.initialize {}) store
@@ -158,7 +151,7 @@ private def declSnippetProducerTests : MetaM Unit := do
     return (payload, payload.snippet)
 
   -- 1. Abbrev, unsafe def, noncomputable def
-  let (_, abbrevSnip) ← captureOne ``Fixtures.sampleAbbrev
+  let (abbrevPayload, abbrevSnip) ← captureOne ``Fixtures.sampleAbbrev
   unless abbrevSnip.declKind == .«abbrev» && !abbrevSnip.bodyHidden do
     throwError "unexpected abbrev snippet: {repr abbrevSnip.declKind}"
 
@@ -179,7 +172,7 @@ private def declSnippetProducerTests : MetaM Unit := do
     throwError "expected Verso Manual Inline.bpMath blocks in theorem payload"
 
   -- 3. Structure with `extends` (parents + fields + inheritedFrom + resolved projection docstring)
-  let (_, ptSnip) ← captureOne ``Fixtures.LabeledPoint
+  let (ptPayload, ptSnip) ← captureOne ``Fixtures.LabeledPoint
   unless ptSnip.declKind == .«structure» do
     throwError "expected structure kind for LabeledPoint"
   unless ptSnip.sections.any (fun s => s.kind == .parents && !s.parents.isEmpty) do
@@ -192,7 +185,7 @@ private def declSnippetProducerTests : MetaM Unit := do
     throwError "expected docstring on LabeledPoint.y"
 
   -- 4. Class with Methods section
-  let (_, clsSnip) ← captureOne ``Fixtures.MeasurableTag
+  let (clsPayload, clsSnip) ← captureOne ``Fixtures.MeasurableTag
   unless clsSnip.declKind == .«class» && clsSnip.sections.any (·.kind == .methods) do
     throwError "expected class with methods section"
 
@@ -246,42 +239,39 @@ private def declSnippetProducerTests : MetaM Unit := do
         throwError "expected declKind=.axiom on {importedName}"
 
   -- 8. Multi-declaration `DeclChunk` shares one deduplicated `DenseSubVersoExport`
-  let batchNames : Array Name := #[
-    ``Fixtures.sampleDef,
-    ``Fixtures.sampleAbbrev,
-    ``Fixtures.sampleRichTheorem,
-    ``Fixtures.LabeledPoint,
-    ``Fixtures.MeasurableTag,
-    ``Fixtures.Stage
+  let payloads := #[
+    (``Fixtures.sampleDef, defPayload),
+    (``Fixtures.sampleAbbrev, abbrevPayload),
+    (``Fixtures.sampleRichTheorem, thmPayload),
+    (``Fixtures.LabeledPoint, ptPayload),
+    (``Fixtures.MeasurableTag, clsPayload),
+    (``Fixtures.Stage, stageOutside)
   ]
-  let batch ← batchNames.mapM fun n => do
-    let some ci := env.find? n | throwError "missing {n}"
-    return (n, ci)
-  let .ok chunk ← Informal.DeclSnippet.captureDeclChunk batch
-    | throwError "captureDeclChunk failed"
+  let pack := @Informal.DeclSnippet.RenderExternalDeclSnippets.ofPayloads
+  let .ok single := pack payloads 32 | throwError "could not pack the declaration batch"
+  let #[emitted] := single.chunks | throwError "expected one chunk for six declarations"
+  let chunk := emitted.chunk
   checkChunkRoundTrip "decl-chunk" chunk
-  unless chunk.records.size == batchNames.size do
-    throwError "expected {batchNames.size} records in decl-chunk, got {chunk.records.size}"
-  let singlePayloads ← batch.mapM fun (name, ci) => do
-    let .ok payload ← Informal.DeclSnippet.captureDeclPayload name ci
-      | throwError "single capture failed for {name}"
-    return (name, payload)
-  let sumSingleTokens := singlePayloads.foldl (fun n p => n + p.2.exports.tokens.size) 0
-  unless chunk.exports.tokens.size < sumSingleTokens do
-    throwError "expected decl-chunk token deduplication ({chunk.exports.tokens.size} < {sumSingleTokens})"
+  let sumSingleTokens := payloads.foldl (fun n p => n + p.2.exports.tokens.size) 0
+  unless chunk.records.size == payloads.size && chunk.exports.tokens.size < sumSingleTokens do
+    throwError "expected one record per declaration and shared tokens"
 
-  -- 9. Bounded deterministic chunk packing + content-hashed locators (order-invariant)
-  let .ok (packedA, locsA) ← Informal.DeclSnippet.packDeclChunks batch (maxDeclsPerChunk := 2)
-    | throwError "packDeclChunks A failed"
-  let .ok (packedB, locsB) ← Informal.DeclSnippet.packDeclChunks batch.reverse (maxDeclsPerChunk := 2)
-    | throwError "packDeclChunks B failed"
-  unless packedA.size == 3 && locsA.size == batchNames.size do
-    throwError "expected 3 chunks and {batchNames.size} locators, got {packedA.size} / {locsA.size}"
-  unless packedA == packedB && locsA == locsB do
-    throwError "packDeclChunks must be invariant under input order"
-  for p in packedA do
-    unless !p.revision.isEmpty && (Json.parse p.json).isOk do
-      throwError "packed chunk {p.chunkName} missing valid revision/JSON"
+  -- 9. Duplicate references and input order must not affect chunk boundaries or keys.
+  let .ok store := pack payloads 2 | throwError "could not pack bounded chunks"
+  let repeated := payloads.reverse ++ Array.replicate 11 (``Fixtures.sampleDef, defPayload)
+  let .ok again := pack repeated 2 | throwError "could not pack repeated declarations"
+  unless store == again && store.chunks.size == 3 && store.locators.size == payloads.size do
+    throwError "expected three identical chunks and six locators"
+  for c in store.chunks, i in [:store.chunks.size] do
+    checkChunkRoundTrip c.chunkName c.chunk
+    let revision := VersoBlueprint.contentRevisionHex c.json
+    unless c.chunk.records.size == 2 && c.revision == revision &&
+        c.chunkName == VersoBlueprint.declSnippetStore.chunkName i revision do
+      throwError "invalid declaration batch or filename {c.chunkName}"
+  let .ok singles := pack payloads 0 | throwError "could not pack with minimum capacity"
+  unless singles.chunks.size == payloads.size do
+    throwError "a zero limit must still make progress, one declaration per chunk"
+  checkTraversalRoundTrip store
 
   -- 10. Negative validation contracts (out-of-bounds root index, cyclic code table, mismatched chunk key)
   if (validateManualPayload { defPayload with snippet := { defSnip with signatureWide := 999999 } }).isOk then
@@ -292,28 +282,10 @@ private def declSnippetProducerTests : MetaM Unit := do
   if (validateManualChunk { chunk with records := #[("wrong.key", defSnip)] }).isOk then
     throwError "expected validateManualChunk to reject mismatched record key"
 
-  -- 11. Pure `mergeDeclPayloads` + `packDeclPayloads` equivalence & order-invariance
-  let .ok mergedChunk := Informal.DeclSnippet.mergeDeclPayloads singlePayloads
-    | throwError "mergeDeclPayloads failed"
-  checkChunkRoundTrip "merged-decl-chunk" mergedChunk
-  unless mergedChunk.records.size == batchNames.size &&
-      mergedChunk.exports.tokens.size < sumSingleTokens do
-    throwError "expected mergeDeclPayloads deduplication ({mergedChunk.exports.tokens.size} < {sumSingleTokens})"
-  let .ok (pPackedA, pLocsA) := Informal.DeclSnippet.packDeclPayloads singlePayloads (maxDeclsPerChunk := 2)
-    | throwError "packDeclPayloads A failed"
-  let .ok (pPackedB, pLocsB) := Informal.DeclSnippet.packDeclPayloads singlePayloads.reverse (maxDeclsPerChunk := 2)
-    | throwError "packDeclPayloads B failed"
-  unless pPackedA.size == 3 && pLocsA.size == batchNames.size &&
-      pPackedA == pPackedB && pLocsA == pLocsB do
-    throwError "packDeclPayloads must be deterministic and order-invariant"
-  for (a, b) in pPackedA.zip packedA do
-    unless a.chunk.records.size == b.chunk.records.size &&
-        a.chunk.records.map (·.1) == b.chunk.records.map (·.1) do
-      throwError "packDeclPayloads chunk {a.chunkName} record keys differed from packDeclChunks"
+  if (pack #[(``Fixtures.sampleDef, thmPayload)] 2).isOk then
+    throwError "the store accepted a payload for the wrong declaration"
 
-  checkTraversalRoundTrip singlePayloads
-
-  -- 12. `ExternalDeclSnippetState` deduplicates matching modules and detects conflicts
+  -- 11. `ExternalDeclSnippetState` deduplicates matching modules and detects conflicts
   let state0 : Informal.ExternalDeclSnippetState := {}
   let state1 := state0.insert { decl := ``Fixtures.sampleDef, moduleName := `ModA, payload := defPayload }
   let state2 := state1.insert { decl := ``Fixtures.sampleDef, moduleName := `ModB, payload := defPayload }
@@ -325,7 +297,7 @@ private def declSnippetProducerTests : MetaM Unit := do
   unless (conflicted.groups.getD ``Fixtures.sampleDef #[]).size == 2 do
     throwError "conflicting payloads across modules should create a second bucket"
 
-  -- 13. Undocumented structures (with parents/fields), classes, and inductives emit
+  -- 12. Undocumented structures (with parents/fields), classes, and inductives emit
   -- neither `Core.State.messages` warnings nor `verso.docstring.missing` code-quality
   -- entries, while preserving prior messages and prior lint entries and intact sections.
   let savedMessages ← Core.getMessageLog
