@@ -11,7 +11,6 @@ public import VersoRosetta
 public meta import VersoRosetta
 public meta import VersoBlueprint.Data
 public import VersoBlueprint.Data
-public import VersoBlueprint.Resolve
 public import VersoBlueprint.Rust
 public import Vir.Package.Name
 
@@ -22,7 +21,7 @@ namespace Informal.ForeignCode
 open Lean
 open Verso.Output.Html
 
-def informalForeignCodeDomain : Name := Resolve.informalForeignCodeDomainName
+def informalForeignCodeDomain : Name := Name.mkSimple "Informal.Block.informalForeignCode"
 
 /-- Serialized payload for a Blueprint foreign-language code panel. -/
 structure InlineCodeData where

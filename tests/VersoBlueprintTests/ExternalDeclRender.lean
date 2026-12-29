@@ -6,7 +6,8 @@ Author: Emilio J. Gallego Arias
 
 import VersoBlueprint.ExternalRefSnapshot
 import VersoBlueprint.Docstring.Compiled
-import VersoBlueprint.Informal.ExternalCode
+import VersoBlueprint.Informal.ExternalCode.Render
+import VersoBlueprint.Source.Data
 import VersoBlueprintTests.SorryImport.Provider
 
 namespace Verso.VersoBlueprintTests.ExternalDeclRender

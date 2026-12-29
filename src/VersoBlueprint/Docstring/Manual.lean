@@ -43,20 +43,9 @@ structure ExternalImage where
   alt : String
   deriving FromJson, ToJson
 
--- LaTeX cannot load these URLs as local files.
-inline_extension Inline.bpExternalImage (image : ExternalImage) where
+-- LaTeX cannot load these URLs as local files; HTML/TeX rendering lives in `Docstring.Render`.
+def Inline.bpExternalImage (image : ExternalImage) : Manual.Inline where
   data := toJson image
-  traverse := fun _ _ _ => pure none
-  toHtml := some <| fun _go _id data _contents => do
-    let some { url, alt } ← ExtensionDecode.decode? (α := ExternalImage) data
-        (fun error => s!"Malformed docstring image: {error}")
-      | pure .empty
-    pure (.element "img" #[("src", url), ("alt", alt)] .empty)
-  toTeX := some <| fun _go _id data _contents => do
-    let some image ← ExtensionDecode.decode? (α := ExternalImage) data
-        (fun error => s!"Malformed docstring image: {error}")
-      | pure .empty
-    pure (.text (if image.alt.trimAscii.isEmpty then "[image]" else image.alt))
 
 private def isPlainLocalImagePath (url : String) : Bool :=
   let compact := url.toList.filter (·.toNat > 0x20)

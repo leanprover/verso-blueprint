@@ -4,14 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.Commands.Bibliography
-import VersoBlueprint.Commands.Graph
-import VersoBlueprint.Commands.Summary
-import VersoBlueprint.Cite
-import VersoBlueprint.Graft
-import VersoBlueprint.Informal.ForeignCodeBlock
-import VersoBlueprint.PreviewManifest
-import VersoBlueprint.Informal.Uses
+import VersoBlueprint.Site
 import VersoBlueprint.Slides
 
 namespace Verso.VersoBlueprintTests.BlueprintAssets

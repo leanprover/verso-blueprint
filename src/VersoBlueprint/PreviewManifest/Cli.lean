@@ -8,7 +8,7 @@ module
 
 public import VersoManual
 public import VersoBlueprint.Rosetta.PackageTarget
-public import VersoBlueprint.Informal.ExternalMarkupRender
+public import VersoBlueprint.Informal.ExternalMarkupRender.Config
 
 public section
 

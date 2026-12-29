@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprint.RenderModel.Data
+public import VersoBlueprint.RenderModel.Install
 public meta import VersoBlueprint.RenderModel.Data
 public meta import VersoBlueprint.Commands.Graph.Data
 public meta import VersoBlueprint.Commands.Summary.Collect

@@ -9,6 +9,7 @@ module
 public import Verso.Output.Html
 public import VersoBlueprint.Html
 public import VersoBlueprint.Graft.Node
+public import VersoBlueprint.Informal.ExternalCode.Render
 public import VersoBlueprint.PreviewBody
 public import VersoBlueprint.PreviewManifest
 public import VersoBlueprint.PreviewManifest.BlockRender

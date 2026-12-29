@@ -54,8 +54,14 @@ class TestBlueprintHarnessUtils(unittest.TestCase):
         lakefile = (package_root / "lakefile.lean").read_text(encoding="utf-8")
         normalized = _normalized_whitespace(lakefile)
         self.assertIn(
+            'input_file widgetHostJs where path := "src/VersoBlueprint/blueprint-widget-host.mjs" text := true',
+            normalized,
+        )
+        self.assertIn(
             'input_dir embeddedBlueprintAssets where path := "src/VersoBlueprint" '
-            'text := true filter := .extension <| .mem #["css", "js", "mjs", "txt"]',
+            'text := true filter := .all #[ '
+            'PathPat.extension (.mem #["css", "js", "mjs", "txt"]), '
+            '.not (PathPat.fileName "blueprint-widget-host.mjs") ]',
             normalized,
         )
         self.assertIn(
@@ -70,13 +76,34 @@ class TestBlueprintHarnessUtils(unittest.TestCase):
             'input_file mathLintWorkerJs where path := "static-web/katex-lint.mjs" text := true',
             normalized,
         )
-        library = normalized.split("lean_lib VersoBlueprint where", 1)[1].split(
-            "@[default_target]", 1
-        )[0]
-        self.assertIn(
-            "needs := #[embeddedBlueprintAssets, blueprintMathJs, mathLintWorkerJs, lakeConfigReader]",
-            library,
+
+        lakefile_no_comments = "\n".join(
+            line.split("--", 1)[0] for line in lakefile.splitlines()
         )
+        normalized_no_comments = _normalized_whitespace(lakefile_no_comments)
+
+        def lib_section(name: str) -> str:
+            after = normalized_no_comments.split(f"lean_lib {name} where", 1)[1]
+            for marker in ("lean_lib ", "lean_exe ", "@["):
+                if marker in after:
+                    after = after.split(marker, 1)[0]
+            return after
+
+        authoring_lib = lib_section("VersoBlueprintAuthoring")
+        self.assertIn("needs := #[mathLintWorkerJs, lakeConfigReader]", authoring_lib)
+        self.assertNotIn("embeddedBlueprintAssets", authoring_lib)
+        self.assertNotIn("blueprintMathJs", authoring_lib)
+        self.assertNotIn("widgetHostJs", authoring_lib)
+
+        widget_lib = lib_section("VersoBlueprintWidget")
+        self.assertIn("needs := #[widgetHostJs]", widget_lib)
+        self.assertNotIn("embeddedBlueprintAssets", widget_lib)
+
+        facade_lib = lib_section("VersoBlueprint")
+        self.assertNotIn("needs :=", facade_lib)
+
+        site_lib = lib_section("VersoBlueprintSite")
+        self.assertIn("needs := #[embeddedBlueprintAssets, blueprintMathJs]", site_lib)
 
     def test_preview_showcase_needs_no_fixture_browser_assets(self) -> None:
         root = Path(__file__).resolve().parents[1] / "test_blueprints" / "preview_runtime_showcase"

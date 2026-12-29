@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprint
+import VersoBlueprint.SiteBuild
 import VersoBlueprint.PreviewBody
 
 open Lean Informal Informal.Widget Verso Verso.Genre.Manual

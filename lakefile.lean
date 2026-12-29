@@ -14,10 +14,17 @@ require «verso-rosetta» from git "https://github.com/ejgallego/rosetta"@"dd5ef
 package VersoBlueprint where
   leanOptions := #[⟨`experimental.module, true⟩]
 
+input_file widgetHostJs where
+  path := "src/VersoBlueprint/blueprint-widget-host.mjs"
+  text := true
+
 input_dir embeddedBlueprintAssets where
   path := "src/VersoBlueprint"
   text := true
-  filter := .extension <| .mem #["css", "js", "mjs", "txt"]
+  filter := .all #[
+    PathPat.extension (.mem #["css", "js", "mjs", "txt"]),
+    .not (PathPat.fileName "blueprint-widget-host.mjs")
+  ]
 
 -- Run this reader with the toolchain's Lake library loaded before Lean starts.
 input_file lakeConfigReader where
@@ -115,13 +122,216 @@ lean_exe «vir-client-example» where
   root := `VirClientExampleMain
   needs := #[externalMarkupExampleAssets, externalMarkupSelectionCases]
 
--- Blueprint core library.
+-- Default user chapter facade (`import VersoBlueprint` = Authoring + Widget).
+-- Declared before the split libraries so Lake's reverse-order lookup assigns
+-- every `VersoBlueprint.*` submodule to its owning library while `VersoBlueprint`
+-- stays a single-root plugin owning only `src/VersoBlueprint.lean`.
 @[default_target]
 lean_lib VersoBlueprint where
   srcDir := "src"
   roots := #[`VersoBlueprint]
+  globs := #[.one `VersoBlueprint]
   precompileModules := true
-  needs := #[embeddedBlueprintAssets, blueprintMathJs, mathLintWorkerJs, lakeConfigReader]
+
+-- Blueprint authoring and shared-data library (directives, attributes, AST
+-- constructors, expanders, Lean code blocks, macros, math linting, and
+-- read-only manifest/data models). Zero page CSS/JS `needs` and zero `Widget`
+-- or `Site` imports so site/asset edits never rebuild authoring, `vbp`, or
+-- user chapters. Single root + matching `libName` makes it a Lean plugin so
+-- Lake topologically orders it after upstream `Verso` plugins.
+@[default_target]
+lean_lib VersoBlueprintAuthoring where
+  srcDir := "src"
+  libName := "VersoBlueprint_VersoBlueprint_Authoring"
+  roots := #[`VersoBlueprint.Authoring]
+  globs := #[
+    .one `VersoBlueprint.Authoring,
+    .andSubmodules `VersoBlueprint.Attribute,
+    .one `VersoBlueprint.ChunkStore,
+    .one `VersoBlueprint.Cite,
+    .one `VersoBlueprint.Cite.Data,
+    .one `VersoBlueprint.Commands.Bibliography,
+    .one `VersoBlueprint.Commands.Common,
+    .one `VersoBlueprint.Commands.Graph,
+    .one `VersoBlueprint.Commands.Graph.Data,
+    .one `VersoBlueprint.Commands.SerializedExtension,
+    .one `VersoBlueprint.Commands.Summary,
+    .one `VersoBlueprint.Commands.Summary.Data,
+    .one `VersoBlueprint.ConceptMetadata,
+    .andSubmodules `VersoBlueprint.Contributions,
+    .one `VersoBlueprint.Data,
+    .andSubmodules `VersoBlueprint.DeclSnippet,
+    .one `VersoBlueprint.DeclarationRoles,
+    .andSubmodules `VersoBlueprint.DependencyAnalysis,
+    .one `VersoBlueprint.DirectiveArgParsing,
+    .one `VersoBlueprint.Docstring.Canonical,
+    .one `VersoBlueprint.Docstring.Compiled,
+    .one `VersoBlueprint.Docstring.Manual,
+    .one `VersoBlueprint.Docstring.References,
+    .one `VersoBlueprint.Environment,
+    .one `VersoBlueprint.ExternalDeclRender,
+    .one `VersoBlueprint.ExternalModuleSource,
+    .one `VersoBlueprint.ExternalRef.FoldLaws,
+    .one `VersoBlueprint.ExternalRef.Laws,
+    .andSubmodules `VersoBlueprint.ExternalRefSnapshot,
+    .one `VersoBlueprint.ForeignCode,
+    .one `VersoBlueprint.Git,
+    .one `VersoBlueprint.Graft,
+    .one `VersoBlueprint.Graft.Node,
+    .one `VersoBlueprint.Graph,
+    .one `VersoBlueprint.Html,
+    .one `VersoBlueprint.Informal.Author,
+    .one `VersoBlueprint.Informal.Block,
+    .one `VersoBlueprint.Informal.Block.Common,
+    .one `VersoBlueprint.Informal.Block.Config,
+    .one `VersoBlueprint.Informal.Block.Model,
+    .one `VersoBlueprint.Informal.Code,
+    .one `VersoBlueprint.Informal.Code.Data,
+    .one `VersoBlueprint.Informal.DirectiveText,
+    .one `VersoBlueprint.Informal.ExternalCode,
+    .one `VersoBlueprint.Informal.ExternalCode.Data,
+    .one `VersoBlueprint.Informal.ExternalMarkupRender.Config,
+    .one `VersoBlueprint.Informal.ExternalMarkupView,
+    .one `VersoBlueprint.Informal.ForeignCodeBlock,
+    .one `VersoBlueprint.Informal.Group,
+    .one `VersoBlueprint.Informal.GroupData,
+    .one `VersoBlueprint.Informal.LabelArg,
+    .one `VersoBlueprint.Informal.LeanCodePreviewKey,
+    .one `VersoBlueprint.Informal.MetadataView,
+    .one `VersoBlueprint.Informal.RealizationDisplay,
+    .andSubmodules `VersoBlueprint.Informal.RealizationDocuments,
+    .one `VersoBlueprint.Informal.Reference,
+    .one `VersoBlueprint.Informal.UseConfig,
+    .one `VersoBlueprint.Informal.Uses,
+    .one `VersoBlueprint.LabelNameParsing,
+    .one `VersoBlueprint.LakeLayout,
+    .one `VersoBlueprint.Lean,
+    .one `VersoBlueprint.LeanNameParsing,
+    .one `VersoBlueprint.Lib.ExtensionDecode,
+    .one `VersoBlueprint.Lib.PreviewKey,
+    .one `VersoBlueprint.Lib.PreviewMode,
+    .one `VersoBlueprint.Lib.PreviewSource.Env,
+    .one `VersoBlueprint.Lib.VersoCast,
+    .andSubmodules `VersoBlueprint.Macros,
+    .one `VersoBlueprint.Math,
+    .one `VersoBlueprint.Math.Data,
+    .one `VersoBlueprint.MathLint,
+    .one `VersoBlueprint.ModuleInclude,
+    .one `VersoBlueprint.Node.MembershipLaws,
+    .andSubmodules `VersoBlueprint.NodeAssembly,
+    .andSubmodules `VersoBlueprint.OutputTransaction,
+    .one `VersoBlueprint.PageBehavior,
+    .one `VersoBlueprint.PreviewCache,
+    .one `VersoBlueprint.PreviewManifest.Cli,
+    .one `VersoBlueprint.PreviewManifest.Data,
+    .one `VersoBlueprint.PreviewManifest.Index,
+    .one `VersoBlueprint.Process,
+    .one `VersoBlueprint.Profiling,
+    .one `VersoBlueprint.ProvedStatus,
+    .andSubmodules `VersoBlueprint.Realizations,
+    .one `VersoBlueprint.Relation,
+    .one `VersoBlueprint.RenderModel.Data,
+    .one `VersoBlueprint.Rosetta.PackageTarget,
+    .one `VersoBlueprint.RuntimeCache,
+    .one `VersoBlueprint.Rust,
+    .andSubmodules `VersoBlueprint.Slides.Node,
+    .one `VersoBlueprint.Slides.VersoBridge,
+    .one `VersoBlueprint.SorryAnalysis,
+    .one `VersoBlueprint.Source,
+    .one `VersoBlueprint.Source.Data,
+    .one `VersoBlueprint.Source.Metadata,
+    .one `VersoBlueprint.Source.Path,
+    .one `VersoBlueprint.Source.Resolution,
+    .one `VersoBlueprint.SourceData,
+    .one `VersoBlueprint.SourcePayload,
+    .one `VersoBlueprint.Stylesheet,
+    .one `VersoBlueprint.Translations,
+    .one `VersoBlueprint.Util.Merkle,
+    .one `VersoBlueprint.Util.NameMapLaws,
+    .one `VersoBlueprint.Util.QSortLaws,
+    .one `VersoBlueprint.Util.SHA256,
+    .andSubmodules `VersoBlueprint.Validation
+  ]
+  precompileModules := true
+  needs := #[mathLintWorkerJs, lakeConfigReader]
+
+-- Infoview widget library: depends only on `widgetHostJs`, not page assets.
+@[default_target]
+lean_lib VersoBlueprintWidget where
+  srcDir := "src"
+  libName := "VersoBlueprint_VersoBlueprint_Widget"
+  roots := #[`VersoBlueprint.Widget]
+  globs := #[.andSubmodules `VersoBlueprint.Widget]
+  precompileModules := true
+  needs := #[widgetHostJs]
+
+-- Site generation library: HTML/TeX extension descriptors, manifest/cache
+-- emission, browser runtime assets, and `#blueprint_build`. Imported only by
+-- custom `<Lib>/Site.lean` and the `#blueprint_build default` wrapper.
+@[default_target]
+lean_lib VersoBlueprintSite where
+  srcDir := "src"
+  libName := "VersoBlueprint_VersoBlueprint_Site"
+  roots := #[`VersoBlueprint.Site]
+  globs := #[
+    .andSubmodules `VersoBlueprint.Site,
+    .one `VersoBlueprint.SiteBuild,
+    .one `VersoBlueprint.PreviewManifest,
+    .one `VersoBlueprint.PreviewManifest.BlockRender,
+    .one `VersoBlueprint.PreviewManifest.ExternalMarkupRender,
+    .one `VersoBlueprint.PreviewManifest.RelatedPanel,
+    .one `VersoBlueprint.PreviewBody,
+    .one `VersoBlueprint.PreviewRender,
+    .one `VersoBlueprint.HtmlDocument,
+    .one `VersoBlueprint.RenderModel,
+    .one `VersoBlueprint.RenderModel.Install,
+    .one `VersoBlueprint.RenderingResolution,
+    .one `VersoBlueprint.TraversalIndex,
+    .one `VersoBlueprint.Resolve,
+    .one `VersoBlueprint.GraphApi,
+    .andSubmodules `VersoBlueprint.TeX,
+    .one `VersoBlueprint.Graft.Assets,
+    .one `VersoBlueprint.Graft.Render,
+    .one `VersoBlueprint.Graft.Extension,
+    .one `VersoBlueprint.Slides,
+    .one `VersoBlueprint.Slides.Assets,
+    .one `VersoBlueprint.Slides.Render,
+    .one `VersoBlueprint.Cite.Render,
+    .one `VersoBlueprint.Source.Render,
+    .one `VersoBlueprint.Math.Render,
+    .one `VersoBlueprint.Docstring.Render,
+    .one `VersoBlueprint.Commands.Bibliography.Render,
+    .one `VersoBlueprint.Commands.Graph.Render,
+    .one `VersoBlueprint.Commands.GraphvizBundle,
+    .one `VersoBlueprint.Commands.Summary.Collect,
+    .one `VersoBlueprint.Commands.Summary.Html,
+    .one `VersoBlueprint.Commands.Summary.Order,
+    .one `VersoBlueprint.Commands.Summary.Sections,
+    .one `VersoBlueprint.Informal.Block.Assets,
+    .one `VersoBlueprint.Informal.Block.RelatedPanel,
+    .one `VersoBlueprint.Informal.Block.Render,
+    .one `VersoBlueprint.Informal.Block.SiteRender,
+    .one `VersoBlueprint.Informal.Block.Splice,
+    .one `VersoBlueprint.Informal.Block.Store,
+    .one `VersoBlueprint.Informal.Block.Traversal,
+    .one `VersoBlueprint.Informal.CardLinks,
+    .one `VersoBlueprint.Informal.Code.Render,
+    .one `VersoBlueprint.Informal.CodeSummary,
+    .one `VersoBlueprint.Informal.ExternalCode.Render,
+    .one `VersoBlueprint.Informal.ExternalMarkupRender,
+    .one `VersoBlueprint.Informal.ForeignCodeBlock.Render,
+    .one `VersoBlueprint.Informal.Group.Render,
+    .one `VersoBlueprint.Informal.LeanCodeLink,
+    .one `VersoBlueprint.Informal.LeanCodePreview,
+    .one `VersoBlueprint.Informal.OpenWork,
+    .one `VersoBlueprint.Informal.Uses.Render,
+    .one `VersoBlueprint.Lib.HoverRender,
+    .one `VersoBlueprint.Lib.PreviewResources,
+    .one `VersoBlueprint.Lib.PreviewSource,
+    .one `VersoBlueprint.Rosetta
+  ]
+  precompileModules := true
+  needs := #[embeddedBlueprintAssets, blueprintMathJs]
 
 -- Lake resolves overlapping module roots in reverse declaration order. Keep
 -- this pure owner after the main library so VIR never imports its shared binary.
@@ -155,7 +365,7 @@ lean_lib VersoBlueprintRuntime where
 -- so Lake assigns them outside the precompiled core library.
 lean_lib VersoBlueprintLakeWorkspace where
   srcDir := "src"
-  roots := #[`VersoBlueprint.LakeWorkspace, `VersoBlueprint.VbpMain]
+  roots := #[`VersoBlueprint.LakeWorkspace, `VersoBlueprint.Vbp, `VersoBlueprint.VbpMain]
 
 -- Optional live Rosetta analysis runner; kept after `VersoBlueprint` so Lake
 -- assigns it outside the core library and neither core chapters nor offline replay import it.

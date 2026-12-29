@@ -280,6 +280,7 @@ def main() -> int:
             (post_fail / "PostRender").mkdir()
             (post_fail / "PostRender/Site.lean").write_text(
                 "import VersoBlueprint\n"
+                "import VersoBlueprint.Site\n"
                 "open Verso Genre Manual in\n"
                 "#docs (Manual) docV1 \"Doc V1\" :=\n"
                 ":::::::\n# Old Chapter\nOld body.\n:::::::\n"
@@ -494,6 +495,7 @@ def main() -> int:
             (cold_lock_project / "ColdLock/Site.lean").write_text(
                 """import ColdLockHelper
 import VersoBlueprint
+import VersoBlueprint.Site
 import VersoBlueprint.Slides
 open Verso VersoSlides
 
@@ -666,6 +668,7 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
                 (worker_proj / subdir).mkdir()
             (worker_proj / "LibA/Site.lean").write_text(
                 "import VersoBlueprint\n"
+                "import VersoBlueprint.Site\n"
                 "open Verso Genre Manual Informal\n"
                 "#docs (Manual) docA \"Lib A\" :=\n"
                 ":::::::\n"
@@ -683,6 +686,7 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
             )
             (worker_proj / "LibBadPolicy/Site.lean").write_text(
                 "import VersoBlueprint\n"
+                "import VersoBlueprint.Site\n"
                 "import VersoBlueprint.Realizations.Authoring\n"
                 "open Informal.Realizations\n"
                 "run_cmd Lean.Elab.Command.liftCoreM do\n"
@@ -802,6 +806,7 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
             (warn_proj / "LibWarn").mkdir()
             (warn_proj / "LibWarn/Site.lean").write_text(
                 "import VersoBlueprint\n"
+                "import VersoBlueprint.Site\n"
                 "open Verso Genre Manual Informal\n"
                 "#docs (Manual) docWarn \"Lib Warn\" :=\n"
                 ":::::::\n"
@@ -855,6 +860,7 @@ def ColdLock.site : Informal.SiteBuild := fun capture args => do
             (low_hb_proj / "LibLowBudget").mkdir()
             (low_hb_proj / "LibLowBudget/Site.lean").write_text(
                 "import VersoBlueprint\n"
+                "import VersoBlueprint.Site\n"
                 "set_option maxHeartbeats 200000\n"
                 "open Verso Genre Manual Informal\n"
                 "#docs (Manual) docLow \"Lib Low Budget\" :=\n"

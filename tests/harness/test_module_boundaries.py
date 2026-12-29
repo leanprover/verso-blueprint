@@ -212,9 +212,14 @@ class ModuleBoundaryTests(unittest.TestCase):
 
         forbidden = {
             "VersoBlueprint.PreviewManifest",
+            "VersoBlueprint.Site",
+            "VersoBlueprint.Site.BrowserAssets",
+            "VersoBlueprint.SiteBuild",
             "VersoBlueprintVir.Resources",
         }
         for root in (
+            "VersoBlueprint.Authoring",
+            "VersoBlueprint",
             "VersoBlueprint.VbpMain",
             "VersoBlueprint.Vbp",
             "VersoBlueprint.Widget",
@@ -225,7 +230,38 @@ class ModuleBoundaryTests(unittest.TestCase):
             self.assertEqual(
                 reached,
                 [],
-                f"{root} must use PreviewManifest.{{Data,Index}} instead of site renderer/assets: {reached}",
+                f"{root} must not transitively import site renderer/assets: {reached}",
+            )
+
+        self.assertNotIn(
+            "VersoBlueprint.Widget",
+            transitive_imports("VersoBlueprint.Authoring"),
+            "VersoBlueprint.Authoring must not pull in VersoBlueprint.Widget",
+        )
+        self.assertNotIn(
+            "VersoBlueprint.Widget",
+            transitive_imports("VersoBlueprint.Site"),
+            "VersoBlueprint.Site must not pull in VersoBlueprint.Widget",
+        )
+        self.assertNotIn(
+            "VersoBlueprint.Widget",
+            transitive_imports("VersoBlueprint.VbpMain"),
+            "VersoBlueprint.VbpMain must not pull in VersoBlueprint.Widget",
+        )
+        for root in (
+            "VersoBlueprint.Authoring",
+            "VersoBlueprint.Widget",
+            "VersoBlueprint",
+            "VersoBlueprint.Site",
+        ):
+            lake_imports = sorted(
+                mod for mod in transitive_imports(root)
+                if mod == "Lake" or mod.startswith("Lake.")
+            )
+            self.assertEqual(
+                lake_imports,
+                [],
+                f"{root} must not transitively import Lake.* (links libLake_shared): {lake_imports}",
             )
 
         declaration_roles_forbidden = {
@@ -280,6 +316,78 @@ class ModuleBoundaryTests(unittest.TestCase):
             "VersoBlueprintVir.Resources",
             graph.get("VersoBlueprint.PreviewManifest", []),
             "PreviewManifest.lean must not directly import VersoBlueprintVir.Resources",
+        )
+
+    def test_lakefile_partitions_verso_blueprint_modules_uniquely(self) -> None:
+        raw_lines = [line.split("--", 1)[0] for line in LAKEFILE.read_text(encoding="utf-8").splitlines()]
+        text = "\n".join(raw_lines)
+        libs: dict[str, tuple[list[str], list[tuple[str, str]]]] = {}
+        for match in re.finditer(
+            r"lean_lib\s+(\S+)\s+where\b(.*?)(?=\n(?:@\[|lean_lib|lean_exe|input_file|input_dir)|\Z)",
+            text,
+            re.DOTALL,
+        ):
+            name, body = match.group(1), match.group(2)
+            globs = re.findall(r"\.(one|submodules|andSubmodules)\s+`([A-Za-z0-9_.]+)", body)
+            roots_match = re.search(r"roots\s*:=\s*#\[(.*?)\]", body, re.DOTALL)
+            roots = re.findall(r"`([A-Za-z0-9_.]+)", roots_match.group(1)) if roots_match else []
+            libs[name] = (roots, globs)
+
+        for plugin_lib in (
+            "VersoBlueprint",
+            "VersoBlueprintAuthoring",
+            "VersoBlueprintWidget",
+            "VersoBlueprintSite",
+        ):
+            self.assertIn(plugin_lib, libs)
+            self.assertEqual(
+                len(libs[plugin_lib][0]),
+                1,
+                f"{plugin_lib} must declare a single root so Lake builds it as a Lean plugin",
+            )
+
+        def matches_glob(mod: str, kind: str, target: str) -> bool:
+            if kind == "one":
+                return mod == target
+            if kind == "submodules":
+                return mod.startswith(target + ".")
+            if kind == "andSubmodules":
+                return mod == target or mod.startswith(target + ".")
+            return False
+
+        checked_libs = (
+            "VersoBlueprint",
+            "VersoBlueprintAuthoring",
+            "VersoBlueprintWidget",
+            "VersoBlueprintSite",
+            "VersoBlueprintHtmlId",
+            "VersoBlueprintRuntime",
+            "VersoBlueprintLakeWorkspace",
+            "VersoBlueprintRosettaAnalysis",
+        )
+        all_mods = sorted(
+            ".".join(path.relative_to(SRC_ROOT).with_suffix("").parts)
+            for path in (SRC_ROOT / "VersoBlueprint").rglob("*.lean")
+        )
+        all_mods.append("VersoBlueprint")
+
+        issues: list[str] = []
+        for mod in sorted(all_mods):
+            owners = []
+            for lib in checked_libs:
+                roots, globs = libs[lib]
+                if globs:
+                    if any(matches_glob(mod, kind, target) for kind, target in globs):
+                        owners.append(lib)
+                else:
+                    if any(mod == root or mod.startswith(root + ".") for root in roots):
+                        owners.append(lib)
+            if len(owners) != 1:
+                issues.append(f"{mod}: {owners}")
+        self.assertEqual(
+            issues,
+            [],
+            f"Every VersoBlueprint module must have a unique Lake library owner: {issues}",
         )
 
 

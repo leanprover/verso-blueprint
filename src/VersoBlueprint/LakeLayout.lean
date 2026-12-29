@@ -6,7 +6,7 @@ Author: Emilio J. Gallego Arias
 
 module
 
-public import Lake.Config.InstallPath
+public import Lean
 public import VersoBlueprint.Source.Path
 
 public section
@@ -17,23 +17,58 @@ namespace VersoBlueprint.LakeWorkspace
 
 open Lean System Informal SourcePath
 
-/-- Resolve Lake relative to the Lean installation selected for the project. -/
-def findLakeInstallForLean
-    (leanInstall : Lake.LeanInstall) : BaseIO (Option Lake.LakeInstall) := do
-  if let some home ← IO.getEnv "LAKE_HOME" then
-    let home := System.FilePath.mk home
-    if home == leanInstall.sysroot then
-      return some <| Lake.LakeInstall.ofLean leanInstall
+private def sharedLibExt : String :=
+  if System.Platform.isWindows then "dll"
+  else if System.Platform.isOSX then "dylib"
+  else "so"
+
+private def leanExe (sysroot : FilePath) : FilePath :=
+  sysroot / "bin" / "lean" |>.addExtension FilePath.exeExtension
+
+private def findLeanSysroot? : BaseIO (Option FilePath) := do
+  if let some sysroot ← IO.getEnv "LEAN_SYSROOT" then
+    return some (FilePath.mk sysroot)
+  let lean ← do
+    if let some lean ← IO.getEnv "LEAN" then
+      if lean.trimAscii.isEmpty then
+        return none
+      else
+        pure lean
     else
-      return some { home }
-  let colocatedLake := leanInstall.binDir / Lake.lakeExe
-  if ← colocatedLake.pathExists then
-    return some <| Lake.LakeInstall.ofLean leanInstall
-  Lake.findLakeInstall?
+      pure "lean"
+  let act : IO (Option FilePath) := do
+    let out ← IO.Process.output {
+      cmd := lean
+      args := #["--print-prefix"]
+    }
+    if out.exitCode == 0 then
+      pure <| some <| FilePath.mk <| out.stdout.trimAscii.copy
+    else
+      pure none
+  act.catchExceptions fun _ => pure none
+
+private def findLakeSharedLibForSysroot? (sysroot : FilePath) : IO (Option FilePath) := do
+  let colocatedSharedLib :=
+    if System.Platform.isWindows then
+      sysroot / "bin" / "libLake_shared.dll"
+    else
+      sysroot / "lib" / "lean" / s!"libLake_shared.{sharedLibExt}"
+  if let some home ← IO.getEnv "LAKE_HOME" then
+    let home := FilePath.mk home
+    if home == sysroot then
+      return some colocatedSharedLib
+    else
+      return some (home / ".lake" / "build" / "lib" / "lean" / s!"libLake.{sharedLibExt}")
+  let lakeExe := FilePath.addExtension "lake" FilePath.exeExtension
+  if ← (sysroot / "bin" / lakeExe).pathExists then
+    return some colocatedSharedLib
+  if ← colocatedSharedLib.pathExists then
+    return some colocatedSharedLib
+  return none
 
 def activeToolchain? : IO (Option (System.FilePath × System.FilePath)) := RuntimeCache.cachedToolchain? do
-  let some lean ← Lake.findLeanInstall? | return none
-  return some (← canonical lean.sysroot, ← canonical lean.leanLibDir)
+  let some sysroot ← findLeanSysroot? | return none
+  return some (← canonical sysroot, ← canonical (sysroot / "lib" / "lean"))
 
 private def activeToolchainRootForLibDir? (libDir : System.FilePath) : IO (Option System.FilePath) := do
   let some (sysrootCanon, leanLibCanon) ← activeToolchain? | return none
@@ -66,15 +101,15 @@ Read all uncached workspaces in one invocation, independently of the caller's
 Lean search path. Keep diagnostics separate from the result. -/
 private def readLayouts (roots : Array FilePath) :
     IO (Array (Array (FilePath × FilePath))) := do
-  let some lean ← Lake.findLeanInstall? | throw <| IO.userError "Lean installation unavailable"
-  let some lake ← findLakeInstallForLean lean | throw <| IO.userError "Lake installation unavailable"
+  let some sysroot ← findLeanSysroot? | throw <| IO.userError "Lean installation unavailable"
+  let some lakeSharedLib ← findLakeSharedLibForSysroot? sysroot | throw <| IO.userError "Lake installation unavailable"
   IO.FS.withTempDir fun dir => do
     let reader := dir / "ReadConfig.lean"
     let output := dir / "layouts.json"
     IO.FS.writeFile reader (include_str "LakeWorkspace/ReadConfig.lean")
     let result ← IO.Process.output {
-      cmd := lean.lean.toString
-      args := #[s!"--load-dynlib={lake.sharedLib}", "--run", reader.toString, output.toString] ++
+      cmd := (leanExe sysroot).toString
+      args := #[s!"--load-dynlib={lakeSharedLib}", "--run", reader.toString, output.toString] ++
         roots.map (·.toString)
     }
     unless result.exitCode == 0 do throw <| IO.userError result.stderr

@@ -26,12 +26,13 @@ public meta import VersoBlueprint.Source.Resolution
 public meta import VersoBlueprint.Environment
 public meta import VersoBlueprint.Graph
 public meta import VersoBlueprint.Informal.ExternalCode.Data
+public meta import VersoBlueprint.RenderModel.Data
 public meta import VersoBlueprint.Informal.ExternalMarkupView
 public meta import VersoBlueprint.PreviewManifest.Index
 public meta import VersoBlueprint.Realizations.Assessment
 public meta import VersoBlueprintRuntime.Widget
 public meta import VersoBlueprintRuntime.Statement
-public meta import VersoBlueprint.Lib.PreviewSource
+public meta import VersoBlueprint.Lib.PreviewSource.Env
 public meta import VersoBlueprint.Macros.Data
 public meta import VersoBlueprint.Widget.Codec
 public meta import VersoBlueprintVir.Widget.Resources
@@ -627,7 +628,7 @@ def localStatements (env : Lean.Environment) (mod : Name)
   for label in labels do
     if let some node := state.inventory.get? label then
       inventory := inventory.insert label node
-  let nodes := TraversalIndex.Nodes.capture { state with inventory } snapshot?
+  let nodes := RenderNode.capture { state with inventory } snapshot?
   let mut result : NameMap LocalStatement := {}
   for node in nodes do
     let selection? := match snapshot? with
@@ -899,7 +900,7 @@ def documentView (env : Lean.Environment) (uri : Lsp.DocumentUri) (page : Manual
   for placement in placements do
     let label := placement.occurrence.label
     if let some node := state.inventory.get? label then inventory := inventory.insert label node
-  let nodes := TraversalIndex.Nodes.capture { state with inventory } snapshot?
+  let nodes := RenderNode.capture { state with inventory } snapshot?
   let lookup := nodes.foldl (init := ({} : NameMap RenderNode)) fun acc node => acc.insert node.label node
   let mut headings : Array DocumentHeading := #[]
   let mut targets : Array (Option Target) := #[]

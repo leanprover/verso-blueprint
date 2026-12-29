@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprint
+import VersoBlueprint.Site
 import VersoBlueprint.Rosetta.Analysis
 import VersoRosetta
 

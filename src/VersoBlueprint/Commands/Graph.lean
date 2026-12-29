@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprint.Commands.Graph.Data
+public import VersoBlueprint.Commands.SerializedExtension
 public meta import Lean
 public meta import Verso
 public meta import VersoManual
@@ -15,7 +16,7 @@ public meta import VersoBlueprint.Commands.SerializedExtension
 public meta import VersoBlueprint.Commands.Graph.Data
 public meta import VersoBlueprint.Environment
 public meta import VersoBlueprint.Graph
-public meta import VersoBlueprint.Lib.HoverRender
+public meta import VersoBlueprint.Lib.PreviewMode
 
 public meta section
 

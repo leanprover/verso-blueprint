@@ -402,12 +402,6 @@ private def summaryStructureSection (data : Summary) (rows : SummaryRows) : Outp
             "bp_summary_subsection bp_summary_subsection_warn"}
       }
 
-/-- A summary occurrence selects either project data or an explicitly supplied model. -/
-structure SummaryBlockData where
-  summary : Option Summary := none
-  showDebugDiagnostics : Bool := summary.any (·.showDebugDiagnostics)
-deriving FromJson, ToJson
-
 def SummaryBlockData.resolve (data : SummaryBlockData) (state : TraverseState) : Except String Summary := do
   let summary ← match data.summary with
     | some summary => pure summary
@@ -469,8 +463,8 @@ private def summaryBlockToHtml
     }
 
 open Verso Doc Elab Genre Manual in
-block_extension Block.summary (summary : SummaryBlockData) where
-  data := toJson summary
+@[block_extension Block.summary]
+public def Block.summary.descr : BlockDescr where
   usePackages := Informal.TeX.standardMathUsePackages
   traverse _id _data _contents := do
     return none

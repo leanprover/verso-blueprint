@@ -66,6 +66,4 @@ def texPreludeTableJs (prelude : String) : String :=
     (Json.compress payload).replace "<" "\\u003c" ++
     ");"
 
-def blueprintMathJs : String := include_str "../../../static-web/math.js"
-
 end Informal.Macros

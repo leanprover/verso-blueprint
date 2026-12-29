@@ -8,6 +8,7 @@ module
 
 public import Lean
 public import VersoManual
+public import VersoBlueprint.ForeignCode
 public import VersoBlueprint.PreviewCache
 
 public section
@@ -27,7 +28,7 @@ open Lean
 
 def informalDomainName : Name := Name.mkSimple "Informal.Block.informal"
 def informalCodeDomainName : Name := Name.mkSimple "Informal.Block.informalCode"
-def informalForeignCodeDomainName : Name := Name.mkSimple "Informal.Block.informalForeignCode"
+def informalForeignCodeDomainName : Name := Informal.ForeignCode.informalForeignCodeDomain
 /-- Traversal domain for declared source documents. -/
 def sourceDocumentDomainName : Name := Name.mkSimple "Informal.Source.document"
 /--

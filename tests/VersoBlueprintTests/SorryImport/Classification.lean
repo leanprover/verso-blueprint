@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoBlueprint
+import VersoBlueprint.Informal.ExternalCode.Render
 import VersoBlueprintTests.SorryImport.Consumer
 
 open Lean Informal Informal.Data

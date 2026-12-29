@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import Lean
+public import VersoManual
 public import VersoBlueprint.Data
 public import VersoBlueprint.ProvedStatus
 public import VersoBlueprint.Realizations.Progress
@@ -188,5 +189,19 @@ structure Summary where
   ownerRollups : List OwnerRollupItem := []
   tagRollups : List TagRollupItem := []
 deriving Inhabited, FromJson, ToJson
+
+register_option verso.blueprint.summary.debugDiagnostics : Bool := {
+  defValue := false
+  descr := "Show internal Blueprint summary diagnostic details (duplicate-label diagnostics, missing declaration targets, render failures, and incomplete declaration breakdowns)"
+}
+
+/-- A summary occurrence selects either project data or an explicitly supplied model. -/
+structure SummaryBlockData where
+  summary : Option Summary := none
+  showDebugDiagnostics : Bool := summary.any (·.showDebugDiagnostics)
+deriving FromJson, ToJson
+
+def Block.summary (summary : SummaryBlockData) : Verso.Genre.Manual.Block where
+  data := toJson summary
 
 end Informal.Commands

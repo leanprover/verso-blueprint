@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprintTests.BlueprintImportedContributions.CoherenceEqualB
 import VersoBlueprintTests.BlueprintImportedContributions.CoherenceEqualA
 import VersoBlueprint
+import VersoBlueprint.Site
 
 open Lean Informal Verso.Genre
 

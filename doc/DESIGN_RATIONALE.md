@@ -106,9 +106,9 @@ Command modules are split by concern:
 
 Informal-block support is split across focused submodules under `Informal/Block/`:
 
-- `Informal/Block.lean` and `Informal/Block/{Config,Model,Traversal,Splice,Render}.lean`:
-  statement/proof directive parsing, model options, traversal, splicing, and
-  HTML rendering
+- `Informal/Block.lean` and `Informal/Block/{Config,Model,Traversal,Splice,Render,SiteRender}.lean`:
+  statement/proof directive parsing, model options, traversal, splicing,
+  HTML rendering, and the site `@[block_extension]` descriptor
 - `Informal/Block/{Assets,Common,Store,RelatedPanel}.lean`:
   block CSS, shared block/code types, stored-block lookup/numbering, and
   relation-panel emission
@@ -127,6 +127,34 @@ Shared and feature-specific browser assets are written as ESM source modules
 (regular Manual pages receive `blueprint-page-runtime.mjs` + support modules;
 slide decks add `blueprint-slide-runtime.mjs`; per-command CSS overlays stay
 beside their commands in `Commands/{graph,summary,bibliography}.css`).
+
+### Lake Library Split
+
+The package splits authoring, Infoview widgets, site generation, and the `vbp`
+CLI into separate Lake libraries with disjoint asset `needs` and single-root
+plugin targets:
+
+- `VersoBlueprintAuthoring` (`VersoBlueprint.Authoring`): directives,
+  attributes, AST constructors, expanders, Lean code blocks, macros, math
+  linting, and read-only manifest/data models (`needs := #[mathLintWorkerJs,
+  lakeConfigReader]`; zero page CSS/JS `needs` and zero `Widget`, `Site`, or
+  `Lake.*` imports)
+- `VersoBlueprintWidget` (`VersoBlueprint.Widget`): Infoview widget host
+  (`needs := #[widgetHostJs]`; zero page asset or `Site` imports)
+- `VersoBlueprint` (`VersoBlueprint`): default chapter facade re-exporting
+  `VersoBlueprint.Authoring` and `VersoBlueprint.Widget` with zero extra `needs`
+- `VersoBlueprintSite` (`VersoBlueprint.Site`): all Manual `@[block_extension]`
+  and `@[inline_extension]` descriptors, site traversal, manifest/cache
+  emission, browser runtime assets (`Site/BrowserAssets.lean`), and
+  `#blueprint_build` (`needs := #[embeddedBlueprintAssets, blueprintMathJs]`)
+- `VersoBlueprintLakeWorkspace` (`LakeWorkspace`, `Vbp`, `VbpMain`): `vbp` CLI
+  depending on `VersoBlueprintAuthoring` and `Lake` without pulling in `Widget`
+  or `Site`
+
+Because page assets and HTML/TeX descriptors live strictly in
+`VersoBlueprintSite`, editing browser JS/CSS assets or site renderers does not
+rebuild `VersoBlueprintAuthoring`, `VersoBlueprintWidget`, `VersoBlueprint`,
+`vbp`, or user Blueprint chapters.
 
 Browser asset composition is intentionally separate from physical emission.
 `Informal.Commands.BlueprintAssetBundle` in `Commands/Common.lean` records the
@@ -1203,8 +1231,9 @@ panels, graph panels, and other Blueprint surfaces.
 
 That runtime boundary is now explicit:
 
-- `PreviewManifest.lean` owns regular Manual runtime emission and writes the
-  generated ESM entrypoint plus shared support modules.
+- `Site/BrowserAssets.lean` owns regular Manual browser runtime emission and
+  writes the generated ESM entrypoint plus shared support modules and the
+  compiled VIR page resource pack.
 - `Commands/Common.lean` owns CSS tokens, preview-panel CSS, and lightweight
   `BlueprintAssetBundle` composition only; it does not assemble browser runtime
   JavaScript.

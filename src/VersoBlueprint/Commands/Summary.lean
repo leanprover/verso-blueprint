@@ -6,15 +6,16 @@ Author: Emilio J. Gallego Arias
 
 module
 
-public import VersoBlueprint.Commands.Summary.Sections
+public import VersoBlueprint.Commands.Summary.Data
+public import VersoBlueprint.Commands.SerializedExtension
 public meta import Lean
 public meta import Lean.Elab.Command
 public meta import Verso
 public meta import VersoManual
 public meta import VersoBlueprint.Commands.Common
 public meta import VersoBlueprint.Commands.SerializedExtension
-public meta import VersoBlueprint.Commands.Summary.Collect
-public meta import VersoBlueprint.Commands.Summary.Sections
+public meta import VersoBlueprint.Commands.Summary.Data
+public meta import VersoBlueprint.Environment
 
 public meta section
 

@@ -8,8 +8,8 @@ module
 
 public import Lean
 import VersoBlueprint.Commands.GraphvizBundle
-public import VersoBlueprintVir.ExternalMarkup
-public import VersoBlueprintVir.Resources
+import VersoBlueprintVir.ExternalMarkup
+import VersoBlueprintVir.Resources
 
 public section
 

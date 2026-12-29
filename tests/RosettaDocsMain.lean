@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 import RosettaProverProfiles
 import RosettaDocs.Blueprint
 import VersoBlueprint
+import VersoBlueprint.Site
 
 open Lean Verso Verso.Doc Verso.Genre.Manual Rosetta Informal.RosettaReplay
 

@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoBlueprint
+import VersoBlueprint.Site
 import VersoBlueprint.Realizations.Authoring
 import VersoManual
 import VersoBlueprintTests.TestBlueprintRegistry

@@ -10,7 +10,7 @@ public import Std.Data.HashMap
 public import VersoSlides
 public import VersoManual
 public import VersoBlueprint.Commands.Common
-public import VersoBlueprint.Commands.Graph
+public import VersoBlueprint.Commands.Graph.Render
 public import VersoBlueprint.Graft.Assets
 public import VersoBlueprint.Html
 public import VersoBlueprint.Informal.Block.Assets
