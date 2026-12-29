@@ -583,10 +583,103 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     let readFixture (manifest : File) : IO File := do
       readStored (← IO.ofExcept manifest.encode)
     let encoded ← IO.ofExcept capturedManifest.encode
-    let loaded ← readStored encoded
-    unless (loaded.index.nodesByLabel.get? `custom_assessed).any (fun row =>
+    let loadedIndex ← do
+      IO.FS.writeFile path encoded.compress
+      readIndex path
+    let loaded := loadedIndex.file
+    unless (loadedIndex.nodesByLabel.get? `custom_assessed).any (fun row =>
         (loaded.realizationIndex.node row.label).realizations.any (·.key == realization)) do
       throw <| IO.userError "Round-tripped manifest lost the node's captured realization"
+    -- Native/JS key parity (`String.trim()` / `Informal.BrowserString.trim`):
+    -- reject duplicate, ASCII/Unicode blank, and ASCII/Unicode trimmed-collision keys
+    -- in both the manifest and the HTML cache, support Unicode-trimmed lookup, and
+    -- preserve repeated valid references to the same target.
+    let nbsp : String := String.singleton (Char.ofNat 0x00A0)
+    let bom : String := String.singleton (Char.ofNat 0xFEFF)
+    let ideographicSpace : String := String.singleton (Char.ofNat 0x3000)
+    let citeEntry : Entry := {
+      key := "citation:a"
+      targetKind := .citation
+      facet := .statement
+      label := `a
+      title := "first"
+    }
+    expectManifestError "Blueprint manifest contains duplicate key citation:a" do
+      discard <| readFixture { previews := #[citeEntry, { citeEntry with title := "second" }] }
+    expectManifestError "Blueprint manifest contains duplicate key citation:a" do
+      discard <| readFixture { previews := #[citeEntry, { citeEntry with key := " citation:a ", title := "second" }] }
+    expectManifestError "Blueprint manifest contains duplicate key citation:a" do
+      discard <| readFixture { previews := #[citeEntry, { citeEntry with key := s!"{bom}citation:a", title := "second" }] }
+    expectManifestError "Blueprint manifest contains duplicate key citation:a" do
+      discard <| readFixture { previews := #[citeEntry, { citeEntry with key := s!"{nbsp}citation:a{nbsp}", title := "second" }] }
+    expectManifestError "is missing key" do
+      discard <| readFixture { previews := #[{ citeEntry with key := "   " }] }
+    expectManifestError "is missing key" do
+      discard <| readFixture { previews := #[{ citeEntry with key := nbsp }] }
+    expectManifestError "is missing key" do
+      discard <| readFixture { previews := #[{ citeEntry with key := s!"{bom}{nbsp}{ideographicSpace}" }] }
+    let paddedCite : Entry := { citeEntry with key := s!"{bom}citation:padded{nbsp}", title := "padded" }
+    let paddedManifestIdx ← do
+      IO.FS.writeFile path (← IO.ofExcept ({ previews := #[paddedCite] } : File).encode).compress
+      readIndex path
+    unless (paddedManifestIdx.findEntry? "citation:padded").map (·.title) == some "padded" &&
+        (paddedManifestIdx.findEntry? s!"{nbsp}citation:padded{bom}").map (·.title) == some "padded" &&
+        (paddedManifestIdx.file.index.findEntry? s!"{bom}citation:padded{nbsp}").map (·.title) == some "padded" do
+      throw <| IO.userError "Manifest index did not normalize Unicode whitespace in key lookup"
+    let codeEntry : Entry := {
+      key := "lean-code:shared"
+      targetKind := .leanDecl
+      facet := .statement
+      label := `shared
+      title := "shared"
+    }
+    let repeatedRefA : Entry := {
+      citeEntry with
+      key := "citation:ref-a"
+      leanCodePreviewKeys := #["lean-code:shared", s!"{bom}lean-code:shared{nbsp}"]
+    }
+    let repeatedRefB : Entry := {
+      citeEntry with
+      key := "citation:ref-b"
+      leanCodePreviewKeys := #["lean-code:shared"]
+    }
+    let repeatedIdx ← do
+      IO.FS.writeFile path (← IO.ofExcept ({ previews := #[codeEntry, repeatedRefA, repeatedRefB] } : File).encode).compress
+      readIndex path
+    unless (repeatedIdx.codeEntries repeatedRefA).size == 2 &&
+        (repeatedIdx.codeEntries repeatedRefB).size == 1 do
+      throw <| IO.userError "Manifest index did not preserve repeated valid references"
+    let cachePath := dir / "test-html-cache.json"
+    let readCacheFixture (cache : HtmlCache.File) : IO HtmlCache.Index := do
+      IO.FS.writeFile cachePath (toJson cache).compress
+      HtmlCache.readIndex cachePath
+    let validCacheEntry : HtmlCache.Entry := { key := "citation:a", html := "<p>ok</p>" }
+    let cacheIdx ← readCacheFixture { entries := #[validCacheEntry] }
+    unless cacheIdx.findHtml? "citation:a" == some "<p>ok</p>" &&
+        cacheIdx.findHtml? s!"{bom}citation:a{nbsp}" == some "<p>ok</p>" do
+      throw <| IO.userError "Validated HTML cache index failed valid/Unicode-trimmed lookup"
+    let paddedCacheIdx ← readCacheFixture { entries := #[{ key := s!"{nbsp}citation:padded{bom}", html := "<p>padded</p>" }] }
+    unless paddedCacheIdx.findHtml? "citation:padded" == some "<p>padded</p>" &&
+        paddedCacheIdx.file.findHtml? s!"{bom}citation:padded{nbsp}" == some "<p>padded</p>" do
+      throw <| IO.userError "HTML cache index did not normalize Unicode whitespace in key lookup"
+    expectManifestError "Blueprint HTML cache contains duplicate key citation:a" do
+      discard <| readCacheFixture { entries := #[validCacheEntry, { validCacheEntry with html := "<p>dup</p>" }] }
+    expectManifestError "Blueprint HTML cache contains duplicate key citation:a" do
+      discard <| readCacheFixture { entries := #[validCacheEntry, { validCacheEntry with key := " citation:a " }] }
+    expectManifestError "Blueprint HTML cache contains duplicate key citation:a" do
+      discard <| readCacheFixture { entries := #[validCacheEntry, { validCacheEntry with key := s!"{bom}citation:a" }] }
+    expectManifestError "Blueprint HTML cache contains duplicate key citation:a" do
+      discard <| readCacheFixture { entries := #[validCacheEntry, { validCacheEntry with key := s!"{nbsp}citation:a{nbsp}" }] }
+    expectManifestError "is missing key" do
+      discard <| readCacheFixture { entries := #[{ validCacheEntry with key := "  " }] }
+    expectManifestError "is missing key" do
+      discard <| readCacheFixture { entries := #[{ validCacheEntry with key := nbsp }] }
+    expectManifestError "is missing key" do
+      discard <| readCacheFixture { entries := #[{ validCacheEntry with key := s!"{bom}{nbsp}{ideographicSpace}" }] }
+    expectManifestError "has empty html" do
+      discard <| readCacheFixture { entries := #[{ validCacheEntry with html := "   " }] }
+    expectManifestError "has empty html" do
+      discard <| readCacheFixture { entries := #[{ validCacheEntry with html := s!"{nbsp}{bom}" }] }
     -- Edit the persisted rows after encoding so the writer cannot reject them first.
     let storedFrontier ← IO.ofExcept (encoded.getObjVal? "frontier")
     let rows ← IO.ofExcept (storedFrontier.getObjValAs? (Array Json) "requirements")

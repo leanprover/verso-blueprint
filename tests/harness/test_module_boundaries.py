@@ -20,6 +20,7 @@ ALLOWED_EXTERNAL_IMPORT_ALL = {
         "VersoBlueprint.ConceptMetadata",
         "VersoBlueprint.Informal.Block.Model",
         "VersoBlueprint.Informal.RealizationDocuments",
+        "VersoBlueprint.PreviewManifest.Data",
         "VersoBlueprint.Realizations",
         "VersoBlueprint.Realizations.Records",
         "VersoBlueprint.Source.Data",
@@ -187,6 +188,39 @@ class ModuleBoundaryTests(unittest.TestCase):
             [],
             f"`elabProjection` may only be referenced by Assessment: {violations}",
         )
+
+    def test_vbp_and_widget_do_not_import_site_preview_manifest(self) -> None:
+        import_re = re.compile(
+            r"^\s*(?:public\s+|private\s+)?(?:meta\s+)?import(?:\s+all)?\s+([A-Za-z0-9_.]+)",
+            re.MULTILINE,
+        )
+        graph: dict[str, list[str]] = {}
+        for path in SRC_ROOT.rglob("*.lean"):
+            mod = ".".join(path.relative_to(SRC_ROOT).with_suffix("").parts)
+            graph[mod] = import_re.findall(path.read_text(encoding="utf-8"))
+
+        def transitive_imports(root: str) -> set[str]:
+            seen: set[str] = set()
+            stack = [root]
+            while stack:
+                mod = stack.pop()
+                if mod in seen:
+                    continue
+                seen.add(mod)
+                stack.extend(graph.get(mod, ()))
+            return seen
+
+        forbidden = {
+            "VersoBlueprint.PreviewManifest",
+            "VersoBlueprintVir.Resources",
+        }
+        for root in ("VersoBlueprint.VbpMain", "VersoBlueprint.Vbp", "VersoBlueprint.Widget"):
+            reached = sorted(forbidden & transitive_imports(root))
+            self.assertEqual(
+                reached,
+                [],
+                f"{root} must use PreviewManifest.{{Data,Index}} instead of site renderer/assets: {reached}",
+            )
 
 
 if __name__ == "__main__":

@@ -49,26 +49,34 @@ public structure RenderContext where
 
 namespace RenderContext
 
+public def ofPreviewIndices?
+    (manifestIndex? : Option Informal.PreviewManifest.Index)
+    (htmlCacheIndex : Informal.PreviewManifest.HtmlCache.Index := {})
+    (typedBodies : Std.HashMap String (Array Informal.PreviewSource.ManualBlock) := {})
+    (logError : String → IO Unit := fun _ => pure ()) : RenderContext :=
+  {
+    manifestIndex?
+    htmlCacheIndex
+    typedBodies
+    hasTexPrelude := manifestIndex?.any (fun idx => !idx.file.texPrelude.trimAscii.isEmpty)
+    logError
+  }
+
 public def ofPreviewData?
     (manifest? : Option Informal.PreviewManifest.File)
     (htmlCache? : Option Informal.PreviewManifest.HtmlCache.File := none)
     (typedBodies : Std.HashMap String (Array Informal.PreviewSource.ManualBlock) := {})
     (logError : String → IO Unit := fun _ => pure ()) : RenderContext :=
-  let htmlCache := htmlCache?.getD {}
-  {
-    manifestIndex? := manifest?.map (·.index)
-    htmlCacheIndex := htmlCache.index
-    typedBodies
-    hasTexPrelude := manifest?.any (!·.texPrelude.trimAscii.isEmpty)
-    logError
-  }
+  ofPreviewIndices? (manifest?.map (·.index)) ((htmlCache?.getD {}).index) typedBodies logError
 
 open Informal.PreviewManifest
 
-private def loadTyped (manifest : File) (cache : HtmlCache.File)
+private def loadTypedIndices (manifestIndex : Index) (cacheIndex : HtmlCache.Index)
     (loadBody : String → IO String)
     (loadSnippet : VersoBlueprint.ChunkLocator → IO DeclSnippet.EmittedDeclChunk)
     (logError : String → IO Unit) : IO RenderContext := do
+  let manifest := manifestIndex.file
+  let cache := cacheIndex.file
   let mut bodies := #[]
   let mut locators : Lean.NameMap VersoBlueprint.ChunkLocator := {}
   let mut chunks := #[]
@@ -86,12 +94,19 @@ private def loadTyped (manifest : File) (cache : HtmlCache.File)
   let typedBodies ← PreviewBody.loadBodies bodies loadBody
   let snippets := DeclSnippet.Lookup.ofChunks locators.find? chunks
   let hovers ← IO.mkRef cache.hoverState
-  return { ofPreviewData? manifest cache typedBodies logError with snippets, hovers? := some hovers }
+  return { ofPreviewIndices? (some manifestIndex) cacheIndex typedBodies logError with snippets, hovers? := some hovers }
+
+private def loadTyped (manifest : File) (cache : HtmlCache.File)
+    (loadBody : String → IO String)
+    (loadSnippet : VersoBlueprint.ChunkLocator → IO DeclSnippet.EmittedDeclChunk)
+    (logError : String → IO Unit) : IO RenderContext :=
+  loadTypedIndices manifest.index cache.index loadBody loadSnippet logError
 
 /-- Read the stores next to the selected manifest, including custom Slides paths. -/
-public def ofSite (dataDir : System.FilePath) (manifest : File) (cache : HtmlCache.File)
+private def ofSiteIndices (dataDir : System.FilePath) (manifestIndex : Index)
+    (cacheIndex : HtmlCache.Index)
     (logError : String → IO Unit := fun _ => pure ()) : IO RenderContext :=
-  loadTyped manifest cache
+  loadTypedIndices manifestIndex cacheIndex
     (VersoBlueprint.previewBodyStore.readFile dataDir)
     (fun loc => do
       let bytes ← VersoBlueprint.declSnippetStore.readFile dataDir loc.chunkName
@@ -100,11 +115,15 @@ public def ofSite (dataDir : System.FilePath) (manifest : File) (cache : HtmlCac
       IO.ofExcept <| VersoBlueprint.DeclSnippet.validateManualChunk chunk
       return { chunkName := loc.chunkName, revision := loc.revision, chunk }) logError
 
+public def ofSite (dataDir : System.FilePath) (manifest : File) (cache : HtmlCache.File)
+    (logError : String → IO Unit := fun _ => pure ()) : IO RenderContext :=
+  ofSiteIndices dataDir manifest.index cache.index logError
+
 public def ofDataDirectory (dataDir : System.FilePath)
     (logError : String → IO Unit := fun _ => pure ()) : IO RenderContext := do
-  let manifest ← PreviewManifest.readFile (dataDir / manifestFilename)
-  let cache ← HtmlCache.readFile (dataDir / htmlCacheFilename)
-  ofSite dataDir manifest cache logError
+  let manifestIndex ← PreviewManifest.readIndex (dataDir / manifestFilename)
+  let cacheIndex ← HtmlCache.readIndex (dataDir / htmlCacheFilename)
+  ofSiteIndices dataDir manifestIndex cacheIndex logError
 
 /-- Reuse already decoded declaration chunks when generating and rendering in process. -/
 public def ofFiles (files : Files) (manifest : File := files.manifest)

@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprint.LakeWorkspace
+public import VersoBlueprint.PreviewManifest.Cli
 public import VersoBlueprint.Vbp
 public import VersoBlueprint.OutputTransaction
 public import VersoBlueprint.OutputTransaction.Handoff
