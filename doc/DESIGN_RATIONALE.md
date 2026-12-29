@@ -94,8 +94,11 @@ Command modules are split by concern:
   `VersoBlueprint/Commands/page-ui-vir.mjs`
 - shared graph-data and preview browser helpers in
   `VersoBlueprint/blueprint-{graph,preview}-core.mjs`,
-  `blueprint-api-types.mjs`, `blueprint-page-runtime.mjs`, and
-  `blueprint-widget-host.mjs`
+  `blueprint-page-runtime.mjs`, and `blueprint-widget-host.mjs`.
+  `blueprint-api-types.mjs` describes the graph adapter for type checking.
+  The private manifest schema comes from Lean. Test its projections with the
+  generated schema, CLI and browser readers so a handwritten fixture cannot
+  drift independently of the data it describes.
 - private runtime and VIR host modules under `VersoBlueprint/Commands/`
   (`preview-runtime-{api,base,data,hydration}.mjs`,
   `page-ui-vir.mjs`, `blueprint-{react-host,vir-client}.mjs`,
