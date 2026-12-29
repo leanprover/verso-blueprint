@@ -36,12 +36,16 @@ Read {ref "typed-basics"}[the basics].
 Before a Verso block.
 
 :::paragraph
-A paragraph block.
+A paragraph block.{index}[native index key]
 :::
 ::::
 
 :::lemma_ "lem:typed.inline"
-See _an {index}[indexed term]_.
+A marginal note{margin}[Extra context.] stays in native HTML.
+:::
+
+:::lemma_ "lem:typed.index"
+An _indexed term_{index}[hidden index key]{see "hidden index key"}[alias for the key] stays in the excerpt.
 :::
 
 :::lemma_ "lem:typed.target"
@@ -122,13 +126,20 @@ private def openingTag (attrs : Array (String × String)) : String :=
   let source := statementKey "lem:typed.source"
   let target := statementKey "lem:typed.target"
   let typed := files.manifest.previews.filter (·.typedBody.isSome) |>.map (·.key)
-  unless typed == #[statementKey "lem:typed.section", source, target] do
+  unless typed == #[statementKey "lem:typed.index", statementKey "lem:typed.section", source, target] do
     throw <| IO.userError s!"Only faithfully renderable prose has a typed body: {typed}"
   -- Prose with another extension keeps its rendered fragment, and an empty statement
   -- stays bodyless.
   for label in ["lem:typed.block", "lem:typed.inline"] do
-    unless (← previewBodyHtml? files (statementKey label)).isSome do
-      throw <| IO.userError s!"{label} lost its rendered fragment"
+    let some html ← previewBodyHtml? files (statementKey label)
+      | throw <| IO.userError s!"{label} lost its rendered fragment"
+    if hasSubstr html "--index-" || hasSubstr html "native index key" then
+      throw <| IO.userError "A native excerpt copied the source page's index target"
+  let some indexed ← previewBodyHtml? files (statementKey "lem:typed.index")
+    | throw <| IO.userError "Missing the typed excerpt"
+  unless hasSubstr indexed "indexed term" && !hasSubstr indexed "--index-" &&
+      !hasSubstr indexed "hidden index key" && !hasSubstr indexed "alias for the key" do
+    throw <| IO.userError s!"Unexpected index content in the excerpt: {indexed}"
   if (← previewBodyHtml? files (statementKey "lem:typed.empty")).isSome then
     throw <| IO.userError "A bodyless entry gained a body"
   let #[chunk] := files.bodyChunks | throw <| IO.userError "Expected one body chunk"

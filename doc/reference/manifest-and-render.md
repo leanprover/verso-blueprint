@@ -515,8 +515,10 @@ null. It is set when the entry's prose renders faithfully in the browser. The
 record holds that prose as Manual blocks in VIR `json-safe-v1`. Authored
 references are `Informal.Inline.resolvedReference` extensions, whose data
 carries the label, the link and the preview trigger attributes of the native
-HTML. Citations and resolved Verso section references are ordinary links. Prose
-with any other extension has no typed body and keeps its rendered fragment.
+HTML. Citations and resolved Verso section references are ordinary links.
+Manual index entries and cross-references in the index belong to the
+original page. Excerpts omit them. If another extension needs a native
+renderer, the excerpt keeps its HTML fragment and has no typed body.
 
 Inline popups, child popups, relation panels, template previews and callers
 of `surface.showPreview({previewKey, ...})` share one selection rule. They use

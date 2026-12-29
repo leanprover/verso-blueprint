@@ -1954,6 +1954,7 @@ def buildPreviewDataFiles
     (verbose : Bool := false) : IO Files := do
   let state := preparedState.state
   let impls := Inline.withPreviewRendering impls PreviewResources.deferred
+    |> PreviewBody.withExcerptRendering
     |> (Block.withPreviewRendering · PreviewResources.deferred)
     |> (Informal.Commands.withSummaryPreviewRendering · PreviewResources.deferred)
     |> Informal.Commands.withDeferredGraphs

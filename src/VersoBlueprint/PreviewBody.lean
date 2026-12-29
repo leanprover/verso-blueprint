@@ -78,6 +78,20 @@ def sectionLink (data : Json) (content : Array (Verso.Doc.Inline Genre.Manual)) 
   let destination ← data.getObjValAs? Verso.Multi.Link "resolvedDestination"
   return .link content destination.link
 
+/-- The page owns its index targets. Verso's index directives contribute
+no visible content to an excerpt, including their arguments. -/
+private def indexDirectives : Array Name :=
+  #[``Verso.Genre.Manual.index, ``Verso.Genre.Manual.see]
+
+/-- Apply the same rule to excerpts containing a native-only extension.
+The original page still uses the author's Manual implementations. -/
+def withExcerptRendering (impls : ExtensionImpls) : ExtensionImpls :=
+  indexDirectives.foldl (fun out name => out.insertInline name {
+    traverse := fun _ _ _ => pure none
+    toTeX := none
+    toHtml := some fun _ _ _ _ => pure .empty
+  }) impls
+
 /-- The typed body of preview prose. Authored references, citations and resolved Verso
 section references are lowered with the native resolvers, and the other extensions in
 `typedInlineExtensions` are kept. Any other extension, or a reference that does not
@@ -86,6 +100,7 @@ def resolveBlocks (state : TraverseState) (available : PreviewKey → Bool)
     (blocks : Array PreviewSource.ManualBlock) : Except String (Array PreviewSource.ManualBlock) :=
   blocks.mapM <| Verso.Doc.Block.rewriteOtherM (genre1 := Genre.Manual) (genre2 := Genre.Manual)
     (fun visit ext children => do
+      if indexDirectives.contains ext.name then return .concat #[]
       let body ← children.mapM visit
       if ext.name == ``Informal.Inline.informal then
         let data : InlineData ← fromJson? ext.data

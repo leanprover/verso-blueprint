@@ -1621,6 +1621,10 @@ class TestPreviewRuntimeRegressions:
         body = page.locator("#bp-inline-preview-panel .bp_preview_panel_body")
         link = body.locator("a", has_text="nested heading example")
         expect(link).to_have_attribute("href", re.compile(r"#issue-130-external-decl-heading-repro$"))
+        source = page.locator(".bp_content p").filter(has_text="nested heading example")
+        expect(source.locator('span[id^="--index-"]')).to_have_count(1)
+        expect(body.locator('[id^="--index-"]')).to_have_count(0)
+        expect(body).not_to_contain_text("typed excerpt")
         link.click()
         page.wait_for_url(re.compile(r"#issue-130-external-decl-heading-repro$"))
         expect(page.locator("#issue-130-external-decl-heading-repro")).to_be_attached()
@@ -1663,8 +1667,11 @@ class TestPreviewRuntimeRegressions:
 
         page.locator('.bp_inline_preview_ref[data-bp-preview-key="typed_native_only--statement"]').first.hover()
         body = page.locator("#bp-inline-preview-panel .bp_preview_panel_body")
-        # Verso's index role renders no visible text in native HTML either.
         expect(body).to_contain_text("keeps its rendered body")
+        source = page.locator(".bp_content p").filter(has_text="An indexed term")
+        expect(source.locator('span[id^="--index-"]')).to_have_count(1)
+        expect(body.locator('[id^="--index-"]')).to_have_count(0)
+        expect(body).not_to_contain_text("native excerpt")
         assert any("blueprint-html-cache.json" in u for u in requests), requests
         assert not any("/bodies/" in u for u in requests), requests
         assert_no_runtime_errors(errors)
