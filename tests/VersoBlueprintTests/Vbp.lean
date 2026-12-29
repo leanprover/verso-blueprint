@@ -312,7 +312,7 @@ private def jsonArrayHasNullField (values : Array Json) (field : String) : Bool 
 #eval
   -- MOCK transport fixture only: these values do not report provider or kernel success.
   let check (assessment : Informal.Validation.NodeAssessment)
-      (expectedMark : String × String)
+      (expectedMark : Informal.StatusKeyEntry)
       (kind : Informal.Data.NodeKind := .theorem) : Bool :=
     let statementSource : Informal.BlockCodeData := { externalDecls := #[{
       (Informal.Data.ExternalRef.ofName `truthDecl) with
@@ -347,18 +347,18 @@ private def jsonArrayHasNullField (values : Array Json) (field : String) : Bool 
           rows.size == 2, rows.all (fun row =>
             (jsonField? row "sourceSnapshotStatus").isSome && (jsonField? row "status").isNone),
           (match heading.statusMark with
-           | some mark => (mark.classSuffix, mark.symbol) == expectedMark &&
+           | some mark => mark.status == expectedMark &&
                mark.title.contains assessment.leanRequirementMessage
            | none => false),
           jsonArrayHasStringField rows "facet" "statement",
           jsonArrayHasStringField rows "facet" "proof"]
         checks.all id
       | _, _ => false
-  check { statement := some .complete, proof := some .waiting } ("requirements_open", "◐") &&
-    check { statement := some .complete, proof := some .unfinished } ("warning", "⚠") &&
-    check { proof := some .complete } ("proved", "✓") &&
-    check { statement := some .complete, proof := some .complete } ("proved", "✓") &&
-    check { statement := some .complete, implementation := some .waiting } ("requirements_open", "◐") .definition &&
+  check { statement := some .complete, proof := some .waiting } .requirementsOpen &&
+    check { statement := some .complete, proof := some .unfinished } .warning &&
+    check { proof := some .complete } .proved &&
+    check { statement := some .complete, proof := some .complete } .proved &&
+    check { statement := some .complete, implementation := some .waiting } .requirementsOpen .definition &&
     (match executeQuery sampleManifest ["status", "addition_assoc"] with
      | .ok json =>
          match jsonField? json "validation" with

@@ -5,6 +5,8 @@ Author: Emilio J. Gallego Arias
 -/
 module
 
+public import VersoBlueprintRuntime.DeclSnippet
+
 public section
 
 namespace Informal.RelatedPanel
@@ -26,7 +28,7 @@ structure Row where
   href : Option String
   previewKey : Option String
   badges : Array Badge
-  statusSymbol : Option String
+  status : Option StatusKeyEntry
 deriving BEq, Repr, Inhabited
 
 end Informal.RelatedPanel

@@ -92,7 +92,7 @@ and declaration rows:
 | ○ | no Lean code yet |
 
 Hovering any mark shows its meaning, and the summary page's overview lists them
-all. `Informal.statusKey` is the one source of this wording.
+all. `Informal.StatusKeyEntry.meaning` supplies the wording.
 
 A node can exist in several forms, such as prose, Lean and Rocq, and links relate
 them to each other or to other nodes. The card lists its node's links under the

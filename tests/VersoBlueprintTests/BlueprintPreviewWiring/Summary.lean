@@ -170,6 +170,6 @@ private def sourceLocationOkWithPath
   let symbols := Informal.statusKey.map (·.symbol)
   Informal.statusKey.all (fun entry => !entry.meaning.isEmpty) &&
     symbols.all (fun symbol => (symbols.filter (· == symbol)).size == 1) &&
-    Informal.statusMeaning "◐" == "the Lean code checks, but something it relies on is unfinished"
+    Informal.StatusKeyEntry.requirementsOpen.meaning == "the Lean code checks, but something it relies on is unfinished"
 
 end Verso.VersoBlueprintTests.BlueprintPreviewWiring.Summary

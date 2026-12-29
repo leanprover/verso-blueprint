@@ -144,35 +144,49 @@ end VersoBlueprint.DeclSnippet
 
 namespace Informal
 
-/-- One Lean status mark: its symbol, the status class suffix that colours it, and what it
-means in a few words. -/
-structure StatusKeyEntry where
-  symbol : String
-  classSuffix : String
-  meaning : String
-deriving Repr, Inhabited
+/-- A Lean status mark shared by headings, declaration badges, the legend and
+related blocks. Keep its meaning distinct even when two marks use the same colour. -/
+inductive StatusKeyEntry where
+  | proved
+  | requirementsOpen
+  | warning
+  | axiomLike
+  | missing
+  | unassessed
+  | awaiting
+  | absent
+deriving BEq, DecidableEq, Inhabited, Repr
 
 namespace StatusKeyEntry
 
-def proved : StatusKeyEntry :=
-  { symbol := "✓", classSuffix := "proved",
-    meaning := "complete: the Lean code checks, and so does everything it relies on" }
-def requirementsOpen : StatusKeyEntry :=
-  { symbol := "◐", classSuffix := "requirements_open",
-    meaning := "the Lean code checks, but something it relies on is unfinished" }
-def warning : StatusKeyEntry :=
-  { symbol := "⚠", classSuffix := "warning", meaning := "the Lean code is unfinished" }
-def axiomLike : StatusKeyEntry :=
-  { symbol := "A", classSuffix := "axiom",
-    meaning := "relies on an axiom-like declaration, so it is assumed rather than proved" }
-def missing : StatusKeyEntry :=
-  { symbol := "!", classSuffix := "missing", meaning := "a Lean declaration named here was not found" }
-def unassessed : StatusKeyEntry :=
-  { symbol := "?", classSuffix := "warning", meaning := "the Lean code has not been assessed" }
-def awaiting : StatusKeyEntry :=
-  { symbol := "…", classSuffix := "awaiting", meaning := "the declaration awaits capture" }
-def absent : StatusKeyEntry :=
-  { symbol := "○", classSuffix := "absent", meaning := "no Lean code yet" }
+def symbol : StatusKeyEntry → String
+  | .proved => "✓"
+  | .requirementsOpen => "◐"
+  | .warning => "⚠"
+  | .axiomLike => "A"
+  | .missing => "!"
+  | .unassessed => "?"
+  | .awaiting => "…"
+  | .absent => "○"
+
+def classSuffix : StatusKeyEntry → String
+  | .proved => "proved"
+  | .requirementsOpen => "requirements_open"
+  | .warning | .unassessed => "warning"
+  | .axiomLike => "axiom"
+  | .missing => "missing"
+  | .awaiting => "awaiting"
+  | .absent => "absent"
+
+def meaning : StatusKeyEntry → String
+  | .proved => "complete: the Lean code checks, and so does everything it relies on"
+  | .requirementsOpen => "the Lean code checks, but something it relies on is unfinished"
+  | .warning => "the Lean code is unfinished"
+  | .axiomLike => "relies on an axiom-like declaration, so it is assumed rather than proved"
+  | .missing => "a Lean declaration named here was not found"
+  | .unassessed => "the Lean code has not been assessed"
+  | .awaiting => "the declaration awaits capture"
+  | .absent => "no Lean code yet"
 
 end StatusKeyEntry
 
@@ -181,10 +195,6 @@ popups, tooltips and the summary's legend all read their wording here. -/
 def statusKey : Array StatusKeyEntry := #[
   .proved, .requirementsOpen, .warning, .axiomLike, .missing, .unassessed, .awaiting, .absent
 ]
-
-/-- What a status mark means, for its tooltip. -/
-def statusMeaning (symbol : String) : String :=
-  ((statusKey.find? (·.symbol == symbol)).map (·.meaning)).getD ""
 
 end Informal
 
@@ -230,7 +240,7 @@ def headerText : DeclHeaderBadge → String
 
 def title (badge : DeclHeaderBadge) : String :=
   let mark := badge.mark
-  if mark.classSuffix == "warning" then s!"{mark.meaning} ({badge.headerText})" else mark.meaning
+  if mark == .warning then s!"{mark.meaning} ({badge.headerText})" else mark.meaning
 
 def classes (badge : DeclHeaderBadge) : String :=
   s!"bp_external_status_badge bp_external_decl_header_status {badge.className} bp_code_link_status_{badge.mark.classSuffix}"

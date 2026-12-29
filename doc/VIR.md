@@ -132,8 +132,9 @@ Relation chips use `Informal.RelatedPanel.Row`. The native writer and VIR
 decoder derive the same private `json-safe-v1` format. A shared table is
 decoded once per mount. A failed read discards the whole table, preserving
 row positions for a retry. Each chip supplies its own current position when
-it opens. Only the displayed status symbol travels with a row. Its class
-and tooltip come from `Informal.statusKey`.
+it opens. A row carries an optional `Informal.StatusKeyEntry`. The heading,
+legend and browser project its symbol, CSS class and tooltip from that same
+value.
 
 ## Resource ownership
 

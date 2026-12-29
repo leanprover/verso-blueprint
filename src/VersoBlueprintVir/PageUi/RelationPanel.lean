@@ -8,7 +8,6 @@ module
 public import VersoBlueprintVir.PageUi.Surface
 public import VersoBlueprintVir.PageUi.TypedPopup
 public import VersoBlueprintRuntime.Relation
-public import VersoBlueprintRuntime.DeclSnippet
 meta import Vir.Compiler.Interface.JsonSafeDecoder
 
 public section
@@ -45,14 +44,13 @@ private structure RelationRow where
   current : Bool
   element : Element
 
-private def createStatusMark (doc : @& Document) (symbol? : Option String) : DomM Element := do
+private def createStatusMark (doc : @& Document) (status? : Option Informal.StatusKeyEntry) : DomM Element := do
   let mark ← createEl doc "span" "bp_relation_status"
   setAttr mark "aria-hidden" "true"
-  if let some symbol := symbol? then
-    if let some status := Informal.statusKey.find? (·.symbol == symbol) then
-      addClass mark s!"bp_code_link_status_{status.classSuffix}"
-      setAttr mark "title" status.meaning
-      let _ ← mark.appendChild (← createEl doc "span" "bp_code_status_symbol" (some symbol))
+  if let some status := status? then
+    addClass mark s!"bp_code_link_status_{status.classSuffix}"
+    setAttr mark "title" status.meaning
+    let _ ← mark.appendChild (← createEl doc "span" "bp_code_status_symbol" (some status.symbol))
   return mark
 
 private def createRelationRow (doc : @& Document) (index : Nat) (row : Row)
@@ -67,7 +65,7 @@ private def createRelationRow (doc : @& Document) (index : Nat) (row : Row)
   let target ← createEl doc (if link?.isSome then "a" else "span") "bp_relation_target"
   if let some href := link? then setAttr target "href" href
   setAttr target "title" row.label
-  let _ ← target.appendChild (← createStatusMark doc row.statusSymbol)
+  let _ ← target.appendChild (← createStatusMark doc row.status)
   let name := if row.title.isEmpty then row.label else row.title
   let _ ← target.appendChild (← createEl doc "span" "bp_relation_target_name" (some name))
   if current then

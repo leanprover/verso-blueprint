@@ -115,7 +115,7 @@ private def renderDeclSummaryItems (items : Array DeclSummaryItem) : Array Outpu
       | none => txt
     -- The ✓ says complete; only other states need a word.
     let statusNode : Output.Html :=
-      if mark.classSuffix == "proved" then .empty else
+      if mark == .proved then .empty else
         html%{<span class={s!"bp_code_decl_status {view.codeDeclClass}"}>{.text view.summaryText}</span>}
     html%{
       <li class="bp_code_decl_item">
@@ -216,10 +216,10 @@ private def renderSummaryPreview (cdata : ComputedData)
   let lead : Output.Html := match lead? with
     | some mark => html%{
         <p class="bp_code_summary_status">
-          <span class={s!"bp_code_summary_status_mark bp_code_link_status_{mark.classSuffix}"} aria-hidden="true">
-            <span class="bp_code_status_symbol">{.text mark.symbol}</span>
+          <span class={s!"bp_code_summary_status_mark bp_code_link_status_{mark.status.classSuffix}"} aria-hidden="true">
+            <span class="bp_code_status_symbol">{.text mark.status.symbol}</span>
           </span>
-          {.text (if items.isEmpty then mark.title else mark.lead)}
+          {.text (if items.isEmpty then mark.title else mark.status.lead)}
         </p>
       }
     | none => .empty
@@ -241,17 +241,8 @@ private def renderSummaryPreview (cdata : ComputedData)
     </div>
   }
 
-/-- How a block's Lean status shows: its symbol and the status class suffix that colours it.
-Headings and previews that list blocks share it, so a block looks the same everywhere. -/
-structure StatusVisual where
-  classSuffix : String
-  symbol : String
-  absent : Bool := false
-deriving Inhabited, Repr
-
-private def statusVisual : Option BlockStatusMark → StatusVisual
-  | none => { classSuffix := "absent", symbol := "○", absent := true }
-  | some mark => { classSuffix := mark.classSuffix, symbol := mark.symbol }
+private def statusVisual (mark? : Option BlockStatusMark) : StatusKeyEntry :=
+  (mark?.map (·.status)).getD .absent
 
 private structure ExternalRenderHealth where
   failureCount : Nat := 0
@@ -275,10 +266,10 @@ private def renderCodeHeadingRenderHealthBadge (health : ExternalRenderHealth) :
   else
     html%{<span class="bp_render_warning_badge bp_code_render_warning_badge" title={health.summaryText}>!</span>}
 
-private def renderCodeEntryNode (href : Option String) (title : String) (visual : StatusVisual)
+private def renderCodeEntryNode (href : Option String) (title : String) (visual : StatusKeyEntry)
     (renderHealth : ExternalRenderHealth := {}) : Output.Html :=
   let linkClass := s!"bp_code_link bp_code_link_status bp_code_link_status_{visual.classSuffix}" ++
-    (if visual.absent then " bp_code_link_empty" else "")
+    (if visual == .absent then " bp_code_link_empty" else "")
   let body : Output.Html := html%{
     {renderCodeHeadingRenderHealthBadge renderHealth}
     <span class="bp_code_status_symbol">{.text visual.symbol}</span>
@@ -317,7 +308,7 @@ private def renderCodeSummaryPreview (previewTitle : String) (trigger : Output.H
 /-- The heading's Lean code entry. It sits on its block's heading, so its popup's header
 is just "Lean code"; the entry itself links to the code, and so do the names listed. -/
 private def renderCodeEntryWrap (href : Option String) (title : String)
-    (previewBody : Output.Html) (visual : StatusVisual)
+    (previewBody : Output.Html) (visual : StatusKeyEntry)
     (renderHealth : ExternalRenderHealth := {}) : Output.Html :=
   renderCodeSummaryPreview ""
     (renderCodeEntryNode href title visual renderHealth)
@@ -329,28 +320,17 @@ private def renderCodeEntryWrap (href : Option String) (title : String)
 external declaration. An uncaptured heading remains unassessed. -/
 private def statusMarkFromAssessment (missingDeclaration : Bool)
     (assessment? : Option Validation.NodeAssessment) : BlockStatusMark := Id.run do
-  -- The lead is the mark's meaning from `statusKey`, as a sentence, so the legend,
-  -- tooltips and popups say the same thing.
-  let lead (symbol : String) := s!"{(statusMeaning symbol).capitalize}."
-  let mark (classSuffix symbol details : String) : BlockStatusMark :=
-    { classSuffix, symbol, lead := lead symbol, title := lead symbol ++ " " ++ details }
-  -- Without an assessment there is nothing to say beyond why.
-  let unassessed (title : String) : BlockStatusMark :=
-    { classSuffix := "warning", symbol := "?", lead := lead "?", title }
+  let unassessed (title : String) : BlockStatusMark := { status := .unassessed, title }
   let some assessment := assessment?
     | return unassessed "Validation unavailable: this occurrence has no captured realization assessment"
-  let details := assessment.nativeStatusMessage
-  if assessment.hasMissing || missingDeclaration then
-    return mark "missing" "!" details
-  if !assessment.hasNative then
-    return unassessed assessment.leanRequirementMessage
-  if assessment.axiomLike then
-    return mark "axiom" "A" details
-  if assessment.isComplete then
-    return mark "proved" "✓" details
-  if assessment.isLocallyComplete then
-    return mark "requirements_open" "◐" details
-  return mark "warning" "⚠" details
+  let mark (status : StatusKeyEntry) : BlockStatusMark :=
+    { status, title := s!"{status.lead} {assessment.nativeStatusMessage}" }
+  if assessment.hasMissing || missingDeclaration then return mark .missing
+  if !assessment.hasNative then return unassessed assessment.leanRequirementMessage
+  if assessment.axiomLike then return mark .axiomLike
+  if assessment.isComplete then return mark .proved
+  if assessment.isLocallyComplete then return mark .requirementsOpen
+  return mark .warning
 
 private def sortDeclsByCommand (decls : Array CodeDeclData) : Array CodeDeclData :=
   decls.qsort (fun a b =>
@@ -519,7 +499,7 @@ private def headingStatusMark? (data : BlockData) (source : BlockCodeData) : Opt
   return { mark with title := s!"{mark.title} {progress}." }
 
 /-- The status mark a block's heading shows, for previews that list the block. -/
-def blockStatusVisual (data : BlockData) : StatusVisual :=
+def blockStatusVisual (data : BlockData) : StatusKeyEntry :=
   statusVisual (headingStatusMark? data (data.codeData.getD {}))
 
 /-- Heading status and tooltip cover every association, independent of panel layout.

@@ -55,11 +55,11 @@ structure PanelEntry where
   href : Option String := none
   dependencies : Array Relation.Dependency := #[]
   /-- The row's Lean status mark, when the block's assessment is known. -/
-  status? : Option CodeSummary.StatusVisual := none
+  status? : Option StatusKeyEntry := none
 
 /-- Finds a related block's heading status mark. Renderers without traversal state
 derive it from the related block's own manifest entry, so the mark has one source. -/
-abbrev StatusLookup := Data.Label → Option CodeSummary.StatusVisual
+abbrev StatusLookup := Data.Label → Option StatusKeyEntry
 
 /-- The block or group a related-entry panel belongs to. Its header names what the
 panel lists, so the owner appears in the panel's accessible name and, by label, in the
@@ -314,7 +314,7 @@ private def panelEntryDataHtml (cfg : PanelConfig) (renderPreview : PreviewResou
       href := entry.href
       previewKey
       badges := entry.badges cfg.showAxisBadges
-      statusSymbol := entry.status?.map (·.symbol)
+      status := entry.status?
     }
     .raw ((encodeRow row).replace "<" "\\u003c")
   PreviewResources.select renderPreview entry.previewKeys

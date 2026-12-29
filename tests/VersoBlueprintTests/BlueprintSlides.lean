@@ -489,8 +489,8 @@ private def writeSlidesPreviewDataFiles
       markOf "thm:slide.status.open" == some ("⚠", "warning") &&
       -- The table keeps only the symbol. The browser reads the meaning from the shared key.
       (relationRows rendered).toOption.any fun rows =>
-        rows.any (fun row => row.label == "thm:slide.status.proved" && row.statusSymbol == some "✓") &&
-        rows.any (fun row => row.label == "thm:slide.status.open" && row.statusSymbol == some "⚠")
+        rows.any (fun row => row.label == "thm:slide.status.proved" && row.status == some .proved) &&
+        rows.any (fun row => row.label == "thm:slide.status.open" && row.status == some .warning)
 
 -- A bodyless node has no preview entry; its relation row still gets the mark its
 -- heading shows: no Lean code yet.
@@ -549,7 +549,7 @@ private def writeSlidesPreviewDataFiles
         countSubstr rendered "data-bp-relation-current-index=" == 1 &&
         hasSubstr rendered "data-bp-relation-title=\"Preview group title.\"" &&
         rows.size == group.entries.size + panels.usedBy.size &&
-        rows.all (·.statusSymbol.isSome) &&
+        rows.all (·.status.isSome) &&
         hasSubstr rendered "class=\"bp-relation-entries\"" &&
         !hasSubstr rendered "bp_relation_item_active" &&
         !hasSubstr rendered "Loading Blueprint node"
