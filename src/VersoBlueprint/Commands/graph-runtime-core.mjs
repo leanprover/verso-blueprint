@@ -52,11 +52,7 @@
     return normalized.direction + "|" + graphPackAttr(normalized.pack);
   }
 
-  export function graphLayoutMode(graphRoot, options) {
-    const opts = options && typeof options === "object" ? options : {};
-    if (Object.prototype.hasOwnProperty.call(opts, "layout")) {
-      return normalizeGraphLayout(opts.layout);
-    }
+  function graphLayoutMode(graphRoot) {
     if (graphRoot instanceof Element) {
       const attrLayout = graphRoot.getAttribute("data-bp-graph-layout");
       if (attrLayout) return normalizeGraphLayout(attrLayout);
@@ -135,10 +131,10 @@
     }
   }
 
-  export function layoutGraphCanvas(graphRoot, graphState, options) {
+  export function layoutGraphCanvas(graphRoot, graphState) {
     if (!(graphRoot instanceof Element)) return;
     updateGraphCanvasOffset(graphRoot);
-    const layoutMode = graphLayoutMode(graphRoot, options);
+    const layoutMode = graphLayoutMode(graphRoot);
     if (layoutMode === "fill") {
       layoutGraphCanvasFill(graphRoot, graphState);
       return;
@@ -294,29 +290,3 @@
       graphState.renderedOptionsKey = "";
     }
   }
-
-  function readBehaviorSource(behaviorSource) {
-    if (typeof behaviorSource === "function") {
-      const behavior = behaviorSource();
-      return behavior && typeof behavior === "object" ? behavior : null;
-    }
-    return behaviorSource && typeof behaviorSource === "object" ? behaviorSource : null;
-  }
-
-  export const graphRuntimeCore = {
-    normalizeGraphOptions,
-    graphPackAttr,
-    graphOptionsKey,
-    graphLayoutMode,
-    readPreviewBehaviorDefaults,
-    layoutGraphCanvas,
-    load,
-    graphNodeLabel,
-    graphNodeId,
-    ensureGraphBlockState,
-    rememberGraphLayoutMeasurements,
-    resizeRenderedGraphToCanvas,
-    resetGraphvizForVariant
-  };
-
-export default graphRuntimeCore;

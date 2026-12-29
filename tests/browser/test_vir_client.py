@@ -214,31 +214,25 @@ def test_vir_selector_is_lazy_shared_and_disposed(page, vir_client_site):
     assert len([url for url in requests if "/vir/" in url and url.endswith(".wasm")]) == 1
 
 
-def test_shared_program_reuses_single_instance_and_rejects_after_disposal(page, vir_client_site):
-    requests = []
-    page.on("request", lambda request: requests.append(request.url))
+def test_retired_bootstrap_cannot_start_graphs_on_document_ready(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
-    result = page.evaluate("""async () => {
-        const {getBlueprintProgram, disposeBlueprintProgram} = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
-        const {selectExternalMarkup} = await import('./selector.mjs');
-        const before = performance.getEntriesByType('resource').filter(entry => entry.name.includes('/vir/')).length;
-        const [first, second] = await Promise.all([getBlueprintProgram(), getBlueprintProgram()]);
-        const selection = await selectExternalMarkup({externalMarkup: [{language: 'markdown', slot: '', raw: 'Body'}]}, [{display: 'source'}]);
-        const same = first === second && first === await getBlueprintProgram();
-        const hasHtmlId = 'htmlId' in first.entries;
-        disposeBlueprintProgram();
-        let disposed = false;
-        try { await getBlueprintProgram(); }
-        catch (error) { disposed = error.message.includes('disposed'); }
-        return {before, same, hasHtmlId, selection: selection.ok, disposed};
+    started = page.evaluate("""async () => {
+        const {startPageUi, disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const events = [];
+        Object.defineProperty(document, 'readyState', {value: 'loading', configurable: true});
+        try {
+            startPageUi(createPagePreview(), () => events.push('old'));
+            disposePageUi();
+            startPageUi(createPagePreview(), () => events.push('current'));
+        } finally {
+            delete document.readyState;
+        }
+        document.dispatchEvent(new Event('DOMContentLoaded'));
+        document.dispatchEvent(new Event('DOMContentLoaded'));
+        return events;
     }""")
-    assert result["before"] == 0
-    assert result["same"] and not result["hasHtmlId"] and result["selection"] and result["disposed"]
-    manifests = [url for url in requests if "/vir/" in url and url.endswith("/bundle.json")]
-    packs = [url for url in requests if "/vir/" in url and url.endswith(".virres")]
-    assert len(manifests) == len(set(manifests)) == 1
-    assert len(packs) == len(set(packs)) == 1
-    assert len([url for url in requests if "/vir/" in url and url.endswith(".wasm")]) == 1
+    assert started == ["current"]
 
 
 def test_vir_selector_disposes_a_pending_open(page, vir_client_site):

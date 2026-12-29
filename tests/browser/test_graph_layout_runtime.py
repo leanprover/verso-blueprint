@@ -522,79 +522,28 @@ class TestGraphLayoutRuntime:
         ]
         assert keys["actionableStage"] == "proof"
 
-    def test_graph_adapter_can_render_copied_graph_block(self, server: str, page: Page):
+    def test_graph_can_hydrate_a_generated_block_again(self, server: str, page: Page):
+        """A slide can insert a generated graph after the initial document scan."""
         page.set_viewport_size({"width": 1400, "height": 900})
         goto_graph_page(page, f"{server}/Dependency-Graph/")
-        wait_for_graph(page)
-
-        result = page.evaluate(
-            blueprint_render_api_script(
-                """
-                const source = document.querySelector(".bp_graph_fullwidth");
-                if (!source) return { ok: false, reason: "missing source graph" };
-                const clone = source.cloneNode(true);
-                clone.querySelectorAll("svg").forEach((svg) => svg.remove());
-                const host = document.createElement("section");
-                host.id = "copied-graph-host";
-                host.style.height = "520px";
-                host.style.marginTop = "24px";
-                host.appendChild(clone);
-                document.body.appendChild(host);
-
-                const graphRuntime = await import(new URL("-verso-data/Commands/graph.mjs", document.baseURI));
-                const controller = await graphRuntime.renderGraphBlock(clone, {
-                    previewUtils: api,
-                    layout: "fill"
-                });
-                await new Promise((resolve, reject) => {
-                    const startedAt = performance.now();
-                    const check = () => {
-                        const canvas = clone.querySelector(".bp_graph_canvas");
-                        const svg = canvas ? canvas.querySelector("svg") : null;
-                        const state = clone.__bpGraphState || null;
-                        if (
-                            canvas &&
-                            svg &&
-                            state &&
-                            canvas.dataset.bpGraphRender === String(state.renderToken)
-                        ) {
-                            resolve();
-                            return;
-                        }
-                        if (performance.now() - startedAt > 5000) {
-                            reject(new Error("copied graph block did not render"));
-                            return;
-                        }
-                        setTimeout(check, 50);
-                    };
-                    check();
-                });
-                const canvas = clone.querySelector(".bp_graph_canvas");
-                const svg = canvas ? canvas.querySelector("svg") : null;
-                return {
-                    ok: true,
-                    moduleRenderGraphBlock: typeof graphRuntime.renderGraphBlock === "function",
-                    moduleRenderGraphs: typeof graphRuntime.renderGraphs === "function",
-                    controller: !!controller && controller === clone.__bpGraphController,
-                    layout: clone.getAttribute("data-bp-graph-layout") || "",
-                    canvasLayout: canvas ? (canvas.getAttribute("data-bp-graph-layout") || "") : "",
-                    canvasHeight: canvas ? canvas.getBoundingClientRect().height : 0,
-                    hasSvg: !!svg,
-                    activeVariant: clone.__bpGraphState ? clone.__bpGraphState.renderedVariantKey : ""
-                };
-                """
-            )
-        )
-
-        assert result["ok"], result
-        assert result["moduleRenderGraphBlock"]
-        assert result["moduleRenderGraphs"]
-        assert result["controller"]
-        assert result["layout"] == "fill"
-        assert result["canvasLayout"] == "fill"
-        assert result["canvasHeight"] > 300
-        assert result["hasSvg"]
-        assert result["activeVariant"] == "full"
+        wait_for_rendered_variant(page, "full")
+        page.evaluate(blueprint_render_api_script("""
+            const {renderGraphs} = await import('/-verso-data/Commands/graph.mjs');
+            const html = await (await fetch(location.href)).text();
+            const fragment = new DOMParser().parseFromString(html, 'text/html');
+            const block = fragment.querySelector('.bp_graph_fullwidth');
+            block.dataset.bpGraphLayout = 'fill';
+            const host = document.createElement('section');
+            host.style.height = '520px';
+            host.appendChild(block);
+            document.querySelector('.bp_graph_fullwidth').replaceWith(host);
+            await renderGraphs(api, {root: host, refresh: true});
+        """))
+        wait_for_rendered_variant(page, "full")
+        canvas = page.locator(".bp_graph_canvas")
+        assert canvas.bounding_box()["height"] > 300
+        first_preview_node(page).press("Enter")
+        expect(page.locator(".bp_graph_preview")).to_be_visible()
 
     def test_generated_graph_exposes_embedded_graph_data_and_matching_legend(self, server: str, page: Page):
         page.set_viewport_size({"width": 1400, "height": 900})
@@ -604,7 +553,6 @@ class TestGraphLayoutRuntime:
         result = page.evaluate(
             blueprint_render_api_script(
                 """
-                const graphRuntime = await import(new URL("-verso-data/Commands/graph.mjs", document.baseURI));
                 const graphModule = await import(new URL("-verso-data/blueprint-graph-core.mjs", document.baseURI));
                 const block = document.querySelector(".bp_graph_fullwidth");
                 const graph = graphModule.getGraphData(document);
@@ -634,9 +582,6 @@ class TestGraphLayoutRuntime:
                 const packInput = block.querySelector(".bp_graph_pack_input");
                 return {
                     ok: true,
-                    retiredCreateGraphBlock: typeof graphRuntime.createGraphBlock === "undefined",
-                    retiredRenderGraphData: typeof graphRuntime.renderGraphData === "undefined",
-                    retiredBindGraphs: typeof graphRuntime.bindGraphs === "undefined",
                     sourceVariantKeys,
                     graphKey: graph.key,
                     pageLegendMatches: legendMatches(block),
@@ -653,9 +598,6 @@ class TestGraphLayoutRuntime:
         )
 
         assert result["ok"], result
-        assert result["retiredCreateGraphBlock"]
-        assert result["retiredRenderGraphData"]
-        assert result["retiredBindGraphs"]
         assert {"full", "group"}.issubset(set(result["sourceVariantKeys"]))
         assert result["graphKey"].startswith("graph:#<")
         assert result["pageLegendMatches"]
@@ -1090,17 +1032,13 @@ class TestGraphLayoutRuntime:
         result = block.evaluate("""async block => {
             const {blueprintPageRuntime: previewUtils} = await import('/-verso-data/blueprint-page-runtime.mjs');
             const {disposePageUi} = await import('/-verso-data/Commands/page-ui-vir.mjs');
-            const graph = await import('/-verso-data/Commands/graph.mjs');
-            const pending = Promise.all([
-                graph.renderGraphBlock(block, {previewUtils}),
-                graph.renderGraphs(previewUtils, {root: block}),
-                graph.startGraphRuntime(previewUtils, {root: block})
-            ]);
+            const {renderGraphs} = await import('/-verso-data/Commands/graph.mjs');
+            const pending = renderGraphs(previewUtils, {root: block, refresh: true});
             disposePageUi();
-            const [one, many, started] = await pending;
-            return [one === null, many.length, started.length];
+            await pending;
+            return !block.__bpGraphState && !block.querySelector('[data-bp-graph-render]');
         }""")
-        assert result == [True, 0, 0]
+        assert result
 
     def test_slow_graph_layout_still_binds_keyboard_previews(self, server: str, page: Page):
         """A view that has no SVG yet cannot have finished binding its nodes."""
@@ -1111,8 +1049,8 @@ class TestGraphLayoutRuntime:
         # Hold the next layout at the renderer boundary. Changing direction
         # replaces the graph, so no previously bound nodes can satisfy the test.
         resume = block.evaluate_handle("""block => {
-            const graph = block.__bpGraphController;
-            const proto = Object.getPrototypeOf(graph.state.graphviz);
+            const direction = block.querySelector(".bp_graph_direction_select");
+            const proto = Object.getPrototypeOf(block.__bpGraphState.graphviz);
             const render = proto.renderDot;
             let resume;
             proto.renderDot = function (...args) {
@@ -1120,7 +1058,8 @@ class TestGraphLayoutRuntime:
                 return this;
             };
             try {
-                graph.setDirection(graph.getActiveOptions().direction === "LR" ? "TB" : "LR");
+                direction.value = direction.value === "LR" ? "TB" : "LR";
+                direction.dispatchEvent(new Event('change', {bubbles: true}));
             } finally {
                 proto.renderDot = render;
             }
@@ -1154,14 +1093,17 @@ class TestGraphLayoutRuntime:
             const {blueprintPageRuntime} = await import('/-verso-data/blueprint-page-runtime.mjs');
             const {createPagePreview} = await import('/-verso-data/Commands/preview-runtime-api.mjs');
             const {disposePageUi} = await import('/-verso-data/Commands/page-ui-vir.mjs');
-            const {renderGraphBlock} = await import('/-verso-data/Commands/graph.mjs');
-            const mount = previewUtils => renderGraphBlock(block, {previewUtils});
+            const {renderGraphs} = await import('/-verso-data/Commands/graph.mjs');
+            const mount = async preview => {
+                await renderGraphs(preview, {root: block});
+                return block.__bpGraphState;
+            };
             let graph = await mount(blueprintPageRuntime);
             const next = createPagePreview({dataBaseUrl: new URL('/-verso-data/', location.href).href});
             const retired = [];
             for (let i = 0; i < 2; i++) {
-                retired.push({graph, token: graph.state.renderToken});
-                graph.scheduleRender();
+                retired.push({graph, token: graph.renderToken});
+                window.dispatchEvent(new Event('resize'));
                 disposePageUi();
                 graph = await mount(next);
                 if (graph !== await mount(next)) throw new Error("Duplicate graph controller");
@@ -1181,8 +1123,7 @@ class TestGraphLayoutRuntime:
         wait_for_rendered_variant(page, "parent:preview_core")
         # A real view change on the same controls must reach the live owner only.
         assert mounts.evaluate("""({retired, graph}) => retired.every(old =>
-            old.graph !== graph && old.graph.getActiveVariant().key === "full" &&
-            old.graph.state.renderToken === old.token)""")
+            old.graph !== graph && !old.graph.render && old.graph.renderToken === old.token)""")
         mounts.dispose()
         assert not errors, errors
 

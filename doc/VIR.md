@@ -246,14 +246,11 @@ remains terminal. Serve the complete generated output over HTTP.
 
 ## Graph runtime
 
-Graph blocks, controls, legends, and their HTML IDs are generated natively by
-Lean (`Commands/Graph/Data.lean`) using `Informal.HtmlId.key`. The browser
-graph runtime (`Commands/graph.mjs`) reads those pre-generated IDs and embedded
-`GraphData` payloads directly, mounts the shared page UI for graph interactions,
-and exposes `renderGraphBlock`, `renderGraphs`, and `startGraphRuntime` for
-generated pages and slides. Dynamic JS block construction (`createGraphBlock`,
-`renderGraphData`) and the separate `VersoBlueprint.HtmlId.encode` VIR export
-have been retired.
+Lean generates graph controls, legends and their associated HTML IDs in
+`Commands/Graph/Data.lean`. Both the document and Slides call `renderGraphs`
+in `Commands/graph.mjs` to bind those blocks. Each block keeps one live renderer.
+Revisiting a slide can ask it to refresh without binding a second set of controls.
+The page signal also covers startup while the document is still loading.
 
 ## External-markup application example
 
