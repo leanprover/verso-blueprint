@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
+import VersoBlueprintTests.Blueprint.RelationRows
 import VersoBlueprintTests.Blueprint.Support
 import VersoBlueprint.Vbp
 
@@ -301,72 +302,45 @@ private def readFiles (root : System.FilePath) : IO EmittedFiles := do
           throw <| IO.userError "Deferred render marker leaked into a hover payload"
       let reader := files.manifest.index
       for (label, facet, expected) in #[
-          (`resource_statement, PreviewCache.Facet.statement, #["s", "it"]),
-          (`resource_statement, .proof, #["p"]),
-          (`resource_nested, .statement, #["s", "oa", "it"])] do
+          (`resource_statement, PreviewCache.Facet.statement, #[RelatedPanel.Badge.statement, .technical]),
+          (`resource_statement, .proof, #[.proof]),
+          (`resource_nested, .statement, #[.statement, .automatic, .technical])] do
         let some entry := reader.findEntry? (PreviewCache.key label facet)
           | throw <| IO.userError s!"Missing relation source: {label}/{repr facet}"
         let panels := reader.panels label
         let some relation := (panels.usesForFacet entry.facet).find? (·.label == `resource_missing)
           | throw <| IO.userError "Manifest lost the unavailable dependency"
-        unless relation.badgeCodes == expected do
-          throw <| IO.userError s!"Manifest facet badges changed: {relation.badgeCodes}, expected {expected}"
+        unless relation.badges == expected do
+          throw <| IO.userError s!"Manifest facet badges changed: {repr relation.badges}, expected {repr expected}"
         let .ok data := RenderingResolution.canonical prepared.state label
           | throw <| IO.userError "Missing live relation source"
         let some live := (RelatedPanel.usesEntries prepared.state data (some facet)).find?
             (·.label == `resource_missing)
           | throw <| IO.userError "Live view lost the unavailable dependency"
-        unless live.dependencies == relation.dependencies && live.badgeCodes == expected do
+        unless live.dependencies == relation.dependencies && live.badges == expected do
           throw <| IO.userError "Live and manifest relation facts disagree"
         let shell := PreviewManifest.BlockRender.renderWithRenderedContent {} entry
           { body := .text "body" } { uses := panels.uses } |>.render
-        let mut found := false
-        for part in (shell.splitOn "class=\"bp-relation-entries\">").drop 1 do
-          let .ok rows := Json.parse (part.splitOn "</script>").head! >>=
-              fromJson? (α := Array (Array Json))
-            | throw <| IO.userError "Malformed manifest shell relation rows"
-          for row in rows do
-            if row[2]? == some (.str "resource_missing") then
-              found := true
-              -- A uses panel covers one facet, so its rows drop the statement/proof badge.
-              let shown := expected.filter fun code => code != "s" && code != "p"
-              unless row[4]? == some (toJson shown) do
-                throw <| IO.userError "Manifest shell lost badges or mixed statement/proof metadata"
-        unless found do
-          throw <| IO.userError "Manifest shell omitted the dependency row"
-      let mut nestedMissingRows := 0
-      let mut nestedBadgeRows := 0
-      for part in (cached.splitOn "class=\"bp-relation-entries\">").drop 1 do
-        let .ok rows := Json.parse (part.splitOn "</script>").head! >>=
-            fromJson? (α := Array (Array Json))
-          | throw <| IO.userError "Malformed cached relation panel rows"
-        for row in rows do
-          if row[2]? == some (.str "resource_missing") then
-            nestedMissingRows := nestedMissingRows + 1
-            unless row[1]? == some Json.null && row[0]? == some (.str reference.title) &&
-                row[3]? == some (.str href) do
-              throw <| IO.userError "Cached relation lost metadata or retained an unavailable key"
-            -- Uses panels cover one facet, so rows drop the statement badge.
-            if row[4]? == some (toJson #["oa", "it"]) then
-              nestedBadgeRows := nestedBadgeRows + 1
-      unless nestedMissingRows > 0 && nestedBadgeRows == 1 do
+        let .ok rows := relationRows shell
+          | throw <| IO.userError "Malformed manifest shell relation rows"
+        let some row := rows.find? (·.label == "resource_missing")
+          | throw <| IO.userError "Manifest shell omitted the dependency row"
+        unless row.badges == live.badges false do
+          throw <| IO.userError "Manifest shell lost badges or mixed statement/proof metadata"
+      let missingRows (html : String) : IO RelationTable := do
+        let .ok rows := relationRows html
+          | throw <| IO.userError "Malformed relation rows"
+        let missing := rows.filter (·.label == "resource_missing")
+        unless missing.all (fun row => row.previewKey.isNone && row.title == reference.title &&
+            row.href == some href) do
+          throw <| IO.userError "Unavailable preview dropped relation metadata or retained a key"
+        return missing
+      let nested ← missingRows cached
+      unless nested.countP (·.badges == #[.automatic, .technical]) == 1 do
         throw <| IO.userError "Cached nested block did not retain its relation panel"
-      let mut missingRows := 0
-      let mut missingBadges := 0
-      for part in (page.splitOn "class=\"bp-relation-entries\">").drop 1 do
-        let .ok rows := Json.parse (part.splitOn "</script>").head! >>=
-            fromJson? (α := Array (Array Json))
-          | throw <| IO.userError "Malformed relation panel rows"
-        for row in rows do
-          if row[2]? == some (.str "resource_missing") then
-            missingRows := missingRows + 1
-            unless row[1]? == some Json.null && row[0]? == some (.str reference.title) &&
-                row[3]? == some (.str href) do
-              throw <| IO.userError "Unavailable preview dropped relation metadata or retained a key"
-            if row[4]? != some (toJson (#[] : Array String)) then
-              missingBadges := missingBadges + 1
-      unless missingRows >= 4 && missingBadges >= 3 do
-        throw <| IO.userError s!"Missing uses/used-by/group rows or badges: {missingRows}/{missingBadges}"
+      let rows ← missingRows page
+      unless rows.size >= 4 && rows.countP (!·.badges.isEmpty) >= 3 do
+        throw <| IO.userError "Missing uses/used-by/group rows or badges"
       unless (files.manifest.findEntry? missingKey).isNone &&
           (← previewBodyHtml? files missingKey).isNone do
         throw <| IO.userError "Blank resource unexpectedly acquired a manifest or cache body"

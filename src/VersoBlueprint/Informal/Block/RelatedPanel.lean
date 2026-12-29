@@ -14,6 +14,9 @@ public import VersoBlueprint.Lib.HoverRender
 public import VersoBlueprint.Lib.PreviewResources
 public import VersoBlueprint.RenderingResolution
 public import VersoBlueprint.TraversalIndex
+public import VersoBlueprintRuntime.Relation
+public import Vir.Package.JsonSafeWriter
+meta import Vir.Compiler.Interface.JsonSafeWriter
 
 public section
 
@@ -46,15 +49,11 @@ private def groupRenderInfo?
 
 /-- One previewable row in a Blueprint related-entry panel. -/
 structure PanelEntry where
-  previewId : String
   previewKeys : Array Informal.PreviewKey := #[]
   previewTitle : String
   label : Data.Label
   href : Option String := none
   dependencies : Array Relation.Dependency := #[]
-  active : Bool := false
-  /-- The block whose panel this is, listed among its group but not previewed. -/
-  current : Bool := false
   /-- The row's Lean status mark, when the block's assessment is known. -/
   status? : Option CodeSummary.StatusVisual := none
 
@@ -86,7 +85,6 @@ structure PanelConfig where
   when the pointer leaves. A click pins either way. Blocks choose with
   `verso.blueprint.relationPanels.openOnHover` (see `PanelConfig.forBlock`). -/
   openMode : Informal.HoverRender.PreviewMode := .pinned
-  selectFirst : Bool := true
 
 def usedByChipText (count : Nat) : String :=
   s!"used by {count}"
@@ -256,54 +254,28 @@ private def collectGroupEntries
       collectStoredBlocks state |>.filter fun source =>
         source.parent == some group.label && !source.isProof
 
-private def usedByPreviewId (targetLabel sourceLabel : Data.Label) : String :=
-  s!"bp-used-by-{Informal.HoverRender.previewKey (toString targetLabel)}-{Informal.HoverRender.previewKey (toString sourceLabel)}"
+/-- Derive the visible marks in one place for live and manifest-backed relations.
+One-facet panels already name the facet in their heading. -/
+def dependencyBadges (dependencies : Array Relation.Dependency) (showAxes : Bool := true) :
+    Array Badge := Id.run do
+  let mut badges := #[]
+  if showAxes then
+    if dependencies.any (·.facet == .statement) then badges := badges.push .statement
+    if dependencies.any (·.facet == .proof) then badges := badges.push .proof
+  if dependencies.any (·.origin == .automatic) then badges := badges.push .automatic
+  for dep in dependencies do
+    match dep.intent with
+    | .regular => pure ()
+    | .auxiliary => badges := pushUnique badges .auxiliary
+    | .technical => badges := pushUnique badges .technical
+  return badges
 
-private def usesPreviewId (sourceLabel targetLabel : Data.Label) : String :=
-  s!"bp-uses-{Informal.HoverRender.previewKey (toString sourceLabel)}-{Informal.HoverRender.previewKey (toString targetLabel)}"
-
-private def groupPreviewId (targetLabel sourceLabel : Data.Label) : String :=
-  s!"bp-group-{Informal.HoverRender.previewKey (toString targetLabel)}-{Informal.HoverRender.previewKey (toString sourceLabel)}"
-
-/-! Badge codes are compact; the runtime renders each as a labelled badge. -/
-
-/-- Compact relation-row payload code for a statement dependency axis. -/
-def statementAxisBadgeCode : String := "s"
-
-/-- Compact relation-row payload code for a proof dependency axis. -/
-def proofAxisBadgeCode : String := "p"
-
-private def useOriginBadgeCode? : Data.UseOrigin → Option String
-  | .manual => none
-  | .automatic => some "oa"
-
-private def useIntentBadgeCode? : Data.UseIntent → Option String
-  | .regular => none
-  | .auxiliary => some "ia"
-  | .technical => some "it"
-
-private def axisBadgeCodes (inStatement inProof : Bool) : Array String :=
-  let statementBadge : Array String :=
-    if inStatement then #[statementAxisBadgeCode] else #[]
-  let proofBadge : Array String :=
-    if inProof then #[proofAxisBadgeCode] else #[]
-  statementBadge ++ proofBadge
-
-/-- Derive presentation codes from the same facet-bound facts in both adapters. -/
-def dependencyBadgeCodes (dependencies : Array Relation.Dependency) : Array String :=
-  let axes := axisBadgeCodes (dependencies.any (·.facet == .statement))
-    (dependencies.any (·.facet == .proof))
-  let origins := dependencies.filterMap (fun dep => useOriginBadgeCode? dep.origin)
-  let intents := dependencies.filterMap (fun dep => useIntentBadgeCode? dep.intent)
-  (axes ++ origins ++ intents).foldl (fun acc code => pushUnique acc code) #[]
-
-def PanelEntry.badgeCodes (entry : PanelEntry) : Array String :=
-  dependencyBadgeCodes entry.dependencies
+def PanelEntry.badges (entry : PanelEntry) (showAxes : Bool := true) : Array Badge :=
+  dependencyBadges entry.dependencies showAxes
 
 private def mkEntry
     (label : Data.Label) (reference : RenderingResolution.Reference)
-    (previewId : String) (dependencies : Array Relation.Dependency) : PanelEntry := {
-  previewId
+    (dependencies : Array Relation.Dependency) : PanelEntry := {
   previewKeys := reference.previewKeys
   previewTitle := reference.title
   label
@@ -312,35 +284,15 @@ private def mkEntry
 }
 
 private def mkBlockEntry
-    (state : TraverseState) (source : BlockData) (previewId : String)
+    (state : TraverseState) (source : BlockData)
     (dependencies : Array Relation.Dependency := #[]) : PanelEntry :=
-  { mkEntry source.label (RenderingResolution.referenceOfData state source) previewId dependencies with
+  { mkEntry source.label (RenderingResolution.referenceOfData state source) dependencies with
     status? := some (CodeSummary.blockStatusVisual source) }
 
 private def mkLabelEntry
-    (state : TraverseState) (label : Data.Label) (previewId : String)
+    (state : TraverseState) (label : Data.Label)
     (dependencies : Array Relation.Dependency := #[]) : PanelEntry :=
-  mkEntry label (RenderingResolution.referenceOrLabel state label) previewId dependencies
-
-private def samePanelEntry (a b : PanelEntry) : Bool :=
-  a.previewId == b.previewId && a.previewKeys == b.previewKeys
-
-private def selectedPanelEntry? (cfg : PanelConfig) (entries : Array PanelEntry) : Option PanelEntry :=
-  entries.find? (fun entry => entry.active && !entry.current) <|>
-    if cfg.selectFirst then entries.find? (!·.current) else none
-
-private def optionStringJson (value? : Option String) : Json :=
-  match value? with
-  | some value => Json.str value
-  | none => Json.null
-
-private def panelEntryActive (selectedEntry? : Option PanelEntry) (entry : PanelEntry) : Bool :=
-  match selectedEntry? with
-  | some selected => samePanelEntry selected entry
-  | none => entry.active
-
-private def scriptJson (json : Json) : Output.Html :=
-  .raw (json.compress.replace "<" "\\u003c")
+  mkEntry label (RenderingResolution.referenceOrLabel state label) dependencies
 
 /-- Assemble JSON leaves structurally so preview keys can be selected before
 serialization. No HTML or JSON string is parsed during resource finalization. -/
@@ -348,35 +300,35 @@ private def jsonArrayHtml (values : Array Output.Html) : Output.Html :=
   .seq (#[.raw "["] ++
     (values.toList.intersperse (.raw ",")).toArray ++ #[.raw "]"])
 
-private def isAxisBadgeCode (code : String) : Bool :=
-  code == statementAxisBadgeCode || code == proofAxisBadgeCode
+run_elab do
+  Vir.Interface.JsonSafeWriter.generate `Informal.RelatedPanel.encodeRow (Lean.mkConst ``Row)
 
-private def statusJson : Option CodeSummary.StatusVisual → Json
-  | some status => toJson #[status.symbol, status.classSuffix, statusMeaning status.symbol]
-  | none => Json.null
-
-/-- Runtime row: [title, previewKey?, label, href?, badgeCodes, active, status?, current],
-where `status?` is `[symbol, classSuffix, meaning]`. Must match `createRelationItem`. -/
+/-- Only the preview key depends on resource selection. Serialize the selected
+row from the type decoded by VIR and keep script terminators out of the HTML. -/
 private def panelEntryDataHtml (cfg : PanelConfig) (renderPreview : PreviewResources.Render)
-    (selectedEntry? : Option PanelEntry) (entry : PanelEntry) : Output.Html :=
-  let badgeCodes := if cfg.showAxisBadges then entry.badgeCodes else
-    entry.badgeCodes.filter (!isAxisBadgeCode ·)
-  jsonArrayHtml #[
-    scriptJson (.str entry.previewTitle),
-    PreviewResources.select renderPreview entry.previewKeys
-      (fun key => scriptJson (.str key.value)) (fun _ => scriptJson Json.null) (defaultOnly := true),
-    scriptJson (.str (Data.Label.publicString entry.label)),
-    scriptJson (optionStringJson entry.href),
-    scriptJson (toJson badgeCodes),
-    scriptJson (toJson (panelEntryActive selectedEntry? entry)),
-    scriptJson (statusJson entry.status?),
-    scriptJson (toJson entry.current)
-  ]
+    (entry : PanelEntry) : Output.Html :=
+  let render (previewKey : Option String) : Output.Html :=
+    let row : Row := {
+      title := entry.previewTitle
+      label := Data.Label.publicString entry.label
+      href := entry.href
+      previewKey
+      badges := entry.badges cfg.showAxisBadges
+      statusSymbol := entry.status?.map (·.symbol)
+    }
+    .raw ((encodeRow row).replace "<" "\\u003c")
+  PreviewResources.select renderPreview entry.previewKeys
+    (fun key => render (some key.value)) (fun _ => render none) (defaultOnly := true)
+
+private def otherCount (total : Nat) (currentIndex? : Option Nat) : Nat :=
+  total - (if currentIndex?.isSome then 1 else 0)
 
 /-- Shared chip, accessible wrapper and empty state. Serialize the descriptor only
 when the chip can open. The heading counts all rows, the button only other rows. -/
-private def renderPanelChip (cfg : PanelConfig) (owner : PanelOwner) (total listed : Nat)
-    (extraAttrs : Array (String × String)) (descriptor : Unit → Output.Html) : Output.Html :=
+private def renderPanelChip (cfg : PanelConfig) (owner : PanelOwner) (total : Nat)
+    (currentIndex? : Option Nat) (extraAttrs : Array (String × String))
+    (descriptor : Unit → Output.Html) : Output.Html :=
+  let listed := otherCount total currentIndex?
   if listed == 0 then
     html%{<span class={cfg.emptyChipClass} title={cfg.chipTitle 0}>{.text (cfg.chipText 0)}</span>}
   else
@@ -386,7 +338,9 @@ private def renderPanelChip (cfg : PanelConfig) (owner : PanelOwner) (total list
       ("data-bp-relation-eyebrow", cfg.eyebrow total),
       ("data-bp-relation-title", owner.title),
       ("data-bp-relation-label", Data.Label.publicString owner.label)
-    ] ++ extraAttrs ++ (cfg.note?.map (("data-bp-relation-note", ·))).toArray
+    ] ++ extraAttrs ++
+      (currentIndex?.map (fun i => ("data-bp-relation-current-index", toString i))).toArray ++
+      (cfg.note?.map (("data-bp-relation-note", ·))).toArray
     .element "div" wrapAttrs html%{
       <button type="button" class={cfg.chipClass} title={cfg.chipTitle listed}
           aria-haspopup="dialog" aria-expanded="false">
@@ -406,11 +360,11 @@ status even when their preview resource is unavailable; only the optional previe
 key depends on resource availability.
 -/
 def renderPanel (cfg : PanelConfig) (owner : PanelOwner) (entries : Array PanelEntry)
-    (renderPreview : PreviewResources.Render := PreviewResources.immediate) : Output.Html :=
-  let listed := (entries.filter (!·.current)).size
-  renderPanelChip cfg owner entries.size listed #[] fun _ =>
-    let selectedEntry? := selectedPanelEntry? cfg entries
-    let rowData := jsonArrayHtml (entries.map (panelEntryDataHtml cfg renderPreview selectedEntry?))
+    (renderPreview : PreviewResources.Render := PreviewResources.immediate)
+    (currentLabel? : Option Data.Label := none) : Output.Html :=
+  let currentIndex? := currentLabel?.bind fun label => entries.findIdx? (·.label == label)
+  renderPanelChip cfg owner entries.size currentIndex? #[] fun _ =>
+    let rowData := jsonArrayHtml (entries.map (panelEntryDataHtml cfg renderPreview))
     html%{<script type="application/json" class="bp-relation-entries">{rowData}</script>}
 
 private def blockOwner (state : TraverseState) (data : BlockData) : PanelOwner :=
@@ -424,7 +378,7 @@ def usedByEntries (state : TraverseState) (data : BlockData) : Array PanelEntry 
     | none => (buildUsedByCache (collectStoredBlocks state)).getD data.label #[]
   entries.filterMap fun entry => do
     let source ← TraversalIndex.Nodes.capturedData? state entry.sourceLabel
-    return mkBlockEntry state source (usedByPreviewId data.label source.label) entry.dependencies
+    return mkBlockEntry state source entry.dependencies
 
 /-- Shared forward-relation projection. `none` retains both facets for export;
 renderers select a facet before deriving badges. -/
@@ -432,8 +386,8 @@ def usesEntries (state : TraverseState) (data : BlockData)
     (facet? : Option PreviewCache.Facet) : Array PanelEntry :=
   (collectUsesEntries state data facet?).map fun entry =>
     match entry.target? with
-    | some target => mkBlockEntry state target (usesPreviewId data.label entry.label) entry.dependencies
-    | none => mkLabelEntry state entry.label (usesPreviewId data.label entry.label) entry.dependencies
+    | some target => mkBlockEntry state target entry.dependencies
+    | none => mkLabelEntry state entry.label entry.dependencies
 
 /-- Render the reverse-dependency header extra for a statement block. -/
 def renderUsedByExtra (state : TraverseState) (data : BlockData)
@@ -484,8 +438,8 @@ private def prepareGroupTable (state : TraverseState) (group : GroupRenderInfo)
     if (indexByLabel.find? source.label).isSome then
       continue
     indexByLabel := indexByLabel.insert source.label rows.size
-    let entry := mkBlockEntry state source (groupPreviewId group.label source.label)
-    rows := rows.push (panelEntryDataHtml cfg renderPreview none entry)
+    let entry := mkBlockEntry state source
+    rows := rows.push (panelEntryDataHtml cfg renderPreview entry)
   let rawRows := jsonArrayHtml rows
   let rowsHtml := if isPureRawHtml rawRows then .raw rawRows.render else rawRows
   return {
@@ -520,7 +474,7 @@ def renderGroupExtra
           pure built
     let currentIndex? := table.indexByLabel.find? data.label
     let total := table.indexByLabel.size
-    let listed := total - (if currentIndex?.isSome then 1 else 0)
+    let listed := otherCount total currentIndex?
     if group.declared && listed == 0 then return none
     let emitTable ←
       if listed == 0 then pure false
@@ -532,10 +486,9 @@ def renderGroupExtra
             else (true, { s with emittedOnPage := s.emittedOnPage.insert key })
         | _, _ => pure true
     let cfg := (groupPanelConfig group.label group.title group.declared).forBlock data
-    let attrs := #[("data-bp-relation-table", table.tableId)] ++
-      (currentIndex?.map (fun idx => ("data-bp-relation-current-index", toString idx))).toArray
+    let attrs := #[("data-bp-relation-table", table.tableId)]
     let owner : PanelOwner := { title := group.title, label := group.label }
-    return some <| renderPanelChip cfg owner total listed attrs fun _ =>
+    return some <| renderPanelChip cfg owner total currentIndex? attrs fun _ =>
       if emitTable then
         .element "script" #[
           ("type", "application/json"),

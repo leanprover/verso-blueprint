@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+import VersoBlueprintTests.Blueprint.RelationRows
 import VersoBlueprintTests.Blueprint.Support
 import VersoBlueprint.Lib.HtmlId
 import VersoManual.Bibliography
@@ -526,9 +527,7 @@ The target is elaborated after the reference.
         | throw <| IO.userError "Missing qualified relation consumer"
       let panel ← renderManualHtmlWithState (pure (RelatedPanel.renderUsesExtra relationState data))
         manualImpls relationState
-      let rowPrefix := (toJson #[toJson relation.title, toJson relation.previewKey,
-        toJson relation.label.toString, toJson relation.href]).compress.dropEnd 1 |>.toString
-      unless relation.title == "odd namespace.odd label" && hasSubstr panel.render rowPrefix do
+      unless relation.title == "odd namespace.odd label" && hasRelationTarget panel.render relation do
         throw <| IO.userError "Live relation and manifest label fallbacks disagree"
   let markup : Data.ExternalMarkupData := {
     label := qualified

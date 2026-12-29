@@ -1,3 +1,4 @@
+import json
 import re
 
 from playwright.sync_api import expect, Page
@@ -219,7 +220,10 @@ class TestBlueprintGroupPreview:
         diagnostic = "Blueprint: missing or invalid group table 'preview_group'"
 
         # Neither a broken table nor an empty popup should survive the failed open.
-        invalid_tables = ("{", "[]", "[null]")
+        # A partial decode would move the last peer into the missing row's slot.
+        broken = json.loads(original)
+        del broken[1]["label"]
+        invalid_tables = ("{", "[]", "[null]", json.dumps(broken))
         for payload in invalid_tables:
             table.evaluate("(node, data) => { node.textContent = data; }", payload)
             with page.expect_console_message(lambda msg: msg.text == diagnostic, timeout=5000):
@@ -252,7 +256,7 @@ class TestBlueprintGroupPreview:
         page.goto(f"{server}/Group-Previews/")
 
         # Clear previewKey for group_peer_two in the shared table before first open
-        # to verify the browser runtime handles null preview keys in shared tables
+        # to verify the browser runtime handles absent preview keys in shared tables
         # while keeping links and sibling previews working across chips.
         page.evaluate(
             """
@@ -261,7 +265,7 @@ class TestBlueprintGroupPreview:
                 'script.bp-relation-table[data-bp-relation-table="preview_group"]'
               );
               const rows = JSON.parse(script.textContent);
-              rows[2][1] = null;
+              rows[2].previewKey = {kind: "none"};
               script.textContent = JSON.stringify(rows);
             }
             """

@@ -47,8 +47,6 @@ end RelationPanelKind
 structure RelationPanelsConfig where
   wrapClass : RelationPanelKind → String :=
     fun kind => s!"bp_relation_wrap bp_preview_data_{kind.key}_wrap"
-  idPrefix : RelationPanelKind → Entry → String :=
-    fun kind entry => s!"bp-preview-data-{kind.key}-{entry.label}"
 
 private def RelationPanelsConfig.apply
     (cfg : RelationPanelsConfig)
@@ -99,13 +97,11 @@ private def renderRelatedPanel
     (owner : Informal.RelatedPanel.PanelOwner)
     (entries : Array RelatedEntry)
     (entry : Entry)
-    (currentLabel : Name)
     (statusOf : Informal.RelatedPanel.StatusLookup) :
     Html :=
-  let panelEntries := Informal.PreviewManifest.relatedPanelEntries
-    entries currentLabel (cfg.idPrefix kind entry) statusOf
-  Informal.RelatedPanel.renderPanel ((cfg.apply kind panelCfg).forBlock entry.blockData) owner
-    panelEntries
+  let panelEntries := Informal.PreviewManifest.relatedPanelEntries entries statusOf
+  Informal.RelatedPanel.renderPanel ((cfg.apply kind panelCfg).forBlock entry.blockData) owner panelEntries
+    (currentLabel? := if kind == .group then some entry.label else none)
 
 private def entryOwner (entry : Entry) : Informal.RelatedPanel.PanelOwner :=
   { title := entry.title, label := entry.label }
@@ -120,13 +116,13 @@ private def renderGroupExtra?
     some <| Informal.HeaderExtra.group <| renderRelatedPanel cfg .group
       (Informal.RelatedPanel.groupPanelConfig group.label group.title group.declared)
       { title := group.title, label := group.label }
-      group.entries entry entry.label statusOf
+      group.entries entry statusOf
 
 private def renderUsesExtra (cfg : RelationPanelsConfig) (entry : Entry) (panels : Panels)
     (statusOf : Informal.RelatedPanel.StatusLookup) : Informal.HeaderExtra :=
   Informal.HeaderExtra.uses <| renderRelatedPanel cfg .uses
     (Informal.RelatedPanel.usesPanelConfigForBlock entry.blockData)
-    (entryOwner entry) (panels.usesForFacet entry.facet) entry Name.anonymous statusOf
+    (entryOwner entry) (panels.usesForFacet entry.facet) entry statusOf
 
 private def renderCodeExtra (entry : Entry) (blockData : Informal.BlockData)
     (openWork : Informal.OpenWork.CardList) : Informal.HeaderExtra :=
@@ -138,7 +134,7 @@ private def renderUsedByExtra (cfg : RelationPanelsConfig) (entry : Entry) (pane
     (statusOf : Informal.RelatedPanel.StatusLookup) : Informal.HeaderExtra :=
   Informal.HeaderExtra.usedBy <| renderRelatedPanel cfg .usedBy
     (Informal.RelatedPanel.usedByPanelConfig (some entry.label))
-    (entryOwner entry) panels.usedBy entry Name.anonymous statusOf
+    (entryOwner entry) panels.usedBy entry statusOf
 
 private def renderHeaderExtras
     (cfg : RelationPanelsConfig)

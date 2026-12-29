@@ -57,28 +57,13 @@ private def manualNodeAttrs (node : Informal.Graft.BlueprintNode) :
 private def graftIdPrefix (id : Verso.Multi.InternalId) : String :=
   s!"bp-graft-{(toJson id).compress}"
 
-private def manualBlockRenderConfig (id : Verso.Multi.InternalId) :
-    Informal.PreviewManifest.BlockRender.RenderConfig :=
-  let idPrefix := graftIdPrefix id
-  {
-    wrapperClass := "bp_graft_node_blueprint"
-    codeBodyClass := "bp_graft_code_body"
-    relationPanels := {
-      wrapClass := fun kind => "bp_relation_wrap bp_graft_" ++ kind.key ++ "_wrap"
-      idPrefix := fun kind entry =>
-        match kind with
-        | .group => s!"{idPrefix}-group-{entry.label}"
-        | .uses => s!"{idPrefix}-uses"
-        | .usedBy => s!"{idPrefix}-used-by"
-    }
+private def manualBlockRenderConfig : Informal.PreviewManifest.BlockRender.RenderConfig := {
+  wrapperClass := "bp_graft_node_blueprint"
+  codeBodyClass := "bp_graft_code_body"
+  relationPanels := {
+    wrapClass := fun kind => "bp_relation_wrap bp_graft_" ++ kind.key ++ "_wrap"
   }
-
-private def manualManifestRenderConfig (id : Verso.Multi.InternalId) :
-    Informal.Graft.ManifestRenderConfig :=
-  {
-    blockRenderConfig := manualBlockRenderConfig id
-    nodeAttrs := manualNodeAttrs
-  }
+}
 
 private def renderManualBlocks
     [Monad m]
@@ -191,8 +176,7 @@ private def renderManualGraftNode
           openWork := .of state path id preview.label preview.facet
         }
         pure <| Informal.Graft.renderNodeWithContent
-          { manualManifestRenderConfig id with
-            blockRenderConfig := { manualBlockRenderConfig id with
+          { blockRenderConfig := { manualBlockRenderConfig with
               sourceDocuments := Informal.TraversalIndex.SourceDocuments.forRefs state entry.sources }
             nodeAttrs := fun node => state.htmlId id ++ manualNodeAttrs node }
           node

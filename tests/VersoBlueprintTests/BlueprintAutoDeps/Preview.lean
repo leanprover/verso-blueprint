@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+import VersoBlueprintTests.Blueprint.RelationRows
 import VersoBlueprintTests.Blueprint.Support
 
 namespace Verso.VersoBlueprintTests.BlueprintAutoDeps.Preview
@@ -265,6 +266,6 @@ dependencies: {uses "auto.demo.statement_target"}[],
       hasSubstr out "auto.demo.external_opt_out" &&
       hasSubstr out "Statement uses · 2" &&
       hasSubstr out "Proof uses · 2" &&
-      hasSubstr out "\"oa\""
+      hasRelationBadge out .automatic
 
 end Verso.VersoBlueprintTests.BlueprintAutoDeps.Preview

@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+import VersoBlueprintTests.Blueprint.RelationRows
 import VersoBlueprint.Informal.Block.RelatedPanel
 import VersoBlueprint.PreviewManifest.RelatedPanel
 import VersoBlueprintTests.BlueprintPreviewWiring.Shared
@@ -14,14 +15,12 @@ open Verso.VersoBlueprintTests.Blueprint.Support
 open Verso.VersoBlueprintTests.BlueprintPreviewWiring.Shared
 
 private def samplePanelEntry : Informal.RelatedPanel.PanelEntry := {
-  previewId := "preview"
   previewKeys := (Informal.PreviewKey.ofString? "preview-key").toArray
   previewTitle := "Target"
   label := Lean.Name.mkSimple "target"
 }
 
 private def sampleMissingPreviewPanelEntry : Informal.RelatedPanel.PanelEntry := {
-  previewId := "missing-preview"
   previewTitle := "Missing Preview"
   label := Lean.Name.mkSimple "missing.preview"
 }
@@ -68,7 +67,7 @@ private def cachedStatement
       previewKey := Informal.PreviewKey.ofString? "informal:target:statement"
       dependencies := #[{ facet := .statement }, { facet := .proof }]
     }
-    entry.badgeCodes == #["s", "p"]
+    entry.badges == #[.statement, .proof]
 
 /-- info: true -/
 #guard_msgs in
@@ -163,21 +162,12 @@ private def cachedStatement
     }
     let panelEntries := Informal.PreviewManifest.relatedPanelEntries
       #[statementEntry, proofEntry]
-      statementEntry.label
-      "manifest-relation"
     let render cfg := Informal.RelatedPanel.renderPanel cfg sampleOwner panelEntries |>.render
     let usedBy := render (Informal.RelatedPanel.usedByPanelConfig none)
     -- A uses panel covers one facet, so its rows drop the statement/proof badge.
     let uses := render (Informal.RelatedPanel.statementUsesPanelConfig (Lean.Name.mkSimple "manifest.source"))
-    match panelEntries[0]?, panelEntries[1]? with
-    | some statementPanelEntry, some proofPanelEntry =>
-        statementPanelEntry.badgeCodes == #["s"] &&
-          proofPanelEntry.badgeCodes == #["p"] &&
-          hasSubstr usedBy "[\"s\"]" &&
-          hasSubstr usedBy "[\"p\"]" &&
-          !hasSubstr uses "[\"s\"]" &&
-          !hasSubstr uses "[\"p\"]"
-    | _, _ => false
+    let badges html := (relationRows html).toOption.map (·.map (·.badges))
+    badges usedBy == some #[#[.statement], #[.proof]] && badges uses == some #[#[], #[]]
 
 /-- info: true -/
 #guard_msgs in
@@ -229,7 +219,7 @@ private def cachedStatement
     let panelOut := (Informal.RelatedPanel.renderPanel cfg sampleOwner
       #[sampleMissingPreviewPanelEntry, samplePanelEntry]).render
     let currentOnly := (Informal.RelatedPanel.renderPanel cfg sampleOwner
-      #[{ samplePanelEntry with current := true }]).render
+      #[samplePanelEntry] (currentLabel? := some samplePanelEntry.label)).render
     -- One row opens the same popup as many: there is no separate inline preview path.
     !hasSubstr singleOut "bp_inline_preview_ref" &&
       hasSubstr singleOut "data-bp-relation-eyebrow=\"Statement uses · 1\"" &&
@@ -253,7 +243,6 @@ private def cachedStatement
   show Bool from
     let cfg := Informal.RelatedPanel.statementUsesPanelConfig (Lean.Name.mkSimple "source")
     let unsafeEntry : Informal.RelatedPanel.PanelEntry := {
-      previewId := "unsafe-preview"
       previewTitle := "</script><script>unsafeRelationPayload()"
       label := Lean.Name.mkSimple "unsafe.payload"
     }
@@ -281,11 +270,11 @@ private def cachedStatement
       !hasSubstr out "class=\"bp_relation_item bp_relation_item_active\"" &&
       !hasSubstr out "data-bp-relation-preview-id" &&
       !hasSubstr out "data-bp-relation-preview-key=" &&
-      hasSubstr out "\"s\"" &&
-      hasSubstr out "\"p\"" &&
-      hasSubstr out "\"oa\"" &&
-      hasSubstr out "\"it\"" &&
-      hasSubstr out "\"ia\"" &&
+      hasRelationBadge out .statement &&
+      hasRelationBadge out .proof &&
+      hasRelationBadge out .automatic &&
+      hasRelationBadge out .technical &&
+      hasRelationBadge out .auxiliary &&
       !hasSubstr out "bp_uses_chip" &&
       !hasSubstr out "bp_uses_origin_badge" &&
       !hasSubstr out "bp_uses_intent_badge" &&
@@ -341,9 +330,9 @@ private def cachedStatement
       hasSubstr out "def:uses.inline" &&
       hasSubstr out "def:uses.proof" &&
       hasSubstr out "def:uses.proof.extra" &&
-      hasSubstr out "\"oa\"" &&
-      hasSubstr out "\"it\"" &&
-      hasSubstr out "\"ia\"" &&
+      hasRelationBadge out .automatic &&
+      hasRelationBadge out .technical &&
+      hasRelationBadge out .auxiliary &&
       !hasSubstr out "bp_uses_chip" &&
       !hasSubstr out "bp_uses_origin_badge" &&
       !hasSubstr out "bp_uses_intent_badge" &&
@@ -471,31 +460,26 @@ private def cachedStatement
       !hasSubstr pageAHtml "Alpha </script><script>" do
     throw <| IO.userError "Shared group table failed to escape </script>"
   -- Extract JSON table from Page A and Page B and verify exact equality and fields.
-  let extractTable (html : String) : IO (Array (Array Lean.Json)) := do
+  let extractTable (html : String) : IO RelationTable := do
     let some after := (html.splitOn "data-bp-relation-table=\"shared_group\">")[1]?
       | throw <| IO.userError "Missing shared table script body"
     let raw := (after.splitOn "</script>").head!
-    match Lean.Json.parse raw >>= Lean.fromJson? (α := Array (Array Lean.Json)) with
+    match Lean.Json.parse raw >>= readRelationTable with
     | .ok rows => pure rows
     | .error err => throw <| IO.userError s!"Failed to decode shared group table: {err}"
   let rowsA ← extractTable pageAHtml
   let rowsB ← extractTable pageBHtml
   unless rowsA == rowsB && rowsA.size == 5 do
     throw <| IO.userError s!"Page A and Page B shared tables differed or had wrong length ({rowsA.size}/{rowsB.size})"
-  -- Verify unavailable previews are null, available ones keep keys, links are preserved,
-  -- and base rows have active=false, current=false.
+  -- Chips on different pages share the same rows despite different current positions.
   for h : i in [:rowsA.size] do
     let row := rowsA[i]
     let (lbl, _, pagePath) := memberSpecs[i]!
     let expectKey := availSet.contains (Informal.PreviewCache.statementKey lbl)
     let expectedHref := s!"{pagePath[0]!}/#{lbl.toString.sluggify}"
-    unless row.size == 8 &&
-        (row[1]! != Lean.Json.null) == expectKey &&
-        row[2]! == Lean.Json.str lbl.toString &&
-        row[3]! == Lean.Json.str expectedHref &&
-        row[5]! == Lean.Json.bool false &&
-        row[7]! == Lean.Json.bool false do
-      throw <| IO.userError s!"Unexpected base row {i}: {row} (expected href {expectedHref})"
+    unless row.previewKey.isSome == expectKey && row.label == lbl.toString &&
+        row.href == some expectedHref do
+      throw <| IO.userError s!"Unexpected base row {i}: {repr row} (expected href {expectedHref})"
   -- Verify deferred PreviewResources path resolves the shared table identically.
   let some (firstBlock, _) := blocks[0]? | throw <| IO.userError "Empty test blocks"
   let some (secondBlock, _) := blocks[1]? | throw <| IO.userError "Missing second test block"

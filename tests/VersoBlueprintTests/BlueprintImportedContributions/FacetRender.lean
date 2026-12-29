@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
+import VersoBlueprintTests.Blueprint.RelationRows
 import VersoBlueprintTests.BlueprintImportedContributions.FacetDoc
 import VersoBlueprintTests.Blueprint.Support
 
@@ -217,9 +218,7 @@ run_cmd liftTermElabM do
     let panel ← renderManualHtmlWithState (pure (RelatedPanel.renderUsesExtra relationState consumerData))
       extension_impls% relationState
     -- Compare the actual live panel's serialized row with the manual graft relation.
-    let rowPrefix := (toJson #[toJson relation.title, toJson relation.previewKey,
-      toJson relation.label.toString, toJson relation.href]).compress.dropEnd 1 |>.toString
-    unless hasSubstr panel.render rowPrefix do
+    unless hasRelationTarget panel.render relation do
       throw <| IO.userError "Live relation panel disagreed with the manifest's canonical reference"
     for facet in #[PreviewCache.Facet.statement, .proof] do
       let .ok requested := RenderingResolution.reference state `filled_facet (some facet)
