@@ -89,7 +89,9 @@ private def groupBy {κ α : Type} [BEq κ] [Hashable κ] (rows : Array (κ × �
 private def FrontierIndex.build (manifest : ManifestFile) : FrontierIndex := Id.run do
   let data := manifest.frontier
   let modelKeys := data.realizations.map (·.key)
-  let relevantKeys := canonical (modelKeys ++
+  -- Many edges can share a source or target. Sort only the distinct keys,
+  -- retaining canonical root order for ties between shortest paths.
+  let known := Std.HashSet.ofArray (modelKeys ++
     data.uses.flatMap (fun edge => #[edge.source] ++ edge.selectedTargets) ++
     data.requirements.filterMap (·.key.subject.realization?) ++ data.actions.flatMap (·.anchors) ++
     data.relations.flatMap (fun row => semanticKeys row.source ++ semanticKeys row.target))
@@ -97,8 +99,8 @@ private def FrontierIndex.build (manifest : ManifestFile) : FrontierIndex := Id.
     (semanticKeys row.source ++ semanticKeys row.target).map (·, row.key))
   return {
     toLookup := data.lookup
-    keys := groupBy (relevantKeys.map fun key => (key.node, key))
-    known := relevantKeys.foldl (·.insert ·) {}
+    keys := groupBy ((canonical known.toArray).map fun key => (key.node, key))
+    known
     uses := groupBy (data.uses.filterMap fun edge => if edge.defaultVisible then some (edge.source, edge) else none)
     requirementKeys := groupBy (data.requirements.filterMap fun row =>
       row.key.subject.realization?.map (·, row.key))

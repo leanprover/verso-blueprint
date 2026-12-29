@@ -4658,6 +4658,19 @@ end TypedFrontier
   let union ← typedActions combined
   unless union.size == 2 && union.contains review && union.contains (.finishNative reqA) do
     throw <| IO.userError "Node navigation must emit each shared action once"
+  -- A node-wide query must break equal-distance ties by structural key,
+  -- independently of the order in which the roots enter the membership set.
+  let first := (Informal.Realizations.canonical #[revRoot, proofRoot])[0]!
+  for roots in [#[revRoot, proofRoot], #[proofRoot, revRoot]] do
+    let site := { splitGoals with frontier := fixtureSnapshot { splitGoals.frontier.toWork with
+      realizations := roots.map proseRow } }
+    let full ← IO.ofExcept (executeQuery site ["frontier", "multi_anchor_root", "--full"])
+    let some rows := jsonArrayField? full "nextActions" | throw <| IO.userError "Missing actions"
+    let some route := rows.find? (fun row => jsonField? row "action" == some (toJson review))
+      | throw <| IO.userError "Missing shared review"
+    unless (jsonArrayField? route "path" >>= (·[0]?) >>= (jsonField? · "source")) ==
+        some (toJson (VersoBlueprint.Vbp.Navigation.Vertex.realization first)) do
+      throw <| IO.userError "Reordering realizations changed the shortest review path"
   let endpointResult ← IO.ofExcept (executeQuery
     { multiAnchorManifest with nodes := #[mkRow "offsite_anchor_b" (some .theorem) none] }
     ["frontier", "offsite_anchor_b", "--full"])
