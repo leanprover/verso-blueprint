@@ -196,8 +196,8 @@ queued events inert.
 Each Lean mount owns a `DomScope`. Its listeners, requests, graph bindings and
 hide timers share the mount's abort signal. Each hover interaction keeps
 one cancellable delay through VIR's `AbortSignal.delay?`. Entering the panel,
-pinning it or replacing the delay cancels the previous timer. Content arriving after the pointer
-leaves preserves the scheduled hide. A failed mount releases its partial
+pinning it or replacing the delay cancels the previous timer. Content arriving
+after the pointer leaves preserves the scheduled hide. A failed mount releases its partial
 bindings before a retry. Disposal aborts callbacks first, then releases
 resources in reverse order, even when a cleanup throws.
 
@@ -220,6 +220,19 @@ opened from inside another panel joins the stack when it becomes visible.
 Closing the containing panel first cancels the pending selection. Updating
 an open panel preserves its position under any nested tooltip. Explicit bulk
 dismissal still reaches pending surfaces through `hidePreviewSurfaces`.
+
+### Placement
+
+An anchored preview follows a DOM element. The surface positions the panel
+on opening and uses VIR's `UI.observeGeometry` to follow both the trigger and
+the panel through resizing and scrolling. Switching triggers, docking the
+preview, closing it or disposing the page stops the previous observation.
+The placement calculation in `VersoBlueprintRuntime.PopupPlacement` keeps
+the current side when it still fits.
+
+The graph legend and options sit inside the toolbar. CSS positions them
+below all rows of controls, so they follow a wrapping toolbar without a
+resize listener.
 
 ### Graphs and slides
 

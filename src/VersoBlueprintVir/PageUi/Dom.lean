@@ -134,14 +134,6 @@ def jsNullStr (s : String) : RuntimeM (Js.Nullable Js.String) := do
     DomM (Js.Function1 α β) :=
   Js.Function.ofLean fun a => (f a).toRuntime
 
-@[inline] def domFn2Void {α β : Type} [JsHandleView α] [JsHandleView β]
-    (f : α → β → DomM Unit) : DomM (Js.Function2 α β Unit) :=
-  Js.Function.ofLean2Void fun a b => (f a b).toRuntime
-
-@[inline] def domFn3 {α β γ δ : Type} [JsHandleView α] [JsHandleView β] [JsHandleView γ] [JsHandleView δ]
-    (f : α → β → γ → DomM δ) : DomM (Js.Function3 α β γ δ) :=
-  Js.Function.ofLean3 fun a b c => (f a b c).toRuntime
-
 @[inline] def domFn3Void {α β γ : Type} [JsHandleView α] [JsHandleView β] [JsHandleView γ]
     (f : α → β → γ → DomM Unit) : DomM (Js.Function3 α β γ Unit) :=
   Js.Function.ofLean3Void fun a b c => (f a b c).toRuntime

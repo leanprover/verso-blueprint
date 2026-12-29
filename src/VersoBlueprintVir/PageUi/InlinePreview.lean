@@ -255,7 +255,7 @@ private def InlineCtx.handleChildPanelLeave (ctx : InlineCtx) (ev : Event) : Dom
   ctx.childHide.schedule ctx.hideChild
 
 def mountInlinePreview
-    (typed : TypedPreviews) (tracker : PlacementTracker) (registry : DismissRegistry) :
+    (typed : TypedPreviews) (registry : DismissRegistry) :
     DomM Unit := do
   let doc ← Document.current
   if (← doc.getBody).isNull then return ()
@@ -282,11 +282,11 @@ def mountInlinePreview
     ctx.main.castStateRef.set none
     ctx.child.castStateRef.set none
     removeAttr mainPanelEl "data-bp-inline-host"
-  let some mainSurface ← createPreviewSurface bridge tracker registry mainPanelEl
+  let some mainSurface ← createPreviewSurface bridge registry mainPanelEl
       (defaultBehavior := {})
       (trigger := ctx.activeTriggerRef.get) (onClose? := some ctx.hideMain)
     | return ()
-  let some childSurface ← createPreviewSurface bridge tracker registry childPanelEl
+  let some childSurface ← createPreviewSurface bridge registry childPanelEl
       (defaultBehavior := {})
       (trigger := ctx.childActiveTriggerRef.get) (onClose? := some ctx.hideChild)
     | return ()

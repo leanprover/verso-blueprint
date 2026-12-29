@@ -174,55 +174,55 @@ private def renderGraphHtml (s : Verso.Genre.Manual.TraverseState) (id : Multi.I
                 Graph options
               </button>
             </div>
-          </div>
-          <div id={graphLegendPanelId} class="bp_graph_legend_popover" hidden>
-            <div class="bp_graph_legend_popover_header">
-              <span class="bp_graph_legend_popover_title">Legend</span>
-              <button type="button" class="bp_graph_legend_popover_close" aria-label="Close legend">Close</button>
+            <div id={graphLegendPanelId} class="bp_graph_legend_popover" hidden>
+              <div class="bp_graph_legend_popover_header">
+                <span class="bp_graph_legend_popover_title">Legend</span>
+                <button type="button" class="bp_graph_legend_popover_close" aria-label="Close legend">Close</button>
+              </div>
+              <div class="bp_graph_legend_popover_body">
+                {graphLegendHtml}
+              </div>
             </div>
-            <div class="bp_graph_legend_popover_body">
-              {graphLegendHtml}
-            </div>
-          </div>
-          <div id={graphOptionsPanelId} class="bp_graph_options_popover" hidden>
-            <div class="bp_graph_options_popover_header">
-              <span class="bp_graph_options_popover_title">Graph options</span>
-              <button type="button" class="bp_graph_options_popover_close" aria-label="Close graph options">Close</button>
-            </div>
-            <div class="bp_graph_options_popover_body">
-              <label class="bp_graph_controls_label" for={graphDirectionSelectId}>Direction</label>
-              <select
-                id={graphDirectionSelectId}
-                class="bp_graph_controls_select bp_graph_direction_select"
-                data-bp-graph-default-direction={options.direction.rankdir}
-              >
-                {graphDirectionOptions}
-              </select>
-              <label class="bp_graph_option_toggle" for={graphPackInputId}>
-                <input
-                  id={graphPackInputId}
-                  type="checkbox"
-                  class="bp_graph_pack_input"
-                  data-bp-graph-default-pack={graphPackDefault}
-                  {...graphPackChecked}/>
-                <span>Pack disconnected components</span>
-              </label>
-              <label class="bp_graph_controls_label" for={graphPreviewModeSelectId}>Preview</label>
-              <select
-                id={graphPreviewModeSelectId}
-                class="bp_graph_controls_select bp_graph_preview_mode_select"
-                data-bp-graph-default-preview-mode={previewModeDefault}
-              >
-                {graphPreviewModeOptions}
-              </select>
-              <label class="bp_graph_controls_label" for={graphPreviewPlacementSelectId}>Position</label>
-              <select
-                id={graphPreviewPlacementSelectId}
-                class="bp_graph_controls_select bp_graph_preview_placement_select"
-                data-bp-graph-default-preview-placement={previewPlacementDefault}
-              >
-                {graphPreviewPlacementOptions}
-              </select>
+            <div id={graphOptionsPanelId} class="bp_graph_options_popover" hidden>
+              <div class="bp_graph_options_popover_header">
+                <span class="bp_graph_options_popover_title">Graph options</span>
+                <button type="button" class="bp_graph_options_popover_close" aria-label="Close graph options">Close</button>
+              </div>
+              <div class="bp_graph_options_popover_body">
+                <label class="bp_graph_controls_label" for={graphDirectionSelectId}>Direction</label>
+                <select
+                  id={graphDirectionSelectId}
+                  class="bp_graph_controls_select bp_graph_direction_select"
+                  data-bp-graph-default-direction={options.direction.rankdir}
+                >
+                  {graphDirectionOptions}
+                </select>
+                <label class="bp_graph_option_toggle" for={graphPackInputId}>
+                  <input
+                    id={graphPackInputId}
+                    type="checkbox"
+                    class="bp_graph_pack_input"
+                    data-bp-graph-default-pack={graphPackDefault}
+                    {...graphPackChecked}/>
+                  <span>Pack disconnected components</span>
+                </label>
+                <label class="bp_graph_controls_label" for={graphPreviewModeSelectId}>Preview</label>
+                <select
+                  id={graphPreviewModeSelectId}
+                  class="bp_graph_controls_select bp_graph_preview_mode_select"
+                  data-bp-graph-default-preview-mode={previewModeDefault}
+                >
+                  {graphPreviewModeOptions}
+                </select>
+                <label class="bp_graph_controls_label" for={graphPreviewPlacementSelectId}>Position</label>
+                <select
+                  id={graphPreviewPlacementSelectId}
+                  class="bp_graph_controls_select bp_graph_preview_placement_select"
+                  data-bp-graph-default-preview-placement={previewPlacementDefault}
+                >
+                  {graphPreviewPlacementOptions}
+                </select>
+              </div>
             </div>
           </div>
           <div

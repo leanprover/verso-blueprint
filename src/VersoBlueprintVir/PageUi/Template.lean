@@ -109,7 +109,7 @@ private def TemplateCtx.handlePanelLeave (ctx : TemplateCtx) (ev : Event) : DomM
 
 /-- Bind a single `[data-bp-template-preview-root]` element. -/
 def bindTemplatePreviewRoot
-    (typed : TypedPreviews) (tracker : PlacementTracker) (registry : DismissRegistry)
+    (typed : TypedPreviews) (registry : DismissRegistry)
     (root : Element) : DomM Bool := do
   let bridge := typed.bridge
   if (← getAttr root "data-bp-template-preview-bound") == "1" then
@@ -143,7 +143,7 @@ def bindTemplatePreviewRoot
     surfaceRef := ← RuntimeRef.new none
   }
 
-  let some surface ← createPreviewSurface bridge tracker registry panel
+  let some surface ← createPreviewSurface bridge registry panel
       (defaultBehavior := defaultBehavior)
       (trigger := ctx.activeTriggerRef.get) (onClose? := some ctx.hidePanel)
     | return false
@@ -183,7 +183,7 @@ def bindTemplatePreviewRoot
 
 /-- Bind all `[data-bp-template-preview-root]` descriptors under `root?` (or `document`). -/
 def bindTemplatePreviewDescriptors
-    (typed : TypedPreviews) (tracker : PlacementTracker) (registry : DismissRegistry)
+    (typed : TypedPreviews) (registry : DismissRegistry)
     (root? : Option Element := none) : DomM Nat := do
   let roots ← match root? with
     | some r => do
@@ -196,7 +196,7 @@ def bindTemplatePreviewDescriptors
       docQuerySelAllArray doc "[data-bp-template-preview-root]"
   let mut count : Nat := 0
   for r in roots do
-    if ← bindTemplatePreviewRoot typed tracker registry r then
+    if ← bindTemplatePreviewRoot typed registry r then
       count := count + 1
   return count
 

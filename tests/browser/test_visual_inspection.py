@@ -634,9 +634,9 @@ def test_placed_panels_never_cover_a_visible_anchor(named_site, page: Page):
         anchor.style.cssText = "position: fixed; left: 175px; top: 300px; width: 40px; height: 20px;";
         document.body.appendChild(anchor);
         const panel = api.createPreviewPanel({ roleClass: "bp_inline_preview_panel", parent: document.body });
-        panel.querySelector(".bp_preview_panel_body").textContent = "Preview text. ".repeat(40);
-        panel.hidden = false;
-        api.placeAnchoredPanel(panel, anchor, { side: "beside" });
+        const surface = api.createPreviewSurface({ panel, side: "beside" });
+        surface.show("Preview", "Preview text. ".repeat(40), anchor);
+        if (!panel.hasAttribute("data-bp-placed")) throw new Error("Missing preview placement");
         const a = anchor.getBoundingClientRect();
         const p = panel.getBoundingClientRect();
         return Math.max(0, Math.min(a.right, p.right) - Math.max(a.left, p.left)) *

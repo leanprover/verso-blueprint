@@ -305,11 +305,6 @@ export function bindAnchoredPopoverViaVir(options) {
   return controller.bindAnchoredPopover(options && typeof options === "object" ? options : {});
 }
 
-export function placeAnchoredPanelViaVir(panel, anchor, options) {
-  const { controller } = requireMountedPageUi("placeAnchoredPanel");
-  return controller.placeAnchoredPanel(panel, anchor ?? null, options ?? null);
-}
-
 export function hidePreviewSurfacesViaVir(root) {
   if (mountedController) {
     mountedController.hideAll(root instanceof Element ? root : null);
@@ -333,6 +328,5 @@ export default {
   createPreviewPanelViaVir,
   createPreviewSurfaceViaVir,
   bindAnchoredPopoverViaVir,
-  placeAnchoredPanelViaVir,
   hidePreviewSurfacesViaVir
 };

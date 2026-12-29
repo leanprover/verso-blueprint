@@ -120,6 +120,7 @@
 }
 
 .bp_graph_controls {
+  position: relative;
   margin-top: 0.75rem;
   display: flex;
   align-items: flex-end;
@@ -228,20 +229,19 @@
   outline-offset: 2px;
 }
 
-.bp_graph_legend_button[aria-expanded="true"] {
-  background: var(--bp-color-surface-subtle);
-}
-
+.bp_graph_legend_button[aria-expanded="true"],
 .bp_graph_options_button[aria-expanded="true"] {
   background: var(--bp-color-surface-subtle);
 }
 
-.bp_graph_legend_popover {
+/* Both panels start below the whole toolbar, even when its controls wrap. */
+.bp_graph_legend_popover,
+.bp_graph_options_popover {
   position: absolute;
-  top: 0;
-  right: 0;
+  top: calc(100% + 0.5rem);
   z-index: 26;
-  width: min(24rem, calc(100% - 1.8rem));
+  box-sizing: border-box;
+  max-width: 100%;
   max-height: min(70vh, 34rem);
   border: 1px solid var(--bp-color-border-soft);
   border-radius: var(--bp-radius-xl);
@@ -251,42 +251,22 @@
   backdrop-filter: blur(3px);
 }
 
+.bp_graph_legend_popover {
+  left: 0;
+  width: 24rem;
+}
+
 .bp_graph_options_popover {
-  position: absolute;
-  top: 0;
   right: 0;
-  z-index: 26;
-  width: min(18rem, calc(100% - 1.8rem));
-  max-width: min(18rem, calc(100% - 1.8rem));
-  border: 1px solid var(--bp-color-border-soft);
-  border-radius: var(--bp-radius-xl);
-  background: rgba(255, 255, 255, 0.98);
-  box-shadow: var(--bp-shadow-lg);
-  overflow: auto;
-  backdrop-filter: blur(3px);
+  width: 18rem;
 }
 
-.bp_graph_legend_popover[hidden] {
-  display: none;
-}
-
+.bp_graph_legend_popover[hidden],
 .bp_graph_options_popover[hidden] {
   display: none;
 }
 
-.bp_graph_legend_popover_header {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.65rem 0.7rem 0.5rem;
-  border-bottom: 1px solid var(--bp-color-border-soft);
-  background: inherit;
-}
-
+.bp_graph_legend_popover_header,
 .bp_graph_options_popover_header {
   position: sticky;
   top: 0;
@@ -300,30 +280,14 @@
   background: inherit;
 }
 
-.bp_graph_legend_popover_title {
-  font-size: 0.82rem;
-  font-weight: 700;
-  color: var(--bp-color-text-strong);
-}
-
+.bp_graph_legend_popover_title,
 .bp_graph_options_popover_title {
   font-size: 0.82rem;
   font-weight: 700;
   color: var(--bp-color-text-strong);
 }
 
-.bp_graph_legend_popover_close {
-  border: 1px solid var(--bp-color-border);
-  border-radius: var(--bp-radius-sm);
-  background: var(--bp-color-surface);
-  color: var(--bp-color-text-strong);
-  font-size: 0.72rem;
-  font-weight: 600;
-  line-height: 1;
-  padding: 0.25rem 0.45rem;
-  cursor: pointer;
-}
-
+.bp_graph_legend_popover_close,
 .bp_graph_options_popover_close {
   border: 1px solid var(--bp-color-border);
   border-radius: var(--bp-radius-sm);
@@ -336,14 +300,14 @@
   cursor: pointer;
 }
 
-.bp_graph_legend_popover_body {
+.bp_graph_legend_popover_body,
+.bp_graph_options_popover_body {
   padding: 0.55rem 0.7rem 0.7rem;
 }
 
 .bp_graph_options_popover_body {
   display: grid;
   gap: 0.45rem;
-  padding: 0.55rem 0.7rem 0.7rem;
   justify-items: stretch;
   width: auto;
   min-width: 0;
@@ -406,15 +370,8 @@
 }
 
 @media (max-width: 720px) {
-  .bp_graph_legend_popover {
-    left: 0;
-    right: 0;
-    width: auto;
-  }
-
+  .bp_graph_legend_popover,
   .bp_graph_options_popover {
-    left: 0;
-    right: 0;
-    width: auto;
+    width: 100%;
   }
 }

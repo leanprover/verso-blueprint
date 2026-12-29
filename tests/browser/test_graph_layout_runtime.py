@@ -747,6 +747,27 @@ class TestGraphLayoutRuntime:
             }"""
         )
 
+    def test_graph_popovers_stay_within_the_toolbar_width(self, server: str, page: Page):
+        """Neither the leftmost control nor a wrapped toolbar pushes its popup off the graph."""
+        page.set_viewport_size({"width": 1400, "height": 900})
+        goto_graph_page(page, f"{server}/Dependency-Graph/")
+        wait_for_graph(page)
+        block = page.locator(".bp_graph_fullwidth").first
+        for kind in ("legend", "options"):
+            block.locator(f".bp_graph_{kind}_button").click()
+            panel = block.locator(f".bp_graph_{kind}_popover")
+            expect(panel).to_be_visible()
+            for width in (1400, 630, 1400):
+                page.set_viewport_size({"width": width, "height": 900})
+                assert panel.evaluate("""panel => {
+                    const bar = panel.closest('.bp_graph_fullwidth').querySelector('.bp_graph_controls');
+                    const {left, right, bottom} = bar.getBoundingClientRect();
+                    const box = panel.getBoundingClientRect();
+                    return box.top >= bottom && box.left >= left - 1 && box.right <= right + 1;
+                }"""), (kind, width)
+            page.keyboard.press("Escape")
+            expect(panel).to_be_hidden()
+
     def test_graph_options_popover_switches_direction(self, server: str, page: Page):
         page.set_viewport_size({"width": 1400, "height": 900})
         goto_graph_page(page, f"{server}/Dependency-Graph/")

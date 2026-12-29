@@ -542,6 +542,65 @@ def test_hydrator_can_replace_a_preview_before_on_shown(page, external_surface):
     assert external_surface.get_attribute("data-stale") is None
 
 
+def test_open_preview_follows_only_its_current_anchor(page, external_surface):
+    """Resizing a trigger alone moves the popup, including after re-anchoring."""
+    first_top = page.evaluate("""async () => {
+        const anchor = top => {
+            const button = document.createElement('button');
+            button.style.cssText = `position:fixed;left:100px;top:${top}px;width:40px;height:20px`;
+            document.body.appendChild(button);
+            return button;
+        };
+        window.firstAnchor = anchor(60);
+        window.nextAnchor = anchor(150);
+        surface.panel.style.cssText = 'position:fixed;width:210px;height:80px';
+        surface.show('Heading', 'Body', firstAnchor);
+        // Deliver the initial observer notification before changing only the anchor.
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const top = surface.panel.getBoundingClientRect().top;
+        firstAnchor.style.height = '70px';
+        return top;
+    }""")
+    page.wait_for_function("top => surface.panel.getBoundingClientRect().top === top + 50", arg=first_top)
+    page.evaluate("""() => {
+        surface.position(nextAnchor);
+        firstAnchor.style.height = '120px';
+        nextAnchor.style.height = '50px';
+    }""")
+    page.wait_for_function("top => surface.panel.getBoundingClientRect().top === top + 120", arg=first_top)
+    page.evaluate("""async () => {
+        surface.setBehavior({placement: 'docked'});
+        nextAnchor.style.height = '90px';
+        window.dispatchEvent(new Event('resize'));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }""")
+    assert external_surface.get_attribute("data-bp-placed") is None
+    assert external_surface.evaluate("panel => !panel.style.left && !panel.style.top")
+    expect(external_surface).to_be_visible()
+
+
+def test_old_position_handle_cannot_move_a_remounted_panel(page, external_surface):
+    coords = page.evaluate("""async () => {
+        const {blueprintPageRuntime: api} = await import('/-verso-data/blueprint-page-runtime.mjs');
+        const {disposePageUi} = await import('/-verso-data/Commands/page-ui-vir.mjs');
+        const {panel} = surface;
+        const anchor = document.body.appendChild(document.createElement('button'));
+        anchor.style.cssText = 'position:fixed;top:80px;left:100px;height:20px';
+        surface.show('Old', 'First', anchor);
+        disposePageUi();
+        await api.mountPageUi();
+        const current = api.createPreviewSurface({panel});
+        current.show('Current', 'Second', anchor);
+        const before = panel.style.top;
+        surface.position(document.body);
+        const moved = panel.style.top;
+        surface.position(null);
+        return [before, moved, panel.style.top];
+    }""")
+    assert coords[0] and coords[0] == coords[1] == coords[2]
+    expect(external_surface).to_have_attribute("data-bp-placed", "1")
+
+
 def test_surface_ignores_only_bodyless_external_markup(page, external_surface):
     page.route("**/-verso-data/blueprint-html-cache.json", lambda route: route.fulfill(json={"entries": []}))
     shown = page.evaluate(blueprint_render_api_script("""
