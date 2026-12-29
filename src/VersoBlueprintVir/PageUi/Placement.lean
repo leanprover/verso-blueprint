@@ -313,7 +313,8 @@ private def PanelDismissal.escape (d : PanelDismissal) (ev : Event) : DomM Unit 
   -- Leave an unrelated editor's Escape available to its own handler.
   if !inside then
     if let some target ← eventTarget? ev then
-      if (← closestEl target "input, textarea, [contenteditable=true], [role=textbox]").isSome then
+      let editor := "input, textarea, [contenteditable]:not([contenteditable=false]), [role=textbox]"
+      if (← closestEl target editor).isSome then
         if let some trigger := trigger? then
           unless ← elContains trigger target do return ()
         else return ()
@@ -332,6 +333,8 @@ def PanelDismissal.openPanel (d : PanelDismissal) (close : DomM Unit) : DomM Uni
     try
       if let .escape ev := reason then d.escape ev
     finally
+      -- Retire this handle before the owner can throw or open a fresh layer.
+      d.layer.set none
       close
   let layer ← UI.addDismissLayer (← Document.current) d.signal dismiss
     (onOutside := d.outsidePress)

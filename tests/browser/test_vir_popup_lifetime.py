@@ -690,15 +690,42 @@ def test_template_escape_restores_the_control_without_reopening(page, server, pe
     assert not dispatch_escape(page)
 
 
-def test_escape_in_an_unrelated_editor_remains_available_to_the_host(page, external_surface):
-    page.evaluate("""() => {
-        document.body.appendChild(document.createElement('textarea')).focus();
+@pytest.mark.parametrize("editable", [None, "", "plaintext-only"])
+def test_escape_in_an_unrelated_editor_remains_available_to_the_host(page, external_surface, editable):
+    page.evaluate("""editable => {
+        const editor = document.createElement(editable === null ? 'textarea' : 'div');
+        if (editable !== null) editor.setAttribute('contenteditable', editable);
+        editor.id = 'external-editor';
+        document.body.appendChild(editor).focus();
         surface.show('Hovered', 'Preview');
-    }""")
+    }""", editable)
     expect(external_surface).to_be_visible()
+    expect(page.locator("#external-editor")).to_be_focused()
     assert not dispatch_escape(page)
     expect(external_surface).to_be_hidden()
-    expect(page.locator("textarea:focus")).to_have_count(1)
+    expect(page.locator("#external-editor")).to_be_focused()
+
+
+def test_surface_reopened_during_close_keeps_its_new_layer(page, server):
+    page.goto(server)
+    page.evaluate("""async () => {
+        const {blueprintPageRuntime: api} = await import('/-verso-data/blueprint-page-runtime.mjs');
+        await api.mountPageUi();
+        const panel = api.createPreviewPanel({id: 'reopen', parent: document.body});
+        let closes = 0;
+        const surface = api.createPreviewSurface({panel, onHide() {
+            panel.dataset.closes = String(++closes);
+            if (closes === 1) surface.show('Second', 'Reopened');
+        }});
+        surface.show('First', 'Initial');
+    }""")
+    assert dispatch_escape(page)
+    panel = page.locator("#reopen")
+    expect(panel).to_contain_text("Reopened")
+    assert dispatch_escape(page)
+    expect(panel).to_be_hidden()
+    assert not dispatch_escape(page)
+    expect(panel).to_have_attribute("data-closes", "2")
 
 
 def test_pinned_close_runs_only_the_surface_owner(page, external_surface):
