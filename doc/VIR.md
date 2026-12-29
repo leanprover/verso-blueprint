@@ -120,6 +120,14 @@ same Lean type. Use `Informal.PreviewBody.readChunk` for prose and
 instances describe a different representation. Browser programs
 use VIR’s generated `json-safe-v1` decoders on the provider’s JSON values.
 
+A typed excerpt can contain Manual paragraph groups and tables, including
+references and formulas in cells. Cast already renders both containers.
+Grafts and Slides reuse Manual's native renderers from the same registry
+that admits them. The generator checks nested children before choosing this
+path. For example, a margin note inside a paragraph group keeps the whole
+excerpt in the rendered-fragment store. Index and table targets belong to
+the page that defined them.
+
 A page mount owns two Lean caches, one for declarations and one for typed
 bodies. The inline, child, relation, template and graph surfaces share them.
 A pending request serves all readers of that chunk. Each cache keeps eight

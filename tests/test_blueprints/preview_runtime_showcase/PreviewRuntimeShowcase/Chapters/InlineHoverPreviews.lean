@@ -58,13 +58,24 @@ See also {Informal.citet preview.showcase.unlisted}[].
 
 ::::definition "typed_native_only"
 :::paragraph
-An indexed term{index}[native excerpt] keeps its rendered body.
+An indexed term{index}[native excerpt] keeps its rendered body.{margin}[Native margin note.]
 :::
 ::::
 
-:::theorem "typed_section_link"
+:::::theorem "typed_section_link"
+::::paragraph
 Read the {ref "issue-130-external-decl-heading-repro"}[nested heading example].{index}[typed excerpt]
+
+:::table +header (align := center) (tag := "typed-preview-table")
+*
+  * Example
+  * Formula
+*
+  * {bpref "nested_inner"}[Inner definition]
+  * $`n + 1`
 :::
+::::
+:::::
 
 :::lemma_ "typed_body_user"
 Hover {uses "typed_section_link"}[] and {uses "typed_native_only"}[].

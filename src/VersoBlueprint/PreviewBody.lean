@@ -93,10 +93,29 @@ def withExcerptRendering (impls : ExtensionImpls) : ExtensionImpls :=
     toHtml := some fun _ _ _ _ => pure .empty
   }) impls
 
-/-- The typed body of preview prose. Authored references, citations and resolved Verso
-section references are lowered with the native resolvers, and the other extensions in
-`typedInlineExtensions` are kept. Any other extension, or a reference that does not
-resolve, is an error naming it: that prose keeps its rendered fragment. -/
+/-- The native rendering of a resolved reference, the HTML `Inline.informal` renders. -/
+def resolvedReferenceDescr : InlineDescr where
+  traverse _ _ _ := pure none
+  toTeX := none
+  toHtml := some fun goI _id data content => do
+    let some (reference : ResolvedReference) ← ExtensionDecode.decode? data
+        (fun error => s!"Malformed resolved reference ({error}): {data}")
+      | pure .empty
+    let link := HoverRender.referenceLink reference.label reference.href (.seq (← content.mapM goI))
+    return .element "span" #[] (HoverRender.inlinePreviewTrigger reference.trigger link)
+
+/-- Manual extensions that Cast can render and native consumers can replay
+without the original traversal. The registry admits and renders the same set. -/
+private def excerptImpls : ExtensionImpls :=
+  .fromLists [
+    (resolvedReferenceExtension, resolvedReferenceDescr),
+    (mathExtension, Informal.Math.Inline.bpMath.descr)] [
+    (``Verso.Genre.Manual.Block.paragraph, Verso.Genre.Manual.Block.paragraph.descr),
+    (``Verso.Genre.Manual.Block.table, Verso.Genre.Manual.Block.table.descr)]
+
+/-- Lower references and citations with the native resolvers. Check every
+child of a supported container so a nested extension that needs page state
+keeps the entire excerpt on the native rendering path. -/
 def resolveBlocks (state : TraverseState) (available : PreviewKey → Bool)
     (blocks : Array PreviewSource.ManualBlock) : Except String (Array PreviewSource.ManualBlock) :=
   blocks.mapM <| Verso.Doc.Block.rewriteOtherM (genre1 := Genre.Manual) (genre2 := Genre.Manual)
@@ -112,10 +131,13 @@ def resolveBlocks (state : TraverseState) (available : PreviewKey → Bool)
         return cite state (← fromJson? ext.data) body
       if ext.name == ``Verso.Genre.Manual.Inline.ref then
         return ← sectionLink ext.data body
-      unless typedInlineExtensions.contains ext.name do
+      unless (excerptImpls.getInline? ext.name).isSome do
         throw s!"inline extension `{ext.name}` has no typed rendering"
       return .other ext body)
-    (fun _ _ ext _ => throw s!"block extension `{ext.name}` has no typed rendering")
+    (fun _ visit ext children => do
+      unless (excerptImpls.getBlock? ext.name).isSome do
+        throw s!"block extension `{ext.name}` has no typed rendering"
+      return .other ext (← children.mapM visit))
 
 /-- Whether this prose has a typed body. Nested preview selection does not affect it. -/
 def isTyped (state : TraverseState) (blocks : Array PreviewSource.ManualBlock) : Bool :=
@@ -161,26 +183,12 @@ def loadBodies (locators : Array ChunkLocator) (load : String → IO String) :
     IO (Std.HashMap String (Array PreviewSource.ManualBlock)) :=
   VersoBlueprint.previewBodyStore.load (fun json => (readChunk json).map (·.records)) load locators
 
-/-- The native rendering of a resolved reference, the HTML `Inline.informal` renders. -/
-def resolvedReferenceDescr : InlineDescr where
-  traverse _ _ _ := pure none
-  toTeX := none
-  toHtml := some fun goI _id data content => do
-    let some (reference : ResolvedReference) ← ExtensionDecode.decode? data
-        (fun error => s!"Malformed resolved reference ({error}): {data}")
-      | pure .empty
-    let link := HoverRender.referenceLink reference.label reference.href (.seq (← content.mapM goI))
-    return .element "span" #[] (HoverRender.inlinePreviewTrigger reference.trigger link)
-
 /-- Render a typed body as its native HTML. `hasTexPrelude` says whether the site that
 generated it has a project TeX prelude, as math needs to know. -/
 def renderHtml (blocks : Array PreviewSource.ManualBlock) (hasTexPrelude : Bool) :
     IO Verso.Output.Html := do
-  let impls := ({} : ExtensionImpls)
-    |>.insertInline resolvedReferenceExtension resolvedReferenceDescr
-    |>.insertInline mathExtension Informal.Math.Inline.bpMath.descr
   let state := Informal.Math.withProjectPreludeFlag (TraverseState.initialize {}) hasTexPrelude
-  Informal.renderManualBlocksHtmlWithState blocks impls state
+  Informal.renderManualBlocksHtmlWithState blocks excerptImpls state
     (logError := fun error => throw (IO.userError s!"Typed body: {error}"))
 
 end Informal.PreviewBody
