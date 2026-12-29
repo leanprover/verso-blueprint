@@ -45,7 +45,13 @@ private def findLeanSysroot? : BaseIO (Option FilePath) := do
       pure <| some <| FilePath.mk <| out.stdout.trimAscii.copy
     else
       pure none
-  act.catchExceptions fun _ => pure none
+  if let some sysroot ← act.catchExceptions (fun _ => pure none) then
+    return some sysroot
+  if let .ok appDir ← IO.appDir.toBaseIO then
+    if let some parent := appDir.parent then
+      if ← (leanExe parent).pathExists then
+        return some parent
+  return none
 
 private def findLakeSharedLibForSysroot? (sysroot : FilePath) : IO (Option FilePath) := do
   let colocatedSharedLib :=
