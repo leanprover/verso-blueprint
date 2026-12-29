@@ -240,7 +240,7 @@ private partial def proseParagraphs : Doc.Block Genre.Manual → Array (Doc.Bloc
           (PreviewManifest.PreparedPreviewState.prepare state) { mode }
         let some entry := files.manifest.findEntry? node.key
           | throw <| IO.userError "External witness removed the standard statement key"
-        let alternateKey := PreviewSource.externalMarkupKey label
+        let alternateKey := PreviewKey.externalMarkup label
         unless entry.targetKind == .block && entry.defaultPreview &&
             (files.manifest.findEntry? alternateKey).isNone &&
             (files.htmlCache.findHtml? alternateKey).isNone do
@@ -353,7 +353,7 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
   let proofKey := PreviewCache.proofKey `site_node_proof_only
   let priorityKey := PreviewCache.proofKey `site_node_prose_priority
   let attachedKey := PreviewCache.statementKey `site_node_prose_priority
-  let standaloneKey := PreviewSource.externalMarkupKey `site_node_standalone
+  let standaloneKey := PreviewKey.externalMarkup `site_node_standalone
   let index := manifest.index
   let resources := PreviewManifest.PreviewArtifactIndex.ofArtifacts manifest htmlCache
   let some inlineEntry := index.findEntry? inlineKey
@@ -460,7 +460,7 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
   unless attached.targetKind == .block && !attached.defaultPreview && !attached.codeOnlyPreview &&
       attached.sourceBackedPreview &&
       (index.findEntry? priorityKey).any (·.defaultPreview) &&
-      (index.findEntry? (PreviewSource.externalMarkupKey `site_node_prose_priority)).isNone &&
+      (index.findEntry? (PreviewKey.externalMarkup `site_node_prose_priority)).isNone &&
       (htmlCache.findHtml? attachedKey).any (hasSubstr · "Attached statement witness.") &&
       standalone.targetKind == .externalMarkup && standalone.defaultPreview && standalone.sourceBackedPreview &&
       (index.findEntry? (PreviewCache.statementKey `site_node_standalone)).isNone &&

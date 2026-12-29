@@ -143,10 +143,17 @@ plugin targets:
   (`needs := #[widgetHostJs]`; zero page asset or `Site` imports)
 - `VersoBlueprint` (`VersoBlueprint`): default chapter facade re-exporting
   `VersoBlueprint.Authoring` and `VersoBlueprint.Widget` with zero extra `needs`
+- `VersoBlueprintCliSupport` (`VersoBlueprint.CliSupport`): shared output
+  transactions (`OutputTransaction*`), CLI option parsing
+  (`PreviewManifest.Cli`, `Informal.ExternalMarkupRender.Config`), and package
+  target records (`Rosetta.PackageTarget`) used by `VersoBlueprintSite` and
+  `vbp` without coupling authoring, widgets, or user chapters to CLI/transaction
+  edits
 - `VersoBlueprintSite` (`VersoBlueprint.Site`): all Manual `@[block_extension]`
   and `@[inline_extension]` descriptors, site traversal, manifest/cache
-  emission, browser runtime assets (`Site/BrowserAssets.lean`), and
-  `#blueprint_build` (`needs := #[embeddedBlueprintAssets, blueprintMathJs]`)
+  emission, browser runtime assets (`Site/BrowserAssets.lean`), `buildSite` /
+  `blueprintMain`, and `#blueprint_build` (`needs := #[embeddedBlueprintAssets,
+  blueprintMathJs]`)
 - `VersoBlueprintLakeWorkspace` (`LakeWorkspace`, `Vbp`, `VbpMain`): `vbp` CLI
   depending on `VersoBlueprintAuthoring` and `Lake` without pulling in `Widget`
   or `Site`

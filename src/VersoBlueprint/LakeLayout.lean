@@ -25,6 +25,13 @@ private def sharedLibExt : String :=
 private def leanExe (sysroot : FilePath) : FilePath :=
   sysroot / "bin" / "lean" |>.addExtension FilePath.exeExtension
 
+/-!
+Lean/Lake toolchain path discovery without importing `Lake.*`, so
+`VersoBlueprintAuthoring` never links `libLake_shared`. Keep `LEAN_SYSROOT`,
+`LEAN`, `LAKE_HOME`, and co-located install lookup rules in sync with
+`LakeWorkspace.findLakeInstallForLean` (in `VersoBlueprint/LakeWorkspace.lean`),
+which uses Lake's own `Lake.findLeanInstall?` / `Lake.findLakeInstall?`.
+-/
 private def findLeanSysroot? : BaseIO (Option FilePath) := do
   if let some sysroot ← IO.getEnv "LEAN_SYSROOT" then
     return some (FilePath.mk sysroot)

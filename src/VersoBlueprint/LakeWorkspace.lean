@@ -17,7 +17,11 @@ namespace VersoBlueprint.LakeWorkspace
 open System
 open Informal.RosettaReplay
 
-/-- Resolve Lake relative to the Lean installation selected for the project. -/
+/-- Resolve Lake relative to the Lean installation selected for the project.
+Keep `LAKE_HOME` and co-located install precedence in sync with the Lake-free
+fallback in `VersoBlueprint/LakeLayout.lean` (`findLeanSysroot?` and
+`findLakeSharedLibForSysroot?`), which avoids linking `libLake_shared` into
+`VersoBlueprintAuthoring`. -/
 def findLakeInstallForLean
     (leanInstall : Lake.LeanInstall) : BaseIO (Option Lake.LakeInstall) := do
   if let some home ← IO.getEnv "LAKE_HOME" then

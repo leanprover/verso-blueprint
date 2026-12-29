@@ -1550,7 +1550,7 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
       return (some ({ entry with panelOverrides? := panelOverrides? snippets entry panels }, body?), hovers)
   if preview.facet == .proof || markup.isEmpty then return (none, hovers)
   let entry := { entry with
-    key := externalMarkupEntryKey preview.label, targetKind := .externalMarkup,
+    key := PreviewKey.externalMarkup preview.label, targetKind := .externalMarkup,
     sourceBackedPreview := true }
   let resource : Option Excerpt := do
     let selected ← ExternalMarkupRender.selected? markupConfig markup
@@ -2170,11 +2170,14 @@ private def runWithOptions (parsed : Except String α) (run : α → IO UInt32) 
     IO.eprintln message
     return 2
 
-/-- Generate a document using a typed `BlueprintCapture` provided by `#blueprint_build`. -/
-def blueprintMain (capture : BlueprintCapture)
+/-- Lower-level generator entry point with explicit `extensionImpls`.
+User-facing callers should use `Informal.PreviewManifest.blueprintMain` or
+`Informal.buildSite` from `VersoBlueprint.Site`, which guarantees every
+Blueprint Manual extension descriptor is in scope for `extension_impls%`. -/
+def blueprintMainWithExtensions (capture : BlueprintCapture)
     (text : Part Manual)
     (options : List String)
-    (extensionImpls : ExtensionImpls := by exact extension_impls%)
+    (extensionImpls : ExtensionImpls)
     (config : RenderConfig := {})
     (extraSteps : List BlueprintExtraStep := [])
     (pdfOptions : PdfOptions := {}) : IO UInt32 :=
@@ -2205,13 +2208,15 @@ private def parsePreviewOptions (config : RenderConfig) (args : List String) :
   let config ← parseRenderConfigOptions config args
   return { config, rosetta, externalMarkup, pdf, dump? }
 
-/-- Build a Blueprint site (HTML, TeX/PDF, preview manifest, and HTML cache)
-from a typed `BlueprintCapture` provided by `#blueprint_build`. -/
-def _root_.Informal.buildSite
+/-- Lower-level Blueprint site builder with explicit `extensionImpls`.
+User-facing callers should use `Informal.buildSite` from `VersoBlueprint.Site`,
+which guarantees every Blueprint Manual extension descriptor is in scope for
+`extension_impls%`. -/
+def buildSiteWithExtensions
     (capture : BlueprintCapture)
     (text : Part Manual)
     (options : List String)
-    (extensionImpls : ExtensionImpls := by exact extension_impls%)
+    (extensionImpls : ExtensionImpls)
     (config : RenderConfig := {})
     (extraSteps : List BlueprintExtraStep := [])
     (rosettaSourceDirs : Array System.FilePath := #[])

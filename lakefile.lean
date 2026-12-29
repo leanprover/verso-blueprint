@@ -190,7 +190,6 @@ lean_lib VersoBlueprintAuthoring where
     .one `VersoBlueprint.Informal.DirectiveText,
     .one `VersoBlueprint.Informal.ExternalCode,
     .one `VersoBlueprint.Informal.ExternalCode.Data,
-    .one `VersoBlueprint.Informal.ExternalMarkupRender.Config,
     .one `VersoBlueprint.Informal.ExternalMarkupView,
     .one `VersoBlueprint.Informal.ForeignCodeBlock,
     .one `VersoBlueprint.Informal.Group,
@@ -219,10 +218,8 @@ lean_lib VersoBlueprintAuthoring where
     .one `VersoBlueprint.ModuleInclude,
     .one `VersoBlueprint.Node.MembershipLaws,
     .andSubmodules `VersoBlueprint.NodeAssembly,
-    .andSubmodules `VersoBlueprint.OutputTransaction,
     .one `VersoBlueprint.PageBehavior,
     .one `VersoBlueprint.PreviewCache,
-    .one `VersoBlueprint.PreviewManifest.Cli,
     .one `VersoBlueprint.PreviewManifest.Data,
     .one `VersoBlueprint.PreviewManifest.Index,
     .one `VersoBlueprint.Process,
@@ -231,7 +228,6 @@ lean_lib VersoBlueprintAuthoring where
     .andSubmodules `VersoBlueprint.Realizations,
     .one `VersoBlueprint.Relation,
     .one `VersoBlueprint.RenderModel.Data,
-    .one `VersoBlueprint.Rosetta.PackageTarget,
     .one `VersoBlueprint.RuntimeCache,
     .one `VersoBlueprint.Rust,
     .andSubmodules `VersoBlueprint.Slides.Node,
@@ -264,6 +260,23 @@ lean_lib VersoBlueprintWidget where
   globs := #[.andSubmodules `VersoBlueprint.Widget]
   precompileModules := true
   needs := #[widgetHostJs]
+
+-- Shared CLI, output-transaction, and package-target helpers used by
+-- `VersoBlueprintSite` and `vbp`, kept outside `VersoBlueprintAuthoring` so
+-- CLI/transaction edits never rebuild authoring, widgets, or user chapters.
+@[default_target]
+lean_lib VersoBlueprintCliSupport where
+  srcDir := "src"
+  libName := "VersoBlueprint_VersoBlueprint_CliSupport"
+  roots := #[`VersoBlueprint.CliSupport]
+  globs := #[
+    .one `VersoBlueprint.CliSupport,
+    .andSubmodules `VersoBlueprint.OutputTransaction,
+    .one `VersoBlueprint.PreviewManifest.Cli,
+    .one `VersoBlueprint.Rosetta.PackageTarget,
+    .one `VersoBlueprint.Informal.ExternalMarkupRender.Config
+  ]
+  precompileModules := true
 
 -- Site generation library: HTML/TeX extension descriptors, manifest/cache
 -- emission, browser runtime assets, and `#blueprint_build`. Imported only by

@@ -255,7 +255,7 @@ interfaces. A consumer such as an audit view can provide its own wrapper
 classes and diagnostics while reusing the same manifest/cache content:
 
 ```lean
-import VersoBlueprint.Graft
+import VersoBlueprint.Graft.Render
 
 def renderAuditNode
     (dataDir : System.FilePath)

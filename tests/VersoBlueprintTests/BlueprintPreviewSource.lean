@@ -221,7 +221,7 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
       Verso.VersoBlueprintTests.BlueprintPreviewSource.Provider.externalMarkupGraphPreviewSourceDoc
       (model := model)
     let label := Name.mkSimple "preview.external_graph_bodyless"
-    let externalKey := Informal.PreviewSource.externalMarkupKey label
+    let externalKey := Informal.PreviewKey.externalMarkup label
     let files ← Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ())
       (Informal.PreviewManifest.PreparedPreviewState.prepare st)
       ({ mode := .none } : Informal.ExternalMarkupRender.Config)

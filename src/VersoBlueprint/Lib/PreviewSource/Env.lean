@@ -37,9 +37,6 @@ def Selection.ofBlocks (label : Name) (facet : PreviewCache.Facet) (blocks : Arr
     Selection :=
   { facet, key := PreviewCache.key label facet, blocks }
 
-def externalMarkupKey (label : Name) : String :=
-  PreviewKey.externalMarkup label
-
 private def selection? (env : Environment) (label : Name) (facet? : Option PreviewCache.Facet)
     (resolveDocstring : SourceData.SourceSelection → Option (Array ManualBlock))
     (unverified : Bool := false) : Option Selection := do

@@ -248,10 +248,36 @@ class ModuleBoundaryTests(unittest.TestCase):
             transitive_imports("VersoBlueprint.VbpMain"),
             "VersoBlueprint.VbpMain must not pull in VersoBlueprint.Widget",
         )
+        self.assertNotIn(
+            "VersoBlueprint.Widget",
+            transitive_imports("VersoBlueprint.CliSupport"),
+            "VersoBlueprint.CliSupport must not pull in VersoBlueprint.Widget",
+        )
+        cli_support_mods = {
+            "VersoBlueprint.CliSupport",
+            "VersoBlueprint.OutputTransaction",
+            "VersoBlueprint.OutputTransaction.Handoff",
+            "VersoBlueprint.OutputTransaction.Lock",
+            "VersoBlueprint.PreviewManifest.Cli",
+            "VersoBlueprint.Rosetta.PackageTarget",
+            "VersoBlueprint.Informal.ExternalMarkupRender.Config",
+        }
         for root in (
             "VersoBlueprint.Authoring",
             "VersoBlueprint.Widget",
             "VersoBlueprint",
+        ):
+            reached_cli = sorted(cli_support_mods & transitive_imports(root))
+            self.assertEqual(
+                reached_cli,
+                [],
+                f"{root} must not pull in CLI/output-transaction support modules: {reached_cli}",
+            )
+        for root in (
+            "VersoBlueprint.Authoring",
+            "VersoBlueprint.Widget",
+            "VersoBlueprint",
+            "VersoBlueprint.CliSupport",
             "VersoBlueprint.Site",
         ):
             lake_imports = sorted(
@@ -337,6 +363,7 @@ class ModuleBoundaryTests(unittest.TestCase):
             "VersoBlueprint",
             "VersoBlueprintAuthoring",
             "VersoBlueprintWidget",
+            "VersoBlueprintCliSupport",
             "VersoBlueprintSite",
         ):
             self.assertIn(plugin_lib, libs)
@@ -359,6 +386,7 @@ class ModuleBoundaryTests(unittest.TestCase):
             "VersoBlueprint",
             "VersoBlueprintAuthoring",
             "VersoBlueprintWidget",
+            "VersoBlueprintCliSupport",
             "VersoBlueprintSite",
             "VersoBlueprintHtmlId",
             "VersoBlueprintRuntime",
@@ -389,6 +417,75 @@ class ModuleBoundaryTests(unittest.TestCase):
             [],
             f"Every VersoBlueprint module must have a unique Lake library owner: {issues}",
         )
+
+    def test_site_entry_points_reach_all_extension_descriptors(self) -> None:
+        import_re = re.compile(
+            r"^\s*(?:public\s+|private\s+)?(?:meta\s+)?import(?:\s+all)?\s+([A-Za-z0-9_.]+)",
+            re.MULTILINE,
+        )
+        public_import_re = re.compile(
+            r"^\s*public\s+(?:meta\s+)?import(?:\s+all)?\s+([A-Za-z0-9_.]+)",
+            re.MULTILINE,
+        )
+        descriptor_re = re.compile(r"@\[(?:block_extension|inline_extension)\b")
+        entry_point_def_re = re.compile(
+            r"^\s*(?:public\s+)?def\s+(?:[A-Za-z0-9_.]+\.)?(?:buildSite|blueprintMain)\b",
+            re.MULTILINE,
+        )
+
+        graph: dict[str, list[str]] = {}
+        public_graph: dict[str, list[str]] = {}
+        descriptor_mods: set[str] = set()
+        entry_point_owners: set[str] = set()
+
+        for path in sorted((SRC_ROOT / "VersoBlueprint").rglob("*.lean")):
+            mod = ".".join(path.relative_to(SRC_ROOT).with_suffix("").parts)
+            text = path.read_text(encoding="utf-8")
+            graph[mod] = import_re.findall(text)
+            public_graph[mod] = public_import_re.findall(text)
+            if descriptor_re.search(text):
+                descriptor_mods.add(mod)
+            if entry_point_def_re.search(text):
+                entry_point_owners.add(mod)
+
+        self.assertGreaterEqual(
+            len(descriptor_mods),
+            13,
+            f"Expected at least 13 extension descriptor modules, found: {sorted(descriptor_mods)}",
+        )
+        self.assertEqual(
+            entry_point_owners,
+            {"VersoBlueprint.Site"},
+            f"Only VersoBlueprint.Site should define buildSite/blueprintMain: {sorted(entry_point_owners)}",
+        )
+
+        def transitive_imports(root: str, edges: dict[str, list[str]]) -> set[str]:
+            seen: set[str] = set()
+            stack = [root]
+            while stack:
+                mod = stack.pop()
+                if mod in seen:
+                    continue
+                seen.add(mod)
+                stack.extend(edges.get(mod, ()))
+            return seen
+
+        reexporters = {
+            mod
+            for mod in graph
+            if entry_point_owners & transitive_imports(mod, public_graph)
+        }
+        self.assertIn("VersoBlueprint.Site", reexporters)
+        self.assertIn("VersoBlueprint.SiteBuild", reexporters)
+
+        for mod in sorted(reexporters):
+            reached = transitive_imports(mod, graph)
+            missing = sorted(descriptor_mods - reached)
+            self.assertEqual(
+                missing,
+                [],
+                f"{mod} exports buildSite/blueprintMain without reaching all extension descriptors: {missing}",
+            )
 
 
 if __name__ == "__main__":

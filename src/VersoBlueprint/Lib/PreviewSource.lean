@@ -42,7 +42,7 @@ def traversalExternalMarkupLookupKey?
   if data.markup.isEmpty then
     none
   else
-    some (externalMarkupKey label)
+    some (PreviewKey.externalMarkup label)
 
 /--
 Preview candidates for a Blueprint label in finished traversal state.

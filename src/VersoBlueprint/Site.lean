@@ -41,3 +41,37 @@ public import VersoBlueprint.Informal.ForeignCodeBlock.Render
 public import VersoBlueprint.Informal.Group.Render
 public import VersoBlueprint.Informal.Uses.Render
 public import VersoBlueprint.Rosetta
+
+public section
+
+open Verso Doc
+open Verso.Genre Manual
+
+/-- Generate a document using a typed `BlueprintCapture` provided by `#blueprint_build`.
+Defined in `VersoBlueprint.Site` so every Blueprint Manual extension descriptor
+is guaranteed to be in scope when `extension_impls%` elaborates at call sites. -/
+def Informal.PreviewManifest.blueprintMain (capture : Informal.BlueprintCapture)
+    (text : Part Manual)
+    (options : List String)
+    (extensionImpls : ExtensionImpls := by exact extension_impls%)
+    (config : RenderConfig := {})
+    (extraSteps : List Informal.PreviewManifest.BlueprintExtraStep := [])
+    (pdfOptions : Informal.PreviewManifest.PdfOptions := {}) : IO UInt32 :=
+  Informal.PreviewManifest.blueprintMainWithExtensions
+    capture text options extensionImpls config extraSteps pdfOptions
+
+/-- Build a Blueprint site (HTML, TeX/PDF, preview manifest, and HTML cache)
+from a typed `BlueprintCapture` provided by `#blueprint_build`.
+Defined in `VersoBlueprint.Site` so every Blueprint Manual extension descriptor
+is guaranteed to be in scope when `extension_impls%` elaborates at call sites. -/
+def Informal.buildSite
+    (capture : Informal.BlueprintCapture)
+    (text : Part Manual)
+    (options : List String)
+    (extensionImpls : ExtensionImpls := by exact extension_impls%)
+    (config : RenderConfig := {})
+    (extraSteps : List Informal.PreviewManifest.BlueprintExtraStep := [])
+    (rosettaSourceDirs : Array System.FilePath := #[])
+    (rosettaPackageSrcDirs : Array (String × System.FilePath) := #[]) : IO UInt32 :=
+  Informal.PreviewManifest.buildSiteWithExtensions
+    capture text options extensionImpls config extraSteps rosettaSourceDirs rosettaPackageSrcDirs

@@ -79,7 +79,7 @@ private def entryIsExternalMarkup (entry : Informal.PreviewManifest.Entry) : Boo
 
 private def isSolePlacedStatement
     (files : PreviewManifest.Files) (entry : PreviewManifest.Entry) : Bool :=
-  let markupKey := PreviewManifest.externalMarkupEntryKey entry.label
+  let markupKey := PreviewKey.externalMarkup entry.label
   entry.targetKind == .block && entry.facet == .statement &&
     (files.manifest.findEntry? markupKey).isNone && (files.htmlCache.findHtml? markupKey).isNone
 
@@ -858,7 +858,7 @@ external markup.
     let externalFiles ← Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ())
       (preparePreviewState externalState)
     let externalBlockKey := Informal.PreviewCache.statementKey (Name.mkSimple "external.markup")
-    let externalMarkupOnlyKey := Informal.PreviewManifest.externalMarkupEntryKey (Name.mkSimple "external.markup")
+    let externalMarkupOnlyKey := Informal.PreviewKey.externalMarkup (Name.mkSimple "external.markup")
     let some externalBlockEntry := externalFiles.manifest.previews.find? (fun entry => entry.key == externalBlockKey)
       | return false
     let (_witnessOut, witnessState) ← renderManualDocHtmlStringAndState extension_impls% externalMarkupWitnessDoc (model := model)
@@ -868,7 +868,7 @@ external markup.
       ({ mode := .none } : Informal.ExternalMarkupRender.Config)
     let witnessFilesNoNotice ← Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ()) preparedWitnessState
       ({ showSourceNotice := false } : Informal.ExternalMarkupRender.Config)
-    let witnessKey := Informal.PreviewManifest.externalMarkupEntryKey (Name.mkSimple "external.witness")
+    let witnessKey := Informal.PreviewKey.externalMarkup (Name.mkSimple "external.witness")
     let some witnessEntry := witnessFiles.manifest.previews.find? (fun entry => entry.key == witnessKey)
       | return false
     -- Captured source-only nodes retain their semantics without inventing a
@@ -885,7 +885,7 @@ external markup.
     let (_markdownOut, markdownState) ← renderManualDocHtmlStringAndState extension_impls% externalMarkdownWitnessDoc (model := model)
     let markdownFiles ← Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ())
       (preparePreviewState markdownState)
-    let markdownKey := Informal.PreviewManifest.externalMarkupEntryKey (Name.mkSimple "external.markdown.witness")
+    let markdownKey := Informal.PreviewKey.externalMarkup (Name.mkSimple "external.markdown.witness")
     let some markdownHtml := markdownFiles.htmlCache.findHtml? markdownKey
       | return false
     let (_bodylessOut, bodylessState) ← renderManualDocHtmlStringAndState extension_impls% externalBodylessLeanWitnessDoc (model := model)
@@ -1014,7 +1014,7 @@ external markup.
     (fun message => errors.modify (·.push message)) (preparePreviewState invalid)
   unless (← errors.get).size == 1 &&
       (files.manifest.findEntry? key).isNone &&
-      (files.manifest.findEntry? (PreviewManifest.externalMarkupEntryKey label)).isNone do
+      (files.manifest.findEntry? (PreviewKey.externalMarkup label)).isNone do
     throw <| IO.userError "Rejected facet was diagnosed twice or recreated through markup fallback"
 
 -- End-to-end manifest privacy check: captured `sourceLocation` and `externalDecls`

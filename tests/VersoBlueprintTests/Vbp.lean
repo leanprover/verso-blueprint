@@ -104,7 +104,7 @@ private def sampleManifest : ManifestFile := withNodeRows {
 private def sampleExternalManifest : ManifestFile := withNodeRows {
   frontier := fixtureSnapshot { uses := sampleManifest.frontier.uses.push (statementEdge `external_bodyless `addition_spec) }
   previews := sampleManifest.previews.push {
-    key := Informal.PreviewManifest.externalMarkupEntryKey (label "external_bodyless")
+    key := Informal.PreviewKey.externalMarkup (label "external_bodyless")
     targetKind := .externalMarkup
     label := label "external_bodyless"
     facet := .statement
@@ -517,7 +517,7 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
           (sampleManifest.findPrimaryBlockEntry? "addition_assoc").map (·.key) ==
             some "informal:addition_assoc:statement" &&
           externalEntry.key ==
-            Informal.PreviewManifest.externalMarkupEntryKey (label "external_bodyless") &&
+            Informal.PreviewKey.externalMarkup (label "external_bodyless") &&
           externalEntry.isQueryableStatement && blockEntry.isQueryableStatement &&
           sampleMetadataManifest.index.ownerValues == #["Alpha", "Zed"] &&
           sampleMetadataManifest.index.tagValues == #["alpha", "beta", "zeta"] &&
