@@ -7,13 +7,11 @@ module
 
 meta import Vir.Attributes
 public import VersoBlueprintVir.ExternalMarkup
-public import VersoBlueprintVir.Manifest
 public import VersoBlueprintVir.DeclSnippet
 public import VersoBlueprintVir.PageUi
 public import Vir.Browser
 public import Vir.Js
 
-open VersoBlueprint.Runtime.ManifestPolicy
 open scoped Lean.Vir.Js
 
 /-- Production external-markup selection policy via typed VIR call (zero JSON). -/
@@ -25,13 +23,6 @@ public def VersoBlueprint.ExternalMarkup.selectMarkup
 
 open Lean.Vir
 open VersoBlueprint.Vir.PageUi
-open VersoBlueprint.Vir.Manifest
-
-@[vir_export]
-public def VersoBlueprint.Manifest.resolveLabel
-    (entry : Js.Function1 Js.String Js.Any) (file : Js.Object)
-    (rawLabel rawFacet : String) (explicitFacet : Bool) : RuntimeM LookupResult :=
-  resolveLabelM (readByKey? entry) (readCandidates file) rawLabel rawFacet explicitFacet
 
 /-- Build the shared preview panel DOM shell directly in `DomM`. -/
 @[vir_export]

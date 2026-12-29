@@ -5,7 +5,8 @@ Author: Emilio J. Gallego Arias
 -/
 module
 
-public import VersoBlueprintRuntime.ManifestPolicy
+public import VersoBlueprintRuntime.CodeGroup
+public import VersoBlueprintRuntime.InlinePreview
 public import VersoBlueprintVir.PageUi.Dom
 meta import Vir.Compiler.Interface.JsonSafeDecoder
 
@@ -16,7 +17,7 @@ namespace VersoBlueprint.Vir.Manifest
 open Lean.Vir
 open scoped Lean.Vir.Js
 open VersoBlueprint.Vir.PageUi
-open VersoBlueprint.Runtime.ManifestPolicy
+open Informal.HoverRender (InlinePreviewTarget)
 open Informal.PreviewManifest (EntryKind)
 
 deriving instance Lean.Vir.Js.FromJsonSafe for EntryKind
@@ -25,53 +26,40 @@ def readEntryKind? (entry : Js.Any) : RuntimeM (Option EntryKind) := do
   let some raw ← jsFieldOpt entry "targetKind" | return none
   return (← Js.decode? (α := EntryKind) raw).toOption
 
-private def readEntryMeta? (obj : Js.Any) :
-    RuntimeM (Option EntryMeta) := do
-  if !(← jsIsPresent obj) then return none
-  EntryMeta.read? (jsStringField? obj)
-    (jsBoolField obj) (readEntryKind? obj)
-
-/-- Read only the fields needed for label selection. The host retains the
-original preview entry, including its source references. -/
-def readByKey? (get : Js.Function1 Js.String Js.Any) (key : String) : RuntimeM (Option EntryMeta) := do
-  readEntryMeta? (← get.call (← jsStr key))
-
-/-- Own properties only. Even `__proto__` and `constructor` are valid labels. -/
-private def bucket? (index : Js.Any) (key : Js.String) :
-    RuntimeM (Option (Js.Array Js.Any)) := do
-  unless ← Js.Object.hasOwn index key do return none
-  jsAsArray? (← Js.Object.get index key)
-
-private def addCandidate (index : Js.Object) (key : Js.String) (entry : Js.Any) :
-    RuntimeM Js.Object := do
-  let bucket ← match ← bucket? (toAny index) key with
-    | some bucket => pure bucket
-    | none => do
-      let bucket ← Js.Array.empty (α := Js.Any)
-      (Js.Object.Key.ofJs key).set index bucket
-      pure bucket
-  let _ ← bucket.push entry
+/-- Compiled references and manifest labels both use the canonical `Name`
+spelling. Index only the defaults selected by the generator. Define own data
+properties so labels such as `__proto__` work like every other name. -/
+private def indexDefaults (rows : Js.Array Js.Any) : RuntimeM Js.Object := do
+  let index ← Js.Object.empty
+  let labelKey ← jsStr "label"
+  for entry in ← rows.toLeanArray do
+    unless ← jsBoolField entry "defaultPreview" do continue
+    let some label ← Js.cast? (target := Js.String) (← Js.Object.get entry labelKey) | continue
+    (Js.Object.Key.ofJs label).set index entry
   return index
 
-/-- Replace the original array with the completed index on first fallback.
-Each file retains its own native references, with no program-bound handles. -/
-def readCandidates (file : Js.Object) (label : String) :
-    RuntimeM (Array EntryMeta) := do
-  let raw ← jsField file "labelIndex"
-  let index ← match ← jsAsArray? raw with
-    | none => pure raw
-    | some entries => do
-      -- Keep label strings in the host, including the field names used on each row.
-      let empty ← jsStr ""
-      let labelKey ← jsStr "label"
-      let aliasKey ← jsStr "authoredLabel"
-      let read (entry : Js.Any) (key : Js.String) : RuntimeM Js.String := do
-        return (← Js.cast? (target := Js.String) (← Js.Object.get entry key)).getD empty
-      let index ← indexLabelsM (← entries.toLeanArray) (← Js.Object.empty) empty Js.String.equal
-        (fun e => do return (← read e labelKey, ← read e aliasKey)) addCandidate
-      jsSet file "labelIndex" index
-      pure (toAny index)
-  let some bucket ← bucket? index (← jsStr label) | return #[]
-  (← bucket.toLeanArray).filterMapM readEntryMeta?
+/-- Only declaration docstrings arrive before the site has selected its
+defaults. Resolve those labels when Cast renders them, sharing the index
+across portals. Direct-key previews never build it. -/
+def docstringTargets (bridge : HostBridge) :
+    Browser.DomM (String → RuntimeM (Option InlinePreviewTarget)) := do
+  let cache ← RuntimeRef.new (none : Option Js.Object)
+  bridge.scope.addDisposer (cache.set none)
+  return fun label => do
+    let index ← match ← cache.get with
+      | some index => pure index
+      | none => do
+        let index ← indexDefaults (← bridge.manifestEntries.call)
+        cache.set (some index)
+        pure index
+    let name ← jsStr label
+    unless ← Js.Object.hasOwn index name do return none
+    let entry ← Js.Object.get index name
+    let title ← jsStringField entry "title"
+    let display ← jsStringField entry "authoredLabel"
+    let key ← jsStringField entry "key"
+    return some { InlinePreviewTarget.manifestBacked key (if title.isEmpty then display else title) with
+      headerLabel? := some display
+      headerHref? := ← jsStringField? entry "href" }
 
 end VersoBlueprint.Vir.Manifest

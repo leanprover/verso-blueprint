@@ -7,7 +7,6 @@
 let readyPromise;
 let program;
 let disposed = false;
-let prewarmCancel = null;
 const beforeDisposeHooks = new Set();
 
 /** @type {Record<string, unknown>} */
@@ -94,25 +93,6 @@ export async function getBlueprintProgram() {
   return ready;
 }
 
-// Opt-in idle pre-warming for pages that expect VIR interactions; never called
-// automatically on native-only pages so zero Wasm/IR assets load unless requested.
-export function prewarmBlueprintProgram() {
-  if (disposed || readyPromise || prewarmCancel) return;
-  const start = () => {
-    prewarmCancel = null;
-    if (!disposed && !readyPromise) {
-      getBlueprintProgram().catch(() => {});
-    }
-  };
-  if (typeof requestIdleCallback === "function") {
-    const id = requestIdleCallback(start, { timeout: 2000 });
-    prewarmCancel = () => cancelIdleCallback(id);
-  } else if (typeof setTimeout === "function") {
-    const id = setTimeout(start, 1500);
-    prewarmCancel = () => clearTimeout(id);
-  }
-}
-
 const handlePageHide = event => {
   if (!event.persisted) disposeBlueprintProgram();
 };
@@ -122,10 +102,6 @@ export function disposeBlueprintProgram() {
   disposed = true;
   if (typeof window !== "undefined") {
     window.removeEventListener("pagehide", handlePageHide);
-  }
-  if (prewarmCancel) {
-    prewarmCancel();
-    prewarmCancel = null;
   }
   const hooks = [...beforeDisposeHooks].reverse();
   beforeDisposeHooks.clear();

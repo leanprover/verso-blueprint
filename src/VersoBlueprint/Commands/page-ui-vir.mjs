@@ -68,7 +68,7 @@ function buildHostBridge(preview, pageSignal) {
     ensureReactHost: ensureReactHostReady,
     loadManifestEntry: dataApi.loadManifestEntry,
     manifestEntry: dataApi.manifestEntry,
-    resolveLabel: dataApi.resolveLabel,
+    manifestEntries: dataApi.manifestEntries,
     loadFragment: dataApi.loadHtmlCacheEntry,
     reportChunkFailure,
     async fetchChunk(path, signal) {

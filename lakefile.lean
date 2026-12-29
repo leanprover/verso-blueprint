@@ -57,10 +57,6 @@ input_file externalMarkupSelectionCases where
   path := "tests/external_markup_selection_cases.json"
   text := true
 
-lean_exe «manifest-resolver-oracle» where
-  srcDir := "tests"
-  root := `ManifestResolverOracle
-
 -- Workaround for Lake 4.37.1 unlocked `BuildStoreRef.fetchOrCreate` race on
 -- cold `lean_vir` builds: `lean_vir`'s `virProgram` facet calls
 -- `(← mod.transImports.fetch).bindM ...`, spawning a background FetchM worker
@@ -479,9 +475,9 @@ lean_lib VersoBlueprintRuntime where
     `VersoBlueprintRuntime.Chunk,
     `VersoBlueprintRuntime.CodeGroup,
     `VersoBlueprintRuntime.DeclSnippet,
+    `VersoBlueprintRuntime.InlinePreview,
     `VersoBlueprintRuntime.PreviewBody,
     `VersoBlueprintRuntime.ManifestDefaults,
-    `VersoBlueprintRuntime.ManifestPolicy,
     `VersoBlueprintRuntime.PopupPlacement,
     `VersoBlueprintRuntime.PopupState,
     `VersoBlueprintRuntime.RealizationDocument,

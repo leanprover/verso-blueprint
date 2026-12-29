@@ -111,6 +111,7 @@ structure PreviewData where
   bridge : HostBridge
   private snippets : ChunkCache ManualDeclChunk
   private bodies : ChunkCache ManualBodyChunk
+  private docstringTarget? : String → RuntimeM (Option Informal.HoverRender.InlinePreviewTarget)
 
 /-- A Cast highlighter belongs to one fixed portal. Keep its target and state
 together so a panel cannot accidentally reuse another panel's renderer. -/
@@ -121,13 +122,15 @@ structure TypedPreviews extends PreviewData where
 def PreviewData.forPortal (page : PreviewData) (target? : Option Element) : DomM TypedPreviews := do
   let state ← RuntimeRef.new none
   page.bridge.scope.addDisposer (state.set none)
-  return { toPreviewData := page, renderer := fun math => CastRenderState.getOrCreate state math target? }
+  return { toPreviewData := page
+           renderer := fun math => CastRenderState.getOrCreate state math target? page.docstringTarget? }
 
 def TypedPreviews.create (bridge : HostBridge) : DomM TypedPreviews := do
   let page : PreviewData := {
     bridge
     snippets := ← ChunkCache.create bridge VersoBlueprint.declSnippetStore decodeDeclChunk
     bodies := ← ChunkCache.create bridge VersoBlueprint.previewBodyStore decodeBodyChunk
+    docstringTarget? := ← Manifest.docstringTargets bridge
   }
   page.forPortal none
 

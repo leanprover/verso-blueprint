@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createPagePreview } from "../src/VersoBlueprint/Commands/preview-runtime-api.mjs";
-import { decodeBlueprintHtmlCache } from "../src/VersoBlueprint/Commands/preview-runtime-data.mjs";
+import { decodeBlueprintHtmlCache, decodeBlueprintManifestFile } from "../src/VersoBlueprint/Commands/preview-runtime-data.mjs";
 
 test("page preview shares one private data context for custom dataBaseUrl, fetchJson, and texPrelude", async () => {
   const seenUrls = [];
@@ -9,12 +9,7 @@ test("page preview shares one private data context for custom dataBaseUrl, fetch
     seenUrls.push(String(url));
     if (String(url).endsWith("blueprint-manifest.json")) {
       return {
-        vbpInternalSchemaVersion: 46, offsiteOrder: [],
-        nodes: [],
         previews: [],
-        groups: [],
-        realizationDocuments: [],
-        sourceDocuments: [],
         texPrelude: "\\newcommand{\\R}{\\mathbb{R}}",
         frontier: { uses: [], requirements: [], relations: [], actions: [], sourceDiagnostics: [] },
       };
@@ -139,9 +134,18 @@ test("every cache record requires a nonempty rendered fragment", () => {
     "Blueprint HTML cache entry 0 (typed) has empty html");
 });
 
+test("manifest keys identify exactly one row", () => {
+  const decode = (...previews) => decodeBlueprintManifestFile({previews});
+  const entry = {key: "alpha"};
+  assert.throws(() => decode(entry, {key: " alpha "}), /duplicate key alpha/);
+  assert.throws(() => decode({key: "\u00a0"}), /missing key/);
+  assert.equal(decode(entry).previews.get("alpha"), entry);
+});
+
 test("a direct preview lookup skips defaults and unrelated catalogs", async () => {
   const entry = {
-    key: "alpha--statement", label: "alpha", targetKind: "block", sourceLocation: { ok: false },
+    key: "alpha--statement",
+    get sourceLocation() { assert.fail("unexpected source metadata read"); },
     get defaultPreview() { assert.fail("unexpected default validation"); },
   };
   const { dataApi } = createPagePreview({
@@ -153,4 +157,5 @@ test("a direct preview lookup skips defaults and unrelated catalogs", async () =
     }),
   });
   assert.equal(await dataApi.loadManifestEntry(entry.key), entry);
+  assert.equal(dataApi.manifestEntries()[0], entry);
 });

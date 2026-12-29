@@ -1,36 +1,11 @@
 import { dataUrl as coreDataUrl, htmlCacheUrl as coreHtmlCacheUrl, manifestUrl as coreManifestUrl } from "../blueprint-preview-core.mjs";
 import { failureMessage, previewDebug } from "./preview-runtime-base.mjs";
-import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
 
   function createBlueprintStore(fields) {
     return Object.assign({
       decodedFile: null,
       promise: null
     }, fields || {});
-  }
-
-  function validateManifestEntrySourceLocation(entry, index) {
-    const sourceLocation = entry.sourceLocation;
-    if (!sourceLocation || typeof sourceLocation !== "object" || Array.isArray(sourceLocation)) {
-      throw new Error("Blueprint manifest entry " + index + " is missing sourceLocation");
-    }
-    if (typeof sourceLocation.ok !== "boolean") {
-      throw new Error("Blueprint manifest entry " + index + " sourceLocation.ok must be boolean");
-    }
-  }
-
-  function labelLookupOptions(options) {
-    let rawFacet = null;
-    if (typeof options === "string") {
-      rawFacet = options;
-    } else if (options && typeof options === "object" && !Array.isArray(options)) {
-      rawFacet = options.facet;
-    }
-    const explicitFacet = typeof rawFacet === "string" && rawFacet.trim().length > 0;
-    return {
-      facet: explicitFacet ? rawFacet.trim() : "statement",
-      explicitFacet: explicitFacet
-    };
   }
 
   export function createBlueprintDataApi(options = {}) {
@@ -91,45 +66,13 @@ import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
       return file.previews.get(key) ?? null;
     }
 
-    async function resolveLabel(label, options) {
-      const normalizedLabel = typeof label === "string" ? label.trim() : "";
-      const lookup = labelLookupOptions(options);
-      if (!normalizedLabel) {
-        return {
-          ok: false, key: "", label: "", facet: lookup.facet, reason: "missing-label",
-          manifestEntry: null, href: "",
-          sourceLocation: { ok: false, location: null, error: "label missing" }
-        };
-      }
-      // Label resolution alone treats an unavailable index as empty for this attempt.
-      const file = await loadStore(manifestStore).catch(() => ({previews: new Map(), labelIndex: []}));
-      const {previews} = file;
-      const {program, entries} = await getBlueprintProgram();
-      const result = program.call(
-        entries.manifestResolveLabel, previews.get.bind(previews), file,
-        normalizedLabel, lookup.facet, lookup.explicitFacet
-      );
-      if (typeof result?.ok !== "boolean" || typeof result.key !== "string" ||
-          typeof result.reason !== "string" || typeof result.href !== "string") {
-        throw new Error("Invalid manifest resolver response");
-      }
-      // VIR selects the key. Preserve the host entry and source location by identity.
-      const {sourceLocationError, ...selection} = result;
-      const manifestEntry = result.ok ? previews.get(result.key.trim()) : null;
-      if (result.ok && !manifestEntry) throw new Error("Resolved manifest entry missing from host");
-      return {
-        ...selection, manifestEntry,
-        sourceLocation: manifestEntry?.sourceLocation ?? {ok: false, location: null, error: sourceLocationError}
-      };
-    }
-
     const dataApi = Object.freeze({
       manifestEntry: key => manifestStore.decodedFile?.previews.get(key),
       dataUrl,
       fetchJson: fetchData,
       readManifestTexPrelude,
       loadManifest: async () => (await loadStore(manifestStore)).previews,
-      resolveLabel,
+      manifestEntries: () => manifestStore.decodedFile.entries,
       loadManifestEntry: key => loadEntry(manifestStore, key),
       loadHtmlCacheEntry: key => loadEntry(htmlStore, key)
     });
@@ -170,14 +113,11 @@ import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
       objectMessage: "Blueprint manifest must be an object with a previews array",
       missingArrayMessage: "Blueprint manifest is missing previews array",
       entryName: "Blueprint manifest entry",
-      duplicateMessage: "Blueprint manifest contains duplicate key ",
-      validateEntry: validateManifestEntrySourceLocation
+      duplicateMessage: "Blueprint manifest contains duplicate key "
     });
     return {
       previews,
-      // VIR replaces the ordered rows with completed buckets the first time
-      // a key alone cannot decide a lookup (including a non-default hit).
-      labelIndex: entries,
+      entries,
       texPrelude:
         typeof data.texPrelude === "string"
           ? data.texPrelude

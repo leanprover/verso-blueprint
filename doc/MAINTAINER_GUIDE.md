@@ -152,7 +152,7 @@ npm ci
 npm run typecheck
 npm run build:react-host && npm run check:react-host
 npm run build:widget-host && npm run check:widget-host
-node --test tests/preview_runtime_chunks.test.mjs tests/widget_graph.test.mjs
+node --test tests/preview_runtime_data.test.mjs tests/widget_graph.test.mjs
 ```
 
 For the live VIR Infoview widget and document preview checks:
@@ -566,7 +566,7 @@ python3 -m scripts.blueprint_harness release-tag --check-mathlib-pins --create
 | `VIR Client` | PR & `v*` push | VIR vs native browser comparison, `VersoBlueprintVirWidgetResources`, `check:react-host`, `check:widget-host`, `widget_graph.test.mjs`, Playwright widget tests, `WidgetDocumentRpc.lean` |
 | `Browser Regressions` | PR & `v*` push | Generates and validates all curated + standalone test blueprints and Playwright regressions |
 | `Harness Tests` | PR & `v*` push | Python-only (no Lean/Lake): `unittest discover -s tests/harness`, `compileall -q scripts`, `python3 scripts/check_docs.py`, `python3 scripts/check_mathlib_pin_alignment.py --allow-missing-mathlib-ref` |
-| `Browser Runtime Checks` | PR & `v*` push | `npm run typecheck`, `node --test tests/preview_runtime_chunks.test.mjs` |
+| `Browser Runtime Checks` | PR & `v*` push | `npm run typecheck`, `node --test tests/preview_runtime_data.test.mjs` |
 | `Project Template Fresh Repo` | PR only | `actionlint` across all workflows, `cmp` on `blueprint-pages.yml` copy, `check_project_template_fresh_repo.py` |
 
 ### Reference Matrix Replay and Pages Deployment
