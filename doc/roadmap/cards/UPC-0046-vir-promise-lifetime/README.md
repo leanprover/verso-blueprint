@@ -4,13 +4,13 @@ Status: open
 Kind: upstream-api
 Priority: medium
 Origin: upstream-lean-vir
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-26
 Owner: none
 Issue: none linked
-PR: none linked
-Upstream timing: next supported-toolchain bump
-Removal target: the native callback construction in `HostBridge.onSettled` in `src/VersoBlueprintVir/PageUi/Dom.lean`
-Related cards: none
+PR: https://github.com/leanprover/lean-vir/pull/407
+Upstream timing: landed on lean-vir main (`9d230f7f`, compat-26); awaiting next `lean_vir` pin bump in `verso-blueprint`
+Removal target: the native callback construction in `HostBridge.onSettled` in `src/VersoBlueprintVir/PageUi/Dom.lean` (and the matching manual guard in `verso-cast`'s `VersoCast/Manual/Preview/Client.lean`)
+Related cards: UPC-0047
 
 ## Summary
 
@@ -23,13 +23,19 @@ signal before entering the program that created them.
 A manifest, fragment or chunk can finish after the page controller has
 unmounted. Checking the current surface inside Lean is too late when the
 program itself has been disposed. The owner can also retire a single mount
-while keeping the program alive for another mount.
+while keeping the program alive for another mount. `verso-cast`
+(`VersoCast/Manual/Preview/Client.lean`) currently builds the exact same
+`thenVoidWithRejection` + `unlessAborted` guard by hand, making this a
+two-consumer contract.
 
 ## Roadmap Decision
 
-Keep the local guard until VIR exposes guarded settlement and a published
-runtime passes the downstream lifetime tests. Then pass the mount signal to
-the upstream helper and remove the two local callback wrappers.
+Upstream support landed in `lean-vir` PR #407 (`9d230f7f`, Lean-only on
+compat-26; `#406`, `#408`, `#410`, and `#411` at `10de3ab0` have also landed).
+Keep the local guard until `verso-blueprint` bumps its `lean_vir` pin past
+`9d230f7f`, then pass the existing mount signal (independently of or together
+with the unified `DomScope` refactor in `ROADMAP.md`) directly to
+`DomM.onSettled` and delete the local callback wrappers.
 
 ## Reproduction Status
 

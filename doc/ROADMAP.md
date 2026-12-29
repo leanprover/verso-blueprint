@@ -90,6 +90,35 @@ Open work:
 - [ ] **VIR host and memory use.** Evaluate the upstream lazy React provider
   and measure handle and Wasm memory retention across repeated mounts and
   chunk evictions.
+- [ ] **Unified `DomScope` RAII lifetime owner and next VIR pin adoption**
+  (follow-up to `#714`, `#721`–`#726`, `#732`): adopt `lean-vir` `#406`, `#407`
+  (`UPC-0046`, usable with today's lifetime guard or inside `DomScope`),
+  `#408`, `#410`, and `#411` (`10de3ab0`); make `DomScope` own an `AbortSignal`
+  from creation with `on`, `onSettled`, `signal.delay?`, `child`, and
+  `addDisposer`, aborting **first** on `dispose` so teardown never runs with
+  open listeners (and separating inline/relation teardown so an inline error
+  cannot skip relation cleanup). Give each surface, relation panel opening,
+  and template root a child scope to remove the five hand-managed hide timers
+  (building on the immediate lifetime fixes landed in
+  [#732](https://github.com/leanprover/verso-blueprint/pull/732) for graph
+  hover timers, context-scoped hydration, and retired-graph remount).
+- [ ] **Public VIR dismiss stack**
+  (follow-up to `#724`–`#726`; self-describing store outcomes landed in
+  [#731](https://github.com/leanprover/verso-blueprint/pull/731)): now that
+  [`UPC-0047`](./roadmap/cards/UPC-0047-vir-public-dismiss-layer/README.md)
+  has landed in `lean-vir` (`#413`, `Vir.UI.addDismissLayer`), move Escape and
+  outside-press dismissal onto VIR's shared dismiss stack and remove
+  `isDismissEscape` and the four `document` `keydown` listeners when bumping
+  the `lean-vir` pin.
+- [ ] **Post-`#726` VIR page-UI hygiene:** extract a pure `Lru` value from
+  `PageUi/Chunks.lean` for native `#guard` tests; remove redundant
+  `ChunkLocator.revision` (already embedded in `chunkName`); split
+  `TypedPreviews` into page-wide caches vs per-portal refs (`castStateRef`,
+  `portalTarget?`); trim the redundant self-check in
+  `tests/ManifestResolverOracle.lean` and stale `preview_runtime_chunks.test.mjs`
+  naming / deleted-file tombstones; and trim or re-justify page pack gzip
+  headroom (`539,021 / 540,000` bytes after `#726`) before the next page
+  feature.
 - [ ] **Richer source provenance UI:** expand compact source chips into fuller
   PDF/text excerpt and crop-overlay viewers while keeping source selection in
   Lean.
@@ -144,11 +173,15 @@ Update or remove each row when the second implementation disappears (see
 - Revisit external declaration footer/status semantics once out-of-workspace
   declarations distinguish declaration completeness from dependency
   completeness.
-- Design facet-aware materialization for persisted informal proof bodies and
-  decide whether `{includeBlueprintModule}` renders them by default, whether
-  explicit Blueprint prose overrides an imported docstring fallback, and
-  whether `{includeBlueprintModule}` should support `only`/`except` filters and
-  interleaved module prose.
+- Design unified role-indexed facet-body materialization (replacing the
+  statement-only `RenderNode.defaultStatement` / `Attribute.Placement` /
+  `Rosetta` split instead of bolting on a parallel `defaultProof` field as in
+  closed `#683`) after Realization PRs A–C settle: decide whether
+  `{graftNode}` and `{includeBlueprintModule}` materialize imported informal
+  proof bodies uniformly for both chapter-authored and attribute-backed
+  proofs, whether explicit Blueprint prose overrides an imported docstring
+  fallback, and whether `{includeBlueprintModule}` should support
+  `only`/`except` filters and interleaved module prose.
 - Design attribute-side `parent`/owner/tag/effort/priority metadata without
   duplicating statement-block validation.
 - Extract/upstream structural `Lean.Doc` conversion before designing typed
@@ -176,6 +209,25 @@ Update or remove each row when the second implementation disappears (see
 - **Local upstream override surface:** add minimal maintainer CLI support for
   testing a local `verso` checkout or external Blueprint without hand-editing
   manifests.
+- **Widget statement-target hardening** (extracted from closed `#631` without
+  adding a fourth parallel location store): switch
+  `Widget.moduleFromSourceLocation?` to `Lean.searchModuleNameOfFileName` and
+  reject stale host-absolute or already-loaded-module `disk?` fallback paths
+  in `Widget.statementTarget?`; revisit live empty-directive navigation only
+  when `SourceData.Registration` unifies producer provenance.
+- **Large-blueprint authoring & scaling gaps (FIR v2 empirical tracking, 152
+  nodes / 615 decls on Lean `v4.37.1`):**
+  - Flip existing `verso.blueprint.externalCode.strictResolve`
+    (`src/VersoBlueprint/Informal/ExternalCode/Data.lean:35`) from
+    `defValue := false` to `true` so missing `(lean := "...")` references fail
+    at chapter elaboration rather than silently exiting 0.
+  - Prominent CLI SCC reporting and deduplicated `requirement-cycle` codes in
+    `openRealizations` when coarse multi-decl grouping creates a node-level
+    cycle that blocks proved downstream nodes.
+  - Deduplicate repeated subject/preview metadata in `blueprint-manifest.json`
+    and large chapter HTML pages (FIR v2 measured 26.5 MiB manifest and 14 MiB
+    single-chapter HTML), and verify post-`#729` capture latency and
+    mixed-module warning behavior on FIR.
 - **Targeted regression expansion:** add direct tests for preview-key
   normalization/JSON roundtrips and broader Python harness unit coverage.
 
