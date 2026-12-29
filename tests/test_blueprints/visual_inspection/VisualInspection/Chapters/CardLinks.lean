@@ -62,19 +62,23 @@ run_cmd Lean.Elab.Command.liftCoreM <| Authoring.stage `visualInspectionLinks {
   reviewSelections := #[{ requirement := reviewOf `prose, judgment := some `aliceMockReview }] }
 
 /-- Stage a mock-approved review once this chapter's nodes have been elaborated. -/
-def stageCompleteMockReview : Lean.Elab.Command.CommandElabM Unit :=
+def stageMockReview (link reviewer id : Lean.Name) : Lean.Elab.Command.CommandElabM Unit :=
   Lean.Elab.Command.liftTermElabM do
-    let .ok snapshot ← Assessment.run | throwError "Could not assess mock Rocq link"
-    let some binding := snapshot.registry.bindingFor (reviewOf `rocqVerified)
-      | throwError "Missing binding for mock complete link"
+    let requirement := reviewOf link
+    let .ok snapshot ← Assessment.run | throwError "Could not assess mock link {link}"
+    let some binding := snapshot.registry.bindingFor requirement
+      | throwError "Missing binding for mock link {link}"
     liftM (m := Lean.Elab.Term.TermElabM) (α := Unit) <| Authoring.configureProject project
-    liftM (m := Lean.Elab.Term.TermElabM) (α := Unit) <| Authoring.stage `visualInspectionCompleteReview {
+    liftM (m := Lean.Elab.Term.TermElabM) (α := Unit) <| Authoring.stage id {
       reviews := #[{
-        id := `carolMockReview, requirement := reviewOf `rocqVerified, binding
+        id, requirement, binding
         observation := {
-          criterion := `mathematicalCorrespondence, reviewer := `CarolMock, outcome := .passed
+          criterion := `mathematicalCorrespondence, reviewer, outcome := .passed
           explanation := "MOCK judgment; not a human review" } }]
-      reviewSelections := #[{ requirement := reviewOf `rocqVerified, judgment := some `carolMockReview }] }
+      reviewSelections := #[{ requirement, judgment := some id }] }
+
+def stageCompleteMockReview : Lean.Elab.Command.CommandElabM Unit :=
+  stageMockReview `rocqVerified `CarolMock `carolMockReview
 
 end VisualInspection.CardLinks
 

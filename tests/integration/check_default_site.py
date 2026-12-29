@@ -663,12 +663,23 @@ def check_document_rebuild(proj: Path) -> None:
     for path in ("VisualInspection/Chapters/CardLinks.lean", relative):
         (proj / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(fixture / path, proj / path)
-    # Stage the mock approval once, when Lake compiles the site module.
+    # Stage two current approvals once, when Lake compiles the site module.
+    # Only rocqVerified reads the file. The chapter's prose review is already stale.
     (proj / "VisualInspection/Site.lean").write_text(
         """import VersoBlueprint.Site
 import VisualInspection.Chapters.CardLinks
 
+open Informal.Realizations Informal.Translations
+run_cmd Lean.Elab.Command.liftCoreM do
+  let claim : ClaimKey := ⟨.authored `VisualInspection `special_case, `statement⟩
+  let requirement : RequirementKey := .named (.claim claim) `review
+  Authoring.configureProject `VisualInspection
+  Authoring.stage `independentControl {
+    claims := #[{ key := claim, required := #[requirement]
+                  interpretation := "The sorting statement specializes the general statement." }]
+    requirements := #[{ key := requirement, expected := .review `mathematicalCorrespondence `ControlMock }] }
 run_cmd VisualInspection.CardLinks.stageCompleteMockReview
+run_cmd VisualInspection.CardLinks.stageMockReview `special_case `ControlMock `controlMockReview
 
 def VisualInspection.site : Informal.SiteBuild := fun capture args =>
   Informal.buildSite capture (%doc VisualInspection.Chapters.CardLinks) args
@@ -684,36 +695,40 @@ def VisualInspection.site : Informal.SiteBuild := fun capture args =>
         result = run_vbp(proj, "build", "--output", "out-document")
         if result.returncode:
             raise SystemExit(f"Document rebuild failed: {result!r}")
-        return query("realizations", "--full")["realizations"]
+        data = query("realizations", "--full")["realizations"]
+        independent = link(data, "special_case")
+        if independent["standing"] != "complete":
+            raise SystemExit(f"Independent prose review should remain complete: {independent!r}")
+        return data
 
     def link(data: dict, name: str) -> dict:
         key = {"authored": {"project": "VisualInspection", "name": name}}
         match, = (row for row in data["links"] if row["key"] == key)
         return match
 
-    def verify(data: dict, standing: str) -> tuple[str, dict]:
-        review = link(data, "rocqVerified")
-        if review["standing"] != standing:
-            raise SystemExit(f"Expected {standing} for the Rocq review: {review!r}")
+    def verify(data: dict, contents: bytes) -> str:
         docs = [(r["role"], doc) for r in data["realizations"] if r["key"]["format"] == "rocq"
                 for doc in r["documents"]]
         if sorted(role for role, _ in docs) != ["proof", "statement"] or docs[0][1] != docs[1][1]:
             raise SystemExit("Expected one shared Rocq selection on both roles")
         doc = docs[0][1]
-        contents = source.read_bytes()
         if (doc["text"].encode() != contents or doc["byteCount"] != len(contents)
                 or doc["digest"] != hashlib.sha256(contents).hexdigest()):
             raise SystemExit("Rebuilt document does not match the current Rocq source")
-        return doc["selection"], link(data, "prose")
+        return doc["selection"]
 
     # Change only a comment, keeping path and byte count identical.
     original = source.read_bytes()
     source.write_bytes(original + b"\n(* A *)\n")
-    control = verify(build(), "complete")
+    initial = build()
+    control = verify(initial, source.read_bytes())
+    if link(initial, "rocqVerified")["standing"] != "complete":
+        raise SystemExit("Expected a current Rocq review before editing")
     source.write_bytes(original + b"\n(* B *)\n")
     edited = build()
-    if verify(edited, "review-out-of-date") != control:
-        raise SystemExit("External edit changed the selection or independent prose review")
+    if (verify(edited, source.read_bytes()) != control
+            or link(edited, "rocqVerified")["standing"] != "review-out-of-date"):
+        raise SystemExit("External edit should stale the Rocq review without renaming its selection")
     for row in edited["realizations"]:
         for doc in row["documents"]:
             doc.pop("text", None)
@@ -722,15 +737,20 @@ def VisualInspection.site : Informal.SiteBuild := fun capture args =>
 
     # A missing source publishes a diagnostic and blocks the review.
     source.unlink()
-    review = link(build(), "rocqVerified")
+    missing = build()
+    if verify(missing, b"") != control:
+        raise SystemExit("Missing evidence changed the Rocq selection")
+    review = link(missing, "rocqVerified")
     issues = query("status")["validation"]["sourceDiagnostics"]
     if review["claims"][0]["requirements"][0]["localStatus"] != "blocked" or not any(
         issue["code"] == "source-unavailable" and issue["subject"] == relative for issue in issues
     ):
         raise SystemExit(f"Missing Rocq evidence should block the review: {review!r}, {issues!r}")
     source.write_bytes(original + b"\n(* A *)\n")
-    if verify(build(), "complete") != control:
-        raise SystemExit("Restoring the evidence changed the selection or independent prose review")
+    restored = build()
+    if (verify(restored, source.read_bytes()) != control
+            or link(restored, "rocqVerified") != link(initial, "rocqVerified")):
+        raise SystemExit("Restoring the evidence did not recover the original selection and review")
 
 
 def check_policy_inference(proj: Path) -> None:
