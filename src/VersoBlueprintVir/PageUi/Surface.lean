@@ -14,8 +14,6 @@ public section
 /-!
 Shared preview panel shell construction, slot management, diagnostic markup,
 and `hidePreviewSurfaces` dismissal registry in `DomM`.
-
-Replaces `src/VersoBlueprint/Commands/preview-runtime-surface.mjs`.
 -/
 
 namespace VersoBlueprint.Vir.PageUi
@@ -282,12 +280,16 @@ def PreviewSurface.setBehavior (s : PreviewSurface) (next : PanelBehavior) : Dom
 private def PreviewSurface.supersede (s : PreviewSurface) : DomM Nat :=
   s.requestRef.modifyGet fun n => (n + 1, n + 1)
 
+private def PreviewSurface.isCurrent (s : PreviewSurface) (token : Nat) : DomM Bool := do
+  if ← s.bridge.scope.signal.aborted then return false
+  return (← s.requestRef.get) == token
+
 /-- Start a selection before its first lookup. Keep the same check through any
 loading message, resolution, and React commit. Only a newer selection, a synchronous
 show, or dismissal invalidates it. -/
 def PreviewSurface.beginRequest (s : PreviewSurface) : DomM (DomM Bool) := do
   let token ← s.supersede
-  return (do return (← s.requestRef.get) == token)
+  return s.isCurrent token
 
 private def PreviewSurface.setSource (s : PreviewSurface) (source? : Option Element) : DomM Unit := do
   setPreviewEyebrow s.eyebrow? source? s.defaultEyebrow
@@ -352,13 +354,20 @@ private def PreviewSurface.renderContent (s : PreviewSurface) (content : Preview
     s.body.setInnerHTML (← jsStr html)
     if hydrateHtml then s.bridge.hydrate.callVoid s.body (← JsValue.ofBool true)
 
+/-- A renderer or hydrator can synchronously hide, replace or dispose the panel.
+Only the request that survived the callback may publish its content. -/
+private def PreviewSurface.fillCurrent (s : PreviewSurface) (fill : DomM Unit) : DomM Bool := do
+  let token ← s.requestRef.get
+  fill
+  s.isCurrent token
+
 /-- Fill the panel with `fill` under `heading`, then open it at `anchor?`. -/
 private def PreviewSurface.present (s : PreviewSurface)
     (heading headingHref headingTitle : String) (anchor? : Option Element)
     (fill : DomM Unit) : DomM Unit := do
   s.setHeading heading headingHref headingTitle
   s.setSource anchor?
-  fill
+  unless ← s.fillCurrent fill do return ()
   setHidden s.panel false
   s.position anchor?
 
@@ -381,7 +390,7 @@ def PreviewSurface.replace (s : PreviewSurface) (heading : String) (content : Pr
   s.setHeading heading
   if let some source := source? then
     s.setSource (some source)
-  s.renderContent content hydrateHtml
+  unless ← s.fillCurrent (s.renderContent content hydrateHtml) do return ()
   setHidden s.panel false
 
 /-- Show a preview key's content, as `TypedPreviews.resolve` does:
@@ -397,13 +406,13 @@ def PreviewSurface.showPreview (s : PreviewSurface) (resolve : PreviewResolver) 
   let isCurrent ← s.beginRequest
   resolve key isCurrent fun content _ => do
     s.showResolved heading content anchor? headingHref headingTitle
-    onShown
+    if ← isCurrent then onShown
 
 /-- Wrap the `.bp_preview_panel` shell `panel` in a surface. Closing it runs `onClose?`, or
 hides it and then runs `onHide`; `hidePreviewSurfaces` closes it the same way. -/
 def createPreviewSurface
     (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
-    (scope : DomScope) (panel : Element)
+    (panel : Element)
     (titleSelector : String := ".bp_preview_panel_title")
     (headerLabelSelector : String := "")
     (bodySelector : String := ".bp_preview_panel_body")
@@ -445,10 +454,13 @@ def createPreviewSurface
     requestRef, onClose := dismissAction
   }
   surfaceRef.set (some surf)
+  -- Unmount even a partially initialized surface, without calling the owner's
+  -- interactive close handler or restoring focus into a page being retired.
+  bridge.scope.addDisposer surf.hideContent
   let _ ← surf.setBehavior initialBehavior
   -- A shell may outlive its controller. Release its close handler with the owner.
   if let some btn := closeButton? then
-    scope.on btn "click" fun ev => do
+    bridge.scope.on btn "click" fun ev => do
       unless (← behaviorRef.get).isPinned do return ()
       ev.preventDefault
       ev.stopPropagation
@@ -475,7 +487,7 @@ surface)` when given and otherwise renders it as HTML; `showPreview({previewKey,
 headingHref, headingTitle, anchor, onShown})` shows a preview key through `resolvePreview`. -/
 def createExternalSurface
     (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
-    (scope : DomScope) (resolvePreview : PreviewResolver) (opts : Js.Any) : DomM Js.Any := do
+    (resolvePreview : PreviewResolver) (opts : Js.Any) : DomM Js.Any := do
   let some panel ← jsElementField? opts "panel"
     | return ← jsNull
   let defaultBehavior ← match ← jsFieldOpt opts "defaults" with
@@ -485,12 +497,11 @@ def createExternalSurface
   let renderBody? : Option (Js.Function3 Element Js.Any Js.Any Unit) ← jsFnField? opts "renderBody"
   let onHide? : Option (Js.Function1 Js.Any Unit) ← jsFnField? opts "onHide"
   let jsSurf ← Js.Object.empty
-  let some s ← createPreviewSurface bridge tracker registry scope panel
+  let some s ← createPreviewSurface bridge tracker registry panel
       (defaultBehavior := defaultBehavior) (placementOpts := placementOpts) (boundary? := boundary?)
       (onHide := if let some fn := onHide? then fn.callVoid (toAny jsSurf) else pure ())
     | return ← jsNull
-  -- Page teardown hides the panel without running the page script's callbacks.
-  scope.addDisposer s.hideContent
+  let scope := bridge.scope
 
   let publishBehavior (b : PanelBehavior) : DomM Js.Object := do
     let obj ← behaviorToJsObject b

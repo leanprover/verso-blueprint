@@ -12,8 +12,6 @@ public section
 /-!
 Anchored-panel placement tracking (single shared `ResizeObserver` + window
 `resize`/`scroll`), popover binding, and keep-open/pointer-within checks in `DomM`.
-
-Replaces `src/VersoBlueprint/Commands/preview-runtime-lifecycle.mjs`.
 -/
 
 namespace VersoBlueprint.Vir.PageUi
@@ -151,16 +149,19 @@ structure TrackedPanel where
 structure PlacementTracker where
   entriesRef : RuntimeRef (Array TrackedPanel)
   observerRef : RuntimeRef (Option ResizeObserver)
-  windowBoundRef : RuntimeRef Bool
-  windowScope : DomScope
+  scope : DomScope
 
-def PlacementTracker.create : DomM PlacementTracker := do
-  return {
+def PlacementTracker.create (scope : DomScope) : DomM PlacementTracker := do
+  let tracker : PlacementTracker := {
     entriesRef := ← RuntimeRef.new #[]
     observerRef := ← RuntimeRef.new none
-    windowBoundRef := ← RuntimeRef.new false
-    windowScope := ← DomScope.create
+    scope
   }
+  scope.addDisposer do
+    tracker.entriesRef.set #[]
+    if let some obs ← tracker.observerRef.modifyGet fun cur => (cur, none) then
+      obs.disconnect
+  return tracker
 
 private def PlacementTracker.repositionOne (tracker : PlacementTracker) (panel : Element) :
     DomM Unit := do
@@ -191,15 +192,10 @@ private def PlacementTracker.ensureObserver (tracker : PlacementTracker) : DomM 
       tracker.repositionOne (← entry.getTarget)
   let obs ← ResizeObserver.create cb
   tracker.observerRef.set (some obs)
-  return obs
-
-private def PlacementTracker.ensureWindowListeners (tracker : PlacementTracker) : DomM Unit := do
-  if ← tracker.windowBoundRef.get then
-    return ()
-  tracker.windowBoundRef.set true
   let win ← Window.current
-  tracker.windowScope.on win "resize" fun _ => tracker.repositionAll
-  tracker.windowScope.on win "scroll" (fun _ => tracker.repositionAll) (capture := true)
+  tracker.scope.on win "resize" fun _ => tracker.repositionAll
+  tracker.scope.on win "scroll" (fun _ => tracker.repositionAll) (capture := true)
+  return obs
 
 /-- Untrack a panel, unobserve it from the shared `ResizeObserver`, and clear its inline placement styles. -/
 def PlacementTracker.untrack (tracker : PlacementTracker) (panel : @& Element) : DomM Unit := do
@@ -237,7 +233,6 @@ def PlacementTracker.placeAnchoredPanel
   let obs ← tracker.ensureObserver
   if !alreadyObserved then
     obs.observe panel
-  tracker.ensureWindowListeners
   let placed? ← computeAndApplyPlacementRect panel anchor opts boundary? ""
   let side := (placed?.map (·.side)).getD ""
   kept := kept.push { panel, anchor, opts, boundary?, side }
@@ -256,16 +251,6 @@ def readPlacementOptions (opts : Js.Any) (defaults : PlacementOptions := {}) :
     margin := (← jsFloatField? opts "margin").getD defaults.margin
     offset := (← jsFloatField? opts "offset").getD defaults.offset }
   return (options, ← jsElementField? opts "boundary")
-
-/-- Dispose the shared `ResizeObserver` and window resize/scroll listeners. -/
-def PlacementTracker.dispose (tracker : PlacementTracker) : DomM Unit := do
-  try
-    tracker.entriesRef.set #[]
-    if let some obs ← tracker.observerRef.modifyGet fun cur => (cur, none) then
-      obs.disconnect
-  finally
-    tracker.windowBoundRef.set false
-    tracker.windowScope.dispose
 
 def pointerWithinPanel (panel : @& Element) (ev : @& Event) : DomM Bool := do
   let some (x, y) ← eventClientXY? ev
@@ -463,15 +448,9 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
   let bindEscape ← jsBoolFieldD opts "bindEscape" false
   let hideDelay := (← jsFloatField? opts "hideDelay").getD (180 : Float)
 
-  let hideTimerRef ← RuntimeRef.new (none : Option Timeout)
-  let hideGenRef ← RuntimeRef.new (0 : Nat)
+  let timer ← scope.hideTimer
   let controls ← Js.Object.empty
 
-  let cancelHide : DomM Unit := do
-    hideGenRef.modify (· + 1)
-    if let some tok ← hideTimerRef.get then
-      hideTimerRef.set none
-      Timer.clearTimeout tok
   let readBehavior : DomM (Bool × Bool) := do
     match getBehaviorCb? with
     | some fn =>
@@ -482,18 +461,11 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
         pure (true, false)
     | none => pure (true, false)
   let hideNow : DomM Unit := do
-    cancelHide
+    timer.cancel
     if let some fn := hideCb? then fn.callVoid
   let scheduleHide : DomM Unit := do
-    cancelHide
     let (isHover, _) ← readBehavior
-    if !isHover then
-      hideNow
-      return ()
-    let gen ← hideGenRef.modifyGet fun g => (g + 1, g + 1)
-    let tok ← Timer.setTimeout (do
-      if (← hideGenRef.get) == gen then hideNow) hideDelay
-    hideTimerRef.set (some tok)
+    if isHover then timer.schedule hideNow hideDelay else hideNow
 
   let passesFilter (trigger : Element) (ev : Js.Any) : DomM Bool := do
     match filterCb? with
@@ -508,7 +480,7 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
     if !(← passesFilter trigger ev) then return ()
     let (isHover, _) ← readBehavior
     if !force && enterRequiresHover && !isHover then return ()
-    cancelHide
+    timer.cancel
     if let some fn := showCb? then fn.callVoid trigger ev (toAny controls)
   let leaveTrigger (trigger : Element) (ev : Event) : DomM Unit := do
     if !(← passesFilter trigger (toAny ev)) then return ()
@@ -523,7 +495,7 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
     showTrigger trigger (toAny ev) true
     ev.preventDefault
 
-  jsSet controls "cancelHide" (← DomM.domAction cancelHide)
+  jsSet controls "cancelHide" (← DomM.domAction timer.cancel)
   jsSet controls "scheduleHide" (← DomM.domAction scheduleHide)
   jsSet controls "hide" (← DomM.domAction hideNow)
   jsSet controls "showTrigger" (← domFn3Void fun t ev force => do
@@ -534,8 +506,8 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
 
   if bindPanel then
     if let some panel := panel? then
-      scope.on panel "mouseenter" fun _ => cancelHide
-      scope.on panel "focusin" fun _ => cancelHide
+      scope.on panel "mouseenter" fun _ => timer.cancel
+      scope.on panel "focusin" fun _ => timer.cancel
       let onLeave (ev : Event) : DomM Unit := do
         let (isHover, _) ← readBehavior
         if !isHover then return ()
@@ -570,7 +542,6 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
     scope.onKeydown doc fun ev => do
       if (← JsValue.toString (← ev.getKey)) == "Escape" then hideNow
 
-  scope.addDisposer cancelHide
   return controls
 
 end VersoBlueprint.Vir.PageUi

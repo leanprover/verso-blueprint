@@ -115,12 +115,17 @@ structure TypedPreviews where
   portalTarget? : Option Element := none
 
 def TypedPreviews.create (bridge : HostBridge) : DomM TypedPreviews := do
-  return {
+  let page : TypedPreviews := {
     bridge
     snippets := ← ChunkCache.create VersoBlueprint.declSnippetStore decodeDeclChunk
     bodies := ← ChunkCache.create VersoBlueprint.previewBodyStore decodeBodyChunk
     castStateRef := ← RuntimeRef.new none
   }
+  bridge.scope.addDisposer do
+    page.snippets.clear
+    page.bodies.clear
+    page.castStateRef.set none
+  return page
 
 private def requestBody (page : TypedPreviews) (loc : ChunkLocator) :
     DomM (Request (Array ManualBlock)) := do
@@ -156,7 +161,7 @@ private def withRequests (bridge : HostBridge) (isCurrent : DomM Bool)
   let waits := requests.filterMap (·.ready?)
   if waits.isEmpty then return ← finish
   let all ← Js.Promise.all (← Js.Array.ofArray waits)
-  discard <| bridge.onSettled all (fun _ => finish) fun _ => do
+  discard <| bridge.scope.onSettled all (fun _ => finish) fun _ => do
     if ← isCurrent then onDone none
 
 private def resolveMathComponent (bridge : HostBridge) : DomM Js.Any := do
@@ -168,7 +173,7 @@ private def resolveMathComponent (bridge : HostBridge) : DomM Js.Any := do
 private def whenReactHostReady (bridge : HostBridge)
     (isCurrent : DomM Bool)
     (onReady onFail : DomM Unit) : DomM Unit := do
-  discard <| bridge.onSettled (← bridge.ensureReactHost.call)
+  discard <| bridge.scope.onSettled (← bridge.ensureReactHost.call)
     (onFulfilled := fun _ => do if ← isCurrent then onReady)
     (onRejected := fun _ => do if ← isCurrent then onFail)
 
@@ -185,7 +190,7 @@ private def withPreviewHydrators (bridge : HostBridge) (isCurrent : DomM Bool)
       -- React can commit after the user has selected another preview.
       if !(← isCurrent) then return ()
       bridge.hydrate.callVoid element (← JsValue.ofBool true)
-      onCommitted
+      if ← isCurrent then onCommitted
   return do
     let props ← js%{ "ref" := onCommit }
     let inner ← node
@@ -221,7 +226,7 @@ def TypedPreviews.resolve
   let showHtml (html title : String) : DomM Unit := do
     if ← isCurrent then
       display (.inr (if html.isEmpty then unavailablePreviewHtml lookupKey else html)) title
-      onCommitted
+      if ← isCurrent then onCommitted
   let loadFailed (store title : String) (error : Lean.Vir.Error) : DomM Unit := do
     if !(← isCurrent) then return ()
     let message ← error.message
@@ -229,7 +234,7 @@ def TypedPreviews.resolve
     showHtml (previewMessageHtml "error" s!"Preview {store} unavailable."
       (if message.isEmpty then detail else s!"{detail} {message}")) title
   let key ← jsStr lookupKey
-  discard <| bridge.onSettled (← bridge.loadManifestEntry.call key)
+  discard <| bridge.scope.onSettled (← bridge.loadManifestEntry.call key)
     (onFulfilled := fun entry => do
       if !(← isCurrent) then return ()
       if !(← jsIsPresent entry) then
@@ -255,7 +260,7 @@ def TypedPreviews.resolve
           withRequests bridge isCurrent #[← requestBody previews loc] fun
             | some #[blocks] => render fun cast => cast.renderBlocks blocks
             | _ => showHtml "" title
-      discard <| bridge.onSettled (← bridge.loadFragment.call key)
+      discard <| bridge.scope.onSettled (← bridge.loadFragment.call key)
         (onFulfilled := fun result => do
           if !(← isCurrent) then return ()
           let html ← jsStringFieldD result "html" ""

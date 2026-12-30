@@ -66,8 +66,8 @@ delegated relation panels, template previews, and placement tracker) and return 
 @[vir_export]
 public def VersoBlueprint.PageUi.mountPage
     (bridge : @& Lean.Vir.Js.Object) :
-    Lean.Vir.Browser.DomM Lean.Vir.Js.Object := do
-  let ctrl ← VersoBlueprint.Vir.PageUi.mountPageController bridge
+    Lean.Vir.Browser.DomM Lean.Vir.Js.Object := VersoBlueprint.Vir.PageUi.DomScope.mount fun scope => do
+  let ctrl ← VersoBlueprint.Vir.PageUi.mountPageController scope bridge
   let hideAllFn ← Lean.Vir.Browser.DomM.domCallback fun rootVal => do
     ctrl.hideAllPopups (← Js.cast? (target := Lean.Vir.Browser.Element) rootVal)
   let refreshTemplatesFn ← Lean.Vir.Browser.DomM.domCallback fun rootVal => do
@@ -87,11 +87,11 @@ public def VersoBlueprint.PageUi.mountPage
       return Lean.Vir.Js.erase resObj
   return ← js%{
     -- Graph listeners and renderers retire with the same mount as their Lean surfaces.
-    "signal" := ← ctrl.typed.bridge.lifetime.getSignal,
+    "signal" := scope.signal,
     "hideAll" := hideAllFn,
     "refreshTemplates" := refreshTemplatesFn,
     "placeAnchoredPanel" := placeFn,
     "createSurface" := ← VersoBlueprint.Vir.PageUi.domFn1 ctrl.createSurface,
     "bindAnchoredPopover" := ← VersoBlueprint.Vir.PageUi.domFn1 ctrl.bindAnchoredPopover,
-    "dispose" := ← Lean.Vir.Browser.DomM.domAction ctrl.dispose
+    "dispose" := ← Lean.Vir.Browser.DomM.domAction scope.dispose
   }

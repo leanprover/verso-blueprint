@@ -254,41 +254,15 @@ private def hasToken (cls : Option String) (tok : String) : Bool :=
 /-- info: true -/
 #guard_msgs in
 #eval
-  -- A new main preview or closing its parent dismisses the child.
-  let s := ({} : InlinePopupState).commitMainShow "first" |>.commitChildShow
-  let next := s.commitMainShow "second"
-  let closed := s.hideMain
-  s.mainOpen && s.childOpen && next.mainOpen && !next.childOpen &&
-    next.activePreviewKey == "second" && !closed.mainOpen && !closed.childOpen &&
-    closed.activePreviewKey.isEmpty
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  -- Hover hide timer generation invalidation.
-  let s0 : InlinePopupState := { mainOpen := true }
-  let (s1, gen) := s0.scheduleMainHide
-  let s2 := s1.cancelMainHide
-  let (s3, firedAfterCancel) := s2.fireMainHide gen
-  let (s4, gen2) := s3.scheduleMainHide
-  let (s5, firedValid) := s4.fireMainHide gen2
-  let okCancel := !firedAfterCancel && s3.mainOpen && firedValid && !s5.mainOpen
-  let (parent, parentGen) := s0.scheduleMainHide
-  let child := parent.commitChildShow
-  let okChild := !(child.fireMainHide parentGen).2 && child.mainOpen && child.childOpen
-  okCancel && okChild
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  -- Pinning a hovered relation popup cancels a scheduled hide. A second click closes it.
-  let r0 : RelationPopupState := { configuredMode := "hover" }
-  let (r1, opened) := r0.openPopup false
-  let (r2, gen?) := r1.scheduleHide false
-  let (r3, pinned, newlyOpened) := r2.handleChipClick
-  let (r4, stillOpen, _) := r3.handleChipClick
-  opened && r1.effectiveMode == "hover" && pinned && !newlyOpened &&
-    r3.effectiveMode == "pinned" && !stillOpen && !r4.isOpen &&
-    (gen?.any fun gen => !(r3.fireHide gen).2)
+  -- Hover can time out. Pinning keeps the existing view until a second click.
+  let (hovered, opened) := ({} : RelationPopupState).openPopup false
+  let (pinned, reopened) := hovered.openPopup true
+  let (closed, wasOpen) := pinned.closePopup
+  opened && hovered.effectiveMode "hover" == "hover" &&
+    hovered.shouldScheduleHide false && !hovered.shouldScheduleHide true &&
+    !hovered.shouldCloseOnClick && !reopened && pinned.shouldCloseOnClick &&
+    pinned.effectiveMode "hover" == "pinned" && !pinned.shouldScheduleHide false &&
+    wasOpen && !closed.shouldScheduleHide false && !closed.shouldCloseOnClick &&
+    !closed.closePopup.2
 
 end Verso.VersoBlueprintTests.BlueprintPageUiCore

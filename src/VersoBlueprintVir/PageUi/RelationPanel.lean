@@ -14,8 +14,6 @@ public section
 Relation popups (`uses`, `used by`, `group`) implemented directly in Lean `DomM`
 using event delegation on `document`, lazy per-popup DOM construction,
 `RuntimeRef RelationPopupState`, and full keyboard accessibility.
-
-Replaces `src/VersoBlueprint/Informal/Block/relation-panel.mjs`.
 -/
 
 namespace VersoBlueprint.Vir.PageUi
@@ -202,15 +200,11 @@ private structure RelationCtx where
   loadingHtml : String
   stateRef : RuntimeRef RelationPopupState
   viewRef : RuntimeRef (Option RelationView)
-  hideTimerRef : RuntimeRef (Option Timeout)
-  viewScope : DomScope
-  openScope : DomScope
+  hideTimer : HideTimer
+  opening : RuntimeRef (Option DomScope)
 
-private def RelationCtx.cancelHide (ctx : RelationCtx) : DomM Unit := do
-  if let some tok ← ctx.hideTimerRef.get then
-    ctx.hideTimerRef.set none
-    Timer.clearTimeout tok
-  ctx.stateRef.modify RelationPopupState.cancelHide
+private def RelationCtx.endOpening (ctx : RelationCtx) : DomM Unit := do
+  if let some scope ← ctx.opening.modifyGet fun cur => (cur, none) then scope.dispose
 
 private def RelationCtx.withinPopup (ctx : RelationCtx) (node? : Option Element) : DomM Bool := do
   let some node := node? | return false
@@ -219,15 +213,12 @@ private def RelationCtx.withinPopup (ctx : RelationCtx) (node? : Option Element)
     if ← elContains v.panel node then return true
   return (← closestEl node ".bp_inline_preview_panel").isSome
 
-private def RelationCtx.hidePanelDom (ctx : RelationCtx) (v : RelationView) : DomM Unit := do
-  v.surface.hideContent
-  let _ ← v.surface.setBehavior (PanelBehavior.make ctx.configuredMode "anchored")
+private def RelationCtx.resetChip (ctx : RelationCtx) : DomM Unit := do
   setAttr ctx.chip "aria-expanded" "false"
   removeClass ctx.wrap "bp_relation_wrap_open"
-  ctx.openScope.dispose
 
 private def RelationCtx.closePopup (ctx : RelationCtx) : DomM Unit := do
-  ctx.cancelHide
+  ctx.hideTimer.cancel
   let wasOpen ← ctx.stateRef.modifyGet fun s =>
     let (next, wo) := s.closePopup
     (wo, next)
@@ -237,28 +228,17 @@ private def RelationCtx.closePopup (ctx : RelationCtx) : DomM Unit := do
   let hadFocus ← match Js.Nullable.toOption (← doc.getActiveElement) with
     | some active => elContains v.panel active
     | none => pure false
-  ctx.hidePanelDom v
+  ctx.endOpening
+  ctx.resetChip
+  v.surface.hideContent
+  let _ ← v.surface.setBehavior (PanelBehavior.make ctx.configuredMode "anchored")
   if hadFocus then focusElement ctx.chip
 
 private def RelationCtx.scheduleHide (ctx : RelationCtx) (ev : Event) : DomM Unit := do
   let related? ← eventRelatedTarget? ev
   let within ← ctx.withinPopup related?
-  let gen? ← ctx.stateRef.modifyGet fun s =>
-    let (next, g?) := s.scheduleHide within
-    (g?, next)
-  if let some gen := gen? then
-    if let some tok ← ctx.hideTimerRef.get then
-      ctx.hideTimerRef.set none
-      Timer.clearTimeout tok
-    let tok ← Timer.setTimeout (do
-      let shouldClose ← ctx.stateRef.modifyGet fun s =>
-        let (next, ok) := s.fireHide gen
-        (ok, next)
-      if shouldClose then
-        if let some v ← ctx.viewRef.get then
-          if !(← isHidden v.panel) then
-            ctx.hidePanelDom v) (180 : Float)
-    ctx.hideTimerRef.set (some tok)
+  if (← ctx.stateRef.get).shouldScheduleHide within then
+    ctx.hideTimer.schedule ctx.closePopup
 
 private def showRowMarks (v : RelationView) (row : RelationRow) : DomM Unit := do
   let (some hs, some hb) := (v.headingStatus?, v.headingBadges?) | return ()
@@ -338,6 +318,8 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
   let closeLabel := s!"Close {(if eyebrow.isEmpty then "popup" else eyebrow).toLower}"
   let panel ← createPreviewPanel "" roleClass eyebrow closeLabel ctx.configuredMode "anchored"
     (if ctx.inSlide then some ctx.wrap else none) true
+  let scope := ctx.typed.bridge.scope
+  scope.addDisposer panel.remove
   let panelNum ← ctx.panelCounterRef.modifyGet fun n => (n + 1, n + 1)
   let panelId := s!"bp-relation-popup-{panelNum}"
   setAttr panel "id" panelId
@@ -375,7 +357,7 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
 
   ctx.typed.bridge.hydrate.callVoid panel (← JsValue.ofBool false)
 
-  let some surface ← createPreviewSurface ctx.typed.bridge ctx.tracker ctx.registry ctx.viewScope panel
+  let some surface ← createPreviewSurface ctx.typed.bridge ctx.tracker ctx.registry panel
       (titleSelector := ".bp_relation_preview_title")
       (headerLabelSelector := ".bp_relation_preview_label")
       (bodySelector := ".bp_relation_preview_body")
@@ -394,11 +376,11 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
       let selectRow : DomM Unit := do
         unless ← matchesSel row.element ".bp_relation_item_active" do
           ctx.activateRow view row
-      ctx.viewScope.on row.element "mousemove" fun _ => selectRow
-      ctx.viewScope.on row.element "focusin" fun _ => selectRow
-  ctx.viewScope.on panel "mouseenter" fun _ => ctx.cancelHide
+      scope.on row.element "mousemove" fun _ => selectRow
+      scope.on row.element "focusin" fun _ => selectRow
+  scope.on panel "mouseenter" fun _ => ctx.hideTimer.cancel
   if ctx.configuredMode == "hover" then
-    ctx.viewScope.on panel "mouseleave" ctx.scheduleHide
+    scope.on panel "mouseleave" ctx.scheduleHide
   ctx.viewRef.set (some view)
   return some view
 
@@ -419,7 +401,7 @@ private def selectedRow (rows : Array RelationRow) : Option RelationRow :=
   (rows.find? fun r => r.initialActive && !r.current) <|> (rows.find? fun r => !r.current)
 
 private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit := do
-  ctx.cancelHide
+  ctx.hideTimer.cancel
   let v? ← match ← ctx.viewRef.get with
     | some v => pure (some v)
     | none => ctx.buildView
@@ -427,7 +409,7 @@ private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit :
   let newlyOpened ← ctx.stateRef.modifyGet fun s =>
     let (next, no) := s.openPopup pin
     (no, next)
-  let effMode := (← ctx.stateRef.get).effectiveMode
+  let effMode := (← ctx.stateRef.get).effectiveMode ctx.configuredMode
   let _ ← v.surface.setBehavior (PanelBehavior.make effMode "anchored")
   if !newlyOpened then return ()
   setHidden v.panel false
@@ -435,11 +417,13 @@ private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit :
   setAttr ctx.chip "aria-expanded" "true"
   addClass ctx.wrap "bp_relation_wrap_open"
   let doc ← Document.current
-  ctx.openScope.dispose
-  ctx.openScope.on doc "pointerdown" (capture := true) fun ev => do
+  -- Keep only the current opening. Repeated pins do not add page disposers.
+  let opening ← DomScope.create (some ctx.typed.bridge.scope)
+  ctx.opening.set (some opening)
+  opening.on doc "pointerdown" (capture := true) fun ev => do
     if !(← ctx.withinPopup (← eventTarget? ev)) then ctx.closePopup
   -- A Cast tooltip in the open panel takes Escape first.
-  ctx.openScope.onKeydown doc fun ev => do
+  opening.onKeydown doc fun ev => do
     if ← isDismissEscape ev #[v.panel] then ctx.closePopup
   if v.rows.size >= 2 then
     if let some htmlPanel ← v.panel.as? HTMLElement then
@@ -449,7 +433,7 @@ private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit :
 
 private def RelationCtx.handleClick (ctx : RelationCtx) (detail : Float) : DomM Unit := do
   let cur ← ctx.stateRef.get
-  if cur.isOpen && cur.pinned then
+  if cur.shouldCloseOnClick then
     ctx.closePopup
   else
     ctx.openPopup true
@@ -466,23 +450,24 @@ private def createRelationInstance
   let configuredMode := if rawMode == "hover" then "hover" else "pinned"
   let inSlide := (← closestEl wrap ".bp_slide_node").isSome
   let loadingHtml := previewMessageHtml "loading" "Loading preview" ""
-  let stateRef ← RuntimeRef.new ({ configuredMode } : RelationPopupState)
-  let viewRef ← RuntimeRef.new (none : Option RelationView)
-  let hideTimerRef ← RuntimeRef.new (none : Option Timeout)
-  let viewScope ← DomScope.create
-  let openScope ← DomScope.create
-  return {
+  let ctx : RelationCtx := {
     typed, tracker, registry, panelCounterRef, tablesRef, wrap, chip
     configuredMode, inSlide, loadingHtml
-    stateRef, viewRef, hideTimerRef, viewScope, openScope
+    stateRef := ← RuntimeRef.new {}
+    viewRef := ← RuntimeRef.new none
+    hideTimer := ← typed.bridge.scope.hideTimer
+    opening := ← RuntimeRef.new none
   }
-
-structure RelationPanelController where
-  dispose : DomM Unit
+  typed.bridge.scope.addDisposer do
+    ctx.endOpening
+    ctx.resetChip
+    removeAttr chip "aria-controls"
+    removeAttr wrap "data-bp-bound"
+  return ctx
 
 def mountRelationPanels
     (typed : TypedPreviews) (tracker : PlacementTracker) (registry : DismissRegistry) :
-    DomM RelationPanelController := do
+    DomM Unit := do
   let doc ← Document.current
   let panelCounterRef ← RuntimeRef.new (0 : Nat)
   let tablesRef ← RuntimeRef.new (#[] : RelationTables)
@@ -506,7 +491,7 @@ def mountRelationPanels
     let some wrap ← closestEl chip ".bp_relation_wrap" | return none
     return some (wrap, chip)
 
-  let scope ← DomScope.create
+  let scope := typed.bridge.scope
   scope.on doc "click" fun ev => do
     let some (wrap, chip) ← resolveChipWrap ev | return ()
     ev.preventDefault
@@ -524,22 +509,5 @@ def mountRelationPanels
         if inst.configuredMode == "hover" then
           inst.scheduleHide ev
         return ()
-
-  let dispose : DomM Unit := do
-    try
-      let insts ← instancesRef.modifyGet fun arr => (arr, #[])
-      for inst in insts do
-        try
-          inst.closePopup
-        finally
-          try
-            inst.viewScope.dispose
-          finally
-            if let some v ← inst.viewRef.modifyGet fun cur => (cur, none) then
-              v.panel.remove
-    finally
-      scope.dispose
-
-  return { dispose }
 
 end VersoBlueprint.Vir.PageUi
