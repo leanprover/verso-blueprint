@@ -109,7 +109,8 @@ private def manualImpls : ExtensionImpls := extension_impls%
   let files ← build state
   let restoredFiles ← build restored
   unless !files.manifest.previews.isEmpty &&
-      toJson (files.manifest, files.htmlCache) == toJson (restoredFiles.manifest, restoredFiles.htmlCache) do
+      (← IO.ofExcept files.manifest.encode) == (← IO.ofExcept restoredFiles.manifest.encode) &&
+      toJson files.htmlCache == toJson restoredFiles.htmlCache do
     throw <| IO.userError "Restoring traversal changed the generated manifest or preview cache"
 
   -- The public cross-reference projection omits unrendered nodes and code-render payloads.
@@ -191,7 +192,8 @@ end ProofOnlyXrefControl
     throw <| IO.userError s!"Public facet and proof anchor disagree: {proofTarget.compress}"
   unless (data.getObjVal? "defaultStatement").toOption.isNone &&
       !hasSubstr html marker &&
-      !hasSubstr (toJson (files.manifest, files.htmlCache)).compress marker &&
+      !hasSubstr (← IO.ofExcept files.manifest.encode).compress marker &&
+      !hasSubstr (toJson files.htmlCache).compress marker &&
       !hasSubstr xref.compress marker do
     throw <| IO.userError "Proof-only site leaked omitted statement marker into public artifacts"
   IO.FS.withTempDir fun tmpDir => do

@@ -11,7 +11,7 @@ open Lean Informal.Frontier
 
 -- Only tests construct synthetic saved sites without assessing a project.
 -- Exercise the same decoding boundary as a site read.
-deriving instance ToJson for Informal.Frontier.Work
+deriving instance ToJson for Informal.Frontier.Layout.Work
 
 def fixtureSnapshot (work : Work) (base : Snapshot := default) : Snapshot :=
   match fromJson? ((toJson base).mergeObj (toJson work)) with

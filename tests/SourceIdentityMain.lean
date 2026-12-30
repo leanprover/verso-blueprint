@@ -12,7 +12,7 @@ def exportFixture : Informal.SiteBuild := fun capture _ => do
     | throw <| IO.userError "Missing VBP_SOURCE_IDENTITY_OUTPUT environment variable"
   let cases ← sourceCases.mapM fun (name, source) => do
     let snapshot ← render capture.model source
-    pure <| Json.mkObj [("name", toJson name), ("manifest", toJson snapshot.files.manifest)]
+    pure <| Json.mkObj [("name", toJson name), ("manifest", ← IO.ofExcept snapshot.files.manifest.encode)]
   let popupRows : Array VersoBlueprint.DeclSnippet.DeclPopupItem := #[
     .snippet { chunkName := "decls-0-abc.json", revision := "abc", recordKey := "Foo.bar" }
       (some .proved)
@@ -64,7 +64,8 @@ def exportFixture : Informal.SiteBuild := fun capture _ => do
       Array Action).map (fun action => { action, anchors := #[key] }) }
   IO.FS.writeFile output <| (Json.mkObj [
     ("schema", PreviewManifest.schemaJson), ("cases", toJson cases),
-    ("popupRows", toJson popupRows), ("statusCases", toJson statuses), ("frontier", toJson frontier)
+    ("popupRows", toJson popupRows), ("statusCases", toJson statuses),
+    ("frontier", toJson (← IO.ofExcept frontier.pack))
   ]).compress
   return 0
 

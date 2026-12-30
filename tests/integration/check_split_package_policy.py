@@ -197,7 +197,7 @@ run_cmd liftTermElabM do
     | throwError "Realization document store rejected"
   let manifest : Informal.PreviewManifest.File := {
     nodes, frontier, realizationDocuments, completion := some completion.progress }
-  IO.FS.writeFile MANIFEST_PATH (toJson manifest).pretty
+  IO.FS.writeFile MANIFEST_PATH (← IO.ofExcept manifest.encode).pretty
   let some dataDir := (System.FilePath.mk MANIFEST_PATH).parent
     | throwError "Manifest path has no data directory"
   let store := dataDir / VersoBlueprint.realizationDocumentStore.directory

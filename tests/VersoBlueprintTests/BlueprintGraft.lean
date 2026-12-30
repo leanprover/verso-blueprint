@@ -557,7 +557,7 @@ private def exportInBothModes (state : TraverseState) :
   let (progress, verbose) ← IO.FS.withIsolatedStreams <|
     PreviewManifest.buildPreviewDataFiles manualImpls
       (fun message => verboseErrors.modify (·.push message)) prepared (verbose := true)
-  unless !progress.isEmpty && Lean.toJson quiet.manifest == Lean.toJson verbose.manifest &&
+  unless !progress.isEmpty && (← IO.ofExcept quiet.manifest.encode) == (← IO.ofExcept verbose.manifest.encode) &&
       Lean.toJson quiet.htmlCache == Lean.toJson verbose.htmlCache &&
       (← quietErrors.get) == (← verboseErrors.get) do
     throw <| IO.userError "Verbose instrumentation changed export data or diagnostics"

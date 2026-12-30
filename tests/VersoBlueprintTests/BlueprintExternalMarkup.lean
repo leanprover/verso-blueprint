@@ -1025,7 +1025,7 @@ external markup.
   let files ← PreviewManifest.buildPreviewDataFiles extension_impls%
     (fun _ => pure ()) (preparePreviewState state)
   let wsDir ← IO.currentDir
-  let json := (toJson files.manifest).compress
+  let json := (← IO.ofExcept files.manifest.encode).compress
   if hasSubstr json wsDir.toString || hasSubstr json "file://" then
     throw <| IO.userError s!"Generated manifest leaked host path or file URI: {wsDir}"
   for entry in files.manifest.previews do

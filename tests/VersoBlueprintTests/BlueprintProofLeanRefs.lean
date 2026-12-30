@@ -330,7 +330,7 @@ run_meta do
         !code.externalDecls.isEmpty &&
         code.externalDecls.all (·.renderError?.isNone)) do
     throw <| IO.userError "Manifest proof externalDecls reported an unexpected render error"
-  let manifestJson := (Lean.toJson files.manifest).compress
+  let manifestJson := (← IO.ofExcept files.manifest.encode).compress
   if hasSubstr manifestJson "hoverPayloads" || hasSubstr manifestJson "bp_external_decl_line" then
     throw <| IO.userError "Manifest retained rendered external declaration HTML outside htmlCache"
   for key in proof.leanCodePreviewKeys do

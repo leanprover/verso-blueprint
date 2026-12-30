@@ -8,14 +8,14 @@ open Lean Informal Informal.PreviewManifest
 
 private def classify (field : Name) : String × String :=
   if field == ``NodeRow.label || field == ``Entry.key then ("key", "")
-  else if field == ``Frontier.Work.uses then ("owned", "assessment")
+  else if field == ``Frontier.Layout.Work.uses then ("owned", "assessment")
   else if field == ``BlockMetadata.parent then ("owned", "group membership")
   else if field == ``BlockMetadata.statementUses || field == ``BlockMetadata.proofUses then
     ("projection", "frontier.uses by source and axis")
   else if field == ``Relation.GroupMetadata.label then ("key", "")
   else if field == ``NodeRow.primaryKey then ("owned", "primary resource selection")
   else if field == ``NodeRow.reference? then ("owned", "exceptional click destination")
-  else if field == ``File.offsiteOrder then ("owned", "off-site positions in traversal")
+  else if field == ``Contents.offsiteOrder then ("owned", "off-site positions in traversal")
   else if field == ``Entry.defaultPreview then ("owned", "popup selection")
   else ("unclassified", "")
 

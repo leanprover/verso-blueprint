@@ -67,6 +67,12 @@ def main() -> int:
     with_frontier = deepcopy(manifest)
     with_frontier["frontier"] = fixture["frontier"]
     validator.validate(with_frontier)
+    row = fixture["frontier"]["requirements"][0]
+    selection = fixture["frontier"]["uses"][0]["resolutionOutcome"]
+    if row["prerequisites"] != [1] or selection["requirements"] != [1]:
+        raise SystemExit("Expected both references to the second live requirement")
+    if row["blockedBy"] != [fixture["frontier"]["requirements"][1]["key"]]:
+        raise SystemExit("Blockers must keep full keys")
 
     rejection_count = 0
 

@@ -188,7 +188,7 @@ private def xrefTargets (state : TraverseState) : Except String Json := do
   let badFiles ← PreviewManifest.buildPreviewDataFiles impls
     (fun err => badErrors.modify (·.push err)) (PreviewManifest.PreparedPreviewState.prepare badState)
   let badErrors ← badErrors.get
-  let badJson := (toJson badFiles.manifest).compress
+  let badJson := (← IO.ofExcept badFiles.manifest.encode).compress
   unless !badErrors.isEmpty && !hasSubstr badJson "/home/example/private/page.pdf" do
     throw <| IO.userError s!"Programmatic absolute PDF path was not rejected/excluded: errors={badErrors}"
   -- A known module and declaration range alone do not verify a file.

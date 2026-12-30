@@ -659,19 +659,15 @@ private partial def freshVbpFixtureRoot : IO System.FilePath := do
   else
     pure root
 
-private def writeManifestOnlySite (site : System.FilePath) : IO Unit := do
-  let dataDir := site / "html-multi" / "-verso-data"
-  IO.FS.createDirAll dataDir
-  IO.FS.writeFile
-    (dataDir / Informal.PreviewManifest.manifestFilename)
-    (toJson sampleManifest).compress
-
 private def writeRawManifestOnlySite (site : System.FilePath) (manifestJson : Json) : IO Unit := do
   let dataDir := site / "html-multi" / "-verso-data"
   IO.FS.createDirAll dataDir
   IO.FS.writeFile
     (dataDir / Informal.PreviewManifest.manifestFilename)
     manifestJson.compress
+
+private def writeManifestOnlySite (site : System.FilePath) (manifest : ManifestFile) : IO Unit := do
+  writeRawManifestOnlySite site (← IO.ofExcept manifest.encode)
 
 private def queryExamples : List (String × List String) := [
   ("selectors", ["selectors"]),
@@ -719,9 +715,9 @@ private def queryExamples : List (String × List String) := [
 /-- info: true -/
 #guard_msgs in
 #eval
-  show Bool from
-    let json := toJson sampleManifest
-    match
+  show Bool from Id.run do
+    let .ok json := sampleManifest.encode | return false
+    return match
       jsonNatField? json Informal.PreviewManifest.manifestInternalSchemaVersionField,
       jsonArrayField? json "previews",
       jsonArrayField? json "groups" with
@@ -1233,7 +1229,7 @@ and never through itself. -/
 #guard_msgs in
 #eval do
   let site ← freshVbpFixtureRoot
-  writeManifestOnlySite site
+  writeManifestOnlySite site sampleManifest
   let manifest ← VersoBlueprint.Vbp.readManifestForSite site
   pure <| match executeQuery manifest ["labels"] with
     | .ok json =>
@@ -1247,7 +1243,7 @@ and never through itself. -/
   let site ← freshVbpFixtureRoot
   let rejects := fun (entry : Informal.PreviewManifest.Entry) (expected : String) => do
     let file := { sampleManifest with previews := sampleManifest.previews.push entry }
-    writeRawManifestOnlySite site (toJson file)
+    writeManifestOnlySite site file
     try
       let _ ← VersoBlueprint.Vbp.readManifestForSite site
       pure false
@@ -1883,7 +1879,7 @@ open Verso Genre Manual VersoBlueprintTests.Blueprint.Support in
     let cli (command : List String → IO UInt32) (args : List String) :=
       IO.FS.withIsolatedStreams (command (["--site", site.toString] ++ args))
     let offsite := retarget (label "query-offsite-helper")
-    writeRawManifestOnlySite site (toJson (withFrontier (withAction offsite)))
+    writeManifestOnlySite site (withFrontier (withAction offsite))
     let (queueOut, queueCode) ← cli VersoBlueprint.Vbp.Main.query ["work-queue"]
     let (statusOut, statusCode) ← cli VersoBlueprint.Vbp.Main.query ["status", "query-actionable"]
     unless queueCode == 0 && statusCode == 0 &&
@@ -1901,7 +1897,7 @@ open Verso Genre Manual VersoBlueprintTests.Blueprint.Support in
           "requires an unfinished native assessment"),
         (withAssessment (fun a => { a with implementation := some .waiting }),
           "finishNative implementation action disagrees with the native assessment")] do
-      writeRawManifestOnlySite site (toJson invalid)
+      writeManifestOnlySite site invalid
       let (queueOut, queueCode) ← cli VersoBlueprint.Vbp.Main.query ["work-queue"]
       let (statusOut, statusCode) ← cli VersoBlueprint.Vbp.Main.query ["status", "query-actionable"]
       unless queueCode == 1 && statusCode == 1 && [queueOut, statusOut].all (·.contains diagnostic) do
@@ -1920,7 +1916,7 @@ open Verso Genre Manual VersoBlueprintTests.Blueprint.Support in
       throw <| IO.userError "Expected two actionable proofs and a separate waiting proof"
     let corrupted := { manifest with nodes := manifest.nodes.map fun (current : Informal.PreviewManifest.NodeRow) =>
       if current.label == row.label then { current with primaryKey := some "not-a-resource" } else current }
-    writeRawManifestOnlySite site (toJson corrupted)
+    writeManifestOnlySite site corrupted
     let rejected ← try
       discard <| VersoBlueprint.Vbp.readManifestForSite site
       pure false
@@ -2260,7 +2256,8 @@ open Verso Genre Manual VersoBlueprintTests.Blueprint.Support in
   let (out, code) ← cli VersoBlueprint.Vbp.Main.query ["work-queue"]
   unless code == 0 do throw <| IO.userError s!"The unmodified proof fixture failed its work queue: {out}"
   let actions := frontier.actions.filter (·.action != .finishNative proof)
-  writeRawManifestOnlySite site (toJson { manifest with frontier := fixtureSnapshot { frontier.toWork with actions } frontier })
+  let incomplete := { manifest with frontier := fixtureSnapshot { frontier.toWork with actions } frontier }
+  writeManifestOnlySite site incomplete
   let (queryOut, queryCode) ← cli VersoBlueprint.Vbp.Main.query ["work-queue"]
   let diagnostic := "missing finishNative action for pending ordinary requirement"
   unless queryCode == 1 && queryOut.contains diagnostic do
@@ -2684,7 +2681,7 @@ end CliQueryDocExample
         frontierNode node (some (snap.assessmentFor node)) with
         completion := counts.byNode[node]? }]
       frontier }
-    let roundTrip ← IO.ofExcept (fromJson? (α := ManifestFile) (toJson manifest))
+    let roundTrip ← IO.ofExcept (manifest.encode >>= fromJson? (α := ManifestFile))
     return (roundTrip, reviewReq)
 
   let (openSite, reviewReq) ← buildSite "Initial statement prose" none
@@ -2876,7 +2873,7 @@ end CliQueryDocExample
     let roles := Policies.destinationRoles r.contributions.baseClassifications {} r.nodes r.realizations
     let (frontier, _) := Frontier.capture r edges {} owners roles
     let manifest := frontierFixture root frontier
-    let roundTrip ← IO.ofExcept (fromJson? (α := ManifestFile) (toJson manifest))
+    let roundTrip ← IO.ofExcept (manifest.encode >>= fromJson? (α := ManifestFile))
     let result ← IO.ofExcept (executeQuery roundTrip ["frontier", "root"])
     expect s!"Readiness at exact policy destinations: {result.compress}"
       (canonical (← typedActions result) == canonical expected)
@@ -3155,7 +3152,7 @@ run_cmd liftTermElabM do
       let row (node : Name) := frontierNode node (some (snapshot.assessmentFor node))
       let query (nodes : Array PreviewManifest.NodeRow) : IO Json := do
         let manifest : ManifestFile := { nodes, frontier }
-        let decoded ← IO.ofExcept (fromJson? (α := ManifestFile) (toJson manifest))
+        let decoded ← IO.ofExcept (manifest.encode >>= fromJson? (α := ManifestFile))
         IO.ofExcept (executeQuery decoded ["frontier", "frontier-demand-parent"])
       -- An exact query must follow captured citations through policy targets even
       -- when the helper has no rendered row.
@@ -3293,7 +3290,7 @@ run_cmd liftTermElabM do
       let row (node : Name) := frontierNode node (some (snapshot.assessmentFor node))
       for nodes in #[#[row parent], #[row parent, row helper]] do
         let manifest : ManifestFile := { nodes, frontier }
-        let decoded ← IO.ofExcept (fromJson? (α := ManifestFile) (toJson manifest))
+        let decoded ← IO.ofExcept (manifest.encode >>= fromJson? (α := ManifestFile))
         let reply ← IO.ofExcept (executeQuery decoded ["frontier", "frontier-native-only-parent"])
         let replyFull ← IO.ofExcept (executeQuery decoded ["frontier", "frontier-native-only-parent", "--full"])
         let actions ← typedActions reply
@@ -3409,7 +3406,7 @@ run_cmd liftTermElabM do
     let r ← registry input
     let (frontier, _) := Frontier.capture r #[] (({} : Std.HashSet RequirementKey).insert native) {} {}
     let manifest := frontierFixture source.node frontier
-    let decoded ← IO.ofExcept (fromJson? (α := ManifestFile) (toJson manifest))
+    let decoded ← IO.ofExcept (manifest.encode >>= fromJson? (α := ManifestFile))
     let reply ← IO.ofExcept (executeQuery decoded ["frontier", "reviewRoot"])
     let replyFull ← IO.ofExcept (executeQuery decoded ["frontier", "reviewRoot", "--full"])
     let actionFull := (jsonArrayField? replyFull "nextActions").bind fun rows =>
@@ -4365,7 +4362,7 @@ end TypedFrontier
     let siteDir := tmpDir / "dash-site"
     let dataDir := siteDir / "html-multi" / "-verso-data"
     IO.FS.createDirAll dataDir
-    IO.FS.writeFile (dataDir / Informal.PreviewManifest.manifestFilename) (toJson dashManifest).compress
+    IO.FS.writeFile (dataDir / Informal.PreviewManifest.manifestFilename) (← IO.ofExcept dashManifest.encode).compress
     -- The realizations query reads texts from the site's document store.
     IO.FS.createDirAll (dataDir / VersoBlueprint.realizationDocumentStore.directory)
     for chunk in documentChunks do

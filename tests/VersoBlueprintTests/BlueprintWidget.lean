@@ -984,7 +984,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   let singleManifest := tmpDir / "html-single.json"
   try
     let file1 : PreviewManifest.File := { nodes := #[mkCatalogRow liveLabel "First"] }
-    IO.FS.writeFile singleManifest (toJson file1).compress
+    IO.FS.writeFile singleManifest (← IO.ofExcept file1.encode).compress
     let chosen1 ← Widget.resolveManifestPath #[multiManifest, singleManifest]
     ensure (chosen1 == singleManifest)
       s!"Expected fallback to existing html-single manifest; got {chosen1}"
@@ -996,7 +996,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     let file2 : PreviewManifest.File := {
       nodes := #[mkCatalogRow liveLabel "Second", mkCatalogRow diskOnlyLabel "Added"]
     }
-    IO.FS.writeFile singleManifest (toJson file2).compress
+    IO.FS.writeFile singleManifest (← IO.ofExcept file2.encode).compress
     let (stamp3, res3) ← Widget.readDiskGraphCached singleManifest
     match res3 with
     | .ok loaded =>
@@ -1562,7 +1562,7 @@ private def checkSharedDestination (file : PreviewManifest.File) (encoded : Stri
       check (modelJson snapshot.model == reader0)
         s!"[{k} blocks] widget disk snapshot differs from the 0-block project"
       let path := tmpDir / s!"manifest-{k}.json"
-      let json := toJson manifest
+      let json ← IO.ofExcept manifest.encode
       check (!(json.getObjVal? "graphs").isOk) s!"[{k} blocks] manifest duplicated a graph"
       let encoded := json.compress
       IO.FS.writeFile path encoded

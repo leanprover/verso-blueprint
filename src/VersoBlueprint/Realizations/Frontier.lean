@@ -44,24 +44,21 @@ def stagesForActions (actions : Array ActionRow) : NameMap String := Id.run do
       stages := stages.insert realization.node stage
   return stages
 
-def Work.actionableStageMap (snapshot : Work) : NameMap String :=
+def Layout.Work.actionableStageMap (snapshot : Layout.Work α) : NameMap String :=
   stagesForActions snapshot.actions
 
 /-- Join actions to pending ordinary declaration rows and their exact anchors,
 including off-site rows. The registry has already evaluated prerequisite closure
 when assigning each status. -/
-def Work.validateNativeActions (snapshot : Work) : Except String Unit := do
+def Layout.Work.validateNativeActions (snapshot : Frontier.Work) : Except String Unit := do
   let nativeRealization (key : RequirementKey) : Except String RealizationKey := do
     let .named (.declaration realization _) name := key
       | throw s!"finishNative action must name a declaration requirement: {(toJson key).compress}"
     unless realization.role == name && actionableStages.contains name.toString do
       throw s!"finishNative action must match its declaration's native role: {(toJson key).compress}"
     return realization
-  let mut requirements : Std.HashMap RequirementKey RequirementRow := {}
-  for row in snapshot.requirements do
-    if requirements.contains row.key then
-      throw s!"duplicate frontier requirement {(toJson row.key).compress}"
-    requirements := requirements.insert row.key row
+  let indices ← snapshot.requirementIndices
+  let requirement? (key : RequirementKey) := indices[key]?.bind fun i => snapshot.requirements[i]?
   let mut seenNative : Std.HashSet RequirementKey := {}
   for row in snapshot.actions do
     let .finishNative key := row.action | continue
@@ -70,10 +67,10 @@ def Work.validateNativeActions (snapshot : Work) : Except String Unit := do
     let realization ← nativeRealization key
     unless row.anchors.contains realization do
       throw s!"finishNative action lacks its declaration's realization anchor: {(toJson key).compress}"
-    let some req := requirements[key]?.filter (fun req => req.status == .pending && req.ordinaryNative)
+    let some req := (requirement? key).filter (fun req => req.status == .pending && req.ordinaryNative)
       | throw s!"finishNative action requires an existing pending requirement for an ordinary native declaration: {(toJson key).compress}"
     for prereq in req.prerequisites do
-      unless requirements[prereq]?.any (·.status == .complete) do
+      unless (requirement? prereq).any (·.status == .complete) do
         throw s!"finishNative action requires completed prerequisite {(toJson prereq).compress}"
     seenNative := seenNative.insert key
   for row in snapshot.requirements do
