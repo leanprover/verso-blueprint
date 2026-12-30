@@ -179,16 +179,6 @@
     if (state) state.canvasAutoHeight = autoHeight;
   }
 
-  export function load(src) {
-    return new Promise(function (resolve, reject) {
-      const s = document.createElement("script");
-      s.src = src;
-      s.onload = resolve;
-      s.onerror = reject;
-      document.head.appendChild(s);
-    });
-  }
-
   export function graphNodeLabel(node) {
     if (!(node instanceof Element)) return "";
     const titleNode = node.querySelector("title");

@@ -17,7 +17,7 @@ package VersoBlueprint where
 input_dir embeddedBlueprintAssets where
   path := "src/VersoBlueprint"
   text := true
-  filter := .extension <| .mem #["css", "js", "mjs"]
+  filter := .extension <| .mem #["css", "js", "mjs", "txt"]
 
 -- Run this reader with the toolchain's Lake library loaded before Lean starts.
 input_file lakeConfigReader where
