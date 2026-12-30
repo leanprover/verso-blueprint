@@ -28,35 +28,58 @@ def contentRevisionHex (payload : String) : String :=
     fun acc b => (acc ^^^ b.toUInt64) * (1099511628211 : UInt64)
   String.ofList (Nat.toDigits 16 h.toNat)
 
-/-- An encoded chunk ready to write to its store's directory. -/
-structure PackedChunk where
+/-- A chunk named by its encoded contents. Declarations retain the structured
+chunk for native rendering. Stores that only need the JSON keep that instead. -/
+structure NamedChunk (α : Type) where
   chunkName : String
   revision : String
-  json : String
-deriving Repr
+  chunk : α
+deriving Repr, Inhabited, BEq, Lean.ToJson, Lean.FromJson
 
-/-- Pack keyed records into bounded, content-hashed chunks of `store`, in key order, and
-return each key's locator. `encode` writes one chunk of records. The chunks continue
-`previous`, an earlier batch of the same store: a batch never shares a chunk with
-another, so a reader of one batch loads none of the other's records. -/
-def ChunkStore.pack {α : Type} (store : ChunkStore) (encode : Array (String × α) → String)
-    (records : Array (String × α)) (perChunk : Nat := 32) (previous : Array PackedChunk := #[]) :
-    Array PackedChunk × Std.HashMap String ChunkLocator := Id.run do
-  let sorted := records.qsort (·.1 < ·.1)
+abbrev PackedChunk := NamedChunk String
+
+def PackedChunk.json (c : PackedChunk) : String := c.chunk
+
+/-- Pack keyed records once, in wire-key order. Store-specific preparation can fail
+(e.g. when merging highlighted declaration signatures). Keep the original keys
+for the caller, including structured Lean names. Batches continue the numbering
+of `previous` without sharing a chunk with it. -/
+def ChunkStore.packM {m : Type → Type} [Monad m] {κ α β : Type} (store : ChunkStore)
+    (key : κ → String) (prepare : Array (κ × α) → m β) (encode : β → String)
+    (records : Array (κ × α)) (perChunk : Nat := 32) (previous : Array (NamedChunk β) := #[]) :
+    m (Array (NamedChunk β) × Array (κ × ChunkLocator)) := do
+  let sorted := records.qsort (fun a b => key a.1 < key b.1)
   let limit := max 1 perChunk
   let mut chunks := previous
-  let mut locators := {}
+  let mut locators := Array.mkEmpty records.size
   let mut start := 0
   while start < sorted.size do
-    let records := sorted.extract start (start + limit)
-    let json := encode records
-    let revision := contentRevisionHex json
+    let batch := sorted.extract start (start + limit)
+    let chunk ← prepare batch
+    let revision := contentRevisionHex (encode chunk)
     let chunkName := store.chunkName chunks.size revision
-    chunks := chunks.push { chunkName, revision, json }
-    for (key, _) in records do
-      locators := locators.insert key { chunkName, revision, recordKey := key }
+    chunks := chunks.push { chunkName, revision, chunk }
+    for (name, _) in batch do
+      locators := locators.push (name, { chunkName, revision, recordKey := key name })
     start := start + limit
   return (chunks, locators)
+
+/-- Pack records that are only needed as encoded JSON after generation. -/
+def ChunkStore.pack {α : Type} (store : ChunkStore) (encode : Array (String × α) → String)
+    (records : Array (String × α)) (perChunk : Nat := 32) (previous : Array PackedChunk := #[]) :
+    Array PackedChunk × Std.HashMap String ChunkLocator :=
+  let (chunks, locators) := store.packM (m := Id) id encode id records perChunk previous
+  (chunks, Std.HashMap.ofArray locators)
+
+/-- Write one store into a fresh generated data directory. Encode structured
+chunks only as they are written. -/
+def ChunkStore.write {α : Type} (store : ChunkStore) (dataDir : System.FilePath)
+    (encode : α → String) (chunks : Array (NamedChunk α)) : IO Unit := do
+  if chunks.isEmpty then return ()
+  let directory := dataDir / store.directory
+  IO.FS.createDirAll directory
+  for c in chunks do
+    IO.FS.writeFile (directory / c.chunkName) (encode c.chunk)
 
 /-- Records by key from the chunks of `store` that `locators` name, loading each chunk
 once by name with `load`, from disk or from memory. `decode` reads one chunk's records. -/

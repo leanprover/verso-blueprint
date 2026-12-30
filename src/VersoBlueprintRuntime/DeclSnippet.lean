@@ -100,20 +100,10 @@ deriving Repr, Inhabited, BEq
 
 namespace DeclSnippet
 
-/-- Collect every dense `code` root index referenced by this snippet. -/
-def rootCodeIds (snippet : DeclSnippet Block) : Array Nat := Id.run do
-  let mut ids : Array Nat := #[snippet.signatureWide]
-  if let some narrow := snippet.signatureNarrow? then
-    ids := ids.push narrow
-  for sec in snippet.sections do
-    ids := ids ++ sec.parents
-    for member in sec.members do
-      ids := ids.push member.signature
-  return ids
-
-/-- Remap all `code` indices in this snippet through `remap`. -/
-def remapCodeIds (snippet : DeclSnippet Block) (remap : Nat → Except String Nat) :
-    Except String (DeclSnippet Block) := do
+/-- Visit every dense code root in the snippet. Capture, validation and
+chunk merging all use this traversal. -/
+def remapCodeIds {m : Type → Type} [Monad m] (snippet : DeclSnippet Block)
+    (remap : Nat → m Nat) : m (DeclSnippet Block) := do
   let signatureWide ← remap snippet.signatureWide
   let signatureNarrow? ← snippet.signatureNarrow?.mapM remap
   let sections ← snippet.sections.mapM fun sec => do

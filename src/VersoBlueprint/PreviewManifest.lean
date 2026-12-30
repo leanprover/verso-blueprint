@@ -3019,17 +3019,9 @@ def Files.writeTo (files : Files) (dataDir : System.FilePath) : IO Unit := do
   IO.FS.createDirAll dataDir
   IO.FS.writeFile (dataDir / manifestFilename) (toJson files.manifest).compress
   IO.FS.writeFile (dataDir / htmlCacheFilename) (toJson files.htmlCache).compress
-  let snippets := files.declSnippetChunks.map fun chunk => (chunk.chunkName, chunk.json)
-  let packed (chunks : Array VersoBlueprint.PackedChunk) := chunks.map fun chunk => (chunk.chunkName, chunk.json)
-  for (store, chunks) in [(VersoBlueprint.declSnippetStore, snippets),
-      (VersoBlueprint.previewBodyStore, packed files.bodyChunks),
-      (VersoBlueprint.realizationDocumentStore, packed files.documentChunks)] do
-    let directory := dataDir / store.directory
-    unless chunks.isEmpty do
-      IO.FS.createDirAll directory
-      for (name, json) in chunks do
-        IO.FS.writeFile (directory / name) json
-
+  VersoBlueprint.declSnippetStore.write dataDir VersoBlueprint.DeclSnippet.encodeDeclChunk files.declSnippetChunks
+  VersoBlueprint.previewBodyStore.write dataDir id files.bodyChunks
+  VersoBlueprint.realizationDocumentStore.write dataDir id files.documentChunks
 
 private def readJsonFileOrEmptyObject (path : System.FilePath) : IO Json := do
   if !(← path.pathExists) then
