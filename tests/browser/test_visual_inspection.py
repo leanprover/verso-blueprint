@@ -119,7 +119,16 @@ def test_mark_popup_links_to_the_open_work_by_keyboard(named_site, page: Page, l
     expect(link).to_be_visible()
 
     page.keyboard.press(key)
-    assert popup.evaluate("(panel) => panel.contains(document.activeElement)")
+    if key == "ArrowDown":
+        # Entering the code summary focuses its declaration link. Let its preview
+        # open before testing Escape so network timing cannot change the layer.
+        declaration = page.locator("#bp-inline-preview-panel")
+        expect(declaration).to_be_visible(timeout=15_000)
+        page.keyboard.press("Escape")
+        expect(declaration).to_be_hidden()
+        expect(popup.locator("a:focus")).to_have_count(1)
+    else:
+        expect(link).to_be_focused()
     page.keyboard.press("Escape")
     expect(control).to_be_focused()
 

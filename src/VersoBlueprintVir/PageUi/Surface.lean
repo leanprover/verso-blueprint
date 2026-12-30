@@ -195,18 +195,6 @@ def registerSurfaceDismisser (registry : DismissRegistry) (panel : Element)
     updated := updated.push (panel, dismiss)
   registry.set updated
 
-/-- Whether `ev` is an Escape that should close a preview panel among `panels`: not
-already handled, not part of an input method's composition, not a held key's repeat,
-and not owed to a Cast tooltip in one of them. Cast's document listener runs after
-ours, so while a panel holds a tooltip, including a pointer hover's, the first Escape
-is Cast's. -/
-def isDismissEscape (ev : KeyboardEvent) (panels : Array Element) : DomM Bool := do
-  if (← JsValue.toString (← ev.getKey)) != "Escape" then return false
-  if (← ev.getDefaultPrevented) || (← ev.getIsComposing) || (← ev.getRepeat) then return false
-  for panel in panels do
-    if (← querySel panel "[data-verso-hover-popover], [data-verso-hover-anchor]").isSome then return false
-  return true
-
 /-- Close every `.bp_preview_panel` under `root`, running registered owner dismissers (even on hidden
 panels so pending async loads are cancelled). -/
 def hidePreviewSurfaces (tracker : PlacementTracker) (registry : DismissRegistry)
@@ -263,10 +251,9 @@ structure PreviewSurface where
   /-- Advances whenever the panel's content is replaced or dismissed, so a pending
   request can tell that it was superseded. -/
   requestRef : RuntimeRef Nat
-  onClose : DomM Unit
-
-def PreviewSurface.isOpen (s : PreviewSurface) : DomM Bool :=
-  return !(← isHidden s.panel)
+  dismissal : PanelDismissal
+  onClose? : Option (DomM Unit)
+  onHide : DomM Unit
 
 def PreviewSurface.setBehavior (s : PreviewSurface) (next : PanelBehavior) : DomM PanelBehavior := do
   let cur ← s.behaviorRef.get
@@ -315,6 +302,7 @@ private def PreviewSurface.setHeading (s : PreviewSurface) (heading : String)
 
 /-- Hide and empty the panel, superseding any pending request. Runs no owner callback. -/
 def PreviewSurface.hideContent (s : PreviewSurface) : DomM Unit := do
+  s.dismissal.remove
   let _ ← s.supersede
   unmountReactRoot s.reactRootRef
   setHidden s.panel true
@@ -322,6 +310,18 @@ def PreviewSurface.hideContent (s : PreviewSurface) : DomM Unit := do
   clearChildren s.body
   s.setSource none
   s.tracker.untrack s.panel
+
+def PreviewSurface.close (s : PreviewSurface) : DomM Unit := do
+  match s.onClose? with
+  | some close => close
+  | none =>
+    s.hideContent
+    s.onHide
+
+/-- An owner can arm early to let Escape cancel a pending first load. Child
+panels join on display so Escape still closes the parent during that wait. -/
+def PreviewSurface.armDismissal (s : PreviewSurface) : DomM Unit :=
+  s.dismissal.openPanel s.close
 
 def PreviewSurface.position (s : PreviewSurface) (anchor? : Option Element) : DomM Unit := do
   let behavior ← s.behaviorRef.get
@@ -368,6 +368,7 @@ private def PreviewSurface.present (s : PreviewSurface)
   s.setHeading heading headingHref headingTitle
   s.setSource anchor?
   unless ← s.fillCurrent fill do return ()
+  s.armDismissal
   setHidden s.panel false
   s.position anchor?
 
@@ -419,6 +420,7 @@ def createPreviewSurface
     (defaultBehavior : PanelBehavior := {})
     (placementOpts : PlacementOptions := { vertical := true, margin := (12 : Float), offset := (10 : Float) })
     (boundary? : Option Element := none)
+    (trigger : DomM (Option Element) := pure none)
     (onClose? : Option (DomM Unit) := none)
     (onHide : DomM Unit := pure ()) : DomM (Option PreviewSurface) := do
   let some title ← querySel panel titleSelector | return none
@@ -440,20 +442,12 @@ def createPreviewSurface
   let requestRef ← RuntimeRef.new (0 : Nat)
   let panelId ← getAttrTrimmed panel "id"
   let reactRootPrefix := if panelId.isEmpty then "vbp-panel-" else s!"vbp-{panelId}-"
-  let surfaceRef ← RuntimeRef.new (none : Option PreviewSurface)
-  let dismissAction : DomM Unit := do
-    match onClose? with
-    | some cb => cb
-    | none =>
-      if let some surf ← surfaceRef.get then
-        surf.hideContent
-        onHide
   let surf : PreviewSurface := {
     bridge, tracker, panel, eyebrow?, status?, title, headerLabel?, body, closeButton?
     defaultEyebrow, placementOpts, boundary?, behaviorRef, reactRootRef, reactRootPrefix
-    requestRef, onClose := dismissAction
+    requestRef, onClose?, onHide
+    dismissal := ← bridge.scope.panelDismissal panel trigger
   }
-  surfaceRef.set (some surf)
   -- Unmount even a partially initialized surface, without calling the owner's
   -- interactive close handler or restoring focus into a page being retired.
   bridge.scope.addDisposer surf.hideContent
@@ -464,8 +458,8 @@ def createPreviewSurface
       unless (← behaviorRef.get).isPinned do return ()
       ev.preventDefault
       ev.stopPropagation
-      dismissAction
-  registerSurfaceDismisser registry panel dismissAction
+      surf.close
+  registerSurfaceDismisser registry panel surf.close
   return some surf
 
 private def behaviorToJsObject (b : PanelBehavior) : RuntimeM Js.Object :=
@@ -548,15 +542,11 @@ def createExternalSurface
   jsSet jsSurf "setBehavior" (← domFn1 fun b => do toAny <$> setBehavior b)
   jsSet jsSurf "show" (← domFn3Void showFilled)
   jsSet jsSurf "showPreview" (← DomM.domCallback showPreview)
-  jsSet jsSurf "hide" (← DomM.domAction s.onClose)
+  jsSet jsSurf "hide" (← DomM.domAction s.close)
   jsSet jsSurf "position" (← DomM.domCallback fun a => do s.position (← Js.cast? (target := Element) a))
   jsSet jsSurf "bindTriggers" (← domFn1 fun rawOpts => do
     toAny <$> bindPreviewTriggers scope rawOpts (defaultPanel? := some panel)
       (defaultGetBehavior? := some getBehaviorFn))
-  jsSet jsSurf "bindRepositioner" (← domFn1 fun rawOpts =>
-    bindPanelRepositioner scope rawOpts)
-  jsSet jsSurf "bindDismissal" (← domFn1 fun rawOpts => do
-    toAny <$> bindDismissHandlers scope rawOpts (defaultPanel? := some panel))
   let _ ← publishBehavior (← s.behaviorRef.get)
   return toAny jsSurf
 

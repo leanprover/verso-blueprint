@@ -70,18 +70,18 @@ private def TemplateCtx.showTrigger (ctx : TemplateCtx) (trigger : Element) : Do
   let fallbackTitle ←
     if !hasTitleAttr then pure key
     else getAttrTrimmed trigger ctx.titleAttr
+  ctx.activeTriggerRef.set (some trigger)
   if !ctx.allowHtmlCache then
     match lookupTemplate ctx.templates key with
     | some html =>
       if html.isEmpty then return ← ctx.hidePanel
-      ctx.activeTriggerRef.set (some trigger)
       surface.showHtml fallbackTitle html (some trigger)
     | none => ctx.hidePanel
     return ()
   let lookupKey ← getAttrTrimmed trigger "data-bp-preview-key"
+  surface.armDismissal
   let isCurrent ← surface.beginRequest
   ctx.typed.resolve lookupKey isCurrent (panelKey := "template") fun content title => do
-    ctx.activeTriggerRef.set (some trigger)
     surface.showResolved (if title.isEmpty then fallbackTitle else title) content (some trigger)
 
 private def TemplateCtx.resolveTrigger (ctx : TemplateCtx) (ev : @& Event) :
@@ -145,13 +145,13 @@ def bindTemplatePreviewRoot
 
   let some surface ← createPreviewSurface bridge tracker registry panel
       (defaultBehavior := defaultBehavior)
-      (onClose? := some ctx.hidePanel)
+      (trigger := ctx.activeTriggerRef.get) (onClose? := some ctx.hidePanel)
     | return false
   ctx.surfaceRef.set (some surface)
 
   scope.on root "mouseover" fun ev => do
     let some trigger ← ctx.resolveTrigger ev | return ()
-    ctx.showTrigger trigger
+    unless ← isDismissalTransfer ev do ctx.showTrigger trigger
   scope.on root "focusin" fun ev => do
     let some trigger ← ctx.resolveTrigger ev | return ()
     ctx.showTrigger trigger
@@ -168,11 +168,6 @@ def bindTemplatePreviewRoot
       let some link ← querySel panel ".bp_preview_panel_body a[href]" | return ()
       ev.preventDefault
       focusElement link
-    scope.onKeydown panel fun ev => do
-      if ← isDismissEscape ev #[panel] then
-        -- The trigger, or the link that it wraps.
-        if let some control ← querySel root "[tabindex], a[href]" then focusElement control
-        ctx.hidePanel
     scope.on panel "click" fun ev => do
       let some target ← eventTarget? ev | return ()
       if ← matchesSel target "a[href], a[href] *" then ctx.hidePanel
