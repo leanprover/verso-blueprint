@@ -167,6 +167,8 @@ queued events inert. The mounted Lean controller owns its own shorter lifetime.
 Treat the returned entries as immutable.
 Publish the manifest, HTML cache and program resources from the same build.
 
+Graphviz's `end` event makes the new SVG available. The controller applies
+zoom and binds the nodes before marking the canvas with `data-bp-graph-render`.
 Changing graph views replaces the SVG. The canvas and panel keep one set of
 preview listeners and share the same hide timer across those changes.
 A graph block can stay in the document when its page UI is disposed. Rendering

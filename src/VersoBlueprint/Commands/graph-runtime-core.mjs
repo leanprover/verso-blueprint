@@ -229,7 +229,6 @@
       canvasAutoHeight: null,
       canvasUserResized: false,
       renderToken: 0,
-      renderFinalizedToken: 0,
       lastBlockWidth: 0,
       lastCanvasWidth: 0,
       lastCanvasHeight: 0
@@ -289,7 +288,6 @@
     }
     if (graphState && typeof graphState === "object") {
       graphState.graphviz = null;
-      graphState.renderFinalizedToken = 0;
       graphState.lastCanvasWidth = 0;
       graphState.lastCanvasHeight = 0;
       graphState.renderedVariantKey = "";

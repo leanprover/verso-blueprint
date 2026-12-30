@@ -137,7 +137,7 @@ def wait_for_rendered_variant(page: Page, variant: str):
                 !!state &&
                 select.value === expectedVariant &&
                 state.renderedVariantKey === expectedVariant &&
-                state.renderFinalizedToken === state.renderToken
+                canvas.dataset.bpGraphRender === String(state.renderToken)
             );
         }""",
         arg=variant,
@@ -556,7 +556,7 @@ class TestGraphLayoutRuntime:
                             canvas &&
                             svg &&
                             state &&
-                            state.renderFinalizedToken === state.renderToken
+                            canvas.dataset.bpGraphRender === String(state.renderToken)
                         ) {
                             resolve();
                             return;
@@ -656,7 +656,7 @@ class TestGraphLayoutRuntime:
                             canvas &&
                             svg &&
                             state &&
-                            state.renderFinalizedToken === state.renderToken
+                            canvas.dataset.bpGraphRender === String(state.renderToken)
                         ) {
                             resolve();
                             return;
@@ -743,7 +743,7 @@ class TestGraphLayoutRuntime:
                 return {
                     canvasHeight: canvasRect.height,
                     svgHeight: svgRect.height,
-                    rendered: state.renderFinalizedToken === state.renderToken,
+                    rendered: canvas.dataset.bpGraphRender === String(state.renderToken),
                     layout: canvas.getAttribute("data-bp-graph-layout") || "",
                     path: window.location.pathname,
                 };
@@ -893,7 +893,7 @@ class TestGraphLayoutRuntime:
                     !!state &&
                     !pack.checked &&
                     canvas.getAttribute("data-bp-active-pack") === "false" &&
-                    state.renderFinalizedToken === state.renderToken
+                    canvas.dataset.bpGraphRender === String(state.renderToken)
                 );
             }"""
         )
@@ -910,7 +910,7 @@ class TestGraphLayoutRuntime:
                     !!state &&
                     pack.checked &&
                     canvas.getAttribute("data-bp-active-pack") === "true" &&
-                    state.renderFinalizedToken === state.renderToken
+                    canvas.dataset.bpGraphRender === String(state.renderToken)
                 );
             }"""
         )
@@ -1162,6 +1162,42 @@ class TestGraphLayoutRuntime:
             return [one === null, many.length, bound.length, created === null, host.textContent];
         }""")
         assert result == [True, 0, 0, True, "Keep this content"]
+
+    def test_slow_graph_layout_still_binds_keyboard_previews(self, server: str, page: Page):
+        """A view that has no SVG yet cannot have finished binding its nodes."""
+        page.clock.install()
+        goto_graph_page(page, f"{server}/Dependency-Graph/")
+        wait_for_rendered_variant(page, "full")
+        block = page.locator(".bp_graph_fullwidth").first
+        # Hold the next layout at the renderer boundary. Changing direction
+        # replaces the graph, so no previously bound nodes can satisfy the test.
+        resume = block.evaluate_handle("""block => {
+            const graph = block.__bpGraphController;
+            const proto = Object.getPrototypeOf(graph.state.graphviz);
+            const render = proto.renderDot;
+            let resume;
+            proto.renderDot = function (...args) {
+                resume = () => { render.apply(this, args); };
+                return this;
+            };
+            try {
+                graph.setDirection(graph.getActiveOptions().direction === "LR" ? "TB" : "LR");
+            } finally {
+                proto.renderDot = render;
+            }
+            return resume;
+        }""")
+        page.clock.fast_forward(500)
+        canvas = block.locator(".bp_graph_canvas")
+        expect(canvas.locator("svg")).to_have_count(0)
+        assert canvas.get_attribute("data-bp-graph-render") is None
+        resume.evaluate("resume => resume()")
+        resume.dispose()
+        wait_for_rendered_variant(page, "full")
+        node = block.locator(".bp_graph_canvas svg g.node[tabindex='0']").first
+        expect(node).to_be_visible()
+        node.press("Enter")
+        expect(block.locator(".bp_graph_preview")).to_be_visible()
 
     def test_retained_graph_follows_page_mount(self, server: str, page: Page):
         errors = record_runtime_errors(page)
