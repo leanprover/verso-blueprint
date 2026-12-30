@@ -245,31 +245,6 @@ def unmountReactRoot (rootRef : RuntimeRef (Option Lean.Vir.React.Root)) : DomM 
   if let some root ← rootRef.modifyGet fun root => (root, none) then
     Lean.Vir.React.Root.unmount root
 
-/-- Put `content` in a panel `body`. A React node renders through the root in `rootRef`,
-created with `rootPrefix` on first use. Unmount before inserting a generated
-fragment and run the page hydrators only for nonempty content. -/
-def renderPreviewContent (bridge : HostBridge) (rootRef : RuntimeRef (Option Lean.Vir.React.Root))
-    (rootPrefix : String) (body : Element) (content : PreviewContent)
-    (renderOpts? : Option Js.Any := none) : DomM Unit := do
-  match content with
-  | .inl node =>
-    let root ← match ← rootRef.get with
-      | some existing => pure existing
-      | none =>
-        clearChildren body
-        let created ← Lean.Vir.React.Root.createWithPrefix body (← jsStr rootPrefix)
-        rootRef.set (some created)
-        pure created
-    Lean.Vir.React.Root.render root node
-  | .inr html =>
-    unmountReactRoot rootRef
-    if html.isEmpty then return ← clearChildren body
-    body.setInnerHTML (← jsStr html)
-    let opts ← match renderOpts? with
-      | some o => pure o
-      | none => toAny <$> js%{}
-    bridge.hydrate.callVoid body opts
-
 /-- Managed preview surface wrapping a `.bp_preview_panel` DOM shell. -/
 structure PreviewSurface where
   bridge : HostBridge
@@ -357,9 +332,25 @@ def PreviewSurface.position (s : PreviewSurface) (anchor? : Option Element) : Do
   | none =>
     s.tracker.untrack s.panel
 
+/-- Reuse the surface's React root for typed content and unmount it before inserting
+a generated fragment. A transient relation status needs no hydration. -/
 private def PreviewSurface.renderContent (s : PreviewSurface) (content : PreviewContent)
-    (renderOpts? : Option Js.Any) : DomM Unit :=
-  renderPreviewContent s.bridge s.reactRootRef s.reactRootPrefix s.body content renderOpts?
+    (hydrateHtml : Bool := true) : DomM Unit := do
+  match content with
+  | .inl node =>
+    let root ← match ← s.reactRootRef.get with
+      | some existing => pure existing
+      | none =>
+        clearChildren s.body
+        let created ← Lean.Vir.React.Root.createWithPrefix s.body (← jsStr s.reactRootPrefix)
+        s.reactRootRef.set (some created)
+        pure created
+    Lean.Vir.React.Root.render root node
+  | .inr html =>
+    unmountReactRoot s.reactRootRef
+    if html.isEmpty then return ← clearChildren s.body
+    s.body.setInnerHTML (← jsStr html)
+    if hydrateHtml then s.bridge.hydrate.callVoid s.body (← JsValue.ofBool true)
 
 /-- Fill the panel with `fill` under `heading`, then open it at `anchor?`. -/
 private def PreviewSurface.present (s : PreviewSurface)
@@ -375,7 +366,7 @@ private def PreviewSurface.present (s : PreviewSurface)
 def PreviewSurface.showResolved (s : PreviewSurface) (heading : String)
     (content : PreviewContent) (anchor? : Option Element)
     (headingHref headingTitle : String := "") : DomM Unit :=
-  s.present heading headingHref headingTitle anchor? (s.renderContent content none)
+  s.present heading headingHref headingTitle anchor? (s.renderContent content)
 
 /-- Show a synchronous fragment in place of any pending preview. -/
 def PreviewSurface.showHtml (s : PreviewSurface) (heading html : String)
@@ -386,11 +377,11 @@ def PreviewSurface.showHtml (s : PreviewSurface) (heading html : String)
 /-- Update the current request in place. A relation row supplies its source when
 selected, then retains that chrome when the loading message gives way to content. -/
 def PreviewSurface.replace (s : PreviewSurface) (heading : String) (content : PreviewContent)
-    (source? : Option Element := none) (renderOpts? : Option Js.Any := none) : DomM Unit := do
+    (source? : Option Element := none) (hydrateHtml : Bool := true) : DomM Unit := do
   s.setHeading heading
   if let some source := source? then
     s.setSource (some source)
-  s.renderContent content renderOpts?
+  s.renderContent content hydrateHtml
   setHidden s.panel false
 
 /-- Show a preview key's content, as `TypedPreviews.resolve` does:

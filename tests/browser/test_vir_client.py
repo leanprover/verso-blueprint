@@ -1176,14 +1176,41 @@ def test_named_hydrators_follow_page_context(page, vir_client_site):
         second.registerPreviewHydrator('links', () => calls.push('replaced'));
         second.registerPreviewHydrator('links', () => calls.push('second'));
         second.hydrate(root);
-        second.hydrate(root, {inheritPageHydrators: false, hydrators: () => calls.push('local')});
         disposePageUi();
         startPageUi(first);
         first.hydrate(root);
         disposePageUi();
         return calls;
     }""")
-    assert calls == ["first", "second", "local", "first"]
+    assert calls == ["first", "second", "first"]
+
+
+def test_failed_hydrator_preserves_other_callbacks_and_math(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const {startPageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const preview = createPagePreview();
+        startPageUi(preview);
+        const calls = [];
+        const diagnostics = [];
+        console.log = (tag, event, payload) => {
+            if (tag === '[bp-preview]' && event === 'hydrate.failed') diagnostics.push(payload);
+        };
+        window.katex = {render() { calls.push('math'); }};
+        preview.registerPreviewHydrator('broken', () => { throw new Error('test failure'); });
+        preview.registerPreviewHydrator('links', () => calls.push('links'));
+        const root = document.createElement('div');
+        root.innerHTML = '<code class="bp_math inline">x</code>';
+        preview.hydrate(root, false);
+        localStorage.setItem('bp-debug-preview', '1');
+        preview.hydrate(root);
+        return {calls, diagnostics};
+    }""")
+    assert result == {
+        "calls": ["links", "links", "math"],
+        "diagnostics": [{"name": "broken", "error": "test failure"}],
+    }
 
 
 def test_typed_chunk_cache_lifetime(page, vir_client_site, external_markup_manifest):

@@ -305,15 +305,12 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
   let isCurrent ← v.surface.beginRequest
   for other in v.rows do
     toggleClass other.element "bp_relation_item_active" (other.index == row.index)
-  let noHydrateOpts ← js%{
-    "hydrate" := ← JsValue.ofBool false,
-    "renderMath" := ← JsValue.ofBool false
-  }
+  -- A transient status message has no links, templates or math.
   let initialHtml :=
     if !row.previewKey.isEmpty then ctx.loadingHtml
     else previewMessageHtml "error" "Preview unavailable" "This block has no rendered preview."
   v.surface.replace row.title (.inr initialHtml) (some row.element)
-    (some (toAny noHydrateOpts))
+    (hydrateHtml := false)
   if let some previewLabel ← querySel v.panel ".bp_relation_preview_label" then
     if let some rowLink ← querySel row.element ":scope > a.bp_relation_target" then
       copyRowLinkAttrs previewLabel rowLink
@@ -376,8 +373,7 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
   let _ ← bodyEl.appendChild list
   let _ ← bodyEl.appendChild preview
 
-  let hydrateOpts ← js%{ "renderMath" := ← JsValue.ofBool false }
-  ctx.typed.bridge.hydrate.callVoid panel (toAny hydrateOpts)
+  ctx.typed.bridge.hydrate.callVoid panel (← JsValue.ofBool false)
 
   let some surface ← createPreviewSurface ctx.typed.bridge ctx.tracker ctx.registry ctx.viewScope panel
       (titleSelector := ".bp_relation_preview_title")

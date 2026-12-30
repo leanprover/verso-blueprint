@@ -1,3 +1,5 @@
+import { failureMessage, previewDebug } from "./preview-runtime-base.mjs";
+
   // Hydration extension points and math rendering.
 
   function isHydratableRoot(root) {
@@ -6,65 +8,6 @@
     const isDocument =
       typeof Document !== "undefined" && root instanceof Document;
     return isElement || isDocument;
-  }
-
-  function normalizeHydratorEntry(name, value) {
-    if (typeof value === "function") {
-      return {
-        name: typeof name === "string" ? name : "",
-        fn: value
-      };
-    }
-    if (!value || typeof value !== "object") return null;
-    if (typeof value.hydrate === "function") {
-      return {
-        name: typeof value.name === "string" ? value.name : (typeof name === "string" ? name : ""),
-        fn: value.hydrate
-      };
-    }
-    if (typeof value.fn === "function") {
-      return {
-        name: typeof value.name === "string" ? value.name : (typeof name === "string" ? name : ""),
-        fn: value.fn
-      };
-    }
-    return null;
-  }
-
-  export function normalizePreviewHydrators(hydrators) {
-    if (!hydrators) return [];
-    if (typeof hydrators === "function") {
-      return [{ name: "", fn: hydrators }];
-    }
-    if (hydrators instanceof Map) {
-      return Array.from(hydrators.entries()).flatMap(function (entry) {
-        const normalized = normalizeHydratorEntry(String(entry[0] || ""), entry[1]);
-        return normalized ? [normalized] : [];
-      });
-    }
-    if (Array.isArray(hydrators)) {
-      return hydrators.flatMap(function (entry, index) {
-        const normalized = normalizeHydratorEntry(String(index), entry);
-        return normalized ? [normalized] : [];
-      });
-    }
-    if (typeof hydrators === "object") {
-      return Object.entries(hydrators).flatMap(function (entry) {
-        const normalized = normalizeHydratorEntry(entry[0], entry[1]);
-        return normalized ? [normalized] : [];
-      });
-    }
-    return [];
-  }
-
-  function runPreviewHydratorEntry(root, entry, source) {
-    if (!entry || typeof entry.fn !== "function") return;
-    try {
-      entry.fn(root, {
-        name: entry.name || "",
-        source: source || ""
-      });
-    } catch (_err) {}
   }
 
   // Slides may register before VIR mounts. Each site keeps its own extensions
@@ -78,18 +21,17 @@
       }
     }
 
-    function hydrate(root, options) {
+    function hydrate(root, renderMath = true) {
       if (!isHydratableRoot(root)) return false;
-      const opts = { ...options, dataApi };
-      if (opts.hydrate !== false) {
-        const bind = typeof opts.templateBinder === "function" ? opts.templateBinder : bindTemplates;
-        bind(root, opts);
-        if (opts.inheritPageHydrators !== false) {
-          registered.forEach((fn, name) => runPreviewHydratorEntry(root, { name, fn }, "registered"));
+      bindTemplates(root);
+      for (const [name, run] of registered) {
+        try {
+          run(root);
+        } catch (error) {
+          previewDebug("hydrate.failed", { name, error: failureMessage(error) });
         }
-        normalizePreviewHydrators(opts.hydrators).forEach(entry => runPreviewHydratorEntry(root, entry, "options"));
       }
-      if (opts.renderMath !== false) renderBlueprintMath(root, opts);
+      if (renderMath) renderBlueprintMath(root, { dataApi });
       return true;
     }
 
