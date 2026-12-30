@@ -61,6 +61,49 @@ lean_exe «manifest-resolver-oracle» where
   srcDir := "tests"
   root := `ManifestResolverOracle
 
+-- Serialize cold `lean_vir` tool and resource-pack builds before any VIR
+-- resource library fetches its packs. Lake 4.37.1's `BuildStoreRef.fetchOrCreate`
+-- does not lock across concurrent first fetches, so `virProgram`'s async
+-- `bindM` worker thread can otherwise race against sibling `virResourcePack`
+-- facets or concurrent `vir_resource_program`/`vir_resource_pack` fetches on
+-- cold `lean_vir` artifacts.
+target virResourceTools (_pkg) : Unit := do
+  let some virPkg ← findPackageByName? `lean_vir
+    | error "missing required package `lean_vir`"
+  let some packExe := virPkg.findLeanExe? `vir_resource_pack
+    | error "missing `vir_resource_pack` executable in `lean_vir`"
+  let some progExe := virPkg.findLeanExe? `vir_resource_program
+    | error "missing `vir_resource_program` executable in `lean_vir`"
+  let some virProgExe := virPkg.findLeanExe? `vir_program
+    | error "missing `vir_program` executable in `lean_vir`"
+  let packJob ← packExe.fetch
+  let progJob ← progExe.fetch
+  let virProgJob ← virProgExe.fetch
+  packJob.bindM (sync := true) fun _ =>
+    progJob.bindM (sync := true) fun _ =>
+      virProgJob.mapM (sync := true) fun _ => pure ()
+
+private def fetchVirResourcePackSerial (modName : Lean.Name) : FetchM (Job Unit) := do
+  let some mod ← findModule? modName
+    | error s!"missing VIR resource pack module `{modName}`"
+  let toolsJob ← virResourceTools.fetch
+  discard toolsJob.await
+  let packJob ← (mod.facet `virResourcePack).fetch
+  discard packJob.await
+  return packJob.map (sync := true) fun _ => ()
+
+target pageVirResourcePack (_pkg) : Unit :=
+  fetchVirResourcePackSerial `VersoBlueprintVir.Program
+
+target widgetVirResourcePacks (_pkg) : Unit := do
+  let programPack ← fetchVirResourcePackSerial `VersoBlueprintVir.Widget.Program
+  let previewPack ← fetchVirResourcePackSerial `VersoBlueprintVir.Widget.Preview
+  programPack.bindM (sync := true) fun _ =>
+    previewPack.mapM (sync := true) fun _ => pure ()
+
+target clientTestsVirResourcePack (_pkg) : Unit :=
+  fetchVirResourcePackSerial `VersoBlueprintVirClientTests.Program
+
 -- Public VIR API and the document-independent client program.
 lean_lib VersoBlueprintVir where
   srcDir := "src"
@@ -88,7 +131,7 @@ lean_lib VersoBlueprintVirProgram where
 lean_lib VersoBlueprintVirResources where
   srcDir := "src"
   roots := #[`VersoBlueprintVir.Resources]
-  needs := #[`+VersoBlueprintVir.Program:virResourcePack]
+  needs := #[pageVirResourcePack]
 
 lean_lib VersoBlueprintVirWidgetProgram where
   srcDir := "src"
@@ -101,8 +144,7 @@ lean_lib VersoBlueprintVirWidgetProgram where
 lean_lib VersoBlueprintVirWidgetResources where
   srcDir := "src"
   roots := #[`VersoBlueprintVir.Widget.Resources]
-  needs := #[`+VersoBlueprintVir.Widget.Program:virResourcePack,
-    `+VersoBlueprintVir.Widget.Preview:virResourcePack]
+  needs := #[widgetVirResourcePacks]
 
 lean_lib VersoBlueprintVirClientTests where
   srcDir := "tests"
@@ -115,7 +157,7 @@ lean_lib VersoBlueprintVirClientTests where
 lean_lib VersoBlueprintVirClientResources where
   srcDir := "tests"
   roots := #[`VersoBlueprintVirClientTests.Resources]
-  needs := #[`+VersoBlueprintVirClientTests.Program:virResourcePack]
+  needs := #[clientTestsVirResourcePack]
 
 lean_exe «vir-client-example» where
   srcDir := "tests"

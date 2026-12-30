@@ -48,7 +48,7 @@ jobs:
           lake --version
           python3 --version
       - name: Build package
-        run: ./scripts/lean-low-priority lake build VersoBlueprint vbp
+        run: ./scripts/lean-low-priority lake build VersoBlueprint VersoBlueprintSite vbp
 
   blueprint-tests:
     name: Blueprint Tests

@@ -349,7 +349,7 @@ class ModuleBoundaryTests(unittest.TestCase):
         text = "\n".join(raw_lines)
         libs: dict[str, tuple[list[str], list[tuple[str, str]]]] = {}
         for match in re.finditer(
-            r"lean_lib\s+(\S+)\s+where\b(.*?)(?=\n(?:@\[|lean_lib|lean_exe|input_file|input_dir)|\Z)",
+            r"lean_lib\s+(\S+)\s+where\b(.*?)(?=\n(?:@\[|lean_lib|lean_exe|input_file|input_dir|target\b|private\s+def\b)|\Z)",
             text,
             re.DOTALL,
         ):
