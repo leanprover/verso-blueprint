@@ -162,8 +162,9 @@ explicit mount claims it before any asynchronous work. Dispose the old UI
 before mounting another site. Named preview hydrators belong to the context
 that registered them. They run again when that context reclaims the document.
 Lean skips hydration for transient status messages and requests math rendering
-only for content that needs it. Each named callback runs independently. Enable
-`bp-debug-preview` to see the name and error of a failing callback.
+only for content that needs it. Hydration runs each named callback synchronously.
+If a callback throws, the remaining callbacks still run. Enable `bp-debug-preview`
+to see the callback name and error. Hydration does not await returned promises.
 The document claim has an abort signal from startup, even on a page that never
 loads VIR. Disposing it removes the bootstrap and Reveal listeners and makes
 queued events inert. The mounted Lean controller owns its own shorter lifetime.
