@@ -232,15 +232,17 @@ function installLazyBootstrap(preview) {
   document.addEventListener("click", onClick);
 }
 
-export function startPageUi(preview) {
+export function startPageUi(preview, onReady) {
   if (typeof document === "undefined") return;
   const signal = claimPage(preview);
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => {
-      installLazyBootstrap(preview);
-    }, { once: true, signal });
-  } else {
+  const ready = () => {
     installLazyBootstrap(preview);
+    onReady?.();
+  };
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", ready, { once: true, signal });
+  } else {
+    ready();
   }
 }
 

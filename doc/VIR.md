@@ -171,13 +171,16 @@ queued events inert. The mounted Lean controller owns its own shorter lifetime.
 Treat the returned entries as immutable.
 Publish the manifest, HTML cache and program resources from the same build.
 
-Graphviz's `end` event makes the new SVG available. The controller applies
+Graphviz can finish layout after a page is disposed or a newer render starts.
+Before writing the SVG, the canvas and group preview check that the page and
+render are still current. The preview also checks which group is open.
+At Graphviz's `end` event the controller checks ownership again, applies
 zoom and binds the nodes before marking the canvas with `data-bp-graph-render`.
 Changing graph views replaces the SVG. The canvas and panel keep one set of
 preview listeners and share the same hide timer across those changes.
 A graph block can stay in the document when its page UI is disposed. Rendering
-it again on the same mount reuses the controller. Disposal cancels pending
-graph renders. They return no controller and leave any replacement page alone.
+it again on the same mount reuses the controller. Disposal prevents pending
+layouts from writing to the retained block or binding its controls.
 Render the block with the new context to bind the controls and draw a fresh SVG.
 Replace the block too when switching to different graph data.
 
@@ -248,23 +251,13 @@ including while opening. A failed startup can be retried. Explicit disposal
 remains terminal. Serve the complete generated output over HTTP.
 
 
-## Runtime graph IDs
+## Graph runtime
 
-Creating a graph from runtime data uses the same program to call
-`VersoBlueprint.HtmlId.encode : String → String`, which delegates to the existing
-native `Informal.HtmlId.key`. The browser encodes the graph key once, then composes
-its seven control IDs with browser-owned monotonic counters. No JSON encoding or
-per-character/per-control VIR calls are needed for this export. Graphviz, DOT
-options, DOM construction and layout remain in JavaScript.
-
-The graph runtime reads pre-generated IDs directly. Pages and slides share
-`Commands/graph.mjs`, which mounts the page UI for graph interactions.
-The graph module exposes rendering functions directly to the slide runtime.
-Runtime graph keys must contain valid Unicode scalar values: a JS string with a
-lone UTF-16 surrogate is rejected before the call rather than silently replaced
-by the UTF-8 boundary. Ordinary Unicode, astral characters and empty strings are
-covered by native/browser encoder tests; empty graph-data keys remain invalid
-under the graph schema.
+Lean generates graph controls, legends and their associated HTML IDs in
+`Commands/Graph/Data.lean`. Both the document and Slides call `renderGraphs`
+in `Commands/graph.mjs` to bind those blocks. Each block keeps one live renderer.
+Revisiting a slide can ask it to refresh without binding a second set of controls.
+The page signal also covers startup while the document is still loading.
 
 ## External-markup application example
 

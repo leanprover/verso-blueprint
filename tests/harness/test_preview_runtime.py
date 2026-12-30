@@ -113,7 +113,7 @@ class PreviewRuntimeTests(unittest.TestCase):
         self.assertIn("export function createPreviewHydration(", hydration)
         self.assertIn("function renderBlueprintMath(root, options)", hydration)
         self.assertIn("function registerPreviewHydrator(name, fn)", hydration)
-        self.assertIn("export function startPageUi(preview)", page_ui_vir)
+        self.assertIn("export function startPageUi(", page_ui_vir)
         self.assertIn("export function createPreviewSurfaceViaVir(options)", page_ui_vir)
         self.assertIn("export function bindAnchoredPopoverViaVir(options)", page_ui_vir)
         self.assertIn("VersoBlueprint.PageUi.mountPage", page_ui_vir)
@@ -150,16 +150,6 @@ class PreviewRuntimeTests(unittest.TestCase):
         self.assertNotIn("window.VersoBlueprint.onRenderReady", runtime)
         self.assertNotIn("window.bpSlideNodeRuntime", runtime)
         self.assertNotIn("window.bpSlideNodeRuntimeConfig", runtime)
-
-    def test_graph_runtime_has_no_legacy_variant_path(self) -> None:
-        runtime = (BLUEPRINT_SRC / "Commands" / "graph.mjs").read_text(
-            encoding="utf-8"
-        )
-
-        self.assertNotIn("readPublicGraphVariants", runtime)
-        self.assertNotIn("coreGetGraphVariants", runtime)
-        self.assertIn("export function startGraphRuntime(previewUtils, options)", runtime)
-        self.assertNotIn("legacyGraphVariants", runtime)
 
     def test_regular_page_feature_js_uses_page_runtime_instead_of_window_bridge(self) -> None:
         direct_runtime_reads: list[str] = []
@@ -238,8 +228,7 @@ class PreviewRuntimeTests(unittest.TestCase):
         self.assertNotIn('include_str "graph.mjs"', graph_lean)
         self.assertIn('include_str "Commands/graph-runtime-core.mjs"', preview_manifest)
         self.assertIn('include_str "Commands/graph.mjs"', preview_manifest)
-        self.assertIn("export function startGraphRuntime(previewUtils, options)", graph_runtime)
-        self.assertIn("export const graphRuntimeCore = {", graph_core)
+        self.assertIn("export async function renderGraphs(", graph_runtime)
         self.assertNotIn("globalScope.VersoBlueprintGraphRuntimeCore", graph_core)
         self.assertNotIn("globalScope.VersoBlueprintGraphRuntimeCore", graph_lean)
         self.assertNotIn("privateNamespace.graphRuntimeCore = existingCore", graph_lean)

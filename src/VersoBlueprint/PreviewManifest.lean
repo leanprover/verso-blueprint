@@ -667,8 +667,6 @@ private def graphRuntimeCoreModuleMjs : String := include_str "Commands/graph-ru
 
 private def graphRuntimeModuleMjs : String := include_str "Commands/graph.mjs"
 
-private def graphRuntimeIdModuleMjs : String := include_str "Commands/graph-runtime-id.mjs"
-
 private def previewRuntimeBaseModuleFilename : String := "preview-runtime-base.mjs"
 
 private def previewRuntimeDataModuleFilename : String := "preview-runtime-data.mjs"
@@ -702,8 +700,7 @@ private def previewRuntimeModules : Array (String × String) := #[
 private def pageRuntimeModules : Array (String × String) := #[
   (pageRuntimeModuleFilename, pageRuntimeModuleMjs),
   ("Commands/graph-runtime-core.mjs", graphRuntimeCoreModuleMjs),
-  ("Commands/graph.mjs", graphRuntimeModuleMjs),
-  ("Commands/graph-runtime-id.mjs", graphRuntimeIdModuleMjs)
+  ("Commands/graph.mjs", graphRuntimeModuleMjs)
 ]
 
 private def writeDataFile (dataDir : System.FilePath) (relativePath contents : String) : IO Unit := do
@@ -742,7 +739,6 @@ public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit :=
     ("programPack", toJson ("../" ++ site.programPacks[0]!)),
     ("entries", Json.mkObj [
       ("externalMarkup", toJson (`VersoBlueprint.ExternalMarkup.selectMarkup).toString),
-      ("htmlId", toJson (`VersoBlueprint.HtmlId.encode).toString),
       -- Browser-only bindings must not enter the native generator's imports.
       ("manifestResolveLabel", toJson "VersoBlueprint.Manifest.resolveLabel")])]
   writeDataFile dataDir "Commands/blueprint-vir.mjs" ("export default " ++ config.compress ++ ";\n")

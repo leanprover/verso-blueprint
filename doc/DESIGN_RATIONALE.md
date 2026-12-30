@@ -102,7 +102,7 @@ Command modules are split by concern:
 - private runtime and VIR host modules under `VersoBlueprint/Commands/`
   (`preview-runtime-{api,base,data,hydration}.mjs`,
   `page-ui-vir.mjs`, `blueprint-{react-host,vir-client}.mjs`,
-  `graph.mjs`, `graph-runtime-{core,id}.mjs`)
+  `graph.mjs`, `graph-runtime-core.mjs`)
 
 Informal-block support is split across focused submodules under `Informal/Block/`:
 
