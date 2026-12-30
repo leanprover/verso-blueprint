@@ -427,7 +427,11 @@ class ModuleBoundaryTests(unittest.TestCase):
             r"^\s*public\s+(?:meta\s+)?import(?:\s+all)?\s+([A-Za-z0-9_.]+)",
             re.MULTILINE,
         )
-        descriptor_re = re.compile(r"@\[(?:block_extension|inline_extension)\b")
+        descriptor_re = re.compile(
+            r"@\[(?:block_extension|inline_extension)\b"
+            r"|^\s*(?:(?:public|private|protected)\s+)?(?:block_extension|inline_extension)\s+\S+\s+where\b",
+            re.MULTILINE,
+        )
         entry_point_def_re = re.compile(
             r"^\s*(?:public\s+)?def\s+(?:[A-Za-z0-9_.]+\.)?(?:buildSite|blueprintMain)\b",
             re.MULTILINE,
