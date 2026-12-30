@@ -65,7 +65,7 @@ private def cancelTimerRef (ref : RuntimeRef (Option Timeout)) : DomM Unit := do
     Timer.clearTimeout tok
 
 private def resolveInlineTrigger (ev : @& Event) : DomM (Option Element) := do
-  match ← ev.targetOption with
+  match ← eventTarget? ev with
   | none => return none
   | some target =>
     if ← matchesSel target inlineTriggerSelector then return some target
@@ -163,17 +163,17 @@ private def bindPanelTokenHover (scope : DomScope) (panel : Element) : DomM Unit
   -- Chromium, hidden panel ancestor in Firefox). Filter only that transfer so
   -- real pointer re-entry still opens the tooltip.
   scope.on panel "mouseover" (capture := true) fun ev => do
-    if let some target ← ev.targetOption then
+    if let some target ← eventTarget? ev then
       if (← closestEl target "[data-verso-token-index]").isSome then
         if let some previous ← eventRelatedTarget? ev then
           if ← isHiddenDismissalTransfer previous then
             ev.stopPropagation
   scope.on panel "mouseover" fun ev => do
-    if let some target ← ev.targetOption then
+    if let some target ← eventTarget? ev then
       if let some tok ← closestEl target ".hl.lean .token[data-binding]" then
         applyBindingHighlight panel (← getAttr tok "data-binding") true
   scope.on panel "mouseout" fun ev => do
-    if let some target ← ev.targetOption then
+    if let some target ← eventTarget? ev then
       if let some tok ← closestEl target ".hl.lean .token[data-binding]" then
         applyBindingHighlight panel (← getAttr tok "data-binding") false
 

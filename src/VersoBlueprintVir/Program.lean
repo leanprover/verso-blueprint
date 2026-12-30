@@ -68,9 +68,9 @@ public def VersoBlueprint.PageUi.mountPage
     (bridge : @& Lean.Vir.Js.Object) :
     Lean.Vir.Browser.DomM Lean.Vir.Js.Object := do
   let ctrl ← VersoBlueprint.Vir.PageUi.mountPageController bridge
-  let hideAllFn ← VersoBlueprint.Vir.PageUi.domFn1Void fun rootVal => do
+  let hideAllFn ← Lean.Vir.Browser.DomM.domCallback fun rootVal => do
     ctrl.hideAllPopups (← Js.cast? (target := Lean.Vir.Browser.Element) rootVal)
-  let refreshTemplatesFn ← VersoBlueprint.Vir.PageUi.domFn1Void fun rootVal => do
+  let refreshTemplatesFn ← Lean.Vir.Browser.DomM.domCallback fun rootVal => do
     let _ ← ctrl.refreshTemplates (← Js.cast? (target := Lean.Vir.Browser.Element) rootVal)
   let placeFn ← VersoBlueprint.Vir.PageUi.domFn3 fun panelVal anchorVal optsVal => do
     let some panel ← Js.cast? (target := Lean.Vir.Browser.Element) panelVal
@@ -93,5 +93,5 @@ public def VersoBlueprint.PageUi.mountPage
     "placeAnchoredPanel" := placeFn,
     "createSurface" := ← VersoBlueprint.Vir.PageUi.domFn1 ctrl.createSurface,
     "bindAnchoredPopover" := ← VersoBlueprint.Vir.PageUi.domFn1 ctrl.bindAnchoredPopover,
-    "dispose" := ← VersoBlueprint.Vir.PageUi.domFn0Void ctrl.dispose
+    "dispose" := ← Lean.Vir.Browser.DomM.domAction ctrl.dispose
   }

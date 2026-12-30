@@ -437,7 +437,7 @@ private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit :
   let doc ← Document.current
   ctx.openScope.dispose
   ctx.openScope.on doc "pointerdown" (capture := true) fun ev => do
-    if !(← ctx.withinPopup (← ev.targetOption)) then ctx.closePopup
+    if !(← ctx.withinPopup (← eventTarget? ev)) then ctx.closePopup
   -- A Cast tooltip in the open panel takes Escape first.
   ctx.openScope.onKeydown doc fun ev => do
     if ← isDismissEscape ev #[v.panel] then ctx.closePopup
@@ -498,7 +498,7 @@ def mountRelationPanels
     return inst
 
   let resolveChipWrap (ev : @& Event) : DomM (Option (Element × Element)) := do
-    let some target ← ev.targetOption | return none
+    let some target ← eventTarget? ev | return none
     let chip? ←
       if ← matchesSel target "button.bp_relation_chip" then pure (some target)
       else closestEl target "button.bp_relation_chip"

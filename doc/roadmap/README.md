@@ -91,7 +91,6 @@ one exists.
 | Manual layout | [`UPC-0003 Wide Content Page Mode`](./cards/UPC-0003-wide-content-page-mode/README.md) | Verso | medium |
 | Manual emission | [`UPC-0027 Ordered Manual Inline Stylesheets`](./cards/UPC-0027-ordered-manual-inline-stylesheets/README.md) | Verso | medium |
 | Manual emission | [`UPC-0041 Clean Multi-Page HTML Emission and Stale Route Pruning`](./cards/UPC-0041-clean-multi-page-html-emission/README.md) | Verso | medium |
-| Browser lifetime | [`UPC-0046 VIR Promise Lifetime`](./cards/UPC-0046-vir-promise-lifetime/README.md) | lean-vir | medium |
 | Browser dismiss stack | [`UPC-0047 Public VIR Dismiss Layer Stack`](./cards/UPC-0047-vir-public-dismiss-layer/README.md) | lean-vir | medium |
 | Browser assets | [`UPC-0004 Structured Runtime Assets`](./cards/UPC-0004-structured-runtime-assets/README.md) | Verso | high |
 | Slides pipeline | [`UPC-0006 Verso Slides Pipeline Hooks`](./cards/UPC-0006-verso-slides-pipeline-hooks/README.md) | verso-slides | medium |
@@ -135,6 +134,7 @@ work.
 - [`UPC-0014 Portable Hover Fragment Transfer`](./cards/UPC-0014-portable-hover-fragment-transfer/README.md)
 - [`UPC-0018 Deferred Manual Block Term Elaboration`](./cards/UPC-0018-deferred-manual-block-term-elaboration/README.md)
 - [`UPC-0042 Native json-safe-v1 Decoding`](./cards/UPC-0042-native-json-safe-decoding/README.md)
+- [`UPC-0046 VIR Promise Lifetime`](./cards/UPC-0046-vir-promise-lifetime/README.md)
 
 ## Local Blueprint Cards
 

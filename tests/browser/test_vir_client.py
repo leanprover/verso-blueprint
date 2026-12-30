@@ -543,8 +543,8 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
         if m == "Lean.Data.Json.Parser" or m.startswith("Std.Internal.Parsec")
     ]
     assert not forbidden, f"Production VIR program pulled forbidden JSON parser/Parsec modules: {forbidden}"
-    # VIR 26 adds checked DOM casts and updates React interactions. The program
-    # drops Vir.Browser.Types without adding a module. Keep the gzip limits.
+    # Check the reachable modules as well as size. A second implementation
+    # can enter the program even when the compressed pack still fits.
     assert info["memberCount"] <= 89, info
     assert info["totalIrBytes"] <= 1_535_000, info
     assert info["totalGzipBytes"] <= 570_000, info

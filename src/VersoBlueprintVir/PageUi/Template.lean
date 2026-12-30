@@ -108,7 +108,7 @@ private def TemplateCtx.showTrigger (ctx : TemplateCtx) (trigger : Element) : Do
 
 private def TemplateCtx.resolveTrigger (ctx : TemplateCtx) (ev : @& Event) :
     DomM (Option Element) := do
-  let some target ← ev.targetOption | return none
+  let some target ← eventTarget? ev | return none
   if ← matchesSel target ctx.triggerSelector then return some target
   closestEl target ctx.triggerSelector
 
@@ -194,7 +194,7 @@ def bindTemplatePreviewRoot
         if let some control ← querySel root "[tabindex], a[href]" then focusElement control
         ctx.hidePanel
     scope.on panel "click" fun ev => do
-      let some target ← ev.targetOption | return ()
+      let some target ← eventTarget? ev | return ()
       if ← matchesSel target "a[href], a[href] *" then ctx.hidePanel
   scope.on root "mouseout" ctx.handleTriggerLeave
   scope.on root "focusout" ctx.handleTriggerLeave

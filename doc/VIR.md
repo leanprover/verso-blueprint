@@ -11,17 +11,20 @@ Infoview hosts use the React bindings from the same pinned VIR dependency.
 Run `lake build` before `npm run build:react-host` and `npm run build:widget-host`
 to make that dependency available locally.
 
-The Infoview installs its complete provider at program creation and checks
-every import with `requireHostBindings`. The page checks bindings on first
+The Infoview owns its React root. Its widgets render as children and leave
+root hydration to the editor. The widget host checks every import at program
+creation with `requireHostBindings`. The page checks bindings on first
 use because its React provider loads on demand. Rebuild the page and widget
 programs and both JavaScript hosts together when updating VIR or Cast.
 
 A JavaScript callback can throw any value. Live page callbacks preserve that
 value through the native promise chain. The widget boundary and preview
-stores convert it to readable text only when reporting a failure. A disposed
-page ignores late callbacks before they enter Lean. See
-[UPC-0046](roadmap/cards/UPC-0046-vir-promise-lifetime/README.md) for the
-guard the page bridge can retire once VIR supports a signal on settlement.
+stores convert it to readable text only when reporting a failure.
+The [page bridge](../src/VersoBlueprintVir/PageUi/Dom.lean) passes its mount
+signal to VIR's `DomM.onSettled` so neither callback can enter Lean after
+disposal. A live panel still checks that the result matches its current
+selection. [UPC-0046](roadmap/cards/UPC-0046-vir-promise-lifetime/README.md)
+records the lifetime tests.
 
 ## Which loader belongs in the editor?
 
