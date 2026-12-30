@@ -144,6 +144,48 @@ def wait_for_rendered_variant(page: Page, variant: str):
     )
 
 
+def hold_graph_layout(page: Page, *, group_preview: bool = False):
+    """Run a real layout but hold the callback that commits its SVG."""
+    block = page.locator(".bp_graph_fullwidth").first
+    pending = block.evaluate_handle("""(block, groupPreview) => {
+        const proto = Object.getPrototypeOf(block.__bpGraphState.graphviz);
+        const dot = proto.dot;
+        const pending = {};
+        proto.dot = function (source, commit) {
+            // Graphviz can queue another call to this.dot during initialization.
+            proto.dot = dot;
+            return dot.call(this, source, () => {
+                pending.resume = () => {
+                    let rendered = false;
+                    this.on("renderStart.test", () => { rendered = true; });
+                    commit.call(this);
+                    this.on("renderStart.test", null);
+                    return rendered;
+                };
+            });
+        };
+        try {
+            if (groupPreview) {
+                const svg = block.querySelector(".bp_graph_canvas svg");
+                const targets = svg.__bpVariantState.hoverVariantByNodeId;
+                const node = [...svg.querySelectorAll("g.node")].find(n => targets.has(n.id));
+                node.dispatchEvent(new MouseEvent("mouseover", {bubbles: true}));
+            } else {
+                const direction = block.querySelector(".bp_graph_direction_select");
+                direction.value = direction.value === "LR" ? "TB" : "LR";
+                direction.dispatchEvent(new Event("change", {bubbles: true}));
+            }
+            return pending;
+        } finally {
+            proto.dot = dot;
+        }
+    }""", group_preview)
+    try:
+        return page.wait_for_function("pending => pending.resume", arg=pending)
+    finally:
+        pending.dispose()
+
+
 def graph_transform(page: Page):
     return page.evaluate(
         """() => {
@@ -1046,36 +1088,55 @@ class TestGraphLayoutRuntime:
         goto_graph_page(page, f"{server}/Dependency-Graph/")
         wait_for_rendered_variant(page, "full")
         block = page.locator(".bp_graph_fullwidth").first
-        # Hold the next layout at the renderer boundary. Changing direction
-        # replaces the graph, so no previously bound nodes can satisfy the test.
-        resume = block.evaluate_handle("""block => {
-            const direction = block.querySelector(".bp_graph_direction_select");
-            const proto = Object.getPrototypeOf(block.__bpGraphState.graphviz);
-            const render = proto.renderDot;
-            let resume;
-            proto.renderDot = function (...args) {
-                resume = () => { render.apply(this, args); };
-                return this;
-            };
-            try {
-                direction.value = direction.value === "LR" ? "TB" : "LR";
-                direction.dispatchEvent(new Event('change', {bubbles: true}));
-            } finally {
-                proto.renderDot = render;
-            }
-            return resume;
-        }""")
+        resume = hold_graph_layout(page)
         page.clock.fast_forward(500)
         canvas = block.locator(".bp_graph_canvas")
         expect(canvas.locator("svg")).to_have_count(0)
         assert canvas.get_attribute("data-bp-graph-render") is None
-        resume.evaluate("resume => resume()")
+        assert resume.evaluate("resume => resume()")
         resume.dispose()
         wait_for_rendered_variant(page, "full")
         node = block.locator(".bp_graph_canvas svg g.node[tabindex='0']").first
         expect(node).to_be_visible()
         node.press("Enter")
         expect(block.locator(".bp_graph_preview")).to_be_visible()
+
+    @pytest.mark.parametrize("action", ["dispose", "remount", "supersede", "dispose-group", "hide-group"])
+    def test_retired_layout_cannot_write_svg(self, server: str, page: Page, action: str):
+        errors = record_runtime_errors(page)
+        goto_graph_page(page, f"{server}/Dependency-Graph/")
+        wait_for_rendered_variant(page, "full")
+        block = page.locator(".bp_graph_fullwidth").first
+        group = action in ("dispose-group", "hide-group")
+        if group:
+            block.locator(".bp_graph_view_select").select_option("group")
+            wait_for_rendered_variant(page, "group")
+        resume = hold_graph_layout(page, group_preview=group)
+        if action == "hide-group":
+            page.keyboard.press("Escape")
+            expect(block.locator(".bp_group_hover_preview")).to_be_hidden()
+        elif action != "supersede":
+            page.evaluate("""async () => {
+                const {disposePageUi} = await import('/-verso-data/Commands/page-ui-vir.mjs');
+                disposePageUi();
+            }""")
+        replaced = action in ("remount", "supersede")
+        if replaced:
+            block.evaluate("""async block => {
+                const {blueprintPageRuntime} = await import('/-verso-data/blueprint-page-runtime.mjs');
+                const {renderGraphs} = await import('/-verso-data/Commands/graph.mjs');
+                await renderGraphs(blueprintPageRuntime, {root: block, refresh: true});
+            }""")
+            wait_for_rendered_variant(page, "full")
+        assert not resume.evaluate("resume => resume()")
+        resume.dispose()
+        if replaced:
+            first_preview_node(page).press("Enter")
+            expect(block.locator(".bp_graph_preview")).to_be_visible()
+        else:
+            container = ".bp_group_hover_preview .bp_preview_panel_body" if group else ".bp_graph_canvas"
+            expect(block.locator(f"{container} svg")).to_have_count(0)
+        assert not errors, errors
 
     def test_retained_graph_follows_page_mount(self, server: str, page: Page):
         errors = record_runtime_errors(page)
@@ -1245,6 +1306,7 @@ class TestGraphLayoutRuntime:
         assert index >= 0, "the group view should show a node with a hover preview"
         node = page.locator(".bp_graph_canvas svg g.node").nth(index)
         node.hover()
+        expect(page.locator(".bp_group_hover_preview svg g.node").first).to_be_visible()
 
         page.wait_for_function(
             """() => {

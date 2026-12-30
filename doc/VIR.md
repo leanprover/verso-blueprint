@@ -167,13 +167,16 @@ queued events inert. The mounted Lean controller owns its own shorter lifetime.
 Treat the returned entries as immutable.
 Publish the manifest, HTML cache and program resources from the same build.
 
-Graphviz's `end` event makes the new SVG available. The controller applies
+Graphviz can finish layout after a page is disposed or a newer render starts.
+Before writing the SVG, the canvas and group preview check that the page and
+render are still current. The preview also checks which group is open.
+At Graphviz's `end` event the controller checks ownership again, applies
 zoom and binds the nodes before marking the canvas with `data-bp-graph-render`.
 Changing graph views replaces the SVG. The canvas and panel keep one set of
 preview listeners and share the same hide timer across those changes.
 A graph block can stay in the document when its page UI is disposed. Rendering
-it again on the same mount reuses the controller. Disposal cancels pending
-graph renders. They return no controller and leave any replacement page alone.
+it again on the same mount reuses the controller. Disposal prevents pending
+layouts from writing to the retained block or binding its controls.
 Render the block with the new context to bind the controls and draw a fresh SVG.
 Replace the block too when switching to different graph data.
 

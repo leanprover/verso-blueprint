@@ -40,6 +40,14 @@ function dotForVariantOptions(variant, options) {
   return dotWithGraphOptions(variant.dot, options);
 }
 
+// Graphviz can finish layout even after destroy(). Check ownership before
+// render writes the SVG. The end event is too late to prevent that write.
+function renderLayout(gv, dot, isCurrent) {
+  gv.dot(dot, () => {
+    if (isCurrent()) gv.render();
+  });
+}
+
 function readGraphNodeSvgHref(node) {
   if (!(node instanceof Element)) return "";
   const links = [];
@@ -437,10 +445,10 @@ function initGraphBlock(previewUtils, graphBlock, refresh, signal) {
           if (!groupHoverGraphviz) {
             groupHoverGraphviz = container.graphviz().fit(true);
           }
-          groupHoverGraphviz
-            .width(width)
-            .height(height)
-            .renderDot(dotForVariantOptions(variant, activeOptions));
+          groupHoverGraphviz.width(width).height(height);
+          const renderToken = graphState.renderToken;
+          renderLayout(groupHoverGraphviz, dotForVariantOptions(variant, activeOptions), () =>
+            isCurrentRender(renderToken) && graphState.groupHoverShownKey === variant.key);
         },
         side: "beside",
         boundary: graphBlock,
@@ -558,6 +566,10 @@ function initGraphBlock(previewUtils, graphBlock, refresh, signal) {
         resizeTimer = setTimeout(renderGraph, 180);
       };
 
+      function isCurrentRender(token) {
+        return !signal.aborted && graphState.renderToken === token;
+      }
+
       function renderGraph() {
         if (signal.aborted) return;
         const activeVariant = getActiveVariant();
@@ -595,7 +607,7 @@ function initGraphBlock(previewUtils, graphBlock, refresh, signal) {
           .height(height)
           .fit(true)
           .on("end", function () {
-            if (signal.aborted || graphState.renderToken !== renderToken) return;
+            if (!isCurrentRender(renderToken)) return;
             applyReadableInitialZoom(graphRoot, gv, graphState, activeVariant.key + "\n" + optionsKey);
             // Only Graphviz knows when the new SVG is available for binding.
             if (previewController) preparePreviewNodes(graphRoot, previewKeyFor);
@@ -611,7 +623,7 @@ function initGraphBlock(previewUtils, graphBlock, refresh, signal) {
             );
             graphRoot.setAttribute("data-bp-graph-render", String(renderToken));
           });
-        gv.renderDot(dot);
+        renderLayout(gv, dot, () => isCurrentRender(renderToken));
       }
 
       const listen = (input, update) => input?.addEventListener("change", update, { signal });
