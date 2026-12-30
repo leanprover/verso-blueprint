@@ -280,12 +280,16 @@ def PreviewSurface.setBehavior (s : PreviewSurface) (next : PanelBehavior) : Dom
 private def PreviewSurface.supersede (s : PreviewSurface) : DomM Nat :=
   s.requestRef.modifyGet fun n => (n + 1, n + 1)
 
+private def PreviewSurface.isCurrent (s : PreviewSurface) (token : Nat) : DomM Bool := do
+  if ← s.bridge.scope.signal.aborted then return false
+  return (← s.requestRef.get) == token
+
 /-- Start a selection before its first lookup. Keep the same check through any
 loading message, resolution, and React commit. Only a newer selection, a synchronous
 show, or dismissal invalidates it. -/
 def PreviewSurface.beginRequest (s : PreviewSurface) : DomM (DomM Bool) := do
   let token ← s.supersede
-  return (do return (← s.requestRef.get) == token)
+  return s.isCurrent token
 
 private def PreviewSurface.setSource (s : PreviewSurface) (source? : Option Element) : DomM Unit := do
   setPreviewEyebrow s.eyebrow? source? s.defaultEyebrow
@@ -350,13 +354,20 @@ private def PreviewSurface.renderContent (s : PreviewSurface) (content : Preview
     s.body.setInnerHTML (← jsStr html)
     if hydrateHtml then s.bridge.hydrate.callVoid s.body (← JsValue.ofBool true)
 
+/-- A renderer or hydrator can synchronously hide, replace or dispose the panel.
+Only the request that survived the callback may publish its content. -/
+private def PreviewSurface.fillCurrent (s : PreviewSurface) (fill : DomM Unit) : DomM Bool := do
+  let token ← s.requestRef.get
+  fill
+  s.isCurrent token
+
 /-- Fill the panel with `fill` under `heading`, then open it at `anchor?`. -/
 private def PreviewSurface.present (s : PreviewSurface)
     (heading headingHref headingTitle : String) (anchor? : Option Element)
     (fill : DomM Unit) : DomM Unit := do
   s.setHeading heading headingHref headingTitle
   s.setSource anchor?
-  fill
+  unless ← s.fillCurrent fill do return ()
   setHidden s.panel false
   s.position anchor?
 
@@ -379,7 +390,7 @@ def PreviewSurface.replace (s : PreviewSurface) (heading : String) (content : Pr
   s.setHeading heading
   if let some source := source? then
     s.setSource (some source)
-  s.renderContent content hydrateHtml
+  unless ← s.fillCurrent (s.renderContent content hydrateHtml) do return ()
   setHidden s.panel false
 
 /-- Show a preview key's content, as `TypedPreviews.resolve` does:
@@ -395,7 +406,7 @@ def PreviewSurface.showPreview (s : PreviewSurface) (resolve : PreviewResolver) 
   let isCurrent ← s.beginRequest
   resolve key isCurrent fun content _ => do
     s.showResolved heading content anchor? headingHref headingTitle
-    onShown
+    if ← isCurrent then onShown
 
 /-- Wrap the `.bp_preview_panel` shell `panel` in a surface. Closing it runs `onClose?`, or
 hides it and then runs `onHide`; `hidePreviewSurfaces` closes it the same way. -/

@@ -190,7 +190,7 @@ private def withPreviewHydrators (bridge : HostBridge) (isCurrent : DomM Bool)
       -- React can commit after the user has selected another preview.
       if !(← isCurrent) then return ()
       bridge.hydrate.callVoid element (← JsValue.ofBool true)
-      onCommitted
+      if ← isCurrent then onCommitted
   return do
     let props ← js%{ "ref" := onCommit }
     let inner ← node
@@ -226,7 +226,7 @@ def TypedPreviews.resolve
   let showHtml (html title : String) : DomM Unit := do
     if ← isCurrent then
       display (.inr (if html.isEmpty then unavailablePreviewHtml lookupKey else html)) title
-      onCommitted
+      if ← isCurrent then onCommitted
   let loadFailed (store title : String) (error : Lean.Vir.Error) : DomM Unit := do
     if !(← isCurrent) then return ()
     let message ← error.message

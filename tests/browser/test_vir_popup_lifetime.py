@@ -478,6 +478,61 @@ def external_surface(page, server):
     return page.locator("#surface-test")
 
 
+@pytest.mark.parametrize("action", ["hide", "dispose", "replace"])
+def test_surface_fill_respects_synchronous_cancellation(page, server, action):
+    page.goto(server)
+    state = page.evaluate("""async action => {
+        const {blueprintPageRuntime: api} = await import('/-verso-data/blueprint-page-runtime.mjs');
+        const {disposePageUi} = await import('/-verso-data/Commands/page-ui-vir.mjs');
+        await api.mountPageUi();
+        const panel = api.createPreviewPanel({parent: document.body});
+        const body = panel.querySelector(".bp_preview_panel_body");
+        const options = {panel};
+        if (action === "dispose") {
+            api.registerPreviewHydrator("disposeDuringFill", root => {
+                if (root === body) disposePageUi();
+            });
+        } else {
+            options.renderBody = (root, content, surface) => {
+                root.textContent = content;
+                if (action === "hide") surface.hide();
+                if (action === "replace" && content === "First") surface.show("New", "Second");
+            };
+        }
+        api.createPreviewSurface(options).show("Old", "First");
+        const result = {hidden: panel.hidden, body: body.textContent};
+        if (action !== "replace") {
+            const event = new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true});
+            document.dispatchEvent(event);
+            result.escapeConsumed = event.defaultPrevented;
+        }
+        return result;
+    }""", action)
+    if action == "replace":
+        assert state == {"hidden": False, "body": "Second"}
+    else:
+        assert state == {"hidden": True, "body": "", "escapeConsumed": False}
+
+
+def test_hydrator_can_replace_a_preview_before_on_shown(page, external_surface):
+    page.evaluate("""async () => {
+        const {blueprintPageRuntime: api} = await import('/-verso-data/blueprint-page-runtime.mjs');
+        const body = surface.panel.querySelector(".bp_preview_panel_body");
+        api.registerPreviewHydrator("replaceDiagnostic", root => {
+            if (root === body && root.querySelector(".bp_preview_message")) {
+                surface.show("New", "Replacement");
+            }
+        });
+        surface.showPreview({
+            previewKey: "unknown--statement",
+            onShown: () => surface.panel.dataset.stale = "yes"
+        });
+    }""")
+    expect(external_surface.locator(".bp_preview_panel_body")).to_have_text("Replacement")
+    expect(external_surface).to_be_visible()
+    assert external_surface.get_attribute("data-stale") is None
+
+
 def test_surface_ignores_only_bodyless_external_markup(page, external_surface):
     page.route("**/-verso-data/blueprint-html-cache.json", lambda route: route.fulfill(json={"entries": []}))
     shown = page.evaluate(blueprint_render_api_script("""
