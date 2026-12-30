@@ -275,7 +275,7 @@ def plan (raw : Raw) : Plan := Id.run do
           guard (code.definedDeclNames.contains name)
           return { context, name, moduleName? := some code.moduleName : NativeRequest }
         declarations := declarations.push {
-          name, native := native ++ inline, check := { witness := ⟨context, name.toString⟩ } }
+          name, native := native ++ inline, check := { witness := .ofLean context name } }
       realizations := realizations.push { key, sources := sourceSteps, associations, declarations }
     ordinary := ordinary.push { label, accepted, realizations, records := nodeRecords.reverse }
   let (records, _) := raw.authored.foldl (init := (#[], ({} : NameSet))) fun (out, seen) record =>
@@ -334,6 +334,16 @@ structure GoalFact where
   index : Nat
   result : Goal ⊕ NativeLean.Checked
 
+/-- A producer's inferred observations and explicit selectors. Preserve the
+order between producers, including those supplying both kinds of use. -/
+structure UseBatch where
+  inferred : Array InferredUse := #[]
+  authored : Array AuthoredUse := #[]
+
+/-- Admission also checks dependencies internal to a label. -/
+def UseBatch.selectors (batch : UseBatch) : Array AuthoredUse :=
+  batch.inferred.map InferredUse.toUse ++ batch.authored
+
 /-- Source data and answers before elaboration. Ordinary declarations carry
 no generated contracts. Authored records pass through unchanged. -/
 structure Facts where
@@ -349,7 +359,7 @@ structure Facts where
   docstringBlocks : Std.HashMap DocumentKey PreparedBlocks := {}
   hiddenUseSources : Std.HashSet RealizationKey := {}
   sourceDiagnostics : SourceDiagnostics := {}
-  uses : Array AuthoredUse := #[]
+  uses : Array UseBatch := #[]
   observedRoles : Std.HashMap RealizationBase (Array Name) := {}
   nativeChecks : Std.HashMap ObjectKey NativeLean.CheckedDeclaration := {}
 
@@ -446,15 +456,20 @@ private def ordinaryNodeIssue (raw : Raw) (node : NodeStep) : Option Diagnostic 
       (·.rawIssues node.label)
     return (nativeIssues ++ inlineIssues)[0]?
 
-private def ordinaryUses (node : NodeStep) : Except Diagnostic (Array AuthoredUse) := do
-  let uses := node.accepted.uses ++ node.accepted.sources.flatMap SourceData.SourceSelection.adoptedUses
+private def ordinaryUses (node : NodeStep) : Except Diagnostic UseBatch := do
+  let authored := node.accepted.authoredUses ++ node.accepted.sources.flatMap SourceData.SourceSelection.adoptedUses
+  let batch : UseBatch := { inferred := node.accepted.inferredUses, authored }
+  if let some hit := batch.inferred.find? (fun h => h.owner.isAnonymous || h.reached.isAnonymous) then
+    throw { code := "use-destination-mismatch", subject := hit.source.address
+            message := "An inferred use requires both Lean declaration names" }
+  let uses := batch.selectors
   if let some use := uses.find? (!SourceData.validUse node.label ·) then
     throw { code := "use-destination-mismatch", subject := use.source.address
             message := "Use must preserve an exact source and valid target" }
-  let (_, conflicts) := (NodeAssembly.mergeUses node.label #[] uses).run #[]
+  let conflicts := NodeAssembly.useIntentIssues node.label uses
   if let some message := conflicts[0]? then
     throw { code := DiagnosticCode.conflictingDependencyIntents, subject := node.label.toString, message }
-  return uses
+  return batch
 
 private def agreedContext (key : String) (contexts : Array Context) : Except Diagnostic Context :=
   match canonical contexts with
@@ -494,7 +509,7 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
       hiddenUseSources := accepted.hiddenSourceKeys.fold (·.insert ·) collected.hiddenUseSources
       nodes := collected.nodes.push (contribution `node (toJson (Vir.nameKey label))
         (accepted.toConcept label label.toString))
-      uses := collected.uses ++ uses }
+      uses := collected.uses.push uses }
     let plannedBases := accepted.planning.foldl (init := ({} : Std.HashSet RealizationBase))
       (fun out (key, _) => out.insert key.base)
     for (key, context) in accepted.planning do
@@ -506,7 +521,7 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
       let sources := step.sources.map (·.source)
       let associations := step.associations
       let context ← one (nativeContext step)
-      let object (name : Name) : ObjectKey := ⟨context, name.toString⟩
+      let object := ObjectKey.ofLean context
       let mut declarationResults : Array NativeDeclarationResult := #[]
       for declarationStep in step.declarations do
         let prepared ← prepareNative providers declarationStep
@@ -732,7 +747,7 @@ private def collectAuthored [Monad m] (providers : Providers m) (p : Plan)
         documents := collected.documents.push (authoredContribution record.provenance `document index document)
         sourceDiagnostics := { collected.sourceDiagnostics with
           documents := collected.sourceDiagnostics.documents ++ issues.map (document.key, ·) } }
-    collected := { collected with authored := collected.authored.push record, uses := collected.uses ++ batch.uses }
+    collected := { collected with authored := collected.authored.push record, uses := collected.uses.push { authored := batch.uses } }
   return collected
 
 private def assemble [Monad m] (providers : Providers m) (p : Plan) : ExceptT (Array Diagnostic) m Facts := do
@@ -768,7 +783,7 @@ private def whenOk (agrees : α → Bool) : Except ε α → Bool
 
 private def associatedMatches (request : NativeRequest) (prepared : NativeSource.Prepared) : Bool :=
   request.present && prepared.canonical == request.name &&
-    prepared.declaration == ⟨⟨some `lean, request.context.project⟩, request.name.toString⟩ &&
+    prepared.declaration == .ofLean (.forSystem `lean request.context.project) request.name &&
     request.moduleName?.all (fun owner => !owner.isAnonymous && owner == prepared.moduleName) &&
     request.range?.all (· == prepared.ranges.range.toLspRange) &&
     request.selectionRange?.all (· == prepared.ranges.selectionRange.toLspRange)

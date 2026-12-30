@@ -53,10 +53,11 @@ private def base (node : Name) (origin : Name := `blueprintFixtures) : Realizati
 
 private def expect (resolve : DependencyAnalysis.SpecResolver)
     (name : Name) (expand : Bool) (expected : Array RealizationBase) : CoreM Unit := do
-  let (uses, _) ← resolve #[{
+  let result ← resolve #[{
     base := base `consumer
     decls := #[{ name, bodyRole := `implementation }]
     expandHelpers := expand }]
+  let uses := SourceData.InferredUse.visible result.inferred
   let targets := uses.filterMap fun use =>
     match use.target with | .reachedBase b _ => some b | _ => none
   unless targets.size == uses.size && canonical targets == canonical expected do
@@ -69,7 +70,25 @@ run_cmd Lean.Elab.Command.liftCoreM do
     if name == ``Ticket.issue then #[base `constructor]
     else if name == ``provider then pair
     else #[]
-  -- The constructor's type reaches the reserved root via its inductive.
+  -- Two source names reach one declaration through different helpers.
+  -- Each attachment keeps its origin even when the visible selectors coincide.
+  let owners := #[``onlyLeft, ``onlyRight]
+  let grouped ← resolve #[{
+    base := base `consumer
+    decls := owners.map fun name => { name, bodyRole := `implementation } }]
+  let expected := owners.flatMap fun owner => pair.map fun target =>
+    ({ source := (base `consumer).keyFor `implementation, owner, target,
+       reached := ``provider } : SourceData.InferredUse)
+  unless grouped.inferred == canonical expected &&
+      (SourceData.InferredUse.visible grouped.inferred).size == 2 do
+    throwError "Lost declaration attribution or duplicated a visible selector"
+  -- The return type of an attached constructor must not create a reverse edge.
+  let family ← DependencyAnalysis.makeResolver (← getEnv) fun name =>
+    if name == ``Ticket then #[base `ticket]
+    else if name == ``Ticket.issue then #[base `constructor]
+    else #[]
+  expect family ``Ticket false #[base `constructor]
+  expect family ``Ticket.issue true #[]
   expect resolve ``Ticket.issue true #[]
   expect resolve ``userOfTicket true #[base `constructor]
   expect resolve ``directOnly false #[]

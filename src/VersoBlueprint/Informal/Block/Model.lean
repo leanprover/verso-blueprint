@@ -454,7 +454,7 @@ private def acceptedNativeStatus?
     (acceptedStatuses : Std.HashMap (Realizations.RealizationKey × Realizations.ObjectKey) Data.ProvedStatus)
     (base : Realizations.RealizationBase) (context : Realizations.Context) (name : Name) :
     Option Data.ProvedStatus :=
-  let object : Realizations.ObjectKey := ⟨context, name.eraseMacroScopes.toString⟩
+  let object : Realizations.ObjectKey := .ofLean context name.eraseMacroScopes
   Validation.NativeLean.NativeRole.all.findSome? fun role =>
     acceptedStatuses.get? (base.keyFor role.toName, object)
 

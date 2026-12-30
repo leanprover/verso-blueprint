@@ -692,16 +692,19 @@ run_cmd liftTermElabM do
   let source := Name.mkSimple "policy-import-consumer"
   let .some edge := snapshot.uses.find? (·.source == source) | throwError "Missing imported use"
   verify (edge.use.target == .reachedBase (native target `statement).base .complete &&
-    edge.requirements.size == 2 &&
-    edge.requirements.all (fun req => (r.resultForRequirement req).complete))
-    "The imported caller must resolve both declarations at its persisted reached base"
+    edge.requirements.size == 1 &&
+    edge.requirements.all (fun req => (r.resultForRequirement req).complete &&
+      match req.subject with
+      | .declaration _ obj => obj.native == (``PolicyDependencyOwner.original).toString
+      | _ => false))
+    "The imported caller must select only the reached declaration despite a later sibling"
   let sourceKey := native source `proof
   let targetKey := native target `proof
   let withSelectors (targets : Array AuthoredTarget) := {
     raw with
     nodes := raw.nodes.map fun (label, inventory) =>
       (label, if label == source then
-        { inventory with uses := targets.map fun target => { source := sourceKey, target } }
+        { inventory with inferredUses := #[], authoredUses := targets.map fun target => { source := sourceKey, target } }
       else inventory) }
   let selectors : Array AuthoredTarget := #[.bare target .complete, .exact targetKey]
   let forward ← captureRaw (withSelectors selectors)
@@ -795,7 +798,7 @@ run_cmd liftTermElabM do
       (record : Environment.AuthoringRecord) : Capture.Raw := {
     nodes := #[(root, {
       sources := #[author rootKey (Context.prose rootKey.origin) "Prose"]
-      uses := #[{ source := rootKey, target }] }),
+      authoredUses := #[{ source := rootKey, target }] }),
       (reference, { sources })]
     registered := ({} : NameSet).insert root |>.insert reference
     facts := [], authored := #[record], initialIssues := #[] }

@@ -211,7 +211,7 @@ run_cmd liftTermElabM do
     source := fake.destination.keyFor `proof, target := .bare `missingAlternativeTarget .complete }
   let fakeNodes := rebuiltRaw.nodes.map fun (name, node) =>
     (name, if name != label then node else
-      { node with sources := node.sources.push fake, uses := node.uses.push fakeUse })
+      { node with sources := node.sources.push fake, authoredUses := node.authoredUses.push fakeUse })
   let fakePlan := Capture.plan { rebuiltRaw with nodes := fakeNodes }
   let withText ← obtain (Assessment.evaluate fakePlan observations)
   let summary := withText.assessmentFor label
@@ -368,7 +368,7 @@ run_cmd liftTermElabM do
     "Producer-identity collision fixture no longer has equal display spellings"
   let some (_, baseNode) := before.inventory.toArray[0]? | throwError "Missing node metadata fixture"
   let accepted : Data.NodeInventory := { baseNode with
-    sources := #[], uses := #[], nativeAssociations := #[] }
+    sources := #[], authoredUses := #[], inferredUses := #[], nativeAssociations := #[] }
   let pending : NameSet := (({} : NameSet).insert displayLeft).insert displayRight
   let collisionRaw : Capture.Raw := {
     nodes := #[(displayLeft, accepted), (displayRight, accepted)]
@@ -395,7 +395,7 @@ run_cmd liftTermElabM do
     let single ← obtain (Assessment.evaluate singlePlan {})
     ensure (single.registry.nodes.size == 1) "Either public spelling is supported when unambiguous"
   -- Unresolved targets also enter the public graph, and must not alias a node.
-  let withUse : Data.NodeInventory := { accepted with uses := #[{
+  let withUse : Data.NodeInventory := { accepted with authoredUses := #[{
       source := ⟨flat, `blueprintFixtures, `verso, `statement⟩, target := .bare hierarchical }] }
   let targetPlan := Capture.plan { publicRaw with nodes := #[(flat, withUse)] }
   match Assessment.evaluate targetPlan {} with
@@ -548,7 +548,7 @@ run_cmd liftTermElabM do
     "Two TeX fences in a shared source file must own distinct documents"
   let review (source : SourceData.SourceSelection) : RequirementKey := .named (.realization (source.destination.keyFor (source.destination.role.getD .anonymous))) `review
   let raw : Capture.Raw := {
-    nodes := #[(label, { registered with sources, uses := #[], nativeAssociations := #[] })]
+    nodes := #[(label, { registered with sources, authoredUses := #[], inferredUses := #[], nativeAssociations := #[] })]
     registered := ({} : NameSet).insert label, facts := [], initialIssues := #[]
     authored := #[{
       provenance := { id := `fenceReview, moduleName := ← getMainModule, source := ← getFileName }
@@ -618,7 +618,7 @@ run_cmd liftTermElabM do
         { source with
           destination := { source.destination with
             realization := { source.destination.realization with node := sharedLabel } } }
-      uses := #[]
+      authoredUses := #[], inferredUses := #[]
       nativeAssociations := #[] }
   let build1 := rebase indentedNode
   let build2 := rebase colZeroNode
@@ -753,10 +753,10 @@ run_cmd liftTermElabM do
     | throwError "Missing arbitrary non-Lean source for diagnostic fixture"
   let source := { source with source := Data.SourceLocationResult.unavailable "test source range unavailable" }
   let selected : Data.NodeInventory := { registered with
-    sources := #[source], uses := #[], nativeAssociations := #[] }
+    sources := #[source], authoredUses := #[], inferredUses := #[], nativeAssociations := #[] }
   let unrelatedLabel := `capture.diagnosticUnrelated
   let unrelated : Data.NodeInventory := { registered with
-    sources := #[], uses := #[], nativeAssociations := #[] }
+    sources := #[], authoredUses := #[], inferredUses := #[], nativeAssociations := #[] }
   let pending := ({} : NameSet).insert label |>.insert unrelatedLabel
   let raw : Capture.Raw := {
     nodes := #[(label, selected), (unrelatedLabel, unrelated)]
@@ -840,7 +840,7 @@ run_cmd liftTermElabM do
   let model := prose.destination.realization.keyFor role
   let review : RequirementKey := .named (.realization model) `correspondence
   let raw : Capture.Raw := {
-    nodes := #[(label, { registered with sources := proseSources, uses := #[], nativeAssociations := #[] })]
+    nodes := #[(label, { registered with sources := proseSources, authoredUses := #[], inferredUses := #[], nativeAssociations := #[] })]
     registered := ({} : NameSet).insert label, facts := [], initialIssues := #[]
     authored := #[{
       provenance := { id := `proseOnlyReview, moduleName := ← getMainModule, source := ← getFileName }
@@ -875,7 +875,7 @@ run_cmd liftTermElabM do
   let proofModel := (⟨label, `blueprintFixtures, `lean, `proof⟩ : RealizationKey)
   let review : RequirementKey := .named (.realization proofModel) `proofReview
   let raw : Capture.Raw := {
-    nodes := #[(label, { registered with sources := #[], uses := #[] })]
+    nodes := #[(label, { registered with sources := #[], authoredUses := #[], inferredUses := #[] })]
     registered := ({} : NameSet).insert label, facts := [], initialIssues := #[]
     authored := #[{
       provenance := { id := `plainNativeReview, moduleName := ← getMainModule, source := ← getFileName }
@@ -903,7 +903,7 @@ run_cmd liftTermElabM do
     "A plain native declaration must keep its checks, completion and bindings when no source file can be read"
   let mirror := Name.mkSimple "capture.plainMirror"
   let mirrorNode := { registered with
-    sources := #[], uses := #[]
+    sources := #[], authoredUses := #[], inferredUses := #[]
     nativeAssociations := registered.nativeAssociations.map fun association => { association with
       realization := { association.realization with node := mirror }
       reference := { association.reference with
@@ -931,7 +931,7 @@ run_cmd liftTermElabM do
   ensure (!associations.isEmpty && associations.all (·.reference.provenance.sourcePath?.isNone))
     "The control must record no owning source path"
   let raw : Capture.Raw := {
-    nodes := #[(label, { registered with sources := #[], uses := #[], nativeAssociations := associations })]
+    nodes := #[(label, { registered with sources := #[], authoredUses := #[], inferredUses := #[], nativeAssociations := associations })]
     registered := ({} : NameSet).insert label, facts := [], authored := #[], initialIssues := #[] }
   let plan := Capture.plan raw
   let observations ← obtain (← Capture.observe plan fun _ => throw (IO.userError "Unexpected source read"))
@@ -1016,7 +1016,7 @@ run_cmd liftTermElabM do
     facts := raw.facts.filter (·.label == label)
     authored := raw.authored.filter fun record => record.nativeGoals.any (·.1 == label) }
   let absent := { raw with facts := [], nodes := #[(label, { node with
-    nativeAssociations := #[], sources := #[], uses := #[], planning := #[] })] }
+    nativeAssociations := #[], sources := #[], authoredUses := #[], inferredUses := #[], planning := #[] })] }
   let plan := Capture.plan absent
   let observations ← obtain (← Capture.observe plan)
   let pending ← obtain (Assessment.evaluate plan observations)
@@ -1281,7 +1281,8 @@ run_cmd liftTermElabM do
     nativeAssociations := bases.map fun realization => { association with realization } }
   let sourceNode := { sourceNode with
     sources := #[]
-    uses := SourceData.usesFor ⟨source, `blueprintFixtures, `lean, `proof⟩ .complete #[{ label := target }] }
+    inferredUses := #[]
+    authoredUses := SourceData.usesFor ⟨source, `blueprintFixtures, `lean, `proof⟩ .complete #[{ label := target }] }
   let plan := Capture.plan { (Capture.Raw.ofState state) with
     nodes := #[(target, targetNode), (source, sourceNode)], authored := #[] }
   let observations ← obtain (← Capture.observe plan)
@@ -1342,13 +1343,13 @@ run_cmd liftTermElabM do
   let label := Name.mkSimple "capture.complete"
   let some (_, node) := raw.nodes.find? (·.1 == label) | throwError "Missing native role control"
   let #[association] := node.nativeAssociations | throwError "Expected one native attachment"
-  let raw := { raw with nodes := #[(label, { node with sources := #[], uses := #[] })], authored := #[] }
+  let raw := { raw with nodes := #[(label, { node with sources := #[], authoredUses := #[], inferredUses := #[] })], authored := #[] }
   let observations ← obtain (← Capture.observe (Capture.plan raw))
   let absent := { association with
     placement := `unexpected
     reference := { Data.ExternalRef.ofName `RealizationCaptureFixture.unclassified with present := false } }
   let plan := Capture.plan { raw with nodes := #[(label, {
-    node with sources := #[], uses := #[], nativeAssociations := #[association, absent] })] }
+    node with sources := #[], authoredUses := #[], inferredUses := #[], nativeAssociations := #[association, absent] })] }
   let rejectsUnknownRole {α : Type} (result : Except (Array Diagnostic) α) : TermElabM Unit := do
     let .error #[issue] := result | throwError "Expected a single unknown native role diagnostic"
     ensure (issue.code == "unknown-native-role" && issue.subject == (absent.keyFor `unexpected).address)
@@ -1734,7 +1735,7 @@ run_cmd liftTermElabM do
     realization := { original.realization with origin := `alternate }
     placement := `proof }
   let alternateRequest := Capture.NativeRequest.ofAssociation alternate.context alternate
-  let node := { registered with sources := #[], uses := #[], nativeAssociations := #[original, alternate] }
+  let node := { registered with sources := #[], authoredUses := #[], inferredUses := #[], nativeAssociations := #[original, alternate] }
   let plan := Capture.plan { raw with nodes := #[(label, node)], authored := #[] }
   let observations ← obtain (← Capture.observe plan)
   ensure (observations.native.size == 2 && observations.native.all (·.result.isOk) &&
@@ -1958,7 +1959,7 @@ run_cmd liftTermElabM do
   let uses := (selectors existing ++ selectors missing).map fun target =>
     ({ source := base.keyFor `implementation, target } : AuthoredUse)
   let raw : Capture.Raw := {
-    nodes := #[(label, { sources := #[source], uses }), (existing, {})]
+    nodes := #[(label, { sources := #[source], authoredUses := uses }), (existing, {})]
     registered := (({} : NameSet).insert label).insert existing
     facts := [], authored := #[], initialIssues := #[] }
   let snapshot ← obtain (Assessment.evaluate (Capture.plan raw) {})

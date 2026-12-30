@@ -194,19 +194,43 @@ def validTarget : AuthoredTarget → Bool
   | .reachedBase base _ => base.valid
   | .exact key => key.valid
 
-/-- Whether an inferred or manual dependency target is permitted for `base` after
-applying self-edge suppression and explicit exclusions. -/
+/-- Resolve an author exclusion against the reached base. A suppressed graph
+self-edge and a declaration excluded by its author are different facts. -/
+def excludedDependency (excluded : Array AuthoredTarget) (reached : RealizationBase) : Bool :=
+  excluded.any fun exclusion =>
+    match exclusion with
+    | .bare label _ => label == reached.node
+    | .reachedBase target _ => target == reached
+    | .exact key => key.base == reached
+
+/-- An authored use names a whole destination. It cannot require its own base. -/
 def allowsDependency (base : RealizationBase)
     (excluded : Array AuthoredTarget) (target : AuthoredTarget) : Bool :=
   let reached := match target with
     | .bare label _ => { base with node := label }
     | .reachedBase target _ => target
     | .exact key => key.base
-  reached != base && !excluded.any fun exclusion =>
-    match exclusion with
-    | .bare label _ => label == reached.node
-    | .reachedBase target _ => target == reached
-    | .exact key => key.base == reached
+  reached != base && !excludedDependency excluded reached
+
+/-- One inferred use before aggregation. Both names are exact Lean identities.
+The source role determines demand, including statement-valued definitions.
+Only the recipe is persisted in the environment. -/
+structure InferredUse where
+  source : RealizationKey
+  owner : Name
+  target : RealizationBase
+  reached : Name
+  deriving Ord, Repr, Inhabited, BEq, DecidableEq
+
+def InferredUse.toUse (hit : InferredUse) : AuthoredUse := {
+  source := hit.source
+  target := .reachedBase hit.target (if hit.source.role == `statement then .statement else .complete)
+  origin := .automatic }
+
+/-- The concept graph does not display internal declaration dependencies. -/
+def InferredUse.visible (hits : Array InferredUse) : Array AuthoredUse :=
+  canonical (hits.filterMap fun hit =>
+    if hit.source.base == hit.target then none else some hit.toUse)
 
 /-- One compiled Lean declaration tracked by an automatic-dependency request,
 together with the immutable body-owner role (`statement`, `proof`, or
@@ -480,10 +504,10 @@ def nativeMembershipIssues (node : Name) (model : Realization)
   -- may cross the present pure model's ObjectKey boundary.
   let names := nativeNames associations sources
   for name in names do
-    if name.isAnonymous || name.toString.toName != name then
+    if name.isAnonymous || (ObjectKey.leanSpelling name).toName != name then
       issues := issues.push (issue "unsupported-native-identity" subject
         "Collected native identity cannot be represented losslessly by the current ObjectKey codec")
-  let object (name : Name) : ObjectKey := ⟨model.context, name.toString⟩
+  let object := ObjectKey.ofLean model.context
   let expectedNames := names.filter fun name => (rolesFor name).contains model.key.role
   let expected := canonical (expectedNames.map object)
   if canonical (model.declarations.map (·.object)) != expected then

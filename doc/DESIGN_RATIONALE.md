@@ -455,6 +455,15 @@ statement can cite the same lemma and select identical bytes. Each can have
 its own dependencies and approvals. Sharing bytes is safe. Merging subjects
 by content would change what the user asked to review.
 
+**Before compressing a repeated fact, establish whether it needs to exist
+at that multiplicity in the semantic model.** Ask what can change for one
+occurrence while the others stay fixed. For example, several declarations
+can share a realization's authored dependency selection while each has its own
+evidence and result. Compute the selection at its owner and preserve each
+declaration's independent checks. Then measure what still repeats in the
+saved representation. A reader must be able to resolve references without
+reconstructing the policy that selected them.
+
 * **Construction establishes meaning.** Give distinct capabilities to
   intermediate and finalized values. An unanswered query cannot silently
   become an empty answer. Keep derived indexes local to one immutable input
@@ -492,6 +501,7 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | --- | --- | --- | --- |
 | Curated test site selection | `#test_blueprint` owns the capture point. `TestBlueprintRegistryMeta` owns catalog descriptions. | Test modules export the slug and owning module. `TestBlueprintRegistryCoverage` joins these with the catalog for one harness run. The selected render model stays in memory. | Test site generation and browser fixtures |
 | Blueprint labels, node kind, declared dependencies, parent/group, owner, tags, priority, effort, PR URL, issue URL | Elaboration | `Environment.State.inventory` compiled nodes; captured `RenderNode` records for rendering | traversal, graph, summary, manifest construction |
+| Inferred Lean dependencies | The resolver observes the contributing declaration, its role, the reached declaration and its attached base after site exclusions. | Only inference recipes persist in the environment. Assessment selects contracts for each contributing declaration, including siblings. Saved requirement prerequisites retain that scope. Visible uses group the selected targets by source role and destination and omit internal arrows. | Native contract selection and the conceptual graph |
 | Visible dependencies | Assessment selects the visible uses. `Relation.byTarget` groups effective references by authored destination and retains metadata per facet. | Exact uses in `File.frontier.uses`. Graph and saved-site panels project these in memory. Occurrence `statementUses` and `proofUses` retain the block renderer’s per-axis inputs. Page and slide markup carries the rows needed to open its own panels. | Graph edges and neighborhoods, traversal panels, summary counts, saved-site queries |
 | Relation and requirement identities | Authors name their own relations and checks. Policy expansion selects the active owner and generates obligation and review keys. A generated key names its obligation. Only authored overrides require a separate association. | `TranslationKey` and `RequirementKey` in the registry and captured site. Only `Validation.BindingEncoding` projects identities into the v6 hash domain. | retirement, approvals, completion, frontier actions, display joins |
 | Attribute-module ownership and first-application order | Attribute elaboration | `Environment.State.blueprintAttributeLabelsByModule`; node semantics remain in `Environment.State.inventory` | `{includeBlueprintModule}`, exact-module diagnostics |

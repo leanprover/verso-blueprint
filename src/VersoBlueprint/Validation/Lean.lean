@@ -36,7 +36,7 @@ private def nativeName (project : Name) (witness : ObjectKey) : Except Diagnosti
   if project.isAnonymous || witness.context != { system := some `lean, project } || !witness.valid then
     throw <| issue "wrong-context" witness "Witness is outside the selected Lean project"
   let name := witness.native.toName
-  if name.isAnonymous || name.toString != witness.native then
+  if name.isAnonymous || ObjectKey.leanSpelling name != witness.native then
     throw <| issue DiagnosticCode.unsupportedIdentity witness "Native object spelling is not a supported canonical Lean name"
   return name
 
@@ -327,7 +327,7 @@ private def specificationValue (specification : Name) : TermElabM Expr := do
 /-- Validate the specification itself even if its requested proof is absent. -/
 def checkGoal (project specification : Name) (session : Data.SorryInspectionSession) :
     TermElabM (Except Diagnostic Goal) :=
-  withGoal ⟨Context.forSystem `lean project, specification.toString⟩
+  withGoal (.ofLean (.forSystem `lean project) specification)
     (specificationValue specification) #[] (some session) fun goal _ _ => pure (.ok goal)
 
 /-- A named specification selects the value of its checked Prop definition.

@@ -25,10 +25,11 @@ open Informal.NodeAssembly
       | throw <| IO.userError "Compatible authority levels were rejected"
     unless node.usesOn `proof == #[{ label := `dep, intent := .auxiliary }] do
       throw <| IO.userError "Manual metadata lost precedence"
-    let rawEvidence := (node.uses.filter (·.sourceAxis == `proof)).map (·.reference)
-    let expectedEvidence := refs.flatMap (·.uses.map (·.reference))
-    unless rawEvidence == expectedEvidence do
+    let expected := refs.flatMap (·.uses)
+    unless node.authoredUses == expected do
       throw <| IO.userError "Raw scoped validation evidence or its registration order changed"
+    unless node.uses.toList == expected.toList.eraseDups do
+      throw <| IO.userError "Visible selectors must retain each distinct use in first-seen order"
 
 -- This is also reachable through ordinary author syntax, regardless of role order.
 open Verso.Genre Informal

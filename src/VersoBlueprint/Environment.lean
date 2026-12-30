@@ -595,15 +595,17 @@ private def resolveNode (resolve : DependencyAnalysis.SpecResolver) (label : Lab
     (node : NodeInventory) :
     ExceptT Realizations.Diagnostic CoreM NodeInventory := do
   if node.autoDeps.isEmpty then return node
-  let (derived, extraPlanning) ← resolve node.autoDeps
-  let (uses, conflicts) := (NodeAssembly.mergeUses label derived node.uses).run #[]
+  let { inferred, authored, planning := extraPlanning } ← resolve node.autoDeps
+  let resolved := { node with
+    inferredUses := inferred, authoredUses := authored ++ node.authoredUses, autoDeps := #[] }
+  let conflicts := NodeAssembly.useIntentIssues label resolved.uses
   if let some message := conflicts[0]? then
     throwThe Realizations.Diagnostic { code := Realizations.DiagnosticCode.conflictingDependencyIntents, subject := label.toString, message }
   let planning := node.planning ++ extraPlanning
   unless extraPlanning.isEmpty do
     if let some message := (NodeAssembly.contextIssues label node.sources planning)[0]? then
       throwThe Realizations.Diagnostic { code := Realizations.DiagnosticCode.sourceContextMismatch, subject := label.toString, message }
-  return { node with uses, planning, autoDeps := #[] }
+  return { resolved with planning }
 
 /-- Resolve a single capture against the complete index, preserving structured diagnostics. -/
 def resolveInventory : ExceptT Realizations.Diagnostic CoreM State := do

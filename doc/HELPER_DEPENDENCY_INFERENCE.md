@@ -13,8 +13,11 @@ This is a source-level study, not an executed LeanArchitect test run.
 `CollectUsed.collect` records visited Lean names before following them. A tagged
 declaration other than the root is a terminal dependency. Untagged definitions,
 theorems, and opaque declarations expand through their types and bodies.
-Inductives expand through their types and constructors; constructor and recursor
-types are followed. Axioms are collected as leaves; quotient primitives and
+An inductive root contributes the constructor inputs of its whole mutual
+family, even in direct-only mode. Recursive references to the family in
+constructor types are structural. An associated constructor remains a
+boundary and its result type creates no reverse prerequisite. Helper walks
+follow constructor and recursor types. Axioms are collected as leaves; quotient primitives and
 missing declarations terminate without further expansion.
 
 `collectUsed` first walks the root type, then the root value with the visited
@@ -36,10 +39,10 @@ a filter on the result, not an instruction to expand that tagged declaration.
 | Activation | `autoDeps := true` enables inference, still disabled by default. Helper expansion is independently enabled by default. |
 | Expansion | `set_option verso.blueprint.autoDeps.expandUntagged false` selects direct-only inference; `true` follows all unassociated helpers. |
 | Boundary | Stop at any Lean-to-Blueprint association, whether created by an attribute, external-Lean statement, or inline code. |
-| Identity | Map each frontier declaration to every associated label; deduplicate and sort labels. |
+| Identity | Keep the contributing declaration and role, each reached declaration and its associated bases. Aggregate for display only. Siblings remain prerequisites even when their label is shared. |
 | Timing | Record per-site declarations, roles, options and exclusions at registration. The environment resolves all sites against the complete association index before capture. Individual inventory reads resolve the requested label. |
 | Axes | Walk each declaration's type and body separately. The body of a proposition definition supplies its statement. A theorem's body supplies its proof. A data implementation owns both axes. |
-| Precedence | Preserve references on both axes when both apply. Apply additions and exclusions on their own axis. The merged relationship display prefers authored metadata on that axis. |
+| Precedence | Preserve references on both axes when both apply. Exclusions remove a base on the selected axis, including siblings reached via other declarations. An authored use covering a narrower inference keeps its metadata and full scope. |
 | Status | Do not collect axioms as graph nodes or replace existing status analysis. |
 | Recursion | Iterative worklist, per-walk visited names, reserved root, and regular Lean interruption checks. |
 | Caching | Within one inventory resolution, expanding walks share only the names of helpers proved to reach no association. The extension stores no derived edges or invalidation index. Consumers with a snapshot reuse its selected uses. |

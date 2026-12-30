@@ -175,14 +175,22 @@ prerequisite identifiers are canonicalized. A claim-local judgment binds its own
 mapping and assumptions; a whole-relation judgment binds all that relation's claims.
 Changing a sibling requirement's reviewer does not change an unchanged local judgment.
 
-A declared use selects native contracts of its target's ordinary Lean
-realizations at its explicit target origin or the consuming origin. Two rules
-decide the exact set
-([user summary](../guides/rendering-and-reuse.md#dependency-graph)):
+The [dependency graph](../guides/rendering-and-reuse.md#dependency-graph)
+summarizes uses. Assessment selects prerequisites before grouping them for display.
 
-- The use requires all ordinary Lean declarations at the target label and
-  selected origin, including both theorems and definitions where present.
-- The use's authored axis decides each declaration's contract. A proof-axis use
+- An authored label use applies across its source role and requires all ordinary
+  Lean declarations at the target label and selected origin. This includes
+  explicit uses tagged `uses_origin := "automatic"`.
+- An inferred use belongs to one source declaration and role. It selects the
+  reached Lean declaration at each associated target base after exclusions.
+  A sibling under the same base remains a prerequisite. The walk reserves
+  its own root. Recursive occurrences inside a mutual inductive definition
+  contribute no edges between its members. Each member depends on the
+  family's external constructor inputs.
+- When both forms apply to the same base and demand, the authored use
+  retains its full scope. A hit on one proof in a group containing both a
+  proof and an implementation adds no second use or review input.
+- The use's axis decides each selected declaration's contract. A proof-axis use
   requires the target to be done: each theorem's proof, each data definition's
   implementation and each proposition definition's statement. A statement-axis
   use requires only what the using statement needs in order to be stated: each
@@ -195,10 +203,11 @@ term, the using statement's own dependency-closure check observes the hole.
 Missing targets and targets without ordinary Lean declarations are selection
 failures; a declaration owned by several ordinary realizations of the selected
 role is `ambiguous-native-contract`. Naming a target realization explicitly is
-not supported.
+not supported. A missing source declaration produces a diagnostic on its
+node. If selection of an internal target fails, its selection check blocks
+the consuming declaration even though the graph omits the self-arrow.
 
-An inferred use belongs to the native realization supplying the checked type or
-value. When a theorem refers to one target in both, its statement and proof
+When a theorem refers to one target in both type and value, its statement and proof
 select their respective target contracts. The value of a proposition definition
 supplies its statement. An exact owner and a shorthand covering that owner must
 agree on intent for the same axis, target and origin. Authored uses can be
@@ -216,9 +225,12 @@ This preserves saved judgments when only the key representation changes.
 Newly legal authored names under the former prefixes receive a disjoint
 encoding so they cannot reuse a generated judgment.
 
-Prerequisite identities are part of the authored requirement; their content and
-outcomes are not implicitly selected. The record of which target each declared use
-selected binds only the dependency-selection check that produced it. A dependency
+A declaration with applicable uses gets its own dependency-selection check.
+The check records that declaration's selection, including any selection failures.
+A declaration with no applicable use gets no such check, even when a sibling
+has one. Prerequisite identities enter the requirement binding. Their content
+and outcomes do not enter it implicitly. The selection record itself binds
+only the check that produced it. A dependency
 changing shape, such as a theorem becoming a definition, therefore re-runs that
 check and can change completion, but leaves judgments of the using statement
 current. Rewriting a proof that is only a completion prerequisite preserves the

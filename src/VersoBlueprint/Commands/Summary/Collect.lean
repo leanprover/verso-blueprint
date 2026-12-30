@@ -170,7 +170,7 @@ private def nodeRenderFailures (state : Environment.State) (snapshot : Realizati
         association.context == realization.context &&
           association.keyFor realization.key.role == realization.key &&
           realization.declarations.any (fun declaration =>
-            declaration.object.native == association.reference.canonical.toString)
+            declaration.object.native == Realizations.ObjectKey.leanSpelling association.reference.canonical)
       if !selected then continue
       if let some failure := Informal.externalRenderFailure? association.reference then
         if !failures.any (·.canonical == failure.decl.canonical) then
