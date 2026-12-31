@@ -753,6 +753,7 @@ owners in [Workflow Sources Of Truth](#workflow-sources-of-truth).
 | Browser graph data | `blueprint-graph-core.mjs` | Page and slide graph runtime | Shared graph projection |
 | Code panel order and presentation | `Entry.leanCodePreviewKeys` orders canonical panels. `ExternalCode.resolveDeclRow` projects occurrence evidence. | Cast popups and native grafts | Each canonical row owns its locator. Only code-only facets with different presentation emit sparse `panelOverrides` for the browser. Native rendering reads the facet evidence, including docstring adoption. |
 | Highlighted inline Lean | `LeanCodePreview.supportsCast` selects leaf Lean blocks for `PreviewBody.pack` | Cast code rows and the native code panel renderer | the body store keeps these blocks separate from prose. Both consumers read the same records. `LeanCodePreview.leanBlockImpls` registers the block types used by admission and native replay |
+| Preview body preparation | `PreviewManifest.SiteEntry` pairs each generated entry with its optional excerpt | Preview availability, typed chunks and rendered fragments | The entry owns the key. An excerpt contains either Manual blocks or structured native HTML until finalization. Code rows can supply a preview without a prose body. |
 | Browser preview bodies | `VersoBlueprintVir.PageUi.TypedPopup` (`TypedPreviews.resolve`) for code rows, typed prose bodies, fragment selection and store diagnostics, with `PageUi.Surface` owning insertion and hydration order | inline, relation, template and graph previews (`surface.showPreview`), on pages and slides | One selection rule gives priority to code rows, then typed prose, then rendered fragments. A typed body has no HTML recovery path. Each `createPagePreview` context owns its named hydrators. Direct calls and popup insertion use that context’s `hydrate`. |
 | Native typed body rendering | `Informal.PreviewBody.readChunk` (the `json-safe-v1` decoder for `encodeChunk`) and `Informal.PreviewBody.renderHtml`, behind `Graft.RenderContext.bodyHtml?` | grafts, Slides and tests | renders the same blocks as the browser with the native reference and math renderers; the HTML cache holds no copy |
 | Typed prose eligibility | `VersoBlueprint.PreviewBody.typedInlineExtensions` (module `VersoBlueprintRuntime.PreviewBody`), applied by `Informal.PreviewBody.resolveBlocks` | the generator; the VIR renderers dispatch on the same names | a body with any other extension keeps its rendered fragment |
@@ -824,14 +825,17 @@ There is no planned persistent HTML cache in the target design.
 
 ### Manifest And Rendered-Fragment Cache Contract
 
-The preview manifest and rendered-fragment cache have separate responsibilities:
-the manifest owns semantics, and the cache owns presentation. The manifest is
-the authoritative source for labels, authored/display label strings, facets,
-titles, hrefs, group membership, relation topology, Lean-code associations,
-ownership metadata, tags, priority, effort, and external markup metadata. The
-rendered-fragment cache stores opaque HTML bodies keyed by preview keys for
-entries that have generated preview bodies, plus the Verso hover payloads
-needed by those bodies.
+The manifest owns the meaning of each preview and its key. During generation,
+the entry travels with its optional excerpt. A typed excerpt holds Manual
+blocks and a native excerpt holds structured HTML. Generation orders the pairs
+once, determines which targets have content and then resolves nested links.
+This lets two previews refer to each other without either depending on
+serialization order.
+
+Typed prose goes into body chunks. Only the remaining native fragments and
+their hover payloads go into the HTML cache. A code-only preview uses the
+referenced panels directly. A metadata-only entry can retain a link without
+providing any popup content.
 
 Group metadata is normalized inside the manifest itself. Entries and node rows
 carry only their optional `parent` label, while the top-level `groups` catalog
@@ -842,26 +846,17 @@ title or sibling list into every preview entry. Generation builds both from
 the same included nodes and takes the catalog title from
 `TraversalIndex.Groups.header`, so the join holds by construction.
 
-Consumers should join the two files by preview key at the last responsible
-moment. A renderer may use the manifest entry to decide what the object means
-and how to wrap it, then use the cached fragment as the already-rendered body.
-Browser clients may insert that fragment and hydrate it. They should not scrape
-cached fragments to rediscover labels, dependencies, code status, group
-membership, or other semantic facts. If a new generated consumer needs another
-semantic fact, add that fact to `PreviewManifest.Entry` or a typed structure
-referenced from it; do not encode it only in rendered HTML.
+Consumers follow the entry to the relevant content. A native fragment joins
+by preview key when a renderer needs it. Read labels, dependencies, code
+status and group membership from the manifest so the presentation can change
+independently. Before adding a field, check whether those facts already
+determine the answer.
 
 Manifest links and source locations deliberately answer different questions.
 `Entry.href` points at a generated Blueprint occurrence, suitable for jumping to
 the statement, proof, or Lean-code preview in the site. `Entry.sourceLocation`
 points back to the source file and range that produced the entry, and carries an
 explicit success/error result so missing source data is visible to clients.
-
-This rule keeps custom consumers independent of presentation markup. It also
-lets Blueprint change CSS, heading layout, relation-panel markup, or rendered
-code-panel structure without changing the semantic data contract. Cached HTML
-may visibly contain relation panels, code panels, and headings, but those are a
-rendering of manifest semantics, not a second data source.
 
 Source-backed external-markup fragments follow the same split. The manifest
 entry owns the label, facet, Lean preview keys, code data, source language,

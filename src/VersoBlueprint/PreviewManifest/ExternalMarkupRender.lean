@@ -18,6 +18,7 @@ namespace Informal.PreviewManifest
 
 open Verso.Genre Manual
 
+/-- Preserve the structure until the same finalization pass as other excerpts. -/
 def renderExternalMarkupEntryHtml
     (cfg : Informal.ExternalMarkupRender.Config)
     (blockData : Informal.BlockData)
@@ -25,9 +26,9 @@ def renderExternalMarkupEntryHtml
     (selectedMarkup : Informal.Data.ExternalMarkup)
     (headerMarkup : Array Informal.Data.ExternalMarkup := #[selectedMarkup])
     (sourceRefs : Array Informal.Source.Ref := #[])
-    (sourceDocuments : Array Informal.Source.Document := #[]) : Option String := do
+    (sourceDocuments : Array Informal.Source.Document := #[]) : Option Verso.Output.Html := do
   let content ← Informal.ExternalMarkupRender.content? cfg selectedMarkup
-  let html := Informal.renderInformalBlockModel {
+  return Informal.renderInformalBlockModel {
     data := blockData
     context := Informal.InformalBlockRenderContext.forBlock blockData heading
       (attrs := Informal.ExternalMarkupRender.sourceBackedAttrs selectedMarkup)
@@ -39,6 +40,5 @@ def renderExternalMarkupEntryHtml
     content
     wrapperClass? := some "bp_preview_data_node_blueprint bp_external_markup_node"
   }
-  some <| Lean.Html.render html
 
 end Informal.PreviewManifest

@@ -2409,18 +2409,13 @@ def blockEntryOfFacet (state : TraverseState) (resolved : RenderingResolution.Fa
   blockSemanticManifestEntry state resolved (externalMarkup := externalMarkupArray state resolved.preview.label)
     (codeKeys := RenderingResolution.codePreviewKeys state resolved)
 
-/-- Rendered resources stay structured until their nested presentation decisions
-can be resolved. Only the final HTML cache contains opaque serialized bodies. -/
-private structure RenderedResource where
-  key : String
-  /-- The rendered body. Prose with a typed body has none. -/
-  html : Option Output.Html
-  /-- Prose blocks with a typed body, resolved after availability is known. -/
-  proseBlocks : Array PreviewSource.ManualBlock := #[]
+/-- A nonblank excerpt is either Manual blocks awaiting link selection or
+structured native output awaiting deferred presentation decisions. -/
+private abbrev Excerpt := Array PreviewSource.ManualBlock ⊕ Output.Html
 
-/-- A metadata-only external statement has no rendered resource. Each label
-produces at most one entry for each facet. -/
-private abbrev SiteEntry := Entry × Option RenderedResource
+/-- Only the entry owns a key. Code panels supply their own content and a
+metadata-only entry has no excerpt. -/
+private abbrev SiteEntry := Entry × Option Excerpt
 
 private structure SiteNode where
   canonical : BlockData
@@ -2452,7 +2447,8 @@ private def SiteNode.row (state : TraverseState) (node : SiteNode) : NodeRow := 
 /-- Among available facets prefer prose, then code alone, then a source witness.
 Statement comes first on ties, independently of how the body is delivered. -/
 private def SiteNode.defaultKey? (node : SiteNode) : Option PreviewKey := do
-  let available := node.entries.filterMap fun (entry, resource) => resource.map fun _ => entry
+  let available := node.entries.filterMap fun (entry, excerpt?) =>
+    if excerpt?.isSome || entry.codeOnlyPreview then some entry else none
   let selected ← available.find? (fun e => !e.codeOnlyPreview && !e.sourceBackedPreview) <|>
     available.find? (·.codeOnlyPreview) <|> available[0]?
   PreviewKey.ofString? selected.key
@@ -2522,6 +2518,19 @@ private def panelOverrides? (snippets : DeclSnippet.Lookup) (entry : Entry)
   guard (!changes.isEmpty)
   return changes
 
+/-- Use the same typed-body eligibility, blank test and native rendering for all
+Manual excerpts. Nested links are selected once all available entries are known. -/
+private def prepareExcerpt (impls : ExtensionImpls) (logError : String → IO Unit)
+    (state : TraverseState) (blocks : Array PreviewSource.ManualBlock)
+    (hovers : Verso.Code.Hover.State Output.Html) :
+    IO (Option Excerpt × Verso.Code.Hover.State Output.Html) := do
+  if PreviewBody.isTyped state blocks then
+    return (if PreviewBody.isBlank blocks then none else some (.inl blocks), hovers)
+  let rendered ← Informal.renderManualBlocksHtmlWithStateAndHovers blocks impls state
+    (logError := logError) (hoverState := hovers)
+  let excerpt? : Option Excerpt := if PreviewResources.htmlIsBlank rendered.html then none else some (.inr rendered.html)
+  return (excerpt?, rendered.hoverState)
+
 private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO Unit)
     (workspaceRoot : System.FilePath)
     (state : TraverseState) (snippets : DeclSnippet.Lookup)
@@ -2550,38 +2559,30 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
   }
   let mut hovers := hovers
   if kind == .block then
-    -- Prose the browser renders from a typed body is never rendered to HTML.
-    let mut typed := false
-    let mut prose? := none
-    if preview.hasRenderedBody then
-      if PreviewBody.isTyped state preview.blocks then
-        typed := !PreviewBody.isBlank preview.blocks
-      else
-        let rendered ← Informal.renderManualBlocksHtmlWithStateAndHovers preview.blocks impls state
-          (logError := logError) (hoverState := hovers)
-        hovers := rendered.hoverState
-        unless PreviewResources.htmlIsBlank rendered.html do prose? := some rendered.html
-    let hasProse := typed || prose?.isSome
-    let witness? := do
-      guard (!hasProse && preview.facet == .statement)
-      (ExternalMarkupRender.previewBody? markupConfig markup).filter (!PreviewResources.htmlIsBlank ·)
-    if hasProse || witness?.isSome || !code.isEmpty then
+    let (prose?, next) ← if preview.hasRenderedBody then
+        prepareExcerpt impls logError state preview.blocks hovers
+      else pure (none, hovers)
+    hovers := next
+    let body? := prose? <|> do
+      guard (preview.facet == .statement)
+      let witness ← ExternalMarkupRender.previewBody? markupConfig markup
+      guard (!PreviewResources.htmlIsBlank witness)
+      return .inr witness
+    if body?.isSome || !code.isEmpty then
       let entry := { entry with
-        sourceBackedPreview := witness?.isSome
-        codeOnlyPreview := !hasProse && witness?.isNone }
-      return (some ({ entry with panelOverrides? := panelOverrides? snippets entry panels }, some {
-        key := entry.key, html := prose? <|> witness?,
-        proseBlocks := if typed then preview.blocks else #[] }), hovers)
+        sourceBackedPreview := prose?.isNone && body?.isSome
+        codeOnlyPreview := body?.isNone }
+      return (some ({ entry with panelOverrides? := panelOverrides? snippets entry panels }, body?), hovers)
   if preview.facet == .proof || markup.isEmpty then return (none, hovers)
   let entry := { entry with
     key := externalMarkupEntryKey preview.label, targetKind := .externalMarkup,
     sourceBackedPreview := true }
-  let resource := do
+  let resource : Option Excerpt := do
     let selected ← ExternalMarkupRender.selected? markupConfig markup
     let html ← renderExternalMarkupEntryHtml markupConfig entry.blockData entry.heading selected markup entry.sources
       (TraversalIndex.SourceDocuments.forRefs state entry.sources)
-    guard (!PreviewResources.textIsBlank html)
-    return { key := entry.key, html := some (.raw html) : RenderedResource }
+    guard (!PreviewResources.htmlIsBlank html)
+    return .inr html
   return (some (entry, resource), hovers)
 
 private def buildSiteNodes (impls : ExtensionImpls) (logError : String → IO Unit)
@@ -2678,10 +2679,9 @@ private def buildLeanCodeEntries
     (inputs : Array SiteInput)
     (hoverState : Verso.Code.Hover.State Output.Html)
     (verbose : Bool := false) :
-    IO (Array Entry × Array RenderedResource × Array VersoBlueprint.PackedChunk × Verso.Code.Hover.State Output.Html) := do
+    IO (Array SiteEntry × Array VersoBlueprint.PackedChunk × Verso.Code.Hover.State Output.Html) := do
   let mut inlineBodies := #[]
-  let mut entries : Array Entry := #[]
-  let mut htmlEntries : Array RenderedResource := #[]
+  let mut entries : Array SiteEntry := #[]
   let mut hoverState := hoverState
   let mut timings := #[]
   let sourceRefs ←
@@ -2750,9 +2750,7 @@ private def buildLeanCodeEntries
               pure (some baseEntry)
       let metadataFinish ← if verbose then IO.monoMsNow else pure 0
       if let some manifestEntry := manifestEntry? then
-        entries := entries.push manifestEntry
-        if let some rendered := fragment? then
-          htmlEntries := htmlEntries.push { key := manifestEntry.key, html := some rendered.html }
+        entries := entries.push (manifestEntry, fragment?.map fun r => .inr r.html)
       if verbose then
         let storeFinish ← IO.monoMsNow
         timings := timings.push {
@@ -2771,20 +2769,19 @@ private def buildLeanCodeEntries
   -- Inline rows only come from the locators emitted here. Facets reuse the
   -- canonical row. Unlike snippets, there is no traversal locator to reconcile.
   let (chunks, locators) := PreviewBody.pack inlineBodies (perChunk := 8)
-  let panels := entries.map fun (entry : Entry) =>
+  let panels := entries.map fun (entry, excerpt?) =>
     match locators[entry.key]? with
-    | some loc => { entry with declPopupItems := #[.inlineCode loc] }
-    | none => entry
-  pure (panels, htmlEntries, chunks, hoverState)
+    | some loc => ({ entry with declPopupItems := #[.inlineCode loc] }, excerpt?)
+    | none => (entry, excerpt?)
+  pure (panels, chunks, hoverState)
 
 private def buildCitationEntries
     (impls : ExtensionImpls)
     (logError : String → IO Unit)
     (state : TraverseState)
     (hoverState : Verso.Code.Hover.State Output.Html) :
-    IO (Array Entry × Array RenderedResource × Verso.Code.Hover.State Output.Html) := do
-  let mut entries := #[]
-  let mut htmlEntries := #[]
+    IO (Array SiteEntry × Verso.Code.Hover.State Output.Html) := do
+  let mut entries : Array SiteEntry := #[]
   let mut hoverState := hoverState
   for decoded in Informal.TraversalIndex.CitationUsages.entries state do
     match decoded with
@@ -2807,9 +2804,8 @@ private def buildCitationEntries
         title := item.previewTitle
         href := item.bibliographyHref? state
       }
-      entries := entries.push manifestEntry
-      htmlEntries := htmlEntries.push { key := manifestEntry.key, html := some html }
-  pure (entries, htmlEntries, hoverState)
+      entries := entries.push (manifestEntry, some (.inr html))
+  pure (entries, hoverState)
 
 private def buildSourceDocuments
     (logError : String → IO Unit)
@@ -2894,10 +2890,10 @@ def buildPreviewDataFiles
     (TraversalIndex.ExternalDeclSnippets.lookupLocator? state) loadedChunks
   let hoverState := HtmlCache.initialHoverState
   let workspaceRoot ← IO.currentDir
-  let (leanCodePreviews, leanCodeHtml, inlineChunks, hoverState) ←
+  let (leanCodePreviews, inlineChunks, hoverState) ←
     withTimedBuildProgress verbose "building Lean code preview entries" <|
       buildLeanCodeEntries impls logError workspaceRoot state snippets inputs hoverState (verbose := verbose)
-  let (citationPreviews, citationHtml, hoverState) ←
+  let (citationPreviews, hoverState) ←
     withTimedBuildProgress verbose "building citation preview entries" <|
       buildCitationEntries impls logError state hoverState
   let sourceDocuments ←
@@ -2905,13 +2901,13 @@ def buildPreviewDataFiles
       buildSourceDocuments logError state
   withTimedBuildProgress verbose "validating source references" <|
     validateSourceRefs logError sourceDocuments inputs
-  let codeEntries := leanCodePreviews.foldl (init := ({} : Std.HashMap String Entry)) fun index entry =>
+  let codeEntries := leanCodePreviews.foldl (init := ({} : Std.HashMap String Entry)) fun index (entry, _) =>
     index.insert entry.key entry
   let (siteNodes, hoverState) ← withTimedBuildProgress verbose "building node previews" <|
     buildSiteNodes impls logError workspaceRoot state snippets inputs codeEntries externalMarkupConfig hoverState
-  let siteEntries := siteNodes.flatMap SiteNode.entries
-  let previews := (siteEntries.map (·.1) ++ leanCodePreviews ++ citationPreviews).qsort (fun a b => a.key < b.key)
-  let htmlEntries := (siteEntries.filterMap (·.2) ++ leanCodeHtml ++ citationHtml).qsort (fun a b => a.key < b.key)
+  let siteEntries := (siteNodes.flatMap SiteNode.entries ++ leanCodePreviews ++ citationPreviews).qsort
+    (fun a b => a.1.key < b.1.key)
+  let previews := siteEntries.map Prod.fst
   let overview {α : Type} [FromJson α] (name : Name) (fallback : α) : IO α := do
     if (state.getDomainObject? TraversalIndex.RenderOverviews.spec.name name.toString).isNone then
       return fallback
@@ -2939,9 +2935,7 @@ def buildPreviewDataFiles
     match node.defaultKey? with
     | some key => keys.insert node.canonical.label key
     | none => keys
-  let bodyKeys := htmlEntries.filterMap fun resource => do
-    guard (resource.html.isSome || !resource.proseBlocks.isEmpty)
-    return resource.key
+  let bodyKeys := siteEntries.filterMap fun (entry, excerpt?) => excerpt?.map fun _ => entry.key
   let index := PreviewArtifactIndex.ofKeys manifest bodyKeys (defaultKeysOverride? := some defaultKeys)
   let graphKey? := index.defaultKey?
   let mut graphEntries := #[]
@@ -2954,15 +2948,15 @@ def buildPreviewDataFiles
   let resolveGraph := Informal.Commands.resolveDeferredGraphs state graphs
   let resolve := fun html => PreviewResources.finish (fun key => index.resolves key.value) html defaultAvailable resolveGraph
   let serializeStart ← if verbose then IO.monoMsNow else pure 0
-  let resolvedEntries ← htmlEntries.filterMapM fun entry => do
-    let some body := entry.html | return none
+  let resolvedEntries ← siteEntries.filterMapM fun (entry, excerpt?) => do
+    let some (.inr body) := excerpt? | return none
     match resolve body with
     | .ok html => return some ({ key := entry.key, html := html.render } : HtmlCache.Entry)
     | .error error => throw (IO.userError s!"Blueprint resource {entry.key}: {error}")
   -- Typed bodies select their nested previews with the same default availability as the HTML.
-  let bodies ← htmlEntries.filterMapM fun entry => do
-    if entry.proseBlocks.isEmpty then return none
-    match PreviewBody.resolveBlocks state defaultAvailable entry.proseBlocks with
+  let bodies ← siteEntries.filterMapM fun (entry, excerpt?) => do
+    let some (.inl blocks) := excerpt? | return none
+    match PreviewBody.resolveBlocks state defaultAvailable blocks with
     | .ok blocks => return some (entry.key, blocks)
     | .error error => throw (IO.userError s!"Blueprint preview {entry.key}: {error}")
   let (bodyChunks, bodyLocators) := PreviewBody.pack bodies (previous := inlineChunks)
