@@ -47,6 +47,8 @@ This page references {uses "nested_outer"}[] so the inline preview contains a
 second hover target.
 :::
 
+Follow {bpref "nested_user"}[the chain of nested previews] through both references.
+
 :::lemma_ "bibliography_hover"
 See {Informal.citet preview.showcase.cite (kind := lemma) (index := 1)}[] for a
 bibliography-backed inline preview. Return to the same work with a page number

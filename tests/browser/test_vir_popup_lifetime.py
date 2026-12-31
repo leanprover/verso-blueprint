@@ -457,11 +457,34 @@ def test_preview_rebinds_after_page_disposal(page, server, kind):
         expect(panels).to_have_count(0)
 
 
-def test_dismissing_parent_cancels_pending_child(page, server):
+@pytest.fixture
+def nested_panels(page, server):
     page.goto(f"{server}/Inline-Hover-Previews/")
-    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+    page.evaluate(blueprint_render_api_script("""
+        await api.mountPageUi();
+        api.registerPreviewHydrator("nested", root => {
+            const panel = root.closest("#bp-inline-preview-child-panel");
+            if (panel) panel.dataset.hydrations = String(Number(panel.dataset.hydrations || 0) + 1);
+        });
+    """))
+    return page.locator("#bp-inline-preview-panel"), page.locator("#bp-inline-preview-child-panel")
+
+
+@pytest.mark.parametrize("event", ["mouseover", "focusin"])
+def test_child_replacement_hydrates_after_removing_its_trigger(page, nested_panels, event):
+    """The child owns the new commit even though its initiating link is gone."""
+    main, child = nested_panels
+    page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_user--statement"]').first.dispatch_event("mouseover")
+    main.locator('[data-bp-preview-key="nested_outer--statement"]').dispatch_event("mouseover")
+    expect(child).to_have_attribute("data-hydrations", "1")
+    child.locator('[data-bp-preview-key="nested_inner--statement"] a').dispatch_event(event)
+    expect(child).to_contain_text("Nested inner preview definition.")
+    expect(child).to_have_attribute("data-hydrations", "2")
+
+
+def test_dismissing_parent_cancels_pending_child(page, nested_panels):
+    main, child = nested_panels
     page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_outer--statement"]').first.dispatch_event("mouseover")
-    main = page.locator("#bp-inline-preview-panel")
     nested = main.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_inner--statement"]').first
     # Request a fragment so the child waits on a different resource than its parent.
     def select_child():
@@ -474,7 +497,8 @@ def test_dismissing_parent_cancels_pending_child(page, server):
         expect(main).to_contain_text("Outer theorem refers to")
         page.keyboard.press("Escape")
     expect(main).to_be_hidden()
-    expect(page.locator("#bp-inline-preview-child-panel")).to_be_hidden()
+    expect(child).to_be_hidden()
+    assert child.get_attribute("data-hydrations") is None
 
 
 @pytest.fixture

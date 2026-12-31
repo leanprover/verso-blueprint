@@ -141,9 +141,16 @@ private def InlineCtx.showFromTrigger (ctx : InlineCtx) (trigger : Element) (chi
   if !child && (← closestEl trigger ".bp_preview_panel").isNone then
     surface.armDismissal
   let current ← surface.beginRequest
-  let isCurrent : DomM Bool := do return (← current) && (← trigger.isConnected)
+  -- A link in the child can replace its own panel. Check the link before
+  -- showing the result, but let the surface token guard the ensuing React
+  -- commit, which removes that link. External anchors must stay connected.
+  let isCurrent : DomM Bool ← if ← elContains surface.body trigger then
+      pure current
+    else
+      pure (do return (← current) && (← trigger.isConnected))
   let previews := if child then ctx.child else ctx.main
   previews.resolve lookupKey isCurrent (panelKey := if child then "child" else "main") fun content _ => do
+    unless ← trigger.isConnected do return ()
     unless child do
       ctx.hideChild
       setInlinePreviewHost surface.panel trigger

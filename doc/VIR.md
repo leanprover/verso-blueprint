@@ -247,8 +247,10 @@ failures to the console because the event dispatcher does not await them.
 Page links, typed prose and declaration docstrings share the generator's
 reference resolver. The link destination and the selected preview can differ.
 For instance a statement can link to its own heading and show its proof on
-hover. A node without a preview keeps its link. An unresolved docstring
-reference keeps the authored text or the label in code style.
+hover. A node without a preview keeps its link. Explicit reference text
+is preserved. With no explicit text, prose uses the node title and a
+declaration docstring uses the label in code style. A docstring that
+mentions a node absent from the site keeps its text without a link.
 
 Traversal captures declaration docstrings before the site selects previews.
 Generation resolves references in each shared snippet, including member
