@@ -462,10 +462,28 @@ end ManifestDoc
     throw <| IO.userError s!"emitted chunk JSON missing {expectedDecl}"
   let snippets := Informal.DeclSnippet.Lookup.ofChunks
     (fun name => if name == declEntry.label then some loc else none) files.declSnippetChunks
+  let some (exports, linked) := snippets.snippet? declEntry.label
+    | throw <| IO.userError "Native lookup lost the re-keyed declaration"
+  unless hasSubstr (Informal.DeclSnippet.renderDeclSnippetSelfContained exports linked).render "the statement" do
+    throw <| IO.userError "Native replay lost the authored link text"
+  -- Reuse the same captured reference in a field. Its owner must not change
+  -- link selection. Replaying the capture outside this site keeps only the text.
+  let some (_, raw) := Informal.TraversalIndex.ExternalDeclSnippets.lookupSnippet? state declEntry.label
+    | throw <| IO.userError "Missing the original declaration capture"
+  let field := { raw with docstring? := none, sections := #[{
+    kind := .fields, label := "Fields", members := #[{
+      owner := raw.decl, name := "field", signature := raw.signatureWide, docstring? := raw.docstring? }] }] }
+  let index := Informal.PreviewManifest.PreviewArtifactIndex.ofFiles files
+  let resolved := Informal.PreviewBody.resolveDocstrings state index.isDefaultKey field
+  unless resolved.sections[0]!.members[0]!.docstring? == linked.docstring? && linked.docstring? != raw.docstring? do
+    throw <| IO.userError "Field references should resolve exactly as declaration references"
+  let absent := Informal.PreviewBody.resolveDocstrings (Verso.Genre.Manual.TraverseState.initialize {}) (fun _ => false) field
+  let docs := absent.sections[0]!.members[0]!.docstring?
+  unless docs != raw.docstring? && hasSubstr (Informal.DeclSnippet.renderDocstringBlocksHtml docs).render "the statement" do
+    throw <| IO.userError "A missing site target should leave plain authored text"
   -- A traversal lookup can return a chunk whose embedded name differs from its key.
   let misnamed := { snippets with chunk? := fun _ => some { emittedChunk with chunkName := "other" } }
-  unless (snippets.snippet? declEntry.label).isSome &&
-      (misnamed.resolve? loc).isNone &&
+  unless (misnamed.resolve? loc).isNone &&
       (snippets.resolve? { loc with revision := "stale" }).isNone &&
       (snippets.resolve? { loc with recordKey := "absent" }).isNone do
     throw <| IO.userError "Native lookup must select the emitted chunk, revision and record"
