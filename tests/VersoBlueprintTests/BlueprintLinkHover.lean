@@ -38,9 +38,27 @@ def paper := hover.cite
 hiddenBibliographyEntry
 
 run_cmd Lean.Elab.Command.liftCoreM do
-  let entries := Informal.Cite.bibExt.getState (← getEnv)
-  if (entries.find? (Informal.Cite.parseBibLabel "hover.hidden")).isSome then
+  if (Informal.Cite.lookupDecl? (← getEnv) "hover.hidden").isSome then
     throwError "A hidden bibliography entry registered its public namesake"
+
+-- A direct reference reserves its label without creating a bibliography
+-- entry. Explicitly listing the same declaration later is unambiguous.
+#docs (Genre.Manual) directCitation "Direct citation" :=
+:::::::
+Read {Informal.citet Verso.VersoBlueprintTests.BlueprintLinkHover.paper}[].
+:::::::
+
+run_cmd Lean.Elab.Command.liftCoreM do
+  let env ← getEnv
+  unless Informal.Cite.lookupDecl? env (``paper).toString == some ``paper &&
+      !(Informal.Cite.allBibEntries env).any (·.2 == ``paper) do
+    throwError "A direct citation must reserve its name without listing the work"
+
+attribute [bib "Verso.VersoBlueprintTests.BlueprintLinkHover.paper"] paper
+
+run_cmd Lean.Elab.Command.liftCoreM do
+  unless (Informal.Cite.allBibEntries (← getEnv)).any (·.2 == ``paper) do
+    throwError "The same declaration can be listed after a direct citation"
 
 private def hoverCiteItem : Informal.Cite.CiteItem :=
   { label := "hover.cite", citation := hover.cite }

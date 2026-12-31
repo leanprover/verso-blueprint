@@ -1,5 +1,4 @@
 import json
-import urllib.request
 from urllib.parse import urljoin
 
 from playwright.sync_api import Page, expect
@@ -7,17 +6,12 @@ from playwright.sync_api import Page, expect
 from support import (
     assert_no_runtime_errors,
     blueprint_render_api_script,
+    manifest_entries,
     open_source_popup,
     preview_body_texts,
     record_runtime_errors,
     wait_for_blueprint_render_api,
 )
-
-
-def manifest_entries(server):
-    with urllib.request.urlopen(f"{server}/-verso-data/blueprint-manifest.json") as response:
-        manifest = json.load(response)
-    return manifest, {entry["key"]: entry for entry in manifest["previews"]}
 
 
 def assert_rendered_previews(page, keys, expected_text):

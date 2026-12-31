@@ -49,27 +49,53 @@ def citationAnchorId (label : String) : String :=
 def bibliographyEntryId (label : String) : String :=
   s!"bp-bib-{citationAnchorId label}"
 
-initialize bibExt : PersistentEnvExtension (Name × Name) (Name × Name) (Lean.NameMap Name) ←
+/-- A direct citation reserves its declaration name without adding a bibliography row.
+Only an explicit attribute can promote that same declaration to a listed work. -/
+private structure Binding where
+  label : Name
+  decl : Name
+  listed : Bool
+
+private structure Registry where
+  byLabel : Lean.NameMap Binding := {}
+  localEntries : Array Binding := #[]
+deriving Inhabited
+
+private def bindLabel (bindings : Lean.NameMap Binding) (entry : Binding) :
+    Except String (Lean.NameMap Binding) := do
+  if let some prev := bindings.find? entry.label then
+    if prev.decl != entry.decl then
+      throw s!"Conflicting bibliography label '{entry.label}' for '{prev.decl}' and '{entry.decl}'. Use distinct labels."
+    if prev.listed || !entry.listed then return bindings
+  return bindings.insert entry.label entry
+
+private initialize bibExt : PersistentEnvExtension Binding Empty Registry ←
   registerPersistentEnvExtension {
     mkInitial := pure {}
-    addImportedFn := fun es => do
-      let out := es.foldl (init := ({} : Lean.NameMap Name)) fun acc entry =>
-        entry.foldl (init := acc) fun acc (label, decl) =>
-          acc.insert label decl
-      pure out
-    addEntryFn := fun st (label, decl) =>
-      st.insert label decl
-    exportEntriesFn := fun st =>
-      st.toArray
+    addImportedFn := fun modules => do
+      let mut byLabel := {}
+      for entries in modules do
+        for entry in entries do
+          byLabel ← IO.ofExcept (bindLabel byLabel entry)
+      pure { byLabel }
+    addEntryFn := fun _ impossible => nomatch impossible
+    exportEntriesFn := fun st => st.localEntries
   }
 
+/-- Reserve the label at elaboration so importing a chapter preserves exactly
+the declaration its inline citation used, even without a bibliography block. -/
+def registerBinding (label decl : Name) (listed : Bool) : CoreM Unit := do
+  let entry : Binding := { label, decl, listed }
+  let st := bibExt.getState (← getEnv)
+  let byLabel ← ofExcept (bindLabel st.byLabel entry)
+  modifyEnv fun env => bibExt.setState env { byLabel, localEntries := st.localEntries.push entry }
+
 def lookupDecl? (env : Environment) (label : String) : Option Name :=
-  let key := parseBibLabel label
-  (bibExt.getState env).find? key
+  ((bibExt.getState env).byLabel.find? (parseBibLabel label)).map (·.decl)
 
 def allBibEntries (env : Environment) : List (String × Name) :=
-  let entries : Array (String × Name) :=
-    (bibExt.getState env).toArray.map fun (label, decl) => (label.toString, decl)
+  let entries := (bibExt.getState env).byLabel.toArray.filterMap fun (label, entry) =>
+    if entry.listed then some (label.toString, entry.decl) else none
   let entries := Array.qsort entries (fun a b => a.1 < b.1)
   Array.toList entries
 

@@ -47,12 +47,7 @@ initialize
     add := fun decl stx kind => do
       checkAttributeTarget "bib" decl stx kind
       let label ← labelFromAttr stx
-      let prev? := (bibExt.getState (← getEnv)).find? label
-      if let some prev := prev? then
-        unless prev == decl do
-          throwError "duplicate '[bib]' label '{label}': already assigned to '{prev}'"
-      modifyEnv fun env =>
-        bibExt.addEntry env (label, decl)
+      registerBinding label decl (listed := true)
     descr := "Registers a Citable declaration with a bibliography label for Informal citation roles"
   }
 
@@ -122,6 +117,7 @@ def resolveCitation (stx : Syntax) (label : String) : DocElabM (String × Name) 
   if let some decl := lookupDecl? env label then
     return (normalizeLabel label, decl)
   if let some decl := fallbackDecl? env label then
+    registerBinding decl decl (listed := false)
     return (normalizeLabel label, decl)
   throwErrorAt stx "Unknown bibliography label '{label}'"
 

@@ -407,8 +407,16 @@ def knuthBib : Book where
 -- {blueprint_bibliography}
 ```
 
-Labels are case-sensitive. `Books.Test` and `books.test` refer to distinct
-works. Hover over a citation or focus it with the keyboard to preview the
+A label must identify one Lean declaration across all imported chapters.
+Repeated imports of that declaration are fine. Labels are case-sensitive,
+so `Books.Test` and `books.test` can refer to distinct works.
+
+If no label is registered, a citation can name a Lean declaration directly.
+This reserves its name for that work without adding a bibliography row.
+To list it, add `@[bib "Books.Test"]` to `Books.Test` itself. Give a different
+work its own label.
+
+Hover over a citation or focus it with the keyboard to preview the
 work. The heading shows the locator for that particular use.
 When the bibliography includes the work, the citation links to its row
 and **Cited from** links back to each occurrence.
