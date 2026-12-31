@@ -11,6 +11,7 @@ public import VersoBlueprint.Cite.Data
 public import VersoBlueprint.DeclSnippet.Data
 public import VersoBlueprint.Informal.Reference
 public import VersoBlueprint.Informal.Uses
+public import VersoBlueprint.Lib.BrowserString
 public import VersoBlueprint.Math.Data
 public import VersoBlueprint.PreviewRender
 public import VersoBlueprint.RenderingResolution
@@ -78,6 +79,20 @@ def sectionLink (data : Json) (content : Array (Verso.Doc.Inline Genre.Manual)) 
   let destination ← data.getObjValAs? Verso.Multi.Link "resolvedDestination"
   return .link content destination.link
 
+/-- The page owns its index targets. Verso's index directives contribute
+no visible content to an excerpt, including their arguments. -/
+private def indexDirectives : Array Name :=
+  #[``Verso.Genre.Manual.index, ``Verso.Genre.Manual.see]
+
+/-- Apply the same rule to excerpts containing a native-only extension.
+The original page still uses the author's Manual implementations. -/
+def withExcerptRendering (impls : ExtensionImpls) : ExtensionImpls :=
+  indexDirectives.foldl (fun out name => out.insertInline name {
+    traverse := fun _ _ _ => pure none
+    toTeX := none
+    toHtml := some fun _ _ _ _ => pure .empty
+  }) impls
+
 /-- The typed body of preview prose. Authored references, citations and resolved Verso
 section references are lowered with the native resolvers, and the other extensions in
 `typedInlineExtensions` are kept. Any other extension, or a reference that does not
@@ -86,6 +101,7 @@ def resolveBlocks (state : TraverseState) (available : PreviewKey → Bool)
     (blocks : Array PreviewSource.ManualBlock) : Except String (Array PreviewSource.ManualBlock) :=
   blocks.mapM <| Verso.Doc.Block.rewriteOtherM (genre1 := Genre.Manual) (genre2 := Genre.Manual)
     (fun visit ext children => do
+      if indexDirectives.contains ext.name then return .concat #[]
       let body ← children.mapM visit
       if ext.name == ``Informal.Inline.informal then
         let data : InlineData ← fromJson? ext.data
@@ -105,12 +121,27 @@ def resolveBlocks (state : TraverseState) (available : PreviewKey → Bool)
 def isTyped (state : TraverseState) (blocks : Array PreviewSource.ManualBlock) : Bool :=
   (resolveBlocks state (fun _ => false) blocks).isOk
 
-/-- Whether typed prose renders nothing. Every other typed block renders an element,
-which preview bodies count as content. -/
-partial def isBlank (blocks : Array PreviewSource.ManualBlock) : Bool :=
-  blocks.all fun
-    | .concat children => isBlank children
-    | _ => false
+/-- Page-only directives do not make an excerpt visible. Treat unknown
+extensions as content, even with no children (e.g. an automatic title). -/
+private def blankInline : Verso.Doc.Inline Genre.Manual → Bool
+  | .text text => BrowserString.isBlank text
+  | .linebreak .. => true
+  | .concat xs | .emph xs | .bold xs => xs.attach.all fun ⟨x, _⟩ => blankInline x
+  | .other ext _ => indexDirectives.contains ext.name
+  | _ => false
+
+private def blankBlock : PreviewSource.ManualBlock → Bool
+  | .para xs => xs.all blankInline
+  | .concat xs | .blockquote xs => xs.attach.all fun ⟨x, _⟩ => blankBlock x
+  | .other ext xs =>
+    ext.name == ``Verso.Genre.Manual.Block.paragraph && ext.data == .null &&
+      xs.attach.all fun ⟨x, _⟩ => blankBlock x
+  | _ => false
+
+/-- Decide before choosing a renderer. Code and external markup are independent
+sources of a preview, even if the authored prose contributes nothing. -/
+def isBlank (blocks : Array PreviewSource.ManualBlock) : Bool :=
+  blocks.all blankBlock
 
 /-- Pack bodies into `previewBodyStore` and return this batch's locators. The batch
 continues `previous` in fresh chunks, so prose never loads highlighted code. -/

@@ -36,12 +36,16 @@ Read {ref "typed-basics"}[the basics].
 Before a Verso block.
 
 :::paragraph
-A paragraph block.
+A paragraph block.{index}[native index key]
 :::
 ::::
 
 :::lemma_ "lem:typed.inline"
-See _an {index}[indexed term]_.
+A marginal note{margin}[Extra context.] stays in native HTML.
+:::
+
+:::lemma_ "lem:typed.index"
+An _indexed term_{index}[hidden index key]{see "hidden index key"}[alias for the key] stays in the excerpt.
 :::
 
 :::lemma_ "lem:typed.target"
@@ -68,6 +72,35 @@ A definition with associated code.
 ```lean "typed_code"
 def typedCode : Nat := 0
 ```
+:::::::
+
+#docs (Genre.Manual) metadataOnlyDoc "Page metadata" :=
+:::::::
+:::lemma_ "index_only"
+{index}[Only metadata]
+:::
+
+:::lemma_ "see_only"
+{see "Only metadata"}[Second metadata]
+:::
+
+::::lemma_ "paragraph_only"
+:::paragraph
+{index}[Nested metadata] {seeAlso "Only metadata"}[Another name]
+:::
+::::
+
+:::definition "indexed_code"
+{index}[Indexed code]
+:::
+
+```lean "indexed_code"
+def indexedCode : Nat := 0
+```
+
+:::lemma_ "refs"
+See {bpref "index_only"}[], {bpref "see_only"}[], {bpref "paragraph_only"}[] and {bpref "indexed_code"}[].
+:::
 :::::::
 
 /-- Generate the preview data of a whole site, with sections and their tags, as
@@ -122,13 +155,20 @@ private def openingTag (attrs : Array (String × String)) : String :=
   let source := statementKey "lem:typed.source"
   let target := statementKey "lem:typed.target"
   let typed := files.manifest.previews.filter (·.typedBody.isSome) |>.map (·.key)
-  unless typed == #[statementKey "lem:typed.section", source, target] do
+  unless typed == #[statementKey "lem:typed.index", statementKey "lem:typed.section", source, target] do
     throw <| IO.userError s!"Only faithfully renderable prose has a typed body: {typed}"
   -- Prose with another extension keeps its rendered fragment, and an empty statement
   -- stays bodyless.
   for label in ["lem:typed.block", "lem:typed.inline"] do
-    unless (← previewBodyHtml? files (statementKey label)).isSome do
-      throw <| IO.userError s!"{label} lost its rendered fragment"
+    let some html ← previewBodyHtml? files (statementKey label)
+      | throw <| IO.userError s!"{label} lost its rendered fragment"
+    if hasSubstr html "--index-" || hasSubstr html "native index key" then
+      throw <| IO.userError "A native excerpt copied the source page's index target"
+  let some indexed ← previewBodyHtml? files (statementKey "lem:typed.index")
+    | throw <| IO.userError "Missing the typed excerpt"
+  unless hasSubstr indexed "indexed term" && !hasSubstr indexed "--index-" &&
+      !hasSubstr indexed "hidden index key" && !hasSubstr indexed "alias for the key" do
+    throw <| IO.userError s!"Unexpected index content in the excerpt: {indexed}"
   if (← previewBodyHtml? files (statementKey "lem:typed.empty")).isSome then
     throw <| IO.userError "A bodyless entry gained a body"
   let #[chunk] := files.bodyChunks | throw <| IO.userError "Expected one body chunk"
@@ -283,4 +323,23 @@ private def checkBodyLocators (files : PreviewManifest.Files) : IO Unit := do
   unless files.bodyChunks.size == 2 do
     throw <| IO.userError "Expected separate prose and inline code chunks"
   checkBodyLocators files
+  IO.println "ok"
+
+/-- info: ok -/
+#guard_msgs in
+#eval withCapturedModel fun model => do
+  let files ← buildSiteFiles model metadataOnlyDoc
+  let resources := PreviewManifest.PreviewArtifactIndex.ofFiles files
+  for label in ["index_only", "see_only", "paragraph_only"] do
+    let key := statementKey label
+    if resources.resolves key || (← previewBodyHtml? files key).isSome then
+      throw <| IO.userError s!"Page metadata advertised a blank preview for {label}"
+  let codeKey := statementKey "indexed_code"
+  let some code := files.manifest.findEntry? codeKey | throw <| IO.userError "Lost code-only preview"
+  unless code.codeOnlyPreview && code.typedBody.isNone && resources.resolves codeKey do
+    throw <| IO.userError "An index directive displaced a code-only preview"
+  let some refs ← previewBodyHtml? files (statementKey "refs") | throw <| IO.userError "Lost references"
+  unless (refs.splitOn "<a ").length == 5 && (refs.splitOn "data-bp-preview-key=").length == 2 &&
+      hasSubstr refs s!"data-bp-preview-key=\"{codeKey}\"" do
+    throw <| IO.userError s!"Keep all four links and only the code preview: {refs}"
   IO.println "ok"
