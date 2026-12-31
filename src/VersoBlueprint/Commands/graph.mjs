@@ -260,12 +260,9 @@ function bindGraphPopover(previewUtils, graphBlock, buttonSelector, panelSelecto
     ? popoverPanel.querySelector(closeSelector)
     : null;
   return previewUtils.bindAnchoredPopover({
-    root: graphBlock,
     trigger: triggerButton,
     panel: popoverPanel,
-    close: popoverClose,
-    offset: 8,
-    responsive: true
+    close: popoverClose
   });
 }
 

@@ -43,26 +43,7 @@ public def VersoBlueprint.PageUi.createPreviewPanel
   let parent? ← Js.cast? (target := Lean.Vir.Browser.Element) parent
   VersoBlueprint.Vir.PageUi.createPreviewPanel id roleClass eyebrowText closeLabel mode placement parent? append
 
-/-- Compute and apply anchored panel placement directly in `DomM`. -/
-@[vir_export]
-public def VersoBlueprint.PageUi.computeAndApplyPlacement
-    (panel anchor : @& Lean.Vir.Browser.Element)
-    (vertical : Bool) (margin offset : Float) (previousSide : String) :
-    Lean.Vir.Browser.DomM String := do
-  let res? ← VersoBlueprint.Vir.PageUi.computeAndApplyPlacementRect
-    panel (VersoBlueprint.Vir.PageUi.toAny anchor)
-    { vertical, margin, offset } none previousSide
-  return (res?.map (·.side)).getD ""
-
-/-- Clear inline placement styles and caps directly in `DomM` (`MonadFinally`). -/
-@[vir_export]
-public def VersoBlueprint.PageUi.clearPlacement
-    (panel : @& Lean.Vir.Browser.Element) :
-    Lean.Vir.Browser.DomM Unit :=
-  VersoBlueprint.Vir.PageUi.clearPlacement panel
-
-/-- Mount the complete Blueprint Page UI controller (delegated inline previews,
-delegated relation panels, template previews, and placement tracker) and return a JS controller handle. -/
+/-- Mount the page's inline, relation and template previews and return the controller. -/
 @[vir_export]
 public def VersoBlueprint.PageUi.mountPage
     (bridge : @& Lean.Vir.Js.Object) :
@@ -72,25 +53,11 @@ public def VersoBlueprint.PageUi.mountPage
     ctrl.hideAllPopups (← Js.cast? (target := Lean.Vir.Browser.Element) rootVal)
   let refreshTemplatesFn ← Lean.Vir.Browser.DomM.domCallback fun rootVal => do
     let _ ← ctrl.refreshTemplates (← Js.cast? (target := Lean.Vir.Browser.Element) rootVal)
-  let placeFn ← VersoBlueprint.Vir.PageUi.domFn3 fun panelVal anchorVal optsVal => do
-    let some panel ← Js.cast? (target := Lean.Vir.Browser.Element) panelVal
-      | return ← VersoBlueprint.Vir.PageUi.jsNull
-    let (opts, boundary?) ← VersoBlueprint.Vir.PageUi.readPlacementOptions optsVal
-    match ← ctrl.tracker.placeAnchoredPanel panel anchorVal opts boundary? with
-    | none => return ← VersoBlueprint.Vir.PageUi.jsNull
-    | some placed =>
-      let resObj ← js%{
-        "left" := ← Lean.Vir.JsValue.ofFloat placed.left,
-        "top" := ← Lean.Vir.JsValue.ofFloat placed.top,
-        "side" := ← Lean.Vir.JsValue.ofString placed.side
-      }
-      return Lean.Vir.Js.erase resObj
   return ← js%{
     -- Graph listeners and renderers retire with the same mount as their Lean surfaces.
     "signal" := scope.signal,
     "hideAll" := hideAllFn,
     "refreshTemplates" := refreshTemplatesFn,
-    "placeAnchoredPanel" := placeFn,
     "createSurface" := ← VersoBlueprint.Vir.PageUi.domFn1 ctrl.createSurface,
     "bindAnchoredPopover" := ← VersoBlueprint.Vir.PageUi.domFn1 ctrl.bindAnchoredPopover,
     "dispose" := ← Lean.Vir.Browser.DomM.domAction scope.dispose

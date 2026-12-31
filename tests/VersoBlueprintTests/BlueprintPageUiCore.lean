@@ -239,15 +239,10 @@ private def hasToken (cls : Option String) (tok : String) : Bool :=
       res.left + w <= anchorRight.left - 12 &&
       res.top >= 12 && res.top + h <= 388
     | none => false
-  let (popTop, popRight) := anchoredPopoverOffsets
-    { left := 100, top := 50, right := 600, bottom := 500 }
-    { left := 420, top := 70, right := 540, bottom := 96 }
-    8
-  let okPopover := approxEq popTop 54 && approxEq popRight 60
   let okContains :=
     (Rect.mk 10 20 110 120).containsPoint 10 120 &&
     !(Rect.mk 10 20 110 120).containsPoint 9.5 50
-  okFlip && okPopover && okContains
+  okFlip && okContains
 
 -- 3. Pure popup state machines (`PopupState`)
 

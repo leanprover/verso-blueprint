@@ -7,7 +7,6 @@ import {
   createPreviewPanelViaVir,
   createPreviewSurfaceViaVir,
   hidePreviewSurfacesViaVir,
-  placeAnchoredPanelViaVir,
   ensurePageUiMounted
 } from "./page-ui-vir.mjs";
 
@@ -29,7 +28,6 @@ export function createPagePreview(options = {}) {
     createPreviewSurface: onPage(createPreviewSurfaceViaVir),
     createPreviewPanel: onPage(createPreviewPanelViaVir),
     bindAnchoredPopover: onPage(bindAnchoredPopoverViaVir),
-    placeAnchoredPanel: onPage(placeAnchoredPanelViaVir),
     hidePreviewSurfaces: onPage(hidePreviewSurfacesViaVir)
   });
   return preview;

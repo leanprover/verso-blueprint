@@ -145,12 +145,6 @@ def finalizePlacement (anchor bounds : Rect) (panelWidth panelHeight : Float)
   , cssTop := jsRound (top - originTop)
   , side := if useAfter then "after" else "before" }
 
-/-- Default positioning math for `bindAnchoredPopover` (returns `(top, right)` px relative to `root`). -/
-def anchoredPopoverOffsets (rootRect triggerRect : Rect) (offset : Float) : Float × Float :=
-  let top := floatMax (0 : Float) (jsRound (triggerRect.bottom - rootRect.top + offset))
-  let right := floatMax (0 : Float) (jsRound (rootRect.right - triggerRect.right))
-  (top, right)
-
 /-- Single-shot pure placement simulation (for tests where capping shrinks the capped axis directly). -/
 def simulatePlacement (viewportWidth viewportHeight : Float)
     (anchor : Rect) (panelWidth panelHeight : Float)

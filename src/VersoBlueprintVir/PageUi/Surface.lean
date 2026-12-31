@@ -197,7 +197,7 @@ def registerSurfaceDismisser (registry : DismissRegistry) (panel : Element)
 
 /-- Close every `.bp_preview_panel` under `root`, running registered owner dismissers (even on hidden
 panels so pending async loads are cancelled). -/
-def hidePreviewSurfaces (tracker : PlacementTracker) (registry : DismissRegistry)
+def hidePreviewSurfaces (registry : DismissRegistry)
     (root? : Option Element := none) : DomM Unit := do
   let dismissEntries ← registry.get
   let hideOne (panel : Element) : DomM Unit := do
@@ -209,7 +209,7 @@ def hidePreviewSurfaces (tracker : PlacementTracker) (registry : DismissRegistry
         break
     if !handled then
       setHidden panel true
-    tracker.untrack panel
+      clearPlacement panel
   let panels ← match root? with
     | some root => do
       let mut arr : Array Element := #[]
@@ -234,7 +234,7 @@ def unmountReactRoot (rootRef : RuntimeRef (Option Lean.Vir.React.Root)) : DomM 
 /-- Managed preview surface wrapping a `.bp_preview_panel` DOM shell. -/
 structure PreviewSurface where
   bridge : HostBridge
-  tracker : PlacementTracker
+  geometry : PanelGeometry
   panel : Element
   eyebrow? : Option Element
   status? : Option Element
@@ -258,6 +258,7 @@ structure PreviewSurface where
 def PreviewSurface.setBehavior (s : PreviewSurface) (next : PanelBehavior) : DomM PanelBehavior := do
   let cur ← s.behaviorRef.get
   let normalized := PanelBehavior.make next.mode next.placement cur.mode cur.placement
+  if cur.isAnchored && !normalized.isAnchored then s.geometry.clear s.panel
   s.behaviorRef.set normalized
   setAttr s.panel "data-bp-preview-mode" normalized.mode
   setAttr s.panel "data-bp-preview-placement" normalized.placement
@@ -309,7 +310,7 @@ def PreviewSurface.hideContent (s : PreviewSurface) : DomM Unit := do
   setText s.title ""
   clearChildren s.body
   s.setSource none
-  s.tracker.untrack s.panel
+  s.geometry.clear s.panel
 
 def PreviewSurface.close (s : PreviewSurface) : DomM Unit := do
   match s.onClose? with
@@ -324,15 +325,8 @@ def PreviewSurface.armDismissal (s : PreviewSurface) : DomM Unit :=
   s.dismissal.openPanel s.close
 
 def PreviewSurface.position (s : PreviewSurface) (anchor? : Option Element) : DomM Unit := do
-  let behavior ← s.behaviorRef.get
-  match anchor? with
-  | some anchor =>
-    if behavior.isAnchored then
-      let _ ← s.tracker.placeAnchoredPanel s.panel (toAny anchor) s.placementOpts s.boundary?
-    else
-      s.tracker.untrack s.panel
-  | none =>
-    s.tracker.untrack s.panel
+  let anchored := (← s.behaviorRef.get).isAnchored && !(← isHidden s.panel)
+  s.geometry.place s.panel (if anchored then anchor? else none) s.placementOpts s.boundary?
 
 /-- Reuse the surface's React root for typed content and unmount it before inserting
 a generated fragment. A transient relation status needs no hydration. -/
@@ -412,13 +406,13 @@ def PreviewSurface.showPreview (s : PreviewSurface) (resolve : PreviewResolver) 
 /-- Wrap the `.bp_preview_panel` shell `panel` in a surface. Closing it runs `onClose?`, or
 hides it and then runs `onHide`; `hidePreviewSurfaces` closes it the same way. -/
 def createPreviewSurface
-    (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
+    (bridge : HostBridge) (registry : DismissRegistry)
     (panel : Element)
     (titleSelector : String := ".bp_preview_panel_title")
     (headerLabelSelector : String := "")
     (bodySelector : String := ".bp_preview_panel_body")
     (defaultBehavior : PanelBehavior := {})
-    (placementOpts : PlacementOptions := { vertical := true, margin := (12 : Float), offset := (10 : Float) })
+    (placementOpts : PlacementOptions := previewPlacement)
     (boundary? : Option Element := none)
     (trigger : DomM (Option Element) := pure none)
     (onClose? : Option (DomM Unit) := none)
@@ -443,7 +437,8 @@ def createPreviewSurface
   let panelId ← getAttrTrimmed panel "id"
   let reactRootPrefix := if panelId.isEmpty then "vbp-panel-" else s!"vbp-{panelId}-"
   let surf : PreviewSurface := {
-    bridge, tracker, panel, eyebrow?, status?, title, headerLabel?, body, closeButton?
+    geometry := ← bridge.scope.panelGeometry
+    bridge, panel, eyebrow?, status?, title, headerLabel?, body, closeButton?
     defaultEyebrow, placementOpts, boundary?, behaviorRef, reactRootRef, reactRootPrefix
     requestRef, onClose?, onHide
     dismissal := ← bridge.scope.panelDismissal panel trigger
@@ -480,18 +475,18 @@ hides on teardown. `options.defaults` gives its `{mode, placement}`, `side`, `ma
 surface)` when given and otherwise renders it as HTML; `showPreview({previewKey, heading,
 headingHref, headingTitle, anchor, onShown})` shows a preview key through `resolvePreview`. -/
 def createExternalSurface
-    (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
+    (bridge : HostBridge) (registry : DismissRegistry)
     (resolvePreview : PreviewResolver) (opts : Js.Any) : DomM Js.Any := do
   let some panel ← jsElementField? opts "panel"
     | return ← jsNull
   let defaultBehavior ← match ← jsFieldOpt opts "defaults" with
     | some d => pure (PanelBehavior.make (← jsStringField d "mode") (← jsStringField d "placement"))
     | none => pure {}
-  let (placementOpts, boundary?) ← readPlacementOptions opts { margin := (12 : Float), offset := (10 : Float) }
+  let (placementOpts, boundary?) ← readPlacementOptions opts
   let renderBody? : Option (Js.Function3 Element Js.Any Js.Any Unit) ← jsFnField? opts "renderBody"
   let onHide? : Option (Js.Function1 Js.Any Unit) ← jsFnField? opts "onHide"
   let jsSurf ← Js.Object.empty
-  let some s ← createPreviewSurface bridge tracker registry panel
+  let some s ← createPreviewSurface bridge registry panel
       (defaultBehavior := defaultBehavior) (placementOpts := placementOpts) (boundary? := boundary?)
       (onHide := if let some fn := onHide? then fn.callVoid (toAny jsSurf) else pure ())
     | return ← jsNull
