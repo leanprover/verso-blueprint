@@ -41,14 +41,14 @@ private def getOrCreateInlinePanel (id roleClass : String) : DomM Element := do
     createPreviewPanel id roleClass "" "Close inline preview" "hover" "anchored" none true
 
 /-- A stable sibling of the scrolling body, reused when the page UI remounts. -/
-private def inlinePreviews (typed : TypedPreviews) (panel : Element) : DomM TypedPreviews := do
+private def inlinePreviews (page : PreviewData) (panel : Element) : DomM TypedPreviews := do
   let layer ← match ← querySel panel ":scope > .bp_preview_panel_portal" with
     | some existing => pure existing
     | none =>
       let layer ← createEl (← Document.current) "div" "bp_preview_panel_portal"
       let _ ← panel.appendChild layer
       pure layer
-  return { typed with castStateRef := ← RuntimeRef.new none, portalTarget? := some layer }
+  page.forPortal (some layer)
 
 private def setInlinePreviewHost (panel trigger : @& Element) : DomM Unit := do
   for (selector, kind) in hostPolicies do
@@ -274,14 +274,11 @@ def mountInlinePreview
     childHide := ← scope.hideTimer
     mainSurfaceRef := ← RuntimeRef.new none
     childSurfaceRef := ← RuntimeRef.new none
-    main := ← inlinePreviews typed mainPanelEl
-    child := ← inlinePreviews typed childPanelEl
+    main := ← inlinePreviews typed.toPreviewData mainPanelEl
+    child := ← inlinePreviews typed.toPreviewData childPanelEl
   }
 
-  scope.addDisposer do
-    ctx.main.castStateRef.set none
-    ctx.child.castStateRef.set none
-    removeAttr mainPanelEl "data-bp-inline-host"
+  scope.addDisposer (removeAttr mainPanelEl "data-bp-inline-host")
   let some mainSurface ← createPreviewSurface bridge registry mainPanelEl
       (defaultBehavior := {})
       (trigger := ctx.activeTriggerRef.get) (onClose? := some ctx.hideMain)

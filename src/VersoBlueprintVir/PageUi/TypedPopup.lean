@@ -105,33 +105,37 @@ run_elab do
   Vir.Interface.JsonSafeDecoder.generateInstance
     `VersoBlueprint.Vir.PageUi.decodeBodyChunk (Lean.mkConst ``ManualBodyChunk)
 
-/-- All surfaces in this mount share decoded chunks. Each portal has its own
-Cast renderers so its popovers stay inside the right panel. -/
-structure TypedPreviews where
+/-- Every surface on the page reads from these two stores. -/
+structure PreviewData where
+  private mk ::
   bridge : HostBridge
-  snippets : ChunkCache ManualDeclChunk
-  bodies : ChunkCache ManualBodyChunk
-  castStateRef : RuntimeRef (Option CastRenderState)
-  portalTarget? : Option Element := none
+  private snippets : ChunkCache ManualDeclChunk
+  private bodies : ChunkCache ManualBodyChunk
+
+/-- A Cast highlighter belongs to one fixed portal. Keep its target and state
+together so a panel cannot accidentally reuse another panel's renderer. -/
+structure TypedPreviews extends PreviewData where
+  private mk ::
+  private renderer : Js.Any → Lean.Vir.React.ReactM CastRenderState
+
+def PreviewData.forPortal (page : PreviewData) (target? : Option Element) : DomM TypedPreviews := do
+  let state ← RuntimeRef.new none
+  page.bridge.scope.addDisposer (state.set none)
+  return { toPreviewData := page, renderer := fun math => CastRenderState.getOrCreate state math target? }
 
 def TypedPreviews.create (bridge : HostBridge) : DomM TypedPreviews := do
-  let page : TypedPreviews := {
+  let page : PreviewData := {
     bridge
-    snippets := ← ChunkCache.create VersoBlueprint.declSnippetStore decodeDeclChunk
-    bodies := ← ChunkCache.create VersoBlueprint.previewBodyStore decodeBodyChunk
-    castStateRef := ← RuntimeRef.new none
+    snippets := ← ChunkCache.create bridge VersoBlueprint.declSnippetStore decodeDeclChunk
+    bodies := ← ChunkCache.create bridge VersoBlueprint.previewBodyStore decodeBodyChunk
   }
-  bridge.scope.addDisposer do
-    page.snippets.clear
-    page.bodies.clear
-    page.castStateRef.set none
-  return page
+  page.forPortal none
 
-private def requestBody (page : TypedPreviews) (loc : ChunkLocator) :
+private def requestBody (page : PreviewData) (loc : ChunkLocator) :
     DomM (Request (Array ManualBlock)) := do
-  return (← page.bodies.load page.bridge loc).filterMap (·.find? loc.recordKey)
+  return (← page.bodies.load loc).filterMap (·.find? loc.recordKey)
 
-private def requestRow (page : TypedPreviews) (item : Panel) :
+private def requestRow (page : PreviewData) (item : Panel) :
     DomM (Request LoadedDeclRow) := do
   match item with
   | .inl (.missing written) => return .done (some (.missing written))
@@ -139,7 +143,7 @@ private def requestRow (page : TypedPreviews) (item : Panel) :
   | .inl (.inlineCode loc) =>
     return (← requestBody page loc).filterMap fun blocks => some (.inlineCode (.inl blocks))
   | .inl (.snippet loc badge origin) =>
-    return (← page.snippets.load page.bridge loc).filterMap fun chunk => do
+    return (← page.snippets.load loc).filterMap fun chunk => do
       let snippet ← chunk.record? loc.recordKey
       return .snippet (chunk.exports, snippet) badge origin
   | .inr key =>
@@ -222,7 +226,8 @@ def TypedPreviews.resolve
     (panelKey : String := "main")
     (showBodyless : Bool := true)
     (onCommitted : DomM Unit := pure ()) : DomM Unit := do
-  let { bridge, castStateRef, portalTarget?, .. } := previews
+  let page := previews.toPreviewData
+  let bridge := page.bridge
   let showHtml (html title : String) : DomM Unit := do
     if ← isCurrent then
       display (.inr (if html.isEmpty then unavailablePreviewHtml lookupKey else html)) title
@@ -244,20 +249,19 @@ def TypedPreviews.resolve
         if !(← isCurrent) then return ()
         let mathFn ← resolveMathComponent bridge
         let node := do
-          let cast ← CastRenderState.getOrCreate castStateRef mathFn portalTarget?
-          view cast
+          view (← previews.renderer mathFn)
         display (.inl (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge isCurrent node onCommitted))) title
       let group ← jsBoolField entry "codeOnlyPreview"
       let some items ← (if group then groupPanels? bridge entry else readRows entry)
         | return ← showHtml "" title
       if !items.isEmpty then
         return ← whenReactHostReady bridge isCurrent (onFail := showHtml "" title) do
-          withRequests bridge isCurrent (← items.mapM (requestRow previews)) fun
+          withRequests bridge isCurrent (← items.mapM (requestRow page)) fun
             | some rows => render fun cast => renderDeclList cast rows panelKey
             | none => showHtml "" title
       if let some loc ← decodeTypedBody? entry then
         return ← whenReactHostReady bridge isCurrent (onFail := showHtml "" title) do
-          withRequests bridge isCurrent #[← requestBody previews loc] fun
+          withRequests bridge isCurrent #[← requestBody page loc] fun
             | some #[blocks] => render fun cast => cast.renderBlocks blocks
             | _ => showHtml "" title
       discard <| bridge.scope.onSettled (← bridge.loadFragment.call key)

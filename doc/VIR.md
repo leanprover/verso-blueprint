@@ -133,6 +133,8 @@ when rendered with the page state.
 
 A page mount owns two Lean caches, one for declarations and one for typed
 bodies. The inline, child, relation, template and graph surfaces share them.
+The main and child inline panels each bind a Cast renderer to a separate
+portal so opening the same declaration twice keeps each hover in its panel.
 A pending request serves all readers of that chunk. Each cache keeps eight
 decoded chunks in order of recent use. Failed reads can be retried on the
 next demand. Disposing the mount aborts its requests and releases both caches.
