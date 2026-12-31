@@ -136,6 +136,18 @@ def PanelGeometry.clear (geometry : PanelGeometry) (panel : Element) : DomM Unit
   try geometry.cancel
   finally clearPlacement panel
 
+-- VIR follows the trigger, panel and window. A graph can resize its
+-- boundary independently, without changing any of those three.
+private def observeBoundary (boundary : Element) (update : DomM Unit) (signal : AbortSignal) :
+    DomM Unit := do
+  if ← signal.aborted then return ()
+  let observer ← DomM.observeResize boundary fun _ _ => update
+  try
+    signal.toEventTarget.addEventListener "abort" fun _ => observer.disconnect
+  catch e =>
+    observer.disconnect
+    throw e
+
 def PanelGeometry.place (geometry : PanelGeometry) (panel : Element) (anchor? : Option Element)
     (opts : PlacementOptions) (boundary? : Option Element) : DomM Unit := do
   -- A retained controller must not clear the placement of a later mount.
@@ -152,6 +164,7 @@ def PanelGeometry.place (geometry : PanelGeometry) (panel : Element) (anchor? : 
   try
     update
     UI.observeGeometry anchor panel update signal
+    if let some boundary := boundary? then observeBoundary boundary update signal
   catch e =>
     geometry.clear panel
     throw e

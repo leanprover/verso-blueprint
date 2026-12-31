@@ -225,7 +225,8 @@ dismissal still reaches pending surfaces through `hidePreviewSurfaces`.
 
 An anchored preview follows a DOM element. The surface positions the panel
 on opening and uses VIR's `UI.observeGeometry` to follow both the trigger and
-the panel through resizing and scrolling. Switching triggers, docking the
+the panel through resizing and scrolling. A bounded preview also observes
+its container, which can resize independently. Switching triggers, docking the
 preview, closing it or disposing the page stops the previous observation.
 The placement calculation in `VersoBlueprintRuntime.PopupPlacement` keeps
 the current side when it still fits.

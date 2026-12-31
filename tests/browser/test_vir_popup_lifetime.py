@@ -579,6 +579,33 @@ def test_open_preview_follows_only_its_current_anchor(page, external_surface):
     expect(external_surface).to_be_visible()
 
 
+def test_open_preview_follows_boundary_resize_alone(page, server):
+    page.goto(server)
+    page.evaluate("""async () => {
+        const {blueprintPageRuntime: api} = await import('/-verso-data/blueprint-page-runtime.mjs');
+        await api.mountPageUi();
+        const fixed = (tag, style) => {
+            const node = document.body.appendChild(document.createElement(tag));
+            node.style.cssText = "position:fixed;" + style;
+            return node;
+        };
+        const boundary = fixed("div", "top:30px;left:40px;width:780px;height:420px");
+        const anchor = fixed("button", "top:110px;left:290px;width:30px;height:30px");
+        const panel = api.createPreviewPanel({parent: document.body});
+        const popup = api.createPreviewSurface({panel, side: "beside", boundary, margin: 10, offset: 10});
+        panel.style.cssText = "position:fixed;width:210px;height:80px";
+        popup.show("Heading", "Content", anchor);
+        window.bounds = () => [panel, anchor, boundary].map(el => el.getBoundingClientRect());
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        if (bounds()[0].left <= bounds()[1].right) throw Error("Expected placement on right");
+        boundary.style.width = "360px";
+    }""")
+    page.wait_for_function("""() => {
+        const [panel, anchor, boundary] = bounds();
+        return panel.right <= anchor.left && panel.left >= boundary.left && panel.right <= boundary.right;
+    }""")
+
+
 def test_old_position_handle_cannot_move_a_remounted_panel(page, external_surface):
     coords = page.evaluate("""async () => {
         const {blueprintPageRuntime: api} = await import('/-verso-data/blueprint-page-runtime.mjs');
