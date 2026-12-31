@@ -58,11 +58,11 @@ run_cmd liftTermElabM do
   let compact := snapshot.completionIndex
   ensure (labels.all (compact.byNode.contains ·) && summary.completion == some compact.progress)
     "Site progress must cover all admitted nodes"
-  let preparedNodes := TraversalIndex.Nodes.capture state (some snapshot) (fun label => assessments.get? label)
+  let preparedNodes := Informal.RenderNode.capture state (some snapshot) (fun label => assessments.get? label)
   let preparedGraph := Graph.buildModel snapshot labels (assessmentFor := assessmentFor)
   let preparedSummary ← liftM (m := CoreM) (Commands.buildSummary snapshot (assessmentFor := assessmentFor))
   ensure (assessments.toArray.size == labels.size &&
-      toJson preparedNodes == toJson (TraversalIndex.Nodes.capture state (some snapshot)) &&
+      toJson preparedNodes == toJson (Informal.RenderNode.capture state (some snapshot)) &&
       toJson preparedGraph == toJson (Graph.buildModel snapshot labels) &&
       toJson preparedSummary == toJson summary)
     "Precomputed assessments must produce the same render nodes, graph, and summary as standalone capture"

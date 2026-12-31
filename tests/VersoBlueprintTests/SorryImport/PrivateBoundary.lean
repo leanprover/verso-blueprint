@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoBlueprint
+import VersoBlueprint.DeclSnippet.Render
 import VersoBlueprintTests.SorryImport.PrivateProvider
 
 open Lean Informal.Data

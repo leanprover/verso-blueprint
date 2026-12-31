@@ -6,7 +6,6 @@ Author: Emilio J. Gallego Arias
 module
 
 public import Lean.Elab.Term
-public import Lean.OriginalConstKind
 public import VersoBlueprint.DeclarationRoles
 public import VersoBlueprint.Validation
 public import VersoBlueprint.ProvedStatus

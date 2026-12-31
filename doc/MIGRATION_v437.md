@@ -148,6 +148,17 @@ and top-level `*Main.lean` generator discovery have been replaced by
      calls with `Informal.buildSite` (imported from `VersoBlueprint.Site`) and
      pass `capture : Informal.BlueprintCapture` as the required first argument
      (replacing the former `(model := ...)` keyword argument).
+   - `import VersoBlueprint` now re-exports authoring (`VersoBlueprint.Authoring`)
+     and the Infoview widget (`VersoBlueprint.Widget`) only; it no longer
+     exports `VersoBlueprint.Site`, `VersoBlueprint.SiteBuild`,
+     `VersoBlueprint.PreviewManifest`, `VersoBlueprint.GraphApi`,
+     `VersoBlueprint.Rosetta`, `VersoBlueprint.Resolve`, or
+     `VersoBlueprint.TraversalIndex`. Import `VersoBlueprint.Authoring` in
+     widget-free chapters or tooling, `VersoBlueprint.Site` in custom
+     `<Lib>/Site.lean` modules, `VersoBlueprint.SiteBuild` for `#blueprint_build`,
+     `VersoBlueprint.PreviewManifest.Index` (or `Data`) for lightweight manifest
+     readers, and `VersoBlueprint.Graft.Render` for custom graft rendering
+     helpers.
    - If Lake lists individual module roots, include `<Lib>.Site` in its owning
      library. It can be a different library from the one that owns the document.
      Ensure exactly one library owns the hook. Put shared Blueprint options

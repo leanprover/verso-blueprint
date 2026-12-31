@@ -31,7 +31,7 @@ pages remains a reference and contributes no missing label. This example
 also works on sites without a graph block.
 
 ```lean
-import VersoBlueprint.PreviewManifest
+import VersoBlueprint.PreviewManifest.Index
 
 open Lean Informal
 
@@ -255,7 +255,7 @@ interfaces. A consumer such as an audit view can provide its own wrapper
 classes and diagnostics while reusing the same manifest/cache content:
 
 ```lean
-import VersoBlueprint.Graft
+import VersoBlueprint.Graft.Render
 
 def renderAuditNode
     (dataDir : System.FilePath)

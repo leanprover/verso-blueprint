@@ -270,7 +270,7 @@ private def readFiles (root : System.FilePath) : IO EmittedFiles := do
         throw <| IO.userError "Export rebuilt or changed the prepared resources"
       let page ← IO.FS.readFile (path / "index.html")
       let missingKey := PreviewCache.key `resource_missing .statement
-      let markupKey := PreviewSource.externalMarkupKey `resource_markup
+      let markupKey := PreviewKey.externalMarkup `resource_markup
       let availableKey := PreviewCache.key `resource_statement .statement
       unless (emitted.manifest.findNodeRow? "resource_missing").any (fun row =>
           row.primaryKey.isNone && row.bodyless.any (·.label == `resource_missing)) &&
@@ -366,7 +366,7 @@ private def readFiles (root : System.FilePath) : IO EmittedFiles := do
       | throw <| IO.userError "Finalization removed the statement node"
     unless markup.previewKey.isNone && statement.previewKey.isSome do
       throw <| IO.userError "Graph preview availability disagrees with rendered resources"
-    let markupKey := PreviewSource.externalMarkupKey `resource_markup
+    let markupKey := PreviewKey.externalMarkup `resource_markup
     unless (files.manifest.findEntry? markupKey).isSome &&
         (files.htmlCache.findHtml? markupKey).isNone do
       throw <| IO.userError "Semantic-only markup did not retain its manifest-only entry"
@@ -583,9 +583,9 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
   let brokenCodeKey := PreviewCache.statementKey brokenCodeLabel
   let missingCodeMemberKey := "lean-decl:CodeOnly.MissingBody"
   let extOnlyLabel := `external_markup_default_node
-  let extOnlyKey := PreviewSource.externalMarkupKey extOnlyLabel
+  let extOnlyKey := PreviewKey.externalMarkup extOnlyLabel
   let extSupersededLabel := `external_markup_superseded_node
-  let extSupersededKey := PreviewSource.externalMarkupKey extSupersededLabel
+  let extSupersededKey := PreviewKey.externalMarkup extSupersededLabel
   let extWinnerKey := PreviewCache.proofKey extSupersededLabel
   let mkEntry (label : Name) (key : String) (targetKind : PreviewManifest.EntryKind := .block)
       (facet : PreviewCache.Facet := .statement) (defaultPreview : Bool := true)

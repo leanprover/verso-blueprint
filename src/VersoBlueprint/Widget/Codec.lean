@@ -8,7 +8,7 @@ module
 
 public import Lean
 public import VersoBlueprint.Lib.VersoCast
-public import VersoBlueprint.Lib.PreviewSource
+public import VersoBlueprint.Lib.PreviewSource.Env
 public import VersoBlueprintRuntime.Widget
 public import VersoBlueprintRuntime.Statement
 meta import Vir.Compiler.Interface.JsonSafeWriter

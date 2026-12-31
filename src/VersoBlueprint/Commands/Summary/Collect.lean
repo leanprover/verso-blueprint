@@ -27,11 +27,6 @@ open Lean
 open Informal Data Environment
 open Realizations
 
-register_option verso.blueprint.summary.debugDiagnostics : Bool := {
-  defValue := false
-  descr := "Show maintainer diagnostics such as external declaration render failures in blueprint summaries"
-}
-
 structure EntryStatusFlags where
   completed : Bool := false
   completedDepsNo : Bool := false

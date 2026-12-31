@@ -8,9 +8,6 @@ module
 
 public import VersoManual
 public import VersoBlueprint.Informal.GroupData
-public import VersoBlueprint.Lib.ExtensionDecode
-public import VersoBlueprint.Resolve
-public import VersoBlueprint.TraversalIndex
 
 public meta import VersoManual
 public meta import VersoBlueprint.Informal.DirectiveText
@@ -29,25 +26,8 @@ open Lean Elab
 
 namespace Informal
 
-open Verso Doc Elab Genre Manual in
-block_extension Block.groupMetadata (groupData : GroupBlockData) where
+def Block.groupMetadata (groupData : GroupBlockData) : Manual.Block where
   data := toJson groupData
-  traverse _id data _contents := do
-    let some groupData ← ExtensionDecode.decode? (α := GroupBlockData) data
-        (fun _ => "Malformed data in Block.groupMetadata.traverse")
-      | return none
-    modify fun st =>
-      Informal.TraversalIndex.Groups.saveData st groupData.label (toJson groupData)
-    return none
-  toTeX := some <| fun _ _ _ _ _ => pure .empty
-  toHtml :=
-    open Verso.Doc.Html in
-    open Verso.Output.Html in
-    some <| fun _ _ _ data _ => do
-      let some _ ← ExtensionDecode.decode? (α := GroupBlockData) data
-          (fun _ => "Malformed data in Block.groupMetadata.toHtml")
-        | pure .empty
-      pure .empty
 
 end Informal
 

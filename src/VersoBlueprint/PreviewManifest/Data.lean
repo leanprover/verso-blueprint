@@ -53,9 +53,6 @@ requiring them to parse Lean pretty-name syntax.
 -/
 def labelString : Name → String := Data.Label.publicString
 
-def externalMarkupEntryKey (label : Name) : String :=
-  Informal.PreviewKey.externalMarkup label
-
 /-- One resolved relation for a slide or query. Never stored in the manifest. -/
 structure RelatedEntry where
   /-- Informal label for the related node. -/
@@ -294,7 +291,7 @@ structure Contents where
   -/
   vbpInternalSchemaVersion : Nat := manifestInternalSchemaVersion
   /--
-  Semantic manifest entries keyed by `PreviewCache`, `externalMarkupEntryKey`,
+  Semantic manifest entries keyed by `PreviewCache`, `PreviewKey.externalMarkup`,
   Lean preview key, or citation key.
   -/
   previews : Array Entry := #[]

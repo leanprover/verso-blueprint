@@ -104,7 +104,7 @@ private def sampleManifest : ManifestFile := withNodeRows {
 private def sampleExternalManifest : ManifestFile := withNodeRows {
   frontier := fixtureSnapshot { uses := sampleManifest.frontier.uses.push (statementEdge `external_bodyless `addition_spec) }
   previews := sampleManifest.previews.push {
-    key := Informal.PreviewManifest.externalMarkupEntryKey (label "external_bodyless")
+    key := Informal.PreviewKey.externalMarkup (label "external_bodyless")
     targetKind := .externalMarkup
     label := label "external_bodyless"
     facet := .statement
@@ -517,7 +517,7 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
           (sampleManifest.findPrimaryBlockEntry? "addition_assoc").map (·.key) ==
             some "informal:addition_assoc:statement" &&
           externalEntry.key ==
-            Informal.PreviewManifest.externalMarkupEntryKey (label "external_bodyless") &&
+            Informal.PreviewKey.externalMarkup (label "external_bodyless") &&
           externalEntry.isQueryableStatement && blockEntry.isQueryableStatement &&
           sampleMetadataManifest.index.ownerValues == #["Alpha", "Zed"] &&
           sampleMetadataManifest.index.tagValues == #["alpha", "beta", "zeta"] &&
@@ -5287,5 +5287,92 @@ open Verso Genre Manual Informal VersoBlueprintTests.Blueprint.Support in
     throw <| IO.userError "Literal [anonymous] simple-name lookup failed"
 
 end LabelAddressContract
+
+section LakeLayoutDiscoveryContract
+
+open System VersoBlueprint.LakeWorkspace
+
+#eval show IO Unit from do
+  let sysroot : FilePath := "/opt/lean-4.37.1"
+  let separateHome : FilePath := "/opt/lake-custom"
+  -- 1. `LAKE_HOME` precedence and co-located fallback.
+  unless resolveLakeInstallChoice? sysroot (some sysroot.toString) false false ==
+      some (.colocated sysroot) do
+    throw <| IO.userError "LAKE_HOME == sysroot must resolve as colocated"
+  unless resolveLakeInstallChoice? sysroot (some separateHome.toString) true true ==
+      some (.separate separateHome) do
+    throw <| IO.userError "Explicit separate LAKE_HOME must win over colocated binaries"
+  unless resolveLakeInstallChoice? sysroot none true false == some (.colocated sysroot) &&
+      resolveLakeInstallChoice? sysroot none false true == some (.colocated sysroot) &&
+      (resolveLakeInstallChoice? sysroot none false false).isNone do
+    throw <| IO.userError "Colocated Lake fallback did not match expected presence checks"
+  -- 2. Platform shared-library paths (including Lake 4.37.1 Windows `Lake.dll`).
+  unless lakeSharedLibPath (.colocated sysroot) (isWindows := true) (isOSX := false) ==
+      sysroot / "bin" / "libLake_shared.dll" do
+    throw <| IO.userError "Windows colocated Lake shared lib path mismatch"
+  unless lakeSharedLibPath (.separate separateHome) (isWindows := true) (isOSX := false) ==
+      separateHome / ".lake" / "build" / "lib" / "lean" / "Lake.dll" do
+    throw <| IO.userError "Windows separate LAKE_HOME must use Lake.dll, not libLake.dll"
+  unless lakeSharedLibPath (.colocated sysroot) (isWindows := false) (isOSX := true) ==
+      sysroot / "lib" / "lean" / "libLake_shared.dylib" &&
+      lakeSharedLibPath (.separate separateHome) (isWindows := false) (isOSX := true) ==
+      separateHome / ".lake" / "build" / "lib" / "lean" / "libLake.dylib" do
+    throw <| IO.userError "macOS Lake shared lib path mismatch"
+  unless lakeSharedLibPath (.colocated sysroot) (isWindows := false) (isOSX := false) ==
+      sysroot / "lib" / "lean" / "libLake_shared.so" &&
+      lakeSharedLibPath (.separate separateHome) (isWindows := false) (isOSX := false) ==
+      separateHome / ".lake" / "build" / "lib" / "lean" / "libLake.so" do
+    throw <| IO.userError "Linux Lake shared lib path mismatch"
+  -- 3. `LEAN_SYSROOT` / `LEAN` / fallback precedence.
+  let envWin ← findLeanSysrootWith? (some "/env/sysroot") (some "")
+    (fun _ => pure (some "/probe/ignored")) (pure (some "/fallback/ignored"))
+  unless envWin == some (FilePath.mk "/env/sysroot") do
+    throw <| IO.userError "LEAN_SYSROOT must take precedence over LEAN and fallback"
+  let disabled ← findLeanSysrootWith? none (some "   ")
+    (fun _ => pure (some "/probe/ignored")) (pure (some "/fallback/ignored"))
+  unless disabled.isNone do
+    throw <| IO.userError "Empty/whitespace LEAN must disable Lean lookup"
+  let probedRef ← IO.mkRef ""
+  let customLean ← findLeanSysrootWith? none (some "/custom/bin/lean")
+    (fun cmd => do probedRef.set cmd; pure (some "/custom/sysroot"))
+    (pure (some "/fallback/ignored"))
+  unless customLean == some (FilePath.mk "/custom/sysroot") && (← probedRef.get) == "/custom/bin/lean" do
+    throw <| IO.userError "Explicit LEAN binary was not forwarded to sysroot probe"
+  let fallback ← findLeanSysrootWith? none none
+    (fun _ => throw <| IO.userError "probe failed")
+    (pure (some "/app/parent"))
+  unless fallback == some (FilePath.mk "/app/parent") do
+    throw <| IO.userError "Failed sysroot probe did not fall back to appDir parent"
+  -- 4. End-to-end `ReadConfig.lean` custom layout discovery and ambiguous-owner provenance failure.
+  IO.FS.withTempDir fun dir => do
+    let wsA := dir / "ws-a"
+    let customLibA := wsA / "custom-build" / "custom-lib"
+    let oleanA := customLibA / "Pkg" / "Mod.olean"
+    IO.FS.createDirAll (customLibA / "Pkg")
+    IO.FS.writeFile (wsA / "lakefile.toml")
+      "name = \"ws_a\"\nbuildDir = \"custom-build\"\nleanLibDir = \"custom-lib\"\n"
+    IO.FS.writeFile oleanA ""
+    let canonWsA ← IO.FS.realPath wsA
+    let ownerA? ← resolveOwnerFromOLean? [wsA] oleanA `Pkg.Mod (includeRawDir := false)
+    unless ownerA? == some (some canonWsA) do
+      throw <| IO.userError s!"Custom lakefile.toml layout should resolve to {canonWsA}, got {repr ownerA?}"
+    -- Ambiguous custom library dir shared by two workspaces must fail provenance closed (`some none`).
+    let sharedA := dir / "shared-a"
+    let sharedB := dir / "shared-b"
+    let sharedLib := dir / "shared-build" / "lean"
+    let sharedOlean := sharedLib / "Pkg" / "Mod.olean"
+    IO.FS.createDirAll sharedA
+    IO.FS.createDirAll sharedB
+    IO.FS.createDirAll (sharedLib / "Pkg")
+    IO.FS.writeFile (sharedA / "lakefile.toml")
+      "name = \"shared_a\"\nbuildDir = \"../shared-build\"\nleanLibDir = \"lean\"\n"
+    IO.FS.writeFile (sharedB / "lakefile.toml")
+      "name = \"shared_b\"\nbuildDir = \"../shared-build\"\nleanLibDir = \"lean\"\n"
+    IO.FS.writeFile sharedOlean ""
+    let ambig? ← resolveOwnerFromOLean? [sharedA, sharedB] sharedOlean `Pkg.Mod (includeRawDir := false)
+    unless ambig? == some none do
+      throw <| IO.userError s!"Ambiguous custom lib dir must fail provenance closed as `some none`, got {repr ambig?}"
+
+end LakeLayoutDiscoveryContract
 
 end Verso.VersoBlueprintTests.Vbp

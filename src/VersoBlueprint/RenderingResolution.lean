@@ -138,7 +138,7 @@ def Reference.previewKey (reference : Reference) : Option PreviewKey :=
 
 /-- Deliberate unresolved presentation for an optional relation target. -/
 def Reference.labelOnly (label : Data.Label) : Reference := {
-  title := label.toString (escape := false), href := none
+  title := Data.Label.displayTitle label, href := none
 }
 
 private def referenceWithTitle (state : TraverseState) (label : Data.Label)

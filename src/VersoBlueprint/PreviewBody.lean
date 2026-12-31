@@ -7,12 +7,13 @@ Author: Emilio J. Gallego Arias
 module
 
 public import Vir.Compiler.Interface.JsonSafeReader
-public import VersoBlueprint.Cite.Data
+public import VersoBlueprint.Cite.Render
 public import VersoBlueprint.DeclSnippet.Data
 public import VersoBlueprint.Informal.Reference
-public import VersoBlueprint.Informal.Uses
+public import VersoBlueprint.Informal.Uses.Render
 public import VersoBlueprint.Lib.BrowserString
 public import VersoBlueprint.Math.Data
+public import VersoBlueprint.Math.Render
 public import VersoBlueprint.PreviewRender
 public import VersoBlueprint.RenderingResolution
 public import VersoBlueprintRuntime.PreviewBody

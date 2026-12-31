@@ -11,8 +11,6 @@ public import VersoRosetta
 public meta import VersoRosetta
 public meta import VersoBlueprint.Data
 public import VersoBlueprint.Data
-public import VersoBlueprint.Resolve
-public import VersoBlueprint.Rust
 public import Vir.Package.Name
 
 public section
@@ -20,9 +18,8 @@ public section
 namespace Informal.ForeignCode
 
 open Lean
-open Verso.Output.Html
 
-def informalForeignCodeDomain : Name := Resolve.informalForeignCodeDomainName
+def informalForeignCodeDomain : Name := Name.mkSimple "Informal.Block.informalForeignCode"
 
 /-- Serialized payload for a Blueprint foreign-language code panel. -/
 structure InlineCodeData where
@@ -76,32 +73,5 @@ def defaultDisplayLanguage (raw : String) : String :=
 /-- Unique lossless traversal-index key for a foreign code block on a Blueprint node. -/
 def indexKey (label origin language role : Name) : String :=
   (toJson (Vir.nameKey label, Vir.nameKey origin, Vir.nameKey language, Vir.nameKey role)).compress
-
-def css : String :=
-  Informal.Rust.css ++ r##"
-
-.bp_foreign_code {
-  color: var(--bp-color-text-strong);
-  background: var(--bp-color-surface-muted);
-}
-
-.bp_code_panel .lsp-panel {
-  margin-block: 0;
-}
-
-.bp_code_panel .lsp-panel pre {
-  margin: 0;
-  background: var(--bp-color-surface-muted);
-}
-"##
-
-/-- Fallback syntax presentation when no Rosetta analysis bundle is replayed. -/
-def renderFallbackHtml (data : InlineCodeData) : Verso.Output.Html :=
-  if data.language == `rust then
-    Informal.Rust.highlightHtml data.raw
-  else
-    Lean.Html.element "pre"
-      #[("class", s!"bp_external_decl_stmt hl {data.language} block bp_foreign_code")]
-      (Lean.Html.element "code" #[] (Lean.Html.text data.raw))
 
 end Informal.ForeignCode

@@ -17,6 +17,22 @@
 
 For Blueprint authoring, start with the [Blueprint Manual](MANUAL.md).
 
+## Choosing a Lean Import
+
+- **Blueprint chapters (default):** `import VersoBlueprint` (re-exports
+  authoring directives/attributes plus the Infoview widget without site
+  rendering or page assets).
+- **Headless authoring / tooling without Infoview widgets:**
+  `import VersoBlueprint.Authoring`.
+- **Lightweight read-only manifest / HTML-cache readers:**
+  `import VersoBlueprint.PreviewManifest.Index` (or
+  `VersoBlueprint.PreviewManifest.Data` for wire types only).
+- **Custom `<Lib>/Site.lean` generators calling `Informal.buildSite`:**
+  `import VersoBlueprint.Site` (registers all Blueprint Manual extension
+  descriptors for `extension_impls%`).
+- **Build wrapper callers invoking `#blueprint_build`:**
+  `import VersoBlueprint.SiteBuild`.
+
 ## API Scope and Compatibility
 
 No compatibility is promised across revisions or releases, including for

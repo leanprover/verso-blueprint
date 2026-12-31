@@ -237,7 +237,7 @@ pub fn unrendered_attachment() {}
     ("hover:placeholder", none, true),
     ("hover:proof", some (PreviewCache.proofKey (Name.mkSimple "hover:proof")), true),
     ("hover:markup", some (PreviewCache.statementKey (Name.mkSimple "hover:markup")), true),
-    ("hover:source-only", some (PreviewSource.externalMarkupKey (Name.mkSimple "hover:source-only")), false)
+    ("hover:source-only", some (PreviewKey.externalMarkup (Name.mkSimple "hover:source-only")), false)
   ]
   unless references.size == cases.size do
     throw <| IO.userError "Reference fixture paragraphs changed"
@@ -540,7 +540,7 @@ The target is elaborated after the reference.
   let .ok proof := RenderingResolution.reference markupState qualified (some .proof)
     | throw <| IO.userError "Could not resolve source-backed node's missing proof"
   let optional := RenderingResolution.referenceOrLabel markupState qualified
-  unless statement.previewKey == PreviewKey.ofString? (PreviewSource.externalMarkupKey qualified) &&
+  unless statement.previewKey == PreviewKey.ofString? (PreviewKey.externalMarkup qualified) &&
       optional.previewKey == statement.previewKey && proof.previewKey.isNone && proof.href.isNone do
     throw <| IO.userError "External markup was lost from a relation or borrowed as a proof preview"
   let _ ← traverseManualDocBlocksAndState manualImpls referenceOnlyDoc logError (model := model)

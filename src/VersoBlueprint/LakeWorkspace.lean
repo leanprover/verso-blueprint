@@ -17,6 +17,17 @@ namespace VersoBlueprint.LakeWorkspace
 open System
 open Informal.RosettaReplay
 
+/-- Resolve Lake relative to the Lean installation selected for the project,
+sharing `LAKE_HOME` and co-located install precedence with `LakeLayout`. -/
+def findLakeInstallForLean
+    (leanInstall : Lake.LeanInstall) : BaseIO (Option Lake.LakeInstall) := do
+  let hasColocatedLake ← (leanInstall.binDir / Lake.lakeExe).pathExists
+  match resolveLakeInstallChoice? leanInstall.sysroot (← IO.getEnv "LAKE_HOME")
+      hasColocatedLake false with
+  | some (.colocated _) => return some <| Lake.LakeInstall.ofLean leanInstall
+  | some (.separate home) => return some { home }
+  | none => Lake.findLakeInstall?
+
 def isDirectoryPath (path : FilePath) : IO Bool := do
   try
     return (← path.metadata).type == .dir

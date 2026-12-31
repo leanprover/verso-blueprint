@@ -1,4 +1,4 @@
-import VersoBlueprint.PreviewManifest
+import VersoBlueprint.Site
 import VersoBlueprintTests.FrontierFixture
 
 namespace Verso.VersoBlueprintTests.BlueprintPreviewSchema

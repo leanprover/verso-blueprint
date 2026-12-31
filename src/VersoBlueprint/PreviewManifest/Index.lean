@@ -238,7 +238,7 @@ private def Index.panelIndex (index : Index) : PanelIndex := Id.run do
     for (label, dependencies) in sorted do
       let target := match targets.get? label with
         | some target => target
-        | none => { label, title := label.toString (escape := false) }
+        | none => { label, title := Data.Label.displayTitle label }
       entries := entries.push { target with dependencies }
       usedBy := usedBy.alter label fun prior => some ((prior.getD #[]).push { caller with dependencies })
     uses := uses.insert source entries
@@ -421,7 +421,7 @@ def PreviewArtifactIndex.facetKey? (index : PreviewArtifactIndex)
   let key := PreviewCache.key label facet
   if index.resolves key then PreviewKey.ofString? key else
   if facet == .statement then
-    let markupKey := externalMarkupEntryKey label
+    let markupKey := PreviewKey.externalMarkup label
     if index.resolves markupKey then PreviewKey.ofString? markupKey else none
   else none
 

@@ -6,7 +6,7 @@ Author: Emilio J. Gallego Arias
 
 module
 
-public import Lake.Config.InstallPath
+public import Lean
 public import VersoBlueprint.Source.Path
 
 public section
@@ -17,23 +17,107 @@ namespace VersoBlueprint.LakeWorkspace
 
 open Lean System Informal SourcePath
 
-/-- Resolve Lake relative to the Lean installation selected for the project. -/
-def findLakeInstallForLean
-    (leanInstall : Lake.LeanInstall) : BaseIO (Option Lake.LakeInstall) := do
-  if let some home ← IO.getEnv "LAKE_HOME" then
-    let home := System.FilePath.mk home
-    if home == leanInstall.sysroot then
-      return some <| Lake.LakeInstall.ofLean leanInstall
-    else
-      return some { home }
-  let colocatedLake := leanInstall.binDir / Lake.lakeExe
-  if ← colocatedLake.pathExists then
-    return some <| Lake.LakeInstall.ofLean leanInstall
-  Lake.findLakeInstall?
+private def sharedLibExtFor (isWindows isOSX : Bool) : String :=
+  if isWindows then "dll"
+  else if isOSX then "dylib"
+  else "so"
+
+private def leanExe (sysroot : FilePath) : FilePath :=
+  sysroot / "bin" / "lean" |>.addExtension FilePath.exeExtension
+
+/-- Shared selection between a Lake install co-located with `sysroot` and a
+standalone `LAKE_HOME` checkout. Reused by both `LakeLayout` (which avoids
+linking `libLake_shared`) and `LakeWorkspace.findLakeInstallForLean`. -/
+inductive LakeInstallChoice where
+  | colocated (sysroot : FilePath)
+  | separate (home : FilePath)
+  deriving BEq, Repr
+
+/-- Pure env-precedence rule for resolving a Lake installation relative to a
+Lean `sysroot`: explicit `LAKE_HOME` wins (co-located when equal to `sysroot`,
+otherwise separate), followed by a co-located `lake` executable or shared
+library. -/
+def resolveLakeInstallChoice? (sysroot : FilePath) (lakeHome? : Option String)
+    (hasColocatedLake hasColocatedSharedLib : Bool) : Option LakeInstallChoice :=
+  match lakeHome? with
+  | some home =>
+      let homePath := FilePath.mk home
+      if homePath == sysroot then
+        some (.colocated sysroot)
+      else
+        some (.separate homePath)
+  | none =>
+      if hasColocatedLake || hasColocatedSharedLib then
+        some (.colocated sysroot)
+      else
+        none
+
+/-- Platform-aware shared-library path matching Lake 4.37.1's `LakeInstall`:
+co-located installs ship `libLake_shared.{dll,dylib,so}` (in `bin/` on Windows,
+`lib/lean/` on Unix), while a separate `LAKE_HOME` build uses `nameToSharedLib "Lake"`
+(`Lake.dll` on Windows, `libLake.{dylib,so}` on Unix). -/
+def lakeSharedLibPath (choice : LakeInstallChoice)
+    (isWindows : Bool := System.Platform.isWindows)
+    (isOSX : Bool := System.Platform.isOSX) : FilePath :=
+  let ext := sharedLibExtFor isWindows isOSX
+  match choice with
+  | .colocated sysroot =>
+      if isWindows then
+        sysroot / "bin" / "libLake_shared.dll"
+      else
+        sysroot / "lib" / "lean" / s!"libLake_shared.{ext}"
+  | .separate home =>
+      let libName := if isWindows then "Lake.dll" else s!"libLake.{ext}"
+      home / ".lake" / "build" / "lib" / "lean" / libName
+
+/-!
+Lean/Lake toolchain path discovery without importing `Lake.*`, so
+`VersoBlueprintAuthoring` never links `libLake_shared`. Uses core
+`Lean.findSysroot` and shares `LAKE_HOME` / co-located precedence with
+`LakeWorkspace.findLakeInstallForLean` (in `VersoBlueprint/LakeWorkspace.lean`).
+-/
+def findLeanSysrootWith? (leanSysrootEnv? leanEnv? : Option String)
+    (probeSysroot : String → IO (Option FilePath))
+    (appDirFallback : BaseIO (Option FilePath)) : BaseIO (Option FilePath) := do
+  if let some sysroot := leanSysrootEnv? then
+    return some (FilePath.mk sysroot)
+  let lean ← match leanEnv? with
+    | some lean =>
+        if lean.trimAscii.isEmpty then
+          return none
+        else
+          pure lean
+    | none => pure "lean"
+  if let some sysroot ← (probeSysroot lean).catchExceptions (fun _ => pure none) then
+    return some sysroot
+  appDirFallback
+
+private def findLeanSysroot? : BaseIO (Option FilePath) := do
+  findLeanSysrootWith?
+    (← IO.getEnv "LEAN_SYSROOT")
+    (← IO.getEnv "LEAN")
+    (fun lean => do
+      let sysroot ← Lean.findSysroot lean
+      return if sysroot.toString.trimAscii.isEmpty then none else some sysroot)
+    (do
+      if let .ok appDir ← IO.appDir.toBaseIO then
+        if let some parent := appDir.parent then
+          if ← (leanExe parent).pathExists then
+            return some parent
+      return none)
+
+private def findLakeSharedLibForSysroot? (sysroot : FilePath) : IO (Option FilePath) := do
+  let lakeExe := FilePath.addExtension "lake" FilePath.exeExtension
+  let hasColocatedLake ← (sysroot / "bin" / lakeExe).pathExists
+  let colocatedLib := lakeSharedLibPath (.colocated sysroot)
+  let hasColocatedSharedLib ← colocatedLib.pathExists
+  let choice? := resolveLakeInstallChoice? sysroot (← IO.getEnv "LAKE_HOME")
+    hasColocatedLake hasColocatedSharedLib
+  return choice?.map lakeSharedLibPath
 
 def activeToolchain? : IO (Option (System.FilePath × System.FilePath)) := RuntimeCache.cachedToolchain? do
-  let some lean ← Lake.findLeanInstall? | return none
-  return some (← canonical lean.sysroot, ← canonical lean.leanLibDir)
+  let some sysroot ← findLeanSysroot? | return none
+  return some (← canonical sysroot, ← canonical (sysroot / "lib" / "lean"))
 
 private def activeToolchainRootForLibDir? (libDir : System.FilePath) : IO (Option System.FilePath) := do
   let some (sysrootCanon, leanLibCanon) ← activeToolchain? | return none
@@ -66,15 +150,15 @@ Read all uncached workspaces in one invocation, independently of the caller's
 Lean search path. Keep diagnostics separate from the result. -/
 private def readLayouts (roots : Array FilePath) :
     IO (Array (Array (FilePath × FilePath))) := do
-  let some lean ← Lake.findLeanInstall? | throw <| IO.userError "Lean installation unavailable"
-  let some lake ← findLakeInstallForLean lean | throw <| IO.userError "Lake installation unavailable"
+  let some sysroot ← findLeanSysroot? | throw <| IO.userError "Lean installation unavailable"
+  let some lakeSharedLib ← findLakeSharedLibForSysroot? sysroot | throw <| IO.userError "Lake installation unavailable"
   IO.FS.withTempDir fun dir => do
     let reader := dir / "ReadConfig.lean"
     let output := dir / "layouts.json"
     IO.FS.writeFile reader (include_str "LakeWorkspace/ReadConfig.lean")
     let result ← IO.Process.output {
-      cmd := lean.lean.toString
-      args := #[s!"--load-dynlib={lake.sharedLib}", "--run", reader.toString, output.toString] ++
+      cmd := (leanExe sysroot).toString
+      args := #[s!"--load-dynlib={lakeSharedLib}", "--run", reader.toString, output.toString] ++
         roots.map (·.toString)
     }
     unless result.exitCode == 0 do throw <| IO.userError result.stderr

@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoBlueprint
+import VersoBlueprint.Site
 import ReplayFixture.Blueprint
 import ReplayFixture.ForeignPanels
 import ReplayFixture.ForeignOnly

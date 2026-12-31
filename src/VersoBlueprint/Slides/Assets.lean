@@ -9,12 +9,13 @@ module
 public import Std.Data.HashMap
 public import VersoSlides
 public import VersoManual
-public import VersoBlueprint.Commands.Common
-public import VersoBlueprint.Commands.Graph
+public import VersoBlueprint.Commands.Assets
+public import VersoBlueprint.Commands.Graph.Render
 public import VersoBlueprint.Graft.Assets
 public import VersoBlueprint.Html
 public import VersoBlueprint.Informal.Block.Assets
 public import VersoBlueprint.PreviewManifest
+public import VersoBlueprint.Site.EmbeddedAssets
 
 public section
 
@@ -25,9 +26,9 @@ def blueprintSlideRuntimeModuleFilename : String := "blueprint-slide-runtime.mjs
 def blueprintSlidesModulePath : String := "Slides/blueprint-slides.mjs"
 def blueprintSlideRuntimeModulePath : String := "-verso-data/" ++ blueprintSlideRuntimeModuleFilename
 
-private def slideNodeCss : String := include_str "blueprint-slides.css"
-private def slideRuntimeModuleMjs : String := include_str "blueprint-slide-runtime.mjs"
-private def slideNodeHydrationModuleMjs : String := include_str "blueprint-slides.mjs"
+private def slideNodeCss : String := Informal.Site.EmbeddedAssets.slideNodeCss
+private def slideRuntimeModuleMjs : String := Informal.Site.EmbeddedAssets.slideRuntimeModuleMjs
+private def slideNodeHydrationModuleMjs : String := Informal.Site.EmbeddedAssets.slideNodeHydrationModuleMjs
 
 def blueprintSlidesAssetBundle : Informal.Commands.BlueprintAssetBundle :=
   { css :=

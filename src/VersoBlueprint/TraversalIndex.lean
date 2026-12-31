@@ -9,7 +9,8 @@ module
 public import Lean
 public import VersoManual
 public import VersoBlueprint.Informal.Block.Model
-public import VersoBlueprint.Math
+public import VersoBlueprint.RenderModel.Data
+public import VersoBlueprint.Math.Data
 public import VersoBlueprint.Realizations.Snapshot
 public import VersoBlueprint.Informal.GroupData
 public import VersoBlueprint.Informal.RealizationDisplay
@@ -339,33 +340,6 @@ def saveOccurrence (state : TraverseState) (occurrence : Informal.BlockOccurrenc
     saveObjectData state domainName occurrence.label.toString
       (object.data.setObjVal! "occurrence" (toJson (some occurrence)))
 
-/-- Project an optional completed capture into the node records used by rendering.
-Without a capture, checks are absent and adopted statement bodies stay hidden. -/
-def capture (state : Informal.Environment.State)
-    (snapshot? : Option Informal.Realizations.Assessment.Snapshot := none)
-    (assessmentFor? : Name → Option Informal.Validation.NodeAssessment :=
-      fun label => snapshot?.map (·.assessmentFor label)) :
-    Array Informal.RenderNode :=
-  let nativeChecks : Std.HashMap Informal.Realizations.ObjectKey
-      Informal.Validation.NativeLean.CheckedDeclaration :=
-    (snapshot?.map (·.nativeChecks)).getD #[] |>.foldl
-      (fun checks checked => checks.insert checked.declaration checked) {}
-  state.inventory.toArray.map fun (label, node) =>
-    let acceptedChecks := snapshot?.map fun snapshot =>
-      (snapshot.nativeCheckContracts (snapshot.nativeRealizationsFor label)).foldl (init := {}) fun statuses contract =>
-        match nativeChecks[contract.object]? with
-        | some checked =>
-          if snapshot.acceptsNativeCheck contract checked then
-            statuses.insert (contract.realization, contract.object) checked.status
-          else statuses
-        | none => statuses
-    Informal.RenderNode.ofNode label node (node.owner.bind state.authors.get?)
-      (assessmentFor? label) acceptedChecks
-      (verifiedDocstring := fun key => (snapshot?.bind (·.verifiedDocstringBlocks? key)).isSome)
-      (usesOn := match snapshot? with
-        | some snapshot => snapshot.defaultGraphUses label
-        | none => node.usesOn)
-
 def install (state : TraverseState) (nodes : Array Informal.RenderNode) : TraverseState :=
   nodes.foldl saveNode state
 
@@ -478,7 +452,7 @@ def installRenderSources (state : TraverseState) (nodes : Array Informal.RenderN
     (docstringBlocks : Informal.Realizations.Capture.RenderDocstrings)
     (projectPreludeChunks : Array String)
     (externalDeclSnippets : Informal.DeclSnippet.RenderExternalDeclSnippets := {}) : TraverseState :=
-  let state := Informal.Math.installProjectPrelude state projectPreludeChunks
+  let state := Informal.Math.installProjectPreludeData state projectPreludeChunks
   let state := Nodes.install state nodes
   let state := DocstringBlocks.install state docstringBlocks
   ExternalDeclSnippets.install state externalDeclSnippets

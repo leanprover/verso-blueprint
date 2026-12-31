@@ -46,6 +46,10 @@ def Label.publicString : Name → String
   | .str .anonymous s => s
   | name => name.toString
 
+/-- Unescaped fallback title used when presenting a label without a resolved heading. -/
+def Label.displayTitle (label : Label) : String :=
+  label.toString (escape := false)
+
 @[expose] def LabelMap A := NameMap A
 
 instance [Repr A] : Repr (LabelMap A) := inferInstanceAs <| Repr (NameMap A)

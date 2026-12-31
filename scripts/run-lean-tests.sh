@@ -13,6 +13,7 @@ fi
 ./scripts/lean-low-priority lake lean tests/verification/AxiomPolicyTests.lean
 ./scripts/lean-low-priority lake lean tests/verification/LeafValidationAxiomAudit.lean
 ./scripts/lean-low-priority lake build vbp
+./scripts/lean-low-priority lake lean tests/integration/check_lake_library_ownership.lean
 python3 tests/integration/check_source_schema.py
 python3 tests/integration/check_metadata_commands.py
 python3 tests/integration/check_native_reattachment.py

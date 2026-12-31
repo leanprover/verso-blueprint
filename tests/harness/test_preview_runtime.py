@@ -72,6 +72,9 @@ class PreviewRuntimeTests(unittest.TestCase):
         slide_assets = (BLUEPRINT_SRC / "Slides" / "Assets.lean").read_text(
             encoding="utf-8"
         )
+        embedded_assets = (BLUEPRINT_SRC / "Site" / "EmbeddedAssets.lean").read_text(
+            encoding="utf-8"
+        )
         data = (BLUEPRINT_SRC / "Commands" / "preview-runtime-data.mjs").read_text(
             encoding="utf-8"
         )
@@ -99,8 +102,9 @@ class PreviewRuntimeTests(unittest.TestCase):
             "inline-preview.mjs",
         ):
             self.assertNotIn(f'include_str "{old_common_include_path}"', common)
-        self.assertIn('include_str "blueprint-slide-runtime.mjs"', slide_assets)
-        self.assertIn('include_str "blueprint-slides.mjs"', slide_assets)
+        self.assertIn('include_str "../Slides/blueprint-slide-runtime.mjs"', embedded_assets)
+        self.assertIn('include_str "../Slides/blueprint-slides.mjs"', embedded_assets)
+        self.assertNotIn("include_str", slide_assets)
         self.assertNotIn("ClassicPreviewAdapter", slide_assets)
         self.assertNotIn("import VersoBlueprint.BrowserAsset", common)
         self.assertNotIn("BrowserAsset", slide_assets)

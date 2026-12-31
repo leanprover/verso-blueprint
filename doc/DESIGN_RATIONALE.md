@@ -86,8 +86,9 @@ Command modules are split by concern:
 - `VersoBlueprint/Commands/Graph.lean`
 - `VersoBlueprint/Commands/Summary.lean`
 - `VersoBlueprint/Commands/Bibliography.lean`
-- generic command CSS and lightweight asset-bundle plumbing in
-  `VersoBlueprint/Commands/Common.lean`
+- command debug option in `VersoBlueprint/Commands/Common.lean` and site-only
+  command CSS and lightweight asset-bundle plumbing in
+  `VersoBlueprint/Commands/Assets.lean`
 - the Lean `DomM` page UI engine in `VersoBlueprintVir/PageUi/` (`Dom`,
   `Placement`, `Surface`, `InlinePreview`, `RelationPanel`, `Template`,
   `TypedPopup`, and `PageUi.lean`), lazily booted on first interaction by
@@ -106,9 +107,9 @@ Command modules are split by concern:
 
 Informal-block support is split across focused submodules under `Informal/Block/`:
 
-- `Informal/Block.lean` and `Informal/Block/{Config,Model,Traversal,Splice,Render}.lean`:
-  statement/proof directive parsing, model options, traversal, splicing, and
-  HTML rendering
+- `Informal/Block.lean` and `Informal/Block/{Config,Model,Traversal,Splice,Render,SiteRender}.lean`:
+  statement/proof directive parsing, model options, traversal, splicing,
+  HTML rendering, and the site `@[block_extension]` descriptor
 - `Informal/Block/{Assets,Common,Store,RelatedPanel}.lean`:
   block CSS, shared block/code types, stored-block lookup/numbering, and
   relation-panel emission
@@ -128,8 +129,53 @@ Shared and feature-specific browser assets are written as ESM source modules
 slide decks add `blueprint-slide-runtime.mjs`; per-command CSS overlays stay
 beside their commands in `Commands/{graph,summary,bibliography}.css`).
 
+### Lake Library Split
+
+The package splits authoring, Infoview widgets, site generation, embedded page
+assets, proof-only laws, and the `vbp` CLI into separate Lake libraries with
+disjoint asset `needs` and single-root plugin targets:
+
+- `VersoBlueprintAuthoring` (`VersoBlueprint.Authoring`): directives,
+  attributes, AST constructors, expanders, Lean code blocks, macros, math
+  linting, and read-only manifest/data models (`PreviewManifest.Data`,
+  `PreviewManifest.Index`, `needs := #[mathLintWorkerJs, lakeConfigReader]`;
+  zero page CSS/JS `needs` and zero `Widget`, `Site`, `*Laws`, or `Lake.*`
+  imports)
+- `VersoBlueprintWidget` (`VersoBlueprint.Widget`): Infoview widget host
+  (`needs := #[widgetHostJs]`; zero page asset or `Site` imports)
+- `VersoBlueprint` (`VersoBlueprint`): default chapter facade re-exporting
+  `VersoBlueprint.Authoring` and `VersoBlueprint.Widget` with zero extra `needs`
+- `VersoBlueprintCliSupport` (`VersoBlueprint.CliSupport`): shared output
+  transactions (`OutputTransaction*`), CLI option parsing
+  (`PreviewManifest.Cli`, `Informal.ExternalMarkupRender.Config`), and package
+  target records (`Rosetta.PackageTarget`) used by `VersoBlueprintSite` and
+  `vbp` without coupling authoring, widgets, or user chapters to CLI/transaction
+  edits
+- `VersoBlueprintSite` (`VersoBlueprint.Site`): all Manual `@[block_extension]`
+  and `@[inline_extension]` descriptors, site traversal, manifest/cache
+  emission, site-only inline page JS/CSS and renderers (`PageBehavior`,
+  `Commands/Assets`, `Rust`, `ForeignCode/Render`, `Macros/Render`,
+  `ExternalDeclRender/Render`, `DeclSnippet/Render`), `buildSite` /
+  `blueprintMain`, and `#blueprint_build` (zero asset `needs`)
+- `VersoBlueprintSiteAssets` (`VersoBlueprint.Site.Assets`): narrow single-root
+  plugin owning only the 4 leaf embedded-asset modules (`Site.Assets`,
+  `Site.BrowserAssets`, `Site.EmbeddedAssets`, `Commands.GraphvizBundle`) with
+  `needs := #[embeddedBlueprintAssets, blueprintMathJs]`, isolating page asset
+  rebuilds away from non-asset site modules
+- `VersoBlueprintLaws`: non-default, non-precompiled library isolating all
+  proof-only `*Laws.lean` modules out of production plugins
+- `VersoBlueprintLakeWorkspace` (`LakeWorkspace`, `Vbp`, `VbpMain`): `vbp` CLI
+  depending on `VersoBlueprintAuthoring`, `VersoBlueprintCliSupport`, and `Lake`
+  without pulling in `Widget` or `Site`
+
+Because page assets live in `VersoBlueprintSiteAssets` and HTML/TeX descriptors
+plus inline page behavior live strictly in `VersoBlueprintSite`, editing browser
+JS/CSS assets or site renderers does not rebuild `VersoBlueprintAuthoring`,
+`VersoBlueprintWidget`, `VersoBlueprint`, `VersoBlueprintCliSupport`, `vbp`, or
+user Blueprint chapters.
+
 Browser asset composition is intentionally separate from physical emission.
-`Informal.Commands.BlueprintAssetBundle` in `Commands/Common.lean` records the
+`Informal.Commands.BlueprintAssetBundle` in `Commands/Assets.lean` records the
 ordered CSS and any feature-local JavaScript fragments needed by a Blueprint
 feature. At Manual emission, `withBlueprintCascade` removes only the marked
 Blueprint sheets from Verso's unordered inline set. It sorts them by rank
@@ -1080,24 +1126,27 @@ rather than page-local template bodies:
    identities and blocks during traversal. `CitationUsages` records each cited
    work by label and its occurrences by Verso ID. The work supplies one
    preview and the final traversal tags supply the backlinks.
-2. `PreviewManifest.lean` owns the Blueprint generator entry point and emits
-   the semantic Blueprint manifest, typed body/snippet chunk stores, and
-   rendered-fragment cache (whose Verso hover side table is merged into
-   `-verso-docs.json`). Exact dependency edges live once in `File.frontier.uses`,
-   and group titles live once in `File.groups`; `PreviewManifest.Panels` derives
-   per-node uses, reverse uses, and group siblings in memory.
+2. `PreviewManifest.lean` assembles and emits the semantic Blueprint manifest,
+   typed body/snippet chunk stores, and rendered-fragment cache (whose Verso
+   hover side table is merged into `-verso-docs.json`), while `Site.lean`
+   exports the public `Informal.buildSite` and `PreviewManifest.blueprintMain`
+   entry points with every Manual extension descriptor in scope. Exact
+   dependency edges live once in `File.frontier.uses`, and group titles live
+   once in `File.groups`; `PreviewManifest.Panels` derives per-node uses,
+   reverse uses, and group siblings in memory.
    `Informal/ExternalMarkupRender.lean` owns the
    source-backed external-markup fragment renderer so source selection,
    MD4Lean Markdown rendering, fallback source rendering, and the source-backed
    notice shell stay out of manifest entry construction.
    `PreviewManifest/Data.lean` owns the read-only wire types and `HtmlCache`
-   structures, `PreviewManifest/Index.lean` owns validated manifest loading,
-   indexing, graph/panel projections, and queries (`vbp` CLI and `Widget.lean`
-   import these directly without pulling in site rendering or page assets), and
-   `PreviewManifest/Cli.lean` owns command-line option parsing and help text for
-   the generator wrapper, leaving `PreviewManifest.lean` focused on schema,
-   manifest/cache assembly, artifact emission, and the final generator entry
-   point.
+   structures, `PreviewManifest/Index.lean` owns validated manifest/cache file
+   loading, single-pass validated indexing (`Index.ofValidatedFile`,
+   `HtmlCache.Index.ofValidatedFile`), graph/panel projections, and queries
+   (`vbp` CLI and `Widget.lean` import these directly without pulling in site
+   rendering or page assets), and `PreviewManifest/Cli.lean` owns command-line
+   option parsing and help text for the generator wrapper, leaving
+   `PreviewManifest.lean` focused on schema, manifest/cache assembly, and
+   artifact emission.
 3. `Site/BrowserAssets.lean` owns the site-only browser `.mjs` embeds, compiled
    VIR page resource pack, and emission of `blueprint-page-runtime.mjs` plus the
    ESM support modules for data access, fragment insertion, diagnostics and
@@ -1140,9 +1189,11 @@ instead of silently using stale local preview HTML.
 
 ### Blueprint render entry point
 
-`Informal.buildSite` resolves the requested
+`Informal.buildSite` (defined in `VersoBlueprint.Site`) resolves the requested
 site or dump before replaying Rosetta data. It shares render configuration
-parsing and site emission with `PreviewManifest.blueprintMain`.
+parsing and site emission with `PreviewManifest.blueprintMain` (also defined
+in `VersoBlueprint.Site` so `extension_impls%` discovers every Blueprint Manual
+descriptor).
 
 - Blueprint owns its extra CLI flags, asset configuration, stylesheet order
   during page emission, preview data and public xref filtering.
@@ -1203,8 +1254,9 @@ panels, graph panels, and other Blueprint surfaces.
 
 That runtime boundary is now explicit:
 
-- `PreviewManifest.lean` owns regular Manual runtime emission and writes the
-  generated ESM entrypoint plus shared support modules.
+- `Site/BrowserAssets.lean` owns regular Manual browser runtime emission and
+  writes the generated ESM entrypoint plus shared support modules and the
+  compiled VIR page resource pack.
 - `Commands/Common.lean` owns CSS tokens, preview-panel CSS, and lightweight
   `BlueprintAssetBundle` composition only; it does not assemble browser runtime
   JavaScript.

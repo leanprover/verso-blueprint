@@ -365,6 +365,7 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
     shutil.copy(project / "lake-manifest.json", gen_collision_dir / "lake-manifest.json")
     gen_src = (
         'import VersoBlueprint\n'
+        'import VersoBlueprint.Site\n'
         'open Verso Verso.Genre.Manual Informal\n'
         'set_option doc.verso true\n'
         'set_option verso.blueprint.project "GenCollision"\n'
@@ -551,6 +552,7 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
     (sibling_consumer / "DepChapter.lean").write_text("-- unrelated consumer decoy\n")
     (sibling_consumer / "CheckSibling.lean").write_text(
         'import VersoBlueprint\n'
+        'import VersoBlueprint.Rosetta\n'
         'import DepChapter\n'
         'open Lean Informal.RosettaReplay\n'
         'def main (args : List String) : IO UInt32 := do\n'

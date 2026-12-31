@@ -34,10 +34,45 @@ IMPORT_ALL_RE = re.compile(
     re.MULTILINE,
 )
 
+IMPORT_RE = re.compile(
+    r"^\s*(?:public\s+|private\s+)?(?:meta\s+)?import(?:\s+all)?\s+([A-Za-z0-9_.]+)",
+    re.MULTILINE,
+)
+
+PUBLIC_IMPORT_RE = re.compile(
+    r"^\s*public\s+(?:meta\s+)?import(?:\s+all)?\s+([A-Za-z0-9_.]+)",
+    re.MULTILINE,
+)
+
 ESCAPE_HATCH_PATTERNS = (
     re.compile(r"\bset_option\s+experimental\.module\s+false\b"),
     re.compile(r"^\s*public\s+(?:meta\s+)?import\s+all\b", re.MULTILINE),
 )
+
+
+def strip_lakefile_comments(text: str) -> str:
+    return "\n".join(line.split("--", 1)[0] for line in text.splitlines())
+
+
+def build_import_graph(root: Path, *, public_only: bool = False) -> dict[str, list[str]]:
+    pattern = PUBLIC_IMPORT_RE if public_only else IMPORT_RE
+    graph: dict[str, list[str]] = {}
+    for path in sorted(root.rglob("*.lean")):
+        mod = ".".join(path.relative_to(SRC_ROOT).with_suffix("").parts)
+        graph[mod] = pattern.findall(path.read_text(encoding="utf-8"))
+    return graph
+
+
+def transitive_imports(root: str, graph: dict[str, list[str]]) -> set[str]:
+    seen: set[str] = set()
+    stack = [root]
+    while stack:
+        mod = stack.pop()
+        if mod in seen:
+            continue
+        seen.add(mod)
+        stack.extend(graph.get(mod, ()))
+    return seen
 
 
 def strip_leading_comments(text: str) -> str:
@@ -190,42 +225,106 @@ class ModuleBoundaryTests(unittest.TestCase):
         )
 
     def test_vbp_and_widget_do_not_import_site_preview_manifest(self) -> None:
-        import_re = re.compile(
-            r"^\s*(?:public\s+|private\s+)?(?:meta\s+)?import(?:\s+all)?\s+([A-Za-z0-9_.]+)",
-            re.MULTILINE,
-        )
-        graph: dict[str, list[str]] = {}
-        for path in SRC_ROOT.rglob("*.lean"):
-            mod = ".".join(path.relative_to(SRC_ROOT).with_suffix("").parts)
-            graph[mod] = import_re.findall(path.read_text(encoding="utf-8"))
-
-        def transitive_imports(root: str) -> set[str]:
-            seen: set[str] = set()
-            stack = [root]
-            while stack:
-                mod = stack.pop()
-                if mod in seen:
-                    continue
-                seen.add(mod)
-                stack.extend(graph.get(mod, ()))
-            return seen
+        graph = build_import_graph(SRC_ROOT)
+        reach = lambda root: transitive_imports(root, graph)
 
         forbidden = {
             "VersoBlueprint.PreviewManifest",
+            "VersoBlueprint.Site",
+            "VersoBlueprint.Site.Assets",
+            "VersoBlueprint.Site.BrowserAssets",
+            "VersoBlueprint.Site.EmbeddedAssets",
+            "VersoBlueprint.SiteBuild",
+            "VersoBlueprint.PageBehavior",
+            "VersoBlueprint.Commands.Assets",
+            "VersoBlueprint.Rust",
+            "VersoBlueprint.ForeignCode.Render",
+            "VersoBlueprint.Macros.Render",
+            "VersoBlueprint.ExternalDeclRender.Render",
+            "VersoBlueprint.DeclSnippet.Render",
             "VersoBlueprintVir.Resources",
         }
         for root in (
+            "VersoBlueprint.Authoring",
+            "VersoBlueprint",
             "VersoBlueprint.VbpMain",
             "VersoBlueprint.Vbp",
             "VersoBlueprint.Widget",
             "VersoBlueprint.PreviewManifest.RelatedPanel",
             "VersoBlueprint.PreviewManifest.BlockRender",
         ):
-            reached = sorted(forbidden & transitive_imports(root))
+            reached = sorted(forbidden & reach(root))
             self.assertEqual(
                 reached,
                 [],
-                f"{root} must use PreviewManifest.{{Data,Index}} instead of site renderer/assets: {reached}",
+                f"{root} must not transitively import site renderer/assets: {reached}",
+            )
+
+        self.assertNotIn(
+            "VersoBlueprint.Widget",
+            reach("VersoBlueprint.Authoring"),
+            "VersoBlueprint.Authoring must not pull in VersoBlueprint.Widget",
+        )
+        self.assertNotIn(
+            "VersoBlueprint.Widget",
+            reach("VersoBlueprint.Site"),
+            "VersoBlueprint.Site must not pull in VersoBlueprint.Widget",
+        )
+        self.assertNotIn(
+            "VersoBlueprint.Widget",
+            reach("VersoBlueprint.VbpMain"),
+            "VersoBlueprint.VbpMain must not pull in VersoBlueprint.Widget",
+        )
+        self.assertNotIn(
+            "VersoBlueprint.Widget",
+            reach("VersoBlueprint.CliSupport"),
+            "VersoBlueprint.CliSupport must not pull in VersoBlueprint.Widget",
+        )
+        cli_support_mods = {
+            "VersoBlueprint.CliSupport",
+            "VersoBlueprint.OutputTransaction",
+            "VersoBlueprint.OutputTransaction.Handoff",
+            "VersoBlueprint.OutputTransaction.Lock",
+            "VersoBlueprint.PreviewManifest.Cli",
+            "VersoBlueprint.Rosetta.PackageTarget",
+            "VersoBlueprint.Informal.ExternalMarkupRender.Config",
+        }
+        for root in (
+            "VersoBlueprint.Authoring",
+            "VersoBlueprint.Widget",
+            "VersoBlueprint",
+        ):
+            reached_cli = sorted(cli_support_mods & reach(root))
+            self.assertEqual(
+                reached_cli,
+                [],
+                f"{root} must not pull in CLI/output-transaction support modules: {reached_cli}",
+            )
+        for root in (
+            "VersoBlueprint.Authoring",
+            "VersoBlueprint.Widget",
+            "VersoBlueprint",
+            "VersoBlueprint.CliSupport",
+            "VersoBlueprint.Site",
+            "VersoBlueprint.Site.Assets",
+        ):
+            lake_imports = sorted(
+                mod for mod in reach(root)
+                if mod == "Lake" or mod.startswith("Lake.")
+            )
+            self.assertEqual(
+                lake_imports,
+                [],
+                f"{root} must not transitively import Lake.* (links libLake_shared): {lake_imports}",
+            )
+            law_imports = sorted(
+                mod for mod in reach(root)
+                if mod.endswith("Laws")
+            )
+            self.assertEqual(
+                law_imports,
+                [],
+                f"{root} must not transitively import proof-only *Laws modules: {law_imports}",
             )
 
         declaration_roles_forbidden = {
@@ -236,7 +335,7 @@ class ModuleBoundaryTests(unittest.TestCase):
             "VersoBlueprint.Validation.Lean",
             "VersoManual",
         }
-        reached = sorted(declaration_roles_forbidden & transitive_imports("VersoBlueprint.DeclarationRoles"))
+        reached = sorted(declaration_roles_forbidden & reach("VersoBlueprint.DeclarationRoles"))
         self.assertEqual(
             reached,
             [],
@@ -250,7 +349,7 @@ class ModuleBoundaryTests(unittest.TestCase):
             "VersoBlueprint.SorryAnalysis",
         }
         for root in ("VersoBlueprint.DependencyAnalysis.Core", "VersoBlueprint.Environment"):
-            reached = sorted(core_validation_forbidden & transitive_imports(root))
+            reached = sorted(core_validation_forbidden & reach(root))
             self.assertEqual(
                 reached,
                 [],
@@ -261,7 +360,7 @@ class ModuleBoundaryTests(unittest.TestCase):
             "VersoBlueprint.PreviewManifest",
             "VersoManual",
         }
-        reached = sorted(browser_assets_forbidden & transitive_imports("VersoBlueprint.Site.BrowserAssets"))
+        reached = sorted(browser_assets_forbidden & reach("VersoBlueprint.Site.BrowserAssets"))
         self.assertEqual(
             reached,
             [],
@@ -281,6 +380,140 @@ class ModuleBoundaryTests(unittest.TestCase):
             graph.get("VersoBlueprint.PreviewManifest", []),
             "PreviewManifest.lean must not directly import VersoBlueprintVir.Resources",
         )
+
+    def test_lakefile_partitions_verso_blueprint_modules_uniquely(self) -> None:
+        # Fast Python-only precheck for the no-Lean Harness Tests job;
+        # `tests/integration/check_lake_library_ownership.lean` enforces the
+        # authoritative Lake runtime `getModuleArray`/`findModule?`/`isPlugin` check.
+        text = strip_lakefile_comments(LAKEFILE.read_text(encoding="utf-8"))
+        libs: dict[str, tuple[list[str], list[tuple[str, str]]]] = {}
+        for match in re.finditer(
+            r"lean_lib\s+(\S+)\s+where\b(.*?)(?=\n(?:@\[|lean_lib|lean_exe|input_file|input_dir|target\b|private\s+def\b)|\Z)",
+            text,
+            re.DOTALL,
+        ):
+            name, body = match.group(1), match.group(2)
+            globs = re.findall(r"\.(one|submodules|andSubmodules)\s+`([A-Za-z0-9_.]+)", body)
+            roots_match = re.search(r"roots\s*:=\s*#\[(.*?)\]", body, re.DOTALL)
+            roots = re.findall(r"`([A-Za-z0-9_.]+)", roots_match.group(1)) if roots_match else []
+            libs[name] = (roots, globs)
+
+        for plugin_lib in (
+            "VersoBlueprint",
+            "VersoBlueprintAuthoring",
+            "VersoBlueprintWidget",
+            "VersoBlueprintCliSupport",
+            "VersoBlueprintSite",
+            "VersoBlueprintSiteAssets",
+        ):
+            self.assertIn(plugin_lib, libs)
+            self.assertEqual(
+                len(libs[plugin_lib][0]),
+                1,
+                f"{plugin_lib} must declare a single root so Lake builds it as a Lean plugin",
+            )
+
+        def matches_glob(mod: str, kind: str, target: str) -> bool:
+            if kind == "one":
+                return mod == target
+            if kind == "submodules":
+                return mod.startswith(target + ".")
+            if kind == "andSubmodules":
+                return mod == target or mod.startswith(target + ".")
+            return False
+
+        checked_libs = (
+            "VersoBlueprint",
+            "VersoBlueprintAuthoring",
+            "VersoBlueprintLaws",
+            "VersoBlueprintWidget",
+            "VersoBlueprintCliSupport",
+            "VersoBlueprintSite",
+            "VersoBlueprintSiteAssets",
+            "VersoBlueprintHtmlId",
+            "VersoBlueprintRuntime",
+            "VersoBlueprintLakeWorkspace",
+            "VersoBlueprintRosettaAnalysis",
+        )
+        all_mods = sorted(
+            ".".join(path.relative_to(SRC_ROOT).with_suffix("").parts)
+            for path in (SRC_ROOT / "VersoBlueprint").rglob("*.lean")
+        )
+        all_mods.append("VersoBlueprint")
+
+        issues: list[str] = []
+        for mod in sorted(all_mods):
+            owners = []
+            for lib in checked_libs:
+                roots, globs = libs[lib]
+                if globs:
+                    if any(matches_glob(mod, kind, target) for kind, target in globs):
+                        owners.append(lib)
+                else:
+                    if any(mod == root or mod.startswith(root + ".") for root in roots):
+                        owners.append(lib)
+            if len(owners) != 1:
+                issues.append(f"{mod}: {owners}")
+        self.assertEqual(
+            issues,
+            [],
+            f"Every VersoBlueprint module must have a unique Lake library owner: {issues}",
+        )
+
+    def test_site_entry_points_reach_all_extension_descriptors(self) -> None:
+        # Fast Python-only precheck; `VersoBlueprintTests.BlueprintSiteExtensions`
+        # enforces exact `extension_impls%` key identity inside Lean.
+        descriptor_re = re.compile(
+            r"@\[(?:block_extension|inline_extension)\b"
+            r"|^\s*(?:(?:public|private|protected)\s+)?(?:block_extension|inline_extension)\s+\S+\s+where\b",
+            re.MULTILINE,
+        )
+        entry_point_def_re = re.compile(
+            r"^\s*(?:public\s+)?def\s+(?:[A-Za-z0-9_.]+\.)?(?:buildSite|blueprintMain)\b",
+            re.MULTILINE,
+        )
+
+        vb_root = SRC_ROOT / "VersoBlueprint"
+        graph = build_import_graph(vb_root)
+        public_graph = build_import_graph(vb_root, public_only=True)
+        descriptor_mods: set[str] = set()
+        entry_point_owners: set[str] = set()
+
+        for path in sorted(vb_root.rglob("*.lean")):
+            mod = ".".join(path.relative_to(SRC_ROOT).with_suffix("").parts)
+            text = path.read_text(encoding="utf-8")
+            if descriptor_re.search(text):
+                descriptor_mods.add(mod)
+            if entry_point_def_re.search(text):
+                entry_point_owners.add(mod)
+
+        self.assertGreaterEqual(
+            len(descriptor_mods),
+            13,
+            f"Expected at least 13 extension descriptor modules, found: {sorted(descriptor_mods)}",
+        )
+        self.assertEqual(
+            entry_point_owners,
+            {"VersoBlueprint.Site"},
+            f"Only VersoBlueprint.Site should define buildSite/blueprintMain: {sorted(entry_point_owners)}",
+        )
+
+        reexporters = {
+            mod
+            for mod in graph
+            if entry_point_owners & transitive_imports(mod, public_graph)
+        }
+        self.assertIn("VersoBlueprint.Site", reexporters)
+        self.assertIn("VersoBlueprint.SiteBuild", reexporters)
+
+        for mod in sorted(reexporters):
+            reached = transitive_imports(mod, graph)
+            missing = sorted(descriptor_mods - reached)
+            self.assertEqual(
+                missing,
+                [],
+                f"{mod} exports buildSite/blueprintMain without reaching all extension descriptors: {missing}",
+            )
 
 
 if __name__ == "__main__":

@@ -37,7 +37,7 @@ open Verso.VersoBlueprintTests.ModuleUserBlueprint.Formalization
   -- preserve chapter-time direct `sorry` evidence rather than downgrading it to
   -- unverified-only.
   let state := Informal.Environment.informalExt.getState (← getEnv)
-  let capturedNodes := Informal.TraversalIndex.Nodes.capture state (some snapshot)
+  let capturedNodes := Informal.RenderNode.capture state (some snapshot)
   let inlineSorryPreservesDirect :=
     (capturedNodes.find? (·.label == Name.mkSimple "mod.user.inline_sorry")).any fun node =>
       node.literateDeclarations.definedTheorems.any fun d =>

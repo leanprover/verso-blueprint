@@ -60,12 +60,4 @@ def texPreludeOfEnv (env : Environment) : String :=
 def getTexPrelude [Monad m] [MonadEnv m] : m String := do
   pure <| texPreludeOfEnv (← getEnv)
 
-def texPreludeTableJs (prelude : String) : String :=
-  let payload : Json := Json.mkObj [("default", Json.str prelude)]
-  "window.bpTexPreludeTable = Object.assign({}, window.bpTexPreludeTable || {}, " ++
-    (Json.compress payload).replace "<" "\\u003c" ++
-    ");"
-
-def blueprintMathJs : String := include_str "../../../static-web/math.js"
-
 end Informal.Macros

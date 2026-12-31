@@ -596,10 +596,11 @@ def siteWrapperSource (siteModule : Name) (siteDecl? : Option Name) (args : Arra
   | none =>
       s!"import VersoBlueprint.SiteBuild\nimport {siteModule}\n#blueprint_build default {siteModule}{suffix}\n"
 
-private def setupFileArg? (args : Array String) : Option FilePath := do
+private def replaceSetupFileArg (args : Array String) (replacement : FilePath) :
+    Option (FilePath × Array String) := do
   let idx ← args.idxOf? "--setup"
   let path ← args[idx + 1]?
-  return FilePath.mk path
+  return (FilePath.mk path, args.set! (idx + 1) replacement.toString)
 
 private def removeIfExists (path : FilePath) : IO Unit := do
   try
@@ -615,10 +616,12 @@ Prepare a disposable non-module wrapper file through Lake's `prepareLeanCommand`
 then give it the selected module's library options and package identity.
 Lake leaves external files outside any package. Capture needs the owning
 package to distinguish local project registrations from dependencies.
+Relocates the updated `--setup` file into `tmpDir` and immediately removes
+Lake's transient setup file so `IO.FS.withTempDir` owns all cleanup.
 -/
 private def prepareSiteCommand
-    (target : SiteTarget) (opts : BuildOptions) (wrapperFile : FilePath) :
-    IO (IO.Process.SpawnArgs × Option FilePath) := do
+    (target : SiteTarget) (opts : BuildOptions) (tmpDir : FilePath) :
+    IO IO.Process.SpawnArgs := do
   -- Lean discards unknown weak options. An old "[]" must not silently enable requests.
   let options := target.mod.leanOptions
   if options.values.contains `weak.verso.blueprint.policies || options.values.contains `verso.blueprint.policies then
@@ -635,6 +638,8 @@ private def prepareSiteCommand
           extra := extra ++ #[Informal.PreviewManifest.rosettaPackageTargetFlag, (toJson pkgTarget).compress]
         pure (args ++ extra)
     | none => pure args
+  let wrapperFile := tmpDir / "VbpBuildWrapper.lean"
+  let localSetupFile := tmpDir / "VbpBuildWrapper.setup.json"
   IO.FS.writeFile wrapperFile (siteWrapperSource target.mod.name target.siteDecl? args)
   let spawnArgs ←
     try
@@ -647,19 +652,17 @@ private def prepareSiteCommand
           s!"{err} (competing targets own module '{target.mod.name}': {String.intercalate ", " owners.toList})"
       else
         throw err
-  let setupFile? := setupFileArg? spawnArgs.args
-  match setupFile? with
+  match replaceSetupFileArg spawnArgs.args localSetupFile with
   | none =>
       throw <| IO.userError s!"Lake did not supply a --setup file for {wrapperFile}"
-  | some setupFile =>
+  | some (lakeSetupFile, updatedArgs) =>
       try
-        let setup ← Lean.ModuleSetup.load setupFile
+        let setup ← Lean.ModuleSetup.load lakeSetupFile
         let updated := { setup with options, package? := target.mod.pkg.id? }
-        IO.FS.writeFile setupFile (toJson updated).compress
-        return (spawnArgs, some setupFile)
-      catch err =>
-        removeIfExists setupFile
-        throw err
+        IO.FS.writeFile localSetupFile (toJson updated).compress
+        return { spawnArgs with args := updatedArgs }
+      finally
+        removeIfExists lakeSetupFile
 
 private def runPreparedSite
     (target : SiteTarget) (spawnArgs : IO.Process.SpawnArgs)
@@ -736,18 +739,13 @@ def build (args : List String) : IO UInt32 := do
             IO.eprintln err
             pure 1
         | .ok target =>
-            let tmpDir ← IO.FS.createTempDir
-            let setupRef ← IO.mkRef (none : Option FilePath)
-            let (canonicalOutput, code) ←
+            let (canonicalOutput, code) ← IO.FS.withTempDir fun tmpDir => do
               try
                 let canonicalOutput ← VersoBlueprint.OutputTransaction.resolveCanonicalOutputPath opts.output
                 let code ← VersoBlueprint.OutputTransaction.run canonicalOutput fun stage => do
                   -- Build site imports and prepare setup before acquiring the destination lock.
-                  let wrapperFile := tmpDir / "VbpBuildWrapper.lean"
                   let spawnArgs ← try
-                      let (spawnArgs, setupFile?) ← prepareSiteCommand target { opts with output := stage } wrapperFile
-                      setupRef.set setupFile?
-                      pure spawnArgs
+                      prepareSiteCommand target { opts with output := stage } tmpDir
                     catch error =>
                       IO.eprintln s!"vbp build: site build failed: {error}"
                       return pure 1
@@ -759,10 +757,6 @@ def build (args : List String) : IO UInt32 := do
               catch err =>
                 IO.eprintln s!"vbp build: {err.toString}"
                 pure (opts.output, 1)
-              finally
-                if let some setupFile ← setupRef.get then
-                  removeIfExists setupFile
-                removeIfExists tmpDir
             if code != 0 then
               pure code
             else if opts.serve then

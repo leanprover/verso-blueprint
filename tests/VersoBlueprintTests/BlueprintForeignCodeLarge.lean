@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoBlueprint
+import VersoBlueprint.Site
 
 namespace Verso.VersoBlueprintTests.BlueprintForeignCodeLarge
 
@@ -84,8 +85,8 @@ private partial def findForeignCode (blk : Verso.Doc.Block Verso.Genre.Manual) :
     target.key == VersoRosetta.requestKey "large-rust" "large-rust-block" &&
     target.source?.map VersoRosetta.AuthoredSource.module == some `VersoBlueprintTests.BlueprintForeignCodeLarge &&
     origins.size == 33 &&
-    origins[0]!.line == 23 &&
-    origins.back!.line == 55 &&
+    origins[0]!.line == 24 &&
+    origins.back!.line == 56 &&
     ascending
 
 end Verso.VersoBlueprintTests.BlueprintForeignCodeLarge

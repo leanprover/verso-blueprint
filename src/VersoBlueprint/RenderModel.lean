@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprint.RenderModel.Data
+public import VersoBlueprint.RenderModel.Install
 public meta import VersoBlueprint.RenderModel.Data
 public meta import VersoBlueprint.Commands.Graph.Data
 public meta import VersoBlueprint.Commands.Summary.Collect
@@ -47,7 +48,7 @@ def RenderModel.ofSnapshot (snapshot : Realizations.Assessment.Snapshot) :
     | none => snapshot.assessmentFor label
   let projectOpts ← getOptions
   let root ← workspaceRoot
-  let nodes ← (TraversalIndex.Nodes.capture state (some snapshot)
+  let nodes ← (Informal.RenderNode.capture state (some snapshot)
     (fun label => some (assessmentFor label))).mapM fun node => do
       let externalRefs ← liftM <| node.externalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
       let proofExternalRefs ← liftM <| node.proofExternalRefs.mapM (refreshExternalRefSourceHref projectOpts root)

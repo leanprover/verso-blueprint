@@ -6,22 +6,48 @@ Author: Emilio J. Gallego Arias
 
 module
 
-public import VersoBlueprint.Commands.Graph.Data
-public import VersoBlueprint.Commands.Summary.Sections
+public import VersoBlueprint.Commands.Summary.Data
+public import VersoBlueprint.DeclSnippet.Data
 public import VersoBlueprint.ExternalRefSnapshot.Data
-public import VersoBlueprint.Informal.CardLinks
-public import VersoBlueprint.Informal.OpenWork
-public import VersoBlueprint.Math.Data
+public import VersoBlueprint.Graph
+public import VersoBlueprint.Informal.Block.Model
+public import VersoBlueprint.Macros.Data
+public import VersoBlueprint.Realizations.Completion
 public import VersoBlueprint.Realizations.Elaboration
-public import VersoBlueprint.TraversalIndex
+public import VersoBlueprint.Realizations.Snapshot
 
 public section
 
-open Lean Verso Doc
-open Verso.Genre (Manual)
-open Verso.Genre.Manual
+open Lean
 
 namespace Informal
+
+/-- Project an optional completed capture into the node records used by rendering.
+Without a capture, checks are absent and adopted statement bodies stay hidden. -/
+def RenderNode.capture (state : Informal.Environment.State)
+    (snapshot? : Option Informal.Realizations.Assessment.Snapshot := none)
+    (assessmentFor? : Name → Option Informal.Validation.NodeAssessment :=
+      fun label => snapshot?.map (·.assessmentFor label)) :
+    Array RenderNode :=
+  let nativeChecks : Std.HashMap Informal.Realizations.ObjectKey
+      Informal.Validation.NativeLean.CheckedDeclaration :=
+    (snapshot?.map (·.nativeChecks)).getD #[] |>.foldl
+      (fun checks checked => checks.insert checked.declaration checked) {}
+  state.inventory.toArray.map fun (label, node) =>
+    let acceptedChecks := snapshot?.map fun snapshot =>
+      (snapshot.nativeCheckContracts (snapshot.nativeRealizationsFor label)).foldl (init := {}) fun statuses contract =>
+        match nativeChecks[contract.object]? with
+        | some checked =>
+          if snapshot.acceptsNativeCheck contract checked then
+            statuses.insert (contract.realization, contract.object) checked.status
+          else statuses
+        | none => statuses
+    RenderNode.ofNode label node (node.owner.bind state.authors.get?)
+      (assessmentFor? label) acceptedChecks
+      (verifiedDocstring := fun key => (snapshot?.bind (·.verifiedDocstringBlocks? key)).isSome)
+      (usesOn := match snapshot? with
+        | some snapshot => snapshot.defaultGraphUses label
+        | none => node.usesOn)
 
 /--
 Runtime rendering data captured after project imports. Its nodes become the traversal's
@@ -44,23 +70,6 @@ def RenderModel.projectTexPrelude (model : RenderModel) : String :=
 def RenderModel.resolveStatementBlocks? (model : RenderModel) (ref : StatementBlocksRef) :
     Option Realizations.Capture.PreparedBlocks :=
   ref.resolve? model.docstringBlocks.lookup?
-
-/-- Initialize the same node registry later completed by document traversal. -/
-def RenderModel.install (model : RenderModel) (state : TraverseState) : TraverseState :=
-  let state := TraversalIndex.installRenderSources state model.nodes model.docstringBlocks
-    model.projectTexPreludeChunks model.externalDeclSnippets
-  let state := TraversalIndex.RenderOverviews.saveData state `graph model.graph
-  let state := TraversalIndex.RenderOverviews.saveData state `summary model.summary
-  let state := TraversalIndex.RenderOverviews.saveData state `completion model.summary.completion
-  let state := TraversalIndex.RenderOverviews.saveData state `frontier model.frontier
-  let index := RealizationDisplay.Index.ofRecords model.frontier.toRecords
-  let state := OpenWork.install state index model.frontier
-  let state := CardLinks.install state index
-  TraversalIndex.RenderOverviews.saveData state `realizationDocuments model.realizationDocuments
-
-/-- Use Verso's initialization boundary for HTML, TeX and previews. -/
-def RenderModel.withExtensions (model : RenderModel) (impls : ExtensionImpls) : ExtensionImpls :=
-  TraversalIndex.withInitializer impls model.install
 
 /-- Captured project rendering data passed to a project's `site` function by
 `#blueprint_build`. -/

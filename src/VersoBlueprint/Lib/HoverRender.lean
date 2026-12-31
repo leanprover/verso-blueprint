@@ -10,6 +10,7 @@ public import Lean
 public import Verso
 public import VersoManual
 public import VersoBlueprint.Lib.HtmlId
+public import VersoBlueprint.Lib.PreviewMode
 public import VersoBlueprint.TraversalIndex
 
 public section
@@ -17,34 +18,6 @@ public section
 namespace Informal.HoverRender
 
 open Lean
-
-/--
-Preview visibility behavior:
-- `hover`: transient panel, auto-hide on leave/focusout, no close control.
-- `pinned`: persistent panel, explicit close control.
--/
-inductive PreviewMode where
-  | hover
-  | pinned
-deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
-
-def PreviewMode.dataValue : PreviewMode → String
-  | .hover => "hover"
-  | .pinned => "pinned"
-
-/--
-Preview placement behavior:
-- `anchored`: positioned relative to the active trigger.
-- `docked`: pinned to a stable panel location.
--/
-inductive PreviewPlacement where
-  | anchored
-  | docked
-deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
-
-def PreviewPlacement.dataValue : PreviewPlacement → String
-  | .anchored => "anchored"
-  | .docked => "docked"
 
 def previewKey (s : String) : String :=
   Informal.HtmlId.key s
