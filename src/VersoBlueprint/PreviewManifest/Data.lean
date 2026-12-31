@@ -147,7 +147,7 @@ structure Entry extends NodeOccurrenceMetadata where
   /-- Sparse differences from the panels selected by a code-only facet. -/
   panelOverrides? : Option (Array (String × VersoBlueprint.DeclSnippet.DeclPopupItem)) := none
   /-- Locator of this entry's typed prose body under `-verso-data/bodies/`, when it has
-  prose that the browser renders faithfully (`PreviewBody.resolveBlocks`). Inline main and
+  prose that the browser renders faithfully (`PreviewBody.prepare`). Inline main and
   child popups prefer declaration rows, then this body, then the rendered fragment. -/
   typedBody : Option VersoBlueprint.ChunkLocator := none
   /--

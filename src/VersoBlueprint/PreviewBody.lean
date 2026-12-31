@@ -49,16 +49,32 @@ run_elab do
   Vir.Interface.JsonSafeWriter.generate `Informal.PreviewBody.encodeChunk chunk
   Vir.Interface.JsonSafeReader.generate `Informal.PreviewBody.readChunk chunk
 
-/-- Resolve an authored reference as `informalReferenceToHtml` does: the checked
-reference, and the trigger of its first candidate preview that `available` admits.
-Returns the title for references written without text. -/
-def reference (state : TraverseState) (available : PreviewKey → Bool) (label : Data.Label) :
-    Except String (ResolvedReference × String) := do
-  let target ← RenderingResolution.reference state label
-  let trigger := match target.previewKeys.find? available with
-    | some key => (target.previewTarget state label key).attrs
-    | none => #[]
-  return ({ label := label.toString (escape := false), href := target.href, trigger }, target.title)
+/-- The ordinary link is fixed. Each candidate already carries the trigger
+attributes the native renderer would use if that preview were selected. -/
+structure Prepared.Reference where private mk ::
+  id : Option Verso.Multi.InternalId
+  label : String
+  href : Option String
+  candidates : Array (PreviewKey × Array (String × String))
+
+private def reference (state : TraverseState) (ext : Genre.Manual.Inline) (label : Data.Label)
+    (target : RenderingResolution.Reference) : Prepared.Reference :=
+  { id := ext.id, label := label.toString (escape := false), href := target.href
+    candidates := target.previewKeys.map fun key => (key, (target.previewTarget state label key).attrs) }
+
+private def Prepared.Reference.finish (ref : Prepared.Reference) (available : PreviewKey → Bool) :
+    Genre.Manual.Inline :=
+  let trigger := (ref.candidates.find? fun (key, _) => available key).map (·.2) |>.getD #[]
+  let resolved : ResolvedReference := { ref with trigger }
+  { name := resolvedReferenceExtension, id := ref.id, data := toJson resolved }
+
+/-- Only references need to wait for site selection. -/
+abbrev Prepared.genre : Verso.Doc.Genre := { Genre.Manual with
+  Inline := Genre.Manual.Inline ⊕ Prepared.Reference }
+
+/-- A checked excerpt awaiting only the site's default preview keys. -/
+structure Prepared where private mk ::
+  private blocks : Array (Verso.Doc.Block Prepared.genre)
 
 /-- Captured docstrings can contain arbitrary Manual extensions. Only lower
 Blueprint references, preserving rich children and the code-style default label.
@@ -72,8 +88,8 @@ def resolveDocstrings (state : TraverseState) (available : PreviewKey → Bool)
       unless ext.name == ``Informal.Inline.informal do return .other ext body
       let .ok (data : InlineData) := fromJson? ext.data | return .concat body
       let content := if body.isEmpty then #[.code (data.label.toString (escape := false))] else body
-      let .ok (target, _) := reference state available data.label | return .concat content
-      return .other { ext with name := resolvedReferenceExtension, data := toJson target } content)
+      let .ok target := RenderingResolution.reference state data.label | return .concat content
+      return .other ((reference state ext data.label target).finish available) content)
     (fun _ visit ext children => .other ext (children.map visit))
   let docs := fun blocks => Array.map resolve blocks
   { snippet with
@@ -82,8 +98,8 @@ def resolveDocstrings (state : TraverseState) (available : PreviewKey → Bool)
       members := sec.members.map fun member => { member with docstring? := member.docstring?.map docs } } }
 
 /-- A citation as Manual inlines with ordinary bibliography links, in the shared layout. -/
-def cite (state : TraverseState) (cfg : Cite.CiteInlineData)
-    (note : Array (Verso.Doc.Inline Genre.Manual)) : Verso.Doc.Inline Genre.Manual :=
+private def cite {g : Verso.Doc.Genre} (state : TraverseState) (cfg : Cite.CiteInlineData)
+    (note : Array (Verso.Doc.Inline g)) : Verso.Doc.Inline g :=
   let links := cfg.citations.map fun item =>
     let (text, href?) := item.reference state cfg.style
     match href? with
@@ -94,8 +110,8 @@ def cite (state : TraverseState) (cfg : Cite.CiteInlineData)
 
 /-- A Verso section reference that traversal resolved within this site, as the plain
 link Verso's own HTML renders. -/
-def sectionLink (data : Json) (content : Array (Verso.Doc.Inline Genre.Manual)) :
-    Except String (Verso.Doc.Inline Genre.Manual) := do
+private def sectionLink {g : Verso.Doc.Genre} (data : Json) (content : Array (Verso.Doc.Inline g)) :
+    Except String (Verso.Doc.Inline g) := do
   unless (data.getObjVal? "remote").toOption.all (· == .null) do
     throw "a reference to another Verso site has no typed rendering"
   let destination ← data.getObjValAs? Verso.Multi.Link "resolvedDestination"
@@ -165,24 +181,24 @@ private def excerptImpls : ExtensionImpls :=
 /-- Lower references and citations with the native resolvers. Check every
 child of a supported container so a nested extension that needs page state
 keeps the entire excerpt on the native rendering path. -/
-def resolveBlocks (state : TraverseState) (available : PreviewKey → Bool)
-    (blocks : Array PreviewSource.ManualBlock) : Except String (Array PreviewSource.ManualBlock) :=
-  blocks.mapM <| Verso.Doc.Block.rewriteOtherM (genre1 := Genre.Manual) (genre2 := Genre.Manual)
+def prepare (state : TraverseState) (blocks : Array PreviewSource.ManualBlock) :
+    Except String Prepared := do
+  let pending ← blocks.mapM <| Verso.Doc.Block.rewriteOtherM (genre1 := Genre.Manual) (genre2 := Prepared.genre)
     (fun visit ext children => do
       if indexDirectives.contains ext.name then return .concat #[]
       let body ← children.mapM visit
       if ext.name == ``Informal.Inline.informal then
         let data : InlineData ← fromJson? ext.data
-        let (target, title) ← reference state available data.label
-        let content := if body.isEmpty then #[.text title] else body
-        return .other { ext with name := resolvedReferenceExtension, data := toJson target } content
+        let target ← RenderingResolution.reference state data.label
+        let content := if body.isEmpty then #[.text target.title] else body
+        return .other (.inr (reference state ext data.label target)) content
       if ext.name == ``Informal.Cite.Inline.bpCite then
         return cite state (← fromJson? ext.data) body
       if ext.name == ``Verso.Genre.Manual.Inline.ref then
         return ← sectionLink ext.data body
       unless (excerptImpls.getInline? ext.name).isSome do
         throw s!"inline extension `{ext.name}` has no typed rendering"
-      return .other ext body)
+      return .other (.inl ext) body)
     (fun _ visit ext children => do
       unless (excerptImpls.getBlock? ext.name).isSome do
         throw s!"block extension `{ext.name}` has no typed rendering"
@@ -193,9 +209,16 @@ def resolveBlocks (state : TraverseState) (available : PreviewKey → Bool)
           pure .null
       return .other { ext with data } (← children.mapM visit))
 
-/-- Whether this prose has a typed body. Nested preview selection does not affect it. -/
-def isTyped (state : TraverseState) (blocks : Array PreviewSource.ManualBlock) : Bool :=
-  (resolveBlocks state (fun _ => false) blocks).isOk
+  return ⟨pending⟩
+
+/-- Selection is total and needs no traversal state. A reference never
+inspects its target's body, even when two bodies refer to each other. -/
+def Prepared.finish (prepared : Prepared) (available : PreviewKey → Bool) :
+    Array PreviewSource.ManualBlock :=
+  prepared.blocks.map <| Verso.Doc.Block.rewriteOther (genre1 := Prepared.genre) (genre2 := Genre.Manual)
+    (fun visit inline children =>
+      .other (inline.elim id (·.finish available)) (children.map visit))
+    (fun _ visit ext children => .other ext (children.map visit))
 
 /-- Page-only directives do not make an excerpt visible. Treat unknown
 extensions as content, even with no children (e.g. an automatic title). -/
