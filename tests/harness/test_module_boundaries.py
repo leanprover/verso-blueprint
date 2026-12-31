@@ -34,10 +34,45 @@ IMPORT_ALL_RE = re.compile(
     re.MULTILINE,
 )
 
+IMPORT_RE = re.compile(
+    r"^\s*(?:public\s+|private\s+)?(?:meta\s+)?import(?:\s+all)?\s+([A-Za-z0-9_.]+)",
+    re.MULTILINE,
+)
+
+PUBLIC_IMPORT_RE = re.compile(
+    r"^\s*public\s+(?:meta\s+)?import(?:\s+all)?\s+([A-Za-z0-9_.]+)",
+    re.MULTILINE,
+)
+
 ESCAPE_HATCH_PATTERNS = (
     re.compile(r"\bset_option\s+experimental\.module\s+false\b"),
     re.compile(r"^\s*public\s+(?:meta\s+)?import\s+all\b", re.MULTILINE),
 )
+
+
+def strip_lakefile_comments(text: str) -> str:
+    return "\n".join(line.split("--", 1)[0] for line in text.splitlines())
+
+
+def build_import_graph(root: Path, *, public_only: bool = False) -> dict[str, list[str]]:
+    pattern = PUBLIC_IMPORT_RE if public_only else IMPORT_RE
+    graph: dict[str, list[str]] = {}
+    for path in sorted(root.rglob("*.lean")):
+        mod = ".".join(path.relative_to(SRC_ROOT).with_suffix("").parts)
+        graph[mod] = pattern.findall(path.read_text(encoding="utf-8"))
+    return graph
+
+
+def transitive_imports(root: str, graph: dict[str, list[str]]) -> set[str]:
+    seen: set[str] = set()
+    stack = [root]
+    while stack:
+        mod = stack.pop()
+        if mod in seen:
+            continue
+        seen.add(mod)
+        stack.extend(graph.get(mod, ()))
+    return seen
 
 
 def strip_leading_comments(text: str) -> str:
@@ -190,25 +225,8 @@ class ModuleBoundaryTests(unittest.TestCase):
         )
 
     def test_vbp_and_widget_do_not_import_site_preview_manifest(self) -> None:
-        import_re = re.compile(
-            r"^\s*(?:public\s+|private\s+)?(?:meta\s+)?import(?:\s+all)?\s+([A-Za-z0-9_.]+)",
-            re.MULTILINE,
-        )
-        graph: dict[str, list[str]] = {}
-        for path in SRC_ROOT.rglob("*.lean"):
-            mod = ".".join(path.relative_to(SRC_ROOT).with_suffix("").parts)
-            graph[mod] = import_re.findall(path.read_text(encoding="utf-8"))
-
-        def transitive_imports(root: str) -> set[str]:
-            seen: set[str] = set()
-            stack = [root]
-            while stack:
-                mod = stack.pop()
-                if mod in seen:
-                    continue
-                seen.add(mod)
-                stack.extend(graph.get(mod, ()))
-            return seen
+        graph = build_import_graph(SRC_ROOT)
+        reach = lambda root: transitive_imports(root, graph)
 
         forbidden = {
             "VersoBlueprint.PreviewManifest",
@@ -235,7 +253,7 @@ class ModuleBoundaryTests(unittest.TestCase):
             "VersoBlueprint.PreviewManifest.RelatedPanel",
             "VersoBlueprint.PreviewManifest.BlockRender",
         ):
-            reached = sorted(forbidden & transitive_imports(root))
+            reached = sorted(forbidden & reach(root))
             self.assertEqual(
                 reached,
                 [],
@@ -244,22 +262,22 @@ class ModuleBoundaryTests(unittest.TestCase):
 
         self.assertNotIn(
             "VersoBlueprint.Widget",
-            transitive_imports("VersoBlueprint.Authoring"),
+            reach("VersoBlueprint.Authoring"),
             "VersoBlueprint.Authoring must not pull in VersoBlueprint.Widget",
         )
         self.assertNotIn(
             "VersoBlueprint.Widget",
-            transitive_imports("VersoBlueprint.Site"),
+            reach("VersoBlueprint.Site"),
             "VersoBlueprint.Site must not pull in VersoBlueprint.Widget",
         )
         self.assertNotIn(
             "VersoBlueprint.Widget",
-            transitive_imports("VersoBlueprint.VbpMain"),
+            reach("VersoBlueprint.VbpMain"),
             "VersoBlueprint.VbpMain must not pull in VersoBlueprint.Widget",
         )
         self.assertNotIn(
             "VersoBlueprint.Widget",
-            transitive_imports("VersoBlueprint.CliSupport"),
+            reach("VersoBlueprint.CliSupport"),
             "VersoBlueprint.CliSupport must not pull in VersoBlueprint.Widget",
         )
         cli_support_mods = {
@@ -276,7 +294,7 @@ class ModuleBoundaryTests(unittest.TestCase):
             "VersoBlueprint.Widget",
             "VersoBlueprint",
         ):
-            reached_cli = sorted(cli_support_mods & transitive_imports(root))
+            reached_cli = sorted(cli_support_mods & reach(root))
             self.assertEqual(
                 reached_cli,
                 [],
@@ -291,7 +309,7 @@ class ModuleBoundaryTests(unittest.TestCase):
             "VersoBlueprint.Site.Assets",
         ):
             lake_imports = sorted(
-                mod for mod in transitive_imports(root)
+                mod for mod in reach(root)
                 if mod == "Lake" or mod.startswith("Lake.")
             )
             self.assertEqual(
@@ -300,7 +318,7 @@ class ModuleBoundaryTests(unittest.TestCase):
                 f"{root} must not transitively import Lake.* (links libLake_shared): {lake_imports}",
             )
             law_imports = sorted(
-                mod for mod in transitive_imports(root)
+                mod for mod in reach(root)
                 if mod.endswith("Laws")
             )
             self.assertEqual(
@@ -317,7 +335,7 @@ class ModuleBoundaryTests(unittest.TestCase):
             "VersoBlueprint.Validation.Lean",
             "VersoManual",
         }
-        reached = sorted(declaration_roles_forbidden & transitive_imports("VersoBlueprint.DeclarationRoles"))
+        reached = sorted(declaration_roles_forbidden & reach("VersoBlueprint.DeclarationRoles"))
         self.assertEqual(
             reached,
             [],
@@ -331,7 +349,7 @@ class ModuleBoundaryTests(unittest.TestCase):
             "VersoBlueprint.SorryAnalysis",
         }
         for root in ("VersoBlueprint.DependencyAnalysis.Core", "VersoBlueprint.Environment"):
-            reached = sorted(core_validation_forbidden & transitive_imports(root))
+            reached = sorted(core_validation_forbidden & reach(root))
             self.assertEqual(
                 reached,
                 [],
@@ -342,7 +360,7 @@ class ModuleBoundaryTests(unittest.TestCase):
             "VersoBlueprint.PreviewManifest",
             "VersoManual",
         }
-        reached = sorted(browser_assets_forbidden & transitive_imports("VersoBlueprint.Site.BrowserAssets"))
+        reached = sorted(browser_assets_forbidden & reach("VersoBlueprint.Site.BrowserAssets"))
         self.assertEqual(
             reached,
             [],
@@ -364,8 +382,10 @@ class ModuleBoundaryTests(unittest.TestCase):
         )
 
     def test_lakefile_partitions_verso_blueprint_modules_uniquely(self) -> None:
-        raw_lines = [line.split("--", 1)[0] for line in LAKEFILE.read_text(encoding="utf-8").splitlines()]
-        text = "\n".join(raw_lines)
+        # Fast Python-only precheck for the no-Lean Harness Tests job;
+        # `tests/integration/check_lake_library_ownership.lean` enforces the
+        # authoritative Lake runtime `getModuleArray`/`findModule?`/`isPlugin` check.
+        text = strip_lakefile_comments(LAKEFILE.read_text(encoding="utf-8"))
         libs: dict[str, tuple[list[str], list[tuple[str, str]]]] = {}
         for match in re.finditer(
             r"lean_lib\s+(\S+)\s+where\b(.*?)(?=\n(?:@\[|lean_lib|lean_exe|input_file|input_dir|target\b|private\s+def\b)|\Z)",
@@ -441,14 +461,8 @@ class ModuleBoundaryTests(unittest.TestCase):
         )
 
     def test_site_entry_points_reach_all_extension_descriptors(self) -> None:
-        import_re = re.compile(
-            r"^\s*(?:public\s+|private\s+)?(?:meta\s+)?import(?:\s+all)?\s+([A-Za-z0-9_.]+)",
-            re.MULTILINE,
-        )
-        public_import_re = re.compile(
-            r"^\s*public\s+(?:meta\s+)?import(?:\s+all)?\s+([A-Za-z0-9_.]+)",
-            re.MULTILINE,
-        )
+        # Fast Python-only precheck; `VersoBlueprintTests.BlueprintSiteExtensions`
+        # enforces exact `extension_impls%` key identity inside Lean.
         descriptor_re = re.compile(
             r"@\[(?:block_extension|inline_extension)\b"
             r"|^\s*(?:(?:public|private|protected)\s+)?(?:block_extension|inline_extension)\s+\S+\s+where\b",
@@ -459,16 +473,15 @@ class ModuleBoundaryTests(unittest.TestCase):
             re.MULTILINE,
         )
 
-        graph: dict[str, list[str]] = {}
-        public_graph: dict[str, list[str]] = {}
+        vb_root = SRC_ROOT / "VersoBlueprint"
+        graph = build_import_graph(vb_root)
+        public_graph = build_import_graph(vb_root, public_only=True)
         descriptor_mods: set[str] = set()
         entry_point_owners: set[str] = set()
 
-        for path in sorted((SRC_ROOT / "VersoBlueprint").rglob("*.lean")):
+        for path in sorted(vb_root.rglob("*.lean")):
             mod = ".".join(path.relative_to(SRC_ROOT).with_suffix("").parts)
             text = path.read_text(encoding="utf-8")
-            graph[mod] = import_re.findall(text)
-            public_graph[mod] = public_import_re.findall(text)
             if descriptor_re.search(text):
                 descriptor_mods.add(mod)
             if entry_point_def_re.search(text):
@@ -484,17 +497,6 @@ class ModuleBoundaryTests(unittest.TestCase):
             {"VersoBlueprint.Site"},
             f"Only VersoBlueprint.Site should define buildSite/blueprintMain: {sorted(entry_point_owners)}",
         )
-
-        def transitive_imports(root: str, edges: dict[str, list[str]]) -> set[str]:
-            seen: set[str] = set()
-            stack = [root]
-            while stack:
-                mod = stack.pop()
-                if mod in seen:
-                    continue
-                seen.add(mod)
-                stack.extend(edges.get(mod, ()))
-            return seen
 
         reexporters = {
             mod

@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.blueprint_harness_utils import run_with_heartbeat
+from tests.harness.test_module_boundaries import strip_lakefile_comments
 
 
 INCLUDE_STR_RE = re.compile(r'include_str\s+"([^"]+)"')
@@ -77,10 +78,7 @@ class TestBlueprintHarnessUtils(unittest.TestCase):
             normalized,
         )
 
-        lakefile_no_comments = "\n".join(
-            line.split("--", 1)[0] for line in lakefile.splitlines()
-        )
-        normalized_no_comments = _normalized_whitespace(lakefile_no_comments)
+        normalized_no_comments = _normalized_whitespace(strip_lakefile_comments(lakefile))
 
         def lib_section(name: str) -> str:
             after = normalized_no_comments.split(f"lean_lib {name} where", 1)[1]

@@ -552,6 +552,7 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.Blueprint.Support,
     `VersoBlueprintTests.Blueprint.RelationRows,
     `VersoBlueprintTests.BlueprintAssets,
+    `VersoBlueprintTests.BlueprintSiteExtensions,
     `VersoBlueprintTests.BlueprintContributions,
     `VersoBlueprintTests.BlueprintImportedContributions,
     `VersoBlueprintTests.BlueprintImportedContributions.ConflictingProofs,
