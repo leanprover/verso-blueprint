@@ -546,6 +546,36 @@ def test_hydrator_can_replace_a_preview_before_on_shown(page, external_surface):
     assert external_surface.get_attribute("data-stale") is None
 
 
+def test_closing_one_reader_keeps_shared_chunk_for_another(declaration_page):
+    page = declaration_page
+    requests = []
+    page.on("request", lambda r: requests.append(r.url) if "/snippets/" in r.url else None)
+
+    def start():
+        page.evaluate("""async () => {
+            const {blueprintPageRuntime: api} = await import('/-verso-data/blueprint-page-runtime.mjs');
+            await api.mountPageUi();
+            window.openRecord = (id, name) => {
+                const panel = api.createPreviewPanel({id, parent: document.body});
+                const popup = api.createPreviewSurface({panel});
+                popup.showPreview({previewKey: 'Informal.LeanCodePreview.PreviewRuntimeShowcase.CodePanelDecls.' + name});
+                return popup;
+            };
+            window.firstReader = openRecord('first-reader', 'additionalCodeOnlyWitness');
+        }""")
+
+    with hold_preview_response(page, "/snippets/", start):
+        page.evaluate("""async () => {
+            openRecord('second-reader', 'docstringReferenceSource');
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            firstReader.hide();
+        }""")
+    declaration = 'PreviewRuntimeShowcase.CodePanelDecls.docstringReferenceSource'
+    expect(page.locator(f'#second-reader [data-decl="{declaration}"]').first).to_be_visible(timeout=15000)
+    expect(page.locator("#first-reader")).to_be_hidden()
+    assert len(requests) == 1, requests
+
+
 def test_open_preview_follows_only_its_current_anchor(page, external_surface):
     """Resizing a trigger alone moves the popup, including after re-anchoring."""
     first_top = page.evaluate("""async () => {
