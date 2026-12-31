@@ -171,8 +171,8 @@ private structure Entry where
   deriving Inhabited
 
 private structure Reachable where
-  typeRoots : Std.HashMap Name ConstantInfo
-  ownBodies : Array (Name × Expr)
+  typeRoots : Std.HashMap Name (ConstantInfo × Array Name)
+  ownBodies : Std.HashMap Name (Expr × Array Name)
   entries : Std.HashMap Name Entry
 
 /-- Both source diagnostics and fingerprints inspect the same checked graph.
@@ -181,7 +181,7 @@ private def discover (env : Environment) (known : Name → Bool)
     (roots : Array Name) (scope : ContentScope) (tracing : Bool) :
     CoreM (Except Diagnostic Reachable) := do
   let mut todo : Array Name := #[]
-  let mut typeRoots : Std.HashMap Name ConstantInfo := {}
+  let mut typeRoots : Std.HashMap Name (ConstantInfo × Array Name) := {}
   for name in roots do
     let some info := env.checked.get.find? name
       | return .error <| unavailable name "Selected declaration is not in the checked environment"
@@ -192,15 +192,18 @@ private def discover (env : Environment) (known : Name → Bool)
         return !(← Meta.isProp info.type) && !(type matches .sort .zero)
       else pure false
     if typeOnly then
+      if typeRoots.contains name then continue
       if info.type.hasFVar || info.type.hasMVar || info.type.hasLevelMVar then
         return .error <| unavailable name "Selected declaration type contains unresolved variables"
-      typeRoots := typeRoots.insert name info
-      todo := todo ++ info.type.getUsedConstants
+      let deps := info.type.getUsedConstants
+      typeRoots := typeRoots.insert name (info, deps)
+      todo := todo ++ deps
     else
       todo := todo.push name
-  let mut ownBodies : Array (Name × Expr) := #[]
+  let mut ownBodies : Std.HashMap Name (Expr × Array Name) := {}
   if scope == .implementation then
     for name in roots do
+      if ownBodies.contains name then continue
       let some info := env.checked.get.find? name
         | return .error <| unavailable name "Selected implementation is not in the checked environment"
       match Data.ConstantInfo.blueprintBodyAccess env info with
@@ -209,8 +212,9 @@ private def discover (env : Environment) (known : Name → Bool)
       | .available body =>
         if body.hasFVar || body.hasMVar || body.hasLevelMVar then
           return .error <| unavailable name "Selected implementation contains unresolved variables"
-        ownBodies := ownBodies.push (name, body)
-        todo := todo ++ body.getUsedConstants
+        let deps := body.getUsedConstants
+        ownBodies := ownBodies.insert name (body, deps)
+        todo := todo ++ deps
   let mut entries : Std.HashMap Name Entry := {}
   while !todo.isEmpty do
     let name := todo.back!
@@ -325,25 +329,25 @@ private def computeDelta (env : Environment) (committed : @& State) (project : N
     | none => committed.declarations[name]!
   let mut rootParts : Array (String × String) := #[]
   for name in roots do
-    let digest ← if let some info := typeRoots[name]? then do
+    let digest ← if let some (info, deps) := typeRoots[name]? then do
       -- A root type projection must never populate or reuse the full dependency
       -- digest for this name. When reached from another type, its value matters.
       let (type, updated) := (expressionDigest committed.expressions info.type).run deltaExpressions
       deltaExpressions := updated
-      let dependencies := info.type.getUsedConstants.map fun dependency =>
+      let dependencies := deps.map fun dependency =>
         SHA256.tagged "lean.dependency.v2" #[Vir.nameKey dependency, declarationDigest! dependency]
       pure <| SHA256.tagged "lean.statement.type.v1"
         (#[Vir.nameKey name, namesDigest "lean.names.levelParams.v1" info.levelParams,
           type, boolTag info.isUnsafe] ++ dependencies)
     else if scope == .statement then pure (declarationDigest! name) else do
       let statement := declarationDigest! name
-      let body := ownBodies.find? (·.1 == name) |>.map (·.2)
+      let body := ownBodies[name]?
       let (bodyDigest, updated) := (do
         match body with
         | none => pure <| SHA256.tagged "lean.implementation.absent.v2" #[]
-        | some value =>
+        | some (value, deps) =>
           let expression ← expressionDigest committed.expressions value
-          let dependencies := value.getUsedConstants.map fun n =>
+          let dependencies := deps.map fun n =>
             SHA256.tagged "lean.dependency.v2" #[Vir.nameKey n, declarationDigest! n]
           pure <| SHA256.tagged "lean.implementation.body.v2" (#[expression] ++ dependencies)
         : StateM Expressions String).run deltaExpressions

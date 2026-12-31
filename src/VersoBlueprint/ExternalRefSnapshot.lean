@@ -90,12 +90,27 @@ def registerExternalRefsAtCurrentDir (opts : Lean.Options)
   let root ← workspaceRoot
   refs.mapM fun ref => registerExternalRef opts root ref
 
+/-- Collect ordered, deduplicated canonical names of all present external Lean
+references across `nodes`, including declarations whose snippet payload is already
+cached in `externalDeclSnippetExt`. -/
+def presentExternalCanonicals (nodes : Array Data.NodeInventory) : Array Name := Id.run do
+  let mut out : Array Name := #[]
+  let mut seen : Std.HashSet Name := {}
+  for node in nodes do
+    for ref in node.externalAssociationSnapshots do
+      if !ref.present then continue
+      let canonical := ref.canonical.eraseMacroScopes
+      if seen.contains canonical then continue
+      seen := seen.insert canonical
+      out := out.push canonical
+  return out
+
 /-- Checked extraction and deterministic packing of canonical external declaration
 snippet chunks for `RenderModel`, static page rendering, widget previews, and
 `PreviewManifest`. Plain chapters contribute cached payloads via
 `externalDeclSnippetExt`; any remaining declarations referenced only from
 `module` files are captured once here in the live environment. -/
-def checkedExternalDeclSnippetStore (nodes : Array Data.NodeInventory) :
+def checkedExternalDeclSnippetStore (canonicals : Array Name) :
     CoreM Informal.DeclSnippet.RenderExternalDeclSnippets := do
   let env ← getEnv
   let extState := externalDeclSnippetExt.getState env
@@ -107,19 +122,17 @@ def checkedExternalDeclSnippetStore (nodes : Array Data.NodeInventory) :
   let mut payloads : Array (Name × VersoBlueprint.DeclSnippet.ManualDeclPayload) :=
     extState.groups.toArray.filterMap fun (decl, buckets) =>
       if buckets.size == 1 then some (decl, buckets[0]!.1) else none
-  let mut seen : NameSet := payloads.foldl (init := {}) fun acc (d, _) =>
+  let mut seen : Std.HashSet Name := payloads.foldl (init := {}) fun acc (d, _) =>
     acc.insert d.eraseMacroScopes
-  for node in nodes do
-    for ref in node.externalAssociationSnapshots do
-      if !ref.present then continue
-      let decl := ref.canonical.eraseMacroScopes
-      if seen.contains decl then continue
-      seen := seen.insert decl
-      if let some cinfo := env.find? decl then
-        match ← (Informal.DeclSnippet.captureDeclPayload decl cinfo).run' with
-        | .ok payload => payloads := payloads.push (decl, payload)
-        | .error err =>
-          logWarning m!"Failed to capture external declaration snippet for '{decl}': {err.message}"
+  for raw in canonicals do
+    let decl := raw.eraseMacroScopes
+    if seen.contains decl then continue
+    seen := seen.insert decl
+    if let some cinfo := env.find? decl then
+      match ← (Informal.DeclSnippet.captureDeclPayload decl cinfo).run' with
+      | .ok payload => payloads := payloads.push (decl, payload)
+      | .error err =>
+        logWarning m!"Failed to capture external declaration snippet for '{decl}': {err.message}"
   match Informal.DeclSnippet.RenderExternalDeclSnippets.ofPayloads payloads with
   | .ok store => return store
   | .error err => throwError m!"Failed to pack external declaration snippet chunks: {err}"

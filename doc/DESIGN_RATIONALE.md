@@ -552,8 +552,8 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Relation and requirement identities | Authors name their own relations and checks. Policy expansion selects the active owner and generates obligation and review keys. A generated key names its obligation. Only authored overrides require a separate association. | `TranslationKey` and `RequirementKey` in the registry and captured site. Only `Validation.BindingEncoding` projects identities into the v6 hash domain. | retirement, approvals, completion, frontier actions, display joins |
 | Attribute-module ownership and first-application order | Attribute elaboration | `Environment.State.blueprintAttributeLabelsByModule`; node semantics remain in `Environment.State.inventory` | `{includeBlueprintModule}`, exact-module diagnostics |
 | Group and author declarations | Elaboration | `Environment.State.groups` and `Environment.State.authors` | block rendering, summary, graph/group panels |
-| Inline Lean and foreign attachments | Capture owns inline Lean proof status (`RenderNode.literateDeclarations`); elaboration plus traversal own block placement, declaration names, and code-panel indexes | semantic code refs in environment; block-local identity (`InlineCodeData` without `provedStatus`) in compiled blocks; render-time code-panel indexes in `TraversalIndex.InlineCode` and `TraversalIndex.ForeignInlineCode` | block renderers, code panels, manifest entries |
-| External Lean declaration snapshots | Elaboration / declaration snapshot registration | `ExternalRef` records on semantic nodes, enriched with presence/status/source/render data | block renderers, code-summary badges, summary, graph, manifest |
+| Inline Lean and foreign attachments | Capture owns inline Lean proof status (`RenderNode.literateDeclarations`); elaboration plus traversal own block placement, declaration names, and code-panel indexes; `SourceLocationResult.reconcilePathForModule` owns module-relative path reconciliation | semantic code refs in environment; block-local identity (`InlineCodeData` without `provedStatus`) in compiled blocks; render-time code-panel indexes in `TraversalIndex.InlineCode` and `TraversalIndex.ForeignInlineCode` (capture finalization caches `(module?, path)` reconciliation only for that capture run) | block renderers, code panels, manifest entries |
+| External Lean declaration snapshots | Elaboration / declaration snapshot registration; capture finalization (`RenderModel.ofSnapshot`) owns live range, provenance, and source-link refresh through a capture-scoped `makeExternalRefRefresher` closure | `ExternalRef` records on semantic nodes, enriched with presence/status/source/render data; refresh-session tables (`.olean` paths, lazy per-module evidence, and refreshed refs) live only inside the closure for that single capture run and are never persisted | block renderers, code-summary badges, summary, graph, manifest |
 | Numbering, hrefs, anchors, preview keys, and placement folding policy | Traversal for each HTML layout | In-memory `TraverseState` and `TraversalIndex` domains in the checked `HtmlDocument`. Emission projects the fields needed by site readers into the manifest and pages. | page rendering, preview manifest, browser triggers |
 | Statement/proof preview source blocks | Directive registration identifies authored prose. Traversal selects the occurrence. | `TraversalIndex.TraversalPreviews` stores the selected `PreviewCache.Entry` with its optional `bodySource` from `BlockOccurrence`. | manifest/cache emission, same-document manual grafts |
 | Summary metadata | Captured nodes own PR links, owners, effort and tags. The definition and theorem-like indexes select labels and supply declaration links. | The renderer reads metadata once per selected entry in label order and derives counts from the resulting rows. | Linked PRs, Missing owner, Missing effort and Untagged |
@@ -1390,6 +1390,14 @@ Long-lived callers can call `RuntimeCache.clear` between builds. Layout
 entries are checked against the modification times and sizes of configuration
 inputs. Declaration paths are revalidated against live ownership, candidate
 files and the declaration range before reuse.
+
+Capture finalization (`RenderModel.ofSnapshot`) also creates a capture-scoped
+external-reference refresh closure (`makeExternalRefRefresher`) for that single
+capture run. It binds the project's options, workspace root, `srcSearchPath`,
+pre-collected declaration facts, an `.olean` lookup table, a lazy per-module
+extra-evidence table (populated only on a `RuntimeCache` miss), and a
+refreshed-ref table inside the closure; none of that session state persists in
+`Informal.Environment.State`, traversal domains, or across captures.
 
 ### Portable Source Locations
 

@@ -119,6 +119,37 @@ def found (location : SourceLocation) : SourceLocationResult :=
 def unavailable (message : String) : SourceLocationResult :=
   { ok := false, location := none, error := some message }
 
+/-- Reconcile a recorded source path against {lit}`workspaceRoot` using its owning module
+so imported chapters never bind to a same-named file in the consuming workspace.
+Returns the resolved relative path or the user-facing unavailability message. -/
+def reconcilePathForModule (workspaceRoot : System.FilePath) (sourceModule? : Option Lean.Name)
+    (path : String) : IO (Except String String) := do
+  match sourceModule? with
+  | some mod =>
+    if mod.isAnonymous then
+      return .ok path
+    let some relPath ← SourceResolution.reconcileModuleRelativePath? workspaceRoot mod path
+      | return .error s!"source location unavailable for module '{mod}'"
+    return .ok relPath
+  | none =>
+    if SourcePath.isHostAbsoluteOrFileUri path then
+      let some relPath ←
+          SourcePath.relativizeWorkspacePath? workspaceRoot (System.FilePath.mk path)
+        | return .error "source location is outside workspace"
+      return .ok relPath
+    return .ok path
+
+/-- Apply a reconciled path outcome to {lit}`result`, preserving its range and any prior failure. -/
+def applyReconciledPath (result : SourceLocationResult) (reconciled : Except String String) :
+    SourceLocationResult :=
+  match result.ok, result.location with
+  | true, some loc =>
+    match reconciled with
+    | .ok relPath =>
+      if relPath == loc.path then result else found { loc with path := relPath }
+    | .error message => unavailable message
+  | _, _ => result
+
 /-- Reconcile a recorded source location against {lit}`workspaceRoot` using its owning module
 so imported chapters never bind to a same-named file in the consuming workspace. -/
 def reconcileForModule (workspaceRoot : System.FilePath) (sourceModule? : Option Lean.Name)
@@ -126,20 +157,8 @@ def reconcileForModule (workspaceRoot : System.FilePath) (sourceModule? : Option
   let some loc := result.location | return result
   if !result.ok then
     return result
-  match sourceModule? with
-  | some mod =>
-    if mod.isAnonymous then
-      return result
-    let some relPath ← SourceResolution.reconcileModuleRelativePath? workspaceRoot mod loc.path
-      | return unavailable s!"source location unavailable for module '{mod}'"
-    return found { loc with path := relPath }
-  | none =>
-    if SourcePath.isHostAbsoluteOrFileUri loc.path then
-      let some relPath ←
-          SourcePath.relativizeWorkspacePath? workspaceRoot (System.FilePath.mk loc.path)
-        | return unavailable "source location is outside workspace"
-      return found { loc with path := relPath }
-    return result
+  let reconciled ← reconcilePathForModule workspaceRoot sourceModule? loc.path
+  return applyReconciledPath result reconciled
 
 end SourceLocationResult
 

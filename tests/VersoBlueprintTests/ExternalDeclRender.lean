@@ -1095,6 +1095,22 @@ private def capturePathRelativizationTest : IO Bool := do
 `refreshExternalRefSourceHref` must resolve the live owning module so both `{repoRelpath}`
 and clearing a chapter override to an empty project template work identically for
 out-of-workspace declarations like `Nat.recOn`. -/
+private def initConsumerShadowRepo (repoDir : System.FilePath)
+    (shadowRelPath : System.FilePath) (shadowContents : String) : CoreM Unit := do
+  let shadowPath := repoDir / shadowRelPath
+  IO.FS.createDirAll (shadowPath.parent.getD repoDir)
+  IO.FS.writeFile shadowPath shadowContents
+  let runGit (args : Array String) : CoreM Unit := do
+    let out ← IO.Process.output { cmd := "git", args := #["-C", repoDir.toString] ++ args }
+    unless out.exitCode == 0 do
+      throwError "git {args} failed in {repoDir}: {out.stderr}"
+  runGit #["init", "-q"]
+  runGit #["config", "user.email", "test@example.invalid"]
+  runGit #["config", "user.name", "Test"]
+  runGit #["remote", "add", "origin", "https://github.com/consumer-org/consumer-repo.git"]
+  runGit #["add", "."]
+  runGit #["commit", "--no-gpg-sign", "-qm", "init"]
+
 private def templatePortabilityAndRefreshParityTest : CoreM Bool := do
   let workspace ← Informal.workspaceRoot
   let pathOpts := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate
@@ -1123,15 +1139,9 @@ private def templatePortabilityAndRefreshParityTest : CoreM Bool := do
   -- owning module's `.olean`/source search path rather than binding to the consumer's file.
   let tmpConsumer : System.FilePath := "/tmp" / s!"vbp-consumer-repo-{← IO.monoNanosNow}"
   try
-    let fakeSameRel := tmpConsumer / "tests" / "VersoBlueprintTests" / "SorryImport" / "Provider.lean"
-    IO.FS.createDirAll (fakeSameRel.parent.getD tmpConsumer)
-    IO.FS.writeFile fakeSameRel "def fakeConsumerShadow := 0\n"
-    let _ ← IO.Process.output { cmd := "git", args := #["-C", tmpConsumer.toString, "init", "-q"] }
-    let _ ← IO.Process.output { cmd := "git", args := #["-C", tmpConsumer.toString, "config", "user.email", "test@example.invalid"] }
-    let _ ← IO.Process.output { cmd := "git", args := #["-C", tmpConsumer.toString, "config", "user.name", "Test"] }
-    let _ ← IO.Process.output { cmd := "git", args := #["-C", tmpConsumer.toString, "remote", "add", "origin", "https://github.com/consumer-org/consumer-repo.git"] }
-    let _ ← IO.Process.output { cmd := "git", args := #["-C", tmpConsumer.toString, "add", "."] }
-    let _ ← IO.Process.output { cmd := "git", args := #["-C", tmpConsumer.toString, "commit", "--no-gpg-sign", "-qm", "init"] }
+    initConsumerShadowRepo tmpConsumer
+      ("tests" / "VersoBlueprintTests" / "SorryImport" / "Provider.lean")
+      "def fakeConsumerShadow := 0\n"
     let autoRef ← Informal.registerExternalRef ({} : Options) workspace
       (Informal.Data.ExternalRef.ofName `sorryImportCompleteDef)
     let autoRefreshedInConsumer ← Informal.refreshExternalRefSourceHref ({} : Options) tmpConsumer autoRef
@@ -1177,5 +1187,140 @@ private def templatePortabilityAndRefreshParityTest : CoreM Bool := do
 /-- info: true -/
 #guard_msgs in
 #eval templatePortabilityAndRefreshParityTest
+
+/-- Exercise `makeExternalRefRefresher` directly: session cache hits (verified across
+filesystem deletion), distinct templates over shared `ExternalRefEnvFacts`, distinct
+fallback ranges and provenance for the same canonical declaration in one session, and
+fresh-session relocation into another checkout with independent path and range assertions. -/
+private def externalRefRefreshSessionTest : CoreM Unit := do
+  let workspace ← Informal.workspaceRoot
+  let tmpRoot : System.FilePath := "/tmp" / s!"vbp-refresh-session-{← IO.monoNanosNow}"
+  let ws := tmpRoot / "ws"
+  let depA := ws / ".lake" / "packages" / "DepA"
+  let depB := ws / ".lake" / "packages" / "DepB"
+  let depAClaims := depA / "Claims.lean"
+  let depBClaims := depB / "Claims.lean"
+  let claimsText := "theorem first : True := True.intro\ntheorem second : True := True.intro\n"
+  let selFirst : Lean.Lsp.Range := ⟨⟨0, 8⟩, ⟨0, 13⟩⟩
+  let fullFirst : Lean.Lsp.Range := ⟨⟨0, 0⟩, ⟨0, 34⟩⟩
+  let spanTwoLines : Lean.Lsp.Range := ⟨⟨0, 0⟩, ⟨1, 35⟩⟩
+  let badSel : Lean.Lsp.Range := ⟨⟨1, 8⟩, ⟨1, 14⟩⟩
+  let provA := Informal.Data.ExternalDeclProvenance.outWorkspace `Claims
+    (some ".lake/packages/DepA/Claims.lean")
+  let provB := Informal.Data.ExternalDeclProvenance.outWorkspace `Claims
+    (some ".lake/packages/DepB/Claims.lean")
+  let tplOpts := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate
+    "https://session.example.invalid/{relpath}#L{line}:{column}-L{endLine}:{endColumn}"
+  let altTplOpts := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate
+    "https://alt.example.invalid/{relpath}?lines={line}-{endLine}"
+  try
+    Informal.RuntimeCache.clear
+    IO.FS.createDirAll depA
+    IO.FS.createDirAll depB
+    IO.FS.writeFile depAClaims claimsText
+    IO.FS.writeFile depBClaims claimsText
+    let facts ← Informal.ExternalRefEnvFacts.collect #[`first]
+    let refA1 : Informal.Data.ExternalRef := {
+      written := `first, canonical := `first, present := true, provenance := provA
+      range? := some fullFirst, selectionRange? := some selFirst
+    }
+    let refresh ← liftM <| Informal.makeExternalRefRefresher tplOpts ws facts
+    let altRefresh ← liftM <| Informal.makeExternalRefRefresher altTplOpts ws facts
+    let firstRes ← liftM <| refresh refA1
+    let altRes ← liftM <| altRefresh refA1
+    let expectedA1 := "https://session.example.invalid/.lake/packages/DepA/Claims.lean#L1:0-L1:34"
+    let expectedAltA1 := "https://alt.example.invalid/.lake/packages/DepA/Claims.lean?lines=1-1"
+    unless firstRes.provenance == provA && firstRes.sourceHref? == some expectedA1 do
+      throwError "Initial refresher call failed: prov={repr firstRes.provenance}, href={repr firstRes.sourceHref?}"
+    unless altRes.provenance == provA && altRes.sourceHref? == some expectedAltA1 do
+      throwError "Second template over shared facts failed: prov={repr altRes.provenance}, href={repr altRes.sourceHref?}"
+    -- Remove Claims.lean and clear process RuntimeCache: a second refresh on the same refresher
+    -- must return its bound cached result, while a fresh refresher sees deletion.
+    IO.FS.removeFile depAClaims
+    Informal.RuntimeCache.clear
+    let hitRes ← liftM <| refresh refA1
+    let altHitRes ← liftM <| altRefresh refA1
+    unless hitRes.provenance == provA && hitRes.sourceHref? == some expectedA1 &&
+        altHitRes.provenance == provA && altHitRes.sourceHref? == some expectedAltA1 do
+      throwError "Expected bound refresher cache hit after file removal, got href={repr hitRes.sourceHref?}, altHref={repr altHitRes.sourceHref?}"
+    let freshAfterDelete ← liftM <| Informal.makeExternalRefRefresher tplOpts ws facts
+    let missRes ← liftM <| freshAfterDelete refA1
+    unless missRes.provenance == .outWorkspace `Claims none && missRes.sourceHref?.isNone do
+      throwError "Fresh refresher after file removal should report missing file, got prov={repr missRes.provenance}, href={repr missRes.sourceHref?}"
+    -- Restore DepA/Claims.lean and test distinct fallback ranges & provenance for the same canonical
+    -- declaration inside one refresher.
+    IO.FS.writeFile depAClaims claimsText
+    Informal.RuntimeCache.clear
+    let multiRefresh ← liftM <| Informal.makeExternalRefRefresher tplOpts ws facts
+    let mA1 ← liftM <| multiRefresh refA1
+    let refA2 := { refA1 with range? := some spanTwoLines }
+    let mA2 ← liftM <| multiRefresh refA2
+    let refB1 := { refA1 with provenance := provB }
+    let mB1 ← liftM <| multiRefresh refB1
+    let refBadSel := { refA1 with selectionRange? := some badSel }
+    let mBad ← liftM <| multiRefresh refBadSel
+    let expectedA2 := "https://session.example.invalid/.lake/packages/DepA/Claims.lean#L1:0-L2:35"
+    let expectedB1 := "https://session.example.invalid/.lake/packages/DepB/Claims.lean#L1:0-L1:34"
+    unless mA1.provenance == provA && mA1.sourceHref? == some expectedA1 &&
+        mA2.provenance == provA && mA2.sourceHref? == some expectedA2 &&
+        mB1.provenance == provB && mB1.sourceHref? == some expectedB1 &&
+        mBad.provenance == .outWorkspace `Claims none && mBad.sourceHref?.isNone do
+      throwError "Distinct fallback ranges/provenance collided in ExternalRefRefresher"
+    -- Relocation: fresh refreshers in a separate consumer checkout (with a same-named shadow file)
+    -- and in a symlinked `.lake/packages/Dep` checkout, asserting paths and ranges independently.
+    let some liveRanges ← findDeclarationRanges? `sorryImportCompleteDef
+      | throwError "Missing live declaration ranges for sorryImportCompleteDef"
+    let liveRange := liveRanges.range.toLspRange
+    let liveSel := liveRanges.selectionRange.toLspRange
+    let startLine := liveRange.start.line + 1
+    let endLine := liveRange.end.line + 1
+    let expectedFrag :=
+      if endLine > startLine then s!"#L{startLine}-L{endLine}" else s!"#L{startLine}"
+    let liveFacts ← Informal.ExternalRefEnvFacts.collect #[`sorryImportCompleteDef]
+    let recordedRef : Informal.Data.ExternalRef := {
+      written := `sorryImportCompleteDef
+      canonical := `sorryImportCompleteDef
+      present := true
+      provenance := .inWorkspace `VersoBlueprintTests.SorryImport.Provider
+        "tests/VersoBlueprintTests/SorryImport/Provider.lean"
+      range? := none
+      selectionRange? := none
+    }
+    let consumerWs := tmpRoot / "consumer-repo"
+    initConsumerShadowRepo consumerWs
+      ("tests" / "VersoBlueprintTests" / "SorryImport" / "Provider.lean")
+      "def sorryImportCompleteDef : Nat := 999\n"
+    let consumerRefresh ← liftM <| Informal.makeExternalRefRefresher ({} : Options) consumerWs liveFacts
+    let consumerRef1 ← liftM <| consumerRefresh recordedRef
+    let consumerRef2 ← liftM <| consumerRefresh recordedRef
+    unless consumerRef1.provenance == .outWorkspace `VersoBlueprintTests.SorryImport.Provider none &&
+        consumerRef1.range? == some liveRange &&
+        consumerRef1.selectionRange? == some liveSel &&
+        !(consumerRef1.sourceHref?.any (·.contains "consumer-org/consumer-repo")) &&
+        consumerRef1.sourceHref?.all (·.endsWith s!"/tests/VersoBlueprintTests/SorryImport/Provider.lean{expectedFrag}") &&
+        consumerRef2 == consumerRef1 do
+      throwError "Consumer checkout refresher failed: prov={repr consumerRef1.provenance}, href={repr consumerRef1.sourceHref?}"
+    let symlinkWs := tmpRoot / "symlink-dep-ws"
+    let symlinkLink := symlinkWs / ".lake" / "packages" / "Dep"
+    IO.FS.createDirAll (symlinkWs / ".lake" / "packages")
+    let lnDep ← IO.Process.output { cmd := "ln", args := #["-s", workspace.toString, symlinkLink.toString] }
+    unless lnDep.exitCode == 0 do
+      throwError "Could not create symlinked Dep workspace: {lnDep.stderr}"
+    let depOpts := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate
+      "https://dep.example.invalid/{relpath}#L{line}-L{endLine}"
+    let depRefresh ← liftM <| Informal.makeExternalRefRefresher depOpts symlinkWs liveFacts
+    let depRef ← liftM <| depRefresh recordedRef
+    let expectedDepRel := ".lake/packages/Dep/tests/VersoBlueprintTests/SorryImport/Provider.lean"
+    let expectedDepHref := s!"https://dep.example.invalid/{expectedDepRel}#L{startLine}-L{endLine}"
+    unless depRef.provenance == .outWorkspace `VersoBlueprintTests.SorryImport.Provider (some expectedDepRel) &&
+        depRef.range? == some liveRange &&
+        depRef.selectionRange? == some liveSel &&
+        depRef.sourceHref? == some expectedDepHref do
+      throwError "Symlinked Dep refresher failed: prov={repr depRef.provenance}, href={repr depRef.sourceHref?}"
+  finally
+    Informal.RuntimeCache.clear
+    try IO.FS.removeDirAll tmpRoot catch _ => pure ()
+
+#eval externalRefRefreshSessionTest
 
 end Verso.VersoBlueprintTests.ExternalDeclRender
