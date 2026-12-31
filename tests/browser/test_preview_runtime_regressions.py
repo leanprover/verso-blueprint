@@ -170,12 +170,9 @@ class TestPreviewRuntimeRegressions:
         paragraph = page.locator("p").filter(has_text="An automatic title follows:").filter(
             has=page.locator(".bp_inline_preview_ref")
         ).first
-        triggers = paragraph.locator(".bp_inline_preview_ref")
         key = "panel_docstring_target--statement"
-        expect(triggers).to_have_count(4)
-        assert triggers.evaluate_all("refs => refs.map(link => link.dataset.bpPreviewKey)") == [
-            key, key, "«docstring-neighbor»--statement", "externalMarkup:custom_client_external_markdown",
-        ]
+        triggers = paragraph.locator(f'.bp_inline_preview_ref[data-bp-preview-key="{key}"]')
+        expect(triggers).to_have_count(2)
         declarations = ["docstringReferenceTarget", "additionalCodeOnlyWitness"]
         for declaration in declarations:
             # The full graft must not repeat declarations in its body and code panel.
@@ -184,7 +181,6 @@ class TestPreviewRuntimeRegressions:
             )).to_have_count(1)
         for index in range(2):
             trigger = triggers.nth(index)
-            expect(trigger).to_have_attribute("data-bp-preview-key", key)
             trigger.hover()
             panel = page.locator("#bp-inline-preview-panel")
             expect(panel).to_be_visible()

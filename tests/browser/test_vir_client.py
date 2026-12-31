@@ -933,6 +933,8 @@ def test_docstring_ref_inside_decl_popup_resolves_canonically_into_child_panel(
         ])"""
         ordinary_link = "a link without a preview"
         destination = native.get_by_role("link", name=ordinary_link).get_attribute("href")
+        neighbor_href = native.get_by_role("link", name="the related definition").get_attribute("href")
+        assert neighbor_href
         assert destination
         native_targets = native.locator(".bp_inline_preview_ref").evaluate_all(targets)
         page.goto(f"{base_url}/Blueprint-Summary/index.html", wait_until="networkidle")
@@ -951,7 +953,12 @@ def test_docstring_ref_inside_decl_popup_resolves_canonically_into_child_panel(
         expect(doc_ref.locator("strong")).to_have_text("rendered premise")
         expect(doc_ref.locator(".katex")).to_be_visible()
         expect(matches.last.locator("code")).to_have_text("panel_docstring_target")
-        assert len(native_targets) == 5 and refs.evaluate_all(targets) == native_targets
+        assert [key for key, _, _ in native_targets] == [
+            "panel_docstring_target--statement", "panel_proof_default--proof",
+            "panel_docstring_target--statement", "«docstring-neighbor»--statement",
+            "externalMarkup:custom_client_external_markdown",
+        ]
+        assert refs.evaluate_all(targets) == native_targets
         expect(main_panel.get_by_role("link", name=ordinary_link)).to_have_attribute("href", destination)
         expect(refs.filter(has_text=ordinary_link)).to_have_count(0)
         proof = refs.filter(has_text="a statement with a proof preview")
@@ -989,7 +996,7 @@ def test_docstring_ref_inside_decl_popup_resolves_canonically_into_child_panel(
         neighbor.get_by_role("link").focus()
         expect(child_panel).to_contain_text("A related definition with punctuation in its label.")
         page.keyboard.press("Enter")
-        expect(page).to_have_url(base_url + "/" + native_targets[2][2])
+        expect(page).to_have_url(base_url + "/" + neighbor_href)
         assert not page_errors, page_errors
 
 
