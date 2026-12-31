@@ -73,8 +73,8 @@ Preview candidates for a Blueprint label in finished traversal state.
 
 Prefer statement/proof prose, then a code-backed facet, then a source-backed
 external-markup preview. Prose-only lookup helpers retain their body semantics. Final
-generated data still checks whether the candidate has both a manifest entry and
-rendered-fragment cache body before serializing it as a `previewKey`.
+generation selects a candidate only if its entry has typed prose, a rendered
+fragment or an available code panel.
 
 An explicit facet never borrows another facet's prose or code. Only statements
 may fall back to source-backed external markup.

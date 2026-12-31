@@ -517,8 +517,10 @@ references are `Informal.Inline.resolvedReference` extensions, whose data
 carries the label, the link and the preview trigger attributes of the native
 HTML. Citations and resolved Verso section references are ordinary links.
 Manual index entries and cross-references in the index belong to the
-original page. Excerpts omit them. If another extension needs a native
-renderer, the excerpt keeps its HTML fragment and has no typed body.
+original page. Excerpts omit them. A paragraph containing only these directives
+and whitespace supplies no preview body. Its ordinary destination remains a
+link, and an associated code panel can still supply a preview. If an extension needs a
+native renderer, the excerpt keeps its HTML fragment and has no typed body.
 
 Inline popups, child popups, relation panels, template previews and callers
 of `surface.showPreview({previewKey, ...})` share one selection rule. They use

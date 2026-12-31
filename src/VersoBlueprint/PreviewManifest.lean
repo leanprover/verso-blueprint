@@ -1601,8 +1601,8 @@ private def prepareExcerpt (impls : ExtensionImpls) (logError : String → IO Un
     (state : TraverseState) (blocks : Array PreviewSource.ManualBlock)
     (hovers : Verso.Code.Hover.State Output.Html) :
     IO (Option Excerpt × Verso.Code.Hover.State Output.Html) := do
-  if PreviewBody.isTyped state blocks then
-    return (if PreviewBody.isBlank blocks then none else some (.inl blocks), hovers)
+  if PreviewBody.isBlank blocks then return (none, hovers)
+  if PreviewBody.isTyped state blocks then return (some (.inl blocks), hovers)
   let rendered ← Informal.renderManualBlocksHtmlWithStateAndHovers blocks impls state
     (logError := logError) (hoverState := hovers)
   let excerpt? : Option Excerpt := if PreviewResources.htmlIsBlank rendered.html then none else some (.inr rendered.html)

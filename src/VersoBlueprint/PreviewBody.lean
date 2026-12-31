@@ -11,6 +11,7 @@ public import VersoBlueprint.Cite.Data
 public import VersoBlueprint.DeclSnippet.Data
 public import VersoBlueprint.Informal.Reference
 public import VersoBlueprint.Informal.Uses
+public import VersoBlueprint.Lib.BrowserString
 public import VersoBlueprint.Math.Data
 public import VersoBlueprint.PreviewRender
 public import VersoBlueprint.RenderingResolution
@@ -120,12 +121,27 @@ def resolveBlocks (state : TraverseState) (available : PreviewKey → Bool)
 def isTyped (state : TraverseState) (blocks : Array PreviewSource.ManualBlock) : Bool :=
   (resolveBlocks state (fun _ => false) blocks).isOk
 
-/-- Whether typed prose renders nothing. Every other typed block renders an element,
-which preview bodies count as content. -/
-partial def isBlank (blocks : Array PreviewSource.ManualBlock) : Bool :=
-  blocks.all fun
-    | .concat children => isBlank children
-    | _ => false
+/-- Page-only directives do not make an excerpt visible. Treat unknown
+extensions as content, even with no children (e.g. an automatic title). -/
+private def blankInline : Verso.Doc.Inline Genre.Manual → Bool
+  | .text text => BrowserString.isBlank text
+  | .linebreak .. => true
+  | .concat xs | .emph xs | .bold xs => xs.attach.all fun ⟨x, _⟩ => blankInline x
+  | .other ext _ => indexDirectives.contains ext.name
+  | _ => false
+
+private def blankBlock : PreviewSource.ManualBlock → Bool
+  | .para xs => xs.all blankInline
+  | .concat xs | .blockquote xs => xs.attach.all fun ⟨x, _⟩ => blankBlock x
+  | .other ext xs =>
+    ext.name == ``Verso.Genre.Manual.Block.paragraph && ext.data == .null &&
+      xs.attach.all fun ⟨x, _⟩ => blankBlock x
+  | _ => false
+
+/-- Decide before choosing a renderer. Code and external markup are independent
+sources of a preview, even if the authored prose contributes nothing. -/
+def isBlank (blocks : Array PreviewSource.ManualBlock) : Bool :=
+  blocks.all blankBlock
 
 /-- Pack bodies into `previewBodyStore` and return this batch's locators. The batch
 continues `previous` in fresh chunks, so prose never loads highlighted code. -/

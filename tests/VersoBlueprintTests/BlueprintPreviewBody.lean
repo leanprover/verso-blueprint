@@ -74,6 +74,35 @@ def typedCode : Nat := 0
 ```
 :::::::
 
+#docs (Genre.Manual) metadataOnlyDoc "Page metadata" :=
+:::::::
+:::lemma_ "index_only"
+{index}[Only metadata]
+:::
+
+:::lemma_ "see_only"
+{see "Only metadata"}[Second metadata]
+:::
+
+::::lemma_ "paragraph_only"
+:::paragraph
+{index}[Nested metadata] {seeAlso "Only metadata"}[Another name]
+:::
+::::
+
+:::definition "indexed_code"
+{index}[Indexed code]
+:::
+
+```lean "indexed_code"
+def indexedCode : Nat := 0
+```
+
+:::lemma_ "refs"
+See {bpref "index_only"}[], {bpref "see_only"}[], {bpref "paragraph_only"}[] and {bpref "indexed_code"}[].
+:::
+:::::::
+
 /-- Generate the preview data of a whole site, with sections and their tags, as
 `vbp build` does. Any traversal or generation error fails the test. -/
 private def buildSiteFiles (model : RenderModel) (doc : Doc.VersoDoc Genre.Manual) :
@@ -294,4 +323,23 @@ private def checkBodyLocators (files : PreviewManifest.Files) : IO Unit := do
   unless files.bodyChunks.size == 2 do
     throw <| IO.userError "Expected separate prose and inline code chunks"
   checkBodyLocators files
+  IO.println "ok"
+
+/-- info: ok -/
+#guard_msgs in
+#eval withCapturedModel fun model => do
+  let files ← buildSiteFiles model metadataOnlyDoc
+  let resources := PreviewManifest.PreviewArtifactIndex.ofFiles files
+  for label in ["index_only", "see_only", "paragraph_only"] do
+    let key := statementKey label
+    if resources.resolves key || (← previewBodyHtml? files key).isSome then
+      throw <| IO.userError s!"Page metadata advertised a blank preview for {label}"
+  let codeKey := statementKey "indexed_code"
+  let some code := files.manifest.findEntry? codeKey | throw <| IO.userError "Lost code-only preview"
+  unless code.codeOnlyPreview && code.typedBody.isNone && resources.resolves codeKey do
+    throw <| IO.userError "An index directive displaced a code-only preview"
+  let some refs ← previewBodyHtml? files (statementKey "refs") | throw <| IO.userError "Lost references"
+  unless (refs.splitOn "<a ").length == 5 && (refs.splitOn "data-bp-preview-key=").length == 2 &&
+      hasSubstr refs s!"data-bp-preview-key=\"{codeKey}\"" do
+    throw <| IO.userError s!"Keep all four links and only the code preview: {refs}"
   IO.println "ok"
