@@ -294,6 +294,7 @@ class TestGraphLayoutRuntime:
                     pageEdges: pageGraph.edges.length,
                     pageGroups: pageGraph.groups.length,
                     pageSchemaVersion: pageGraph.schemaVersion,
+                    runtimeSchemaVersion: graphModule.graphDataSchemaVersion,
                     sampleOmitsAssessment: !!sample && !Object.hasOwn(sample, "assessment"),
                     sampleHasActionableStage: !!sample &&
                         Object.prototype.hasOwnProperty.call(sample, "actionableStage") &&
@@ -314,7 +315,7 @@ class TestGraphLayoutRuntime:
         assert graph_data["pageNodes"] >= 55
         assert graph_data["pageEdges"] >= 13
         assert graph_data["pageGroups"] >= 3
-        assert graph_data["pageSchemaVersion"] == 12
+        assert graph_data["pageSchemaVersion"] == graph_data["runtimeSchemaVersion"]
         assert graph_data["sampleOmitsAssessment"]
         assert graph_data["sampleHasActionableStage"]
         assert {"full", "group"}.issubset(set(graph_data["variantKeys"]))
@@ -359,7 +360,7 @@ class TestGraphLayoutRuntime:
                     hoverOnNodeId: [],
                     previewKeyByNodeId: []
                 };
-                const schemaVersion = 12;
+                const schemaVersion = graphModule.graphDataSchemaVersion;
                 const completeRecord = (key, variants) => ({
                     schemaVersion,
                     key,
@@ -391,7 +392,7 @@ class TestGraphLayoutRuntime:
                 });
                 const records = [
                     completeRecord("graph:current", [fullVariant]),
-                    { ...completeRecord("graph:old-schema", [fullVariant]), schemaVersion: 11 },
+                    { ...completeRecord("graph:old-schema", [fullVariant]), schemaVersion: schemaVersion - 1 },
                     withNode("graph:finalized-status"),
                     withNode("graph:unassessed", {
                         actionableStage: null, statementStatus: "unassessed", proofStatus: "unassessed"

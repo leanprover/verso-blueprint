@@ -62,8 +62,8 @@ observations for their own declarations.
 
 The generated manifest (`manifest.nodes`) records one node per included label. A bodyless node can still have an actionable proof. A second rendered view of a label does not increase its count.
 
-The graph payload uses schema version 12. Use `statementStatus`, `proofStatus`,
-and `actionableStage` for graph readiness. Captured assessments live in
+Use `statementStatus`, `proofStatus`, and `actionableStage` from the graph
+payload for graph readiness. Captured assessments live in
 `manifest.nodes`. In `vbp query status`, `validation` reports the current
 assessment while `sourceDeclarationSnapshots` is display inventory rather than
 current validation evidence.

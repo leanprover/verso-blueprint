@@ -49,8 +49,10 @@ internals. Regenerate site artifacts and update callers together when changing
   interfaces (discover live selectors via `lake exe vbp query selectors`).
 - **Private site format:** `-verso-data/` files (`blueprint-manifest.json`,
   `blueprint-html-cache.json`, `bodies/`, `snippets/`, `documents/`, `blueprint-page-runtime.mjs`)
-  are private to one `verso-blueprint` revision (currently manifest schema 47,
-  graph schema 12, validation binding `vbp-binding-sha256-v6`).
+  are private to one `verso-blueprint` revision. Their schema versions are
+  `PreviewManifest.manifestInternalSchemaVersion` and
+  `Graph.graphDataSchemaVersion`. The validation binding is
+  `vbp-binding-sha256-v6`.
 
 ## Reference Guide Map
 
