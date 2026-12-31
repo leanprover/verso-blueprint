@@ -2777,19 +2777,6 @@ private def buildLeanCodeEntries
     | none => entry
   pure (panels, htmlEntries, chunks, hoverState)
 
-private def renderCitationEntryHtml
-    (impls : ExtensionImpls)
-    (logError : String → IO Unit)
-    (state : TraverseState)
-    (entry : Informal.Cite.CitationPreviewData)
-    (hoverState : Verso.Code.Hover.State Output.Html) :
-    IO (Output.Html × Verso.Code.Hover.State Output.Html) := do
-  let rendered ← Informal.renderManualHtmlWithStateAndHovers
-    (entry.item.citation.bibHtml (Verso.Doc.Html.ToHtml.toHtml (genre := Verso.Genre.Manual)))
-    impls state (logError := logError) (hoverState := hoverState)
-  let body := Informal.Cite.citationPreviewBody rendered.html entry.kind entry.index
-  pure (body, rendered.hoverState)
-
 private def buildCitationEntries
     (impls : ExtensionImpls)
     (logError : String → IO Unit)
@@ -2799,26 +2786,26 @@ private def buildCitationEntries
   let mut entries := #[]
   let mut htmlEntries := #[]
   let mut hoverState := hoverState
-  for decoded in Informal.TraversalIndex.CitationPreviews.entries state do
+  for decoded in Informal.TraversalIndex.CitationUsages.entries state do
     match decoded with
     | .error err =>
       logError s!"Blueprint manifest: malformed citation preview entry {err.canonicalName}: {err.message}"
     | .ok stored =>
-      let citation := stored.data
-      if stored.canonicalName != citation.key then
-        logError s!"Blueprint manifest: citation preview key {stored.canonicalName} disagrees with its citation {citation.key}"
-        continue
-      let (html, hoverState') ← renderCitationEntryHtml impls logError state citation hoverState
-      hoverState := hoverState'
+      let item : Informal.Cite.CiteItem := { label := stored.canonicalName, citation := stored.data.citation }
+      let rendered ← Informal.renderManualHtmlWithStateAndHovers
+        (item.citation.bibHtml (Verso.Doc.Html.ToHtml.toHtml (genre := Verso.Genre.Manual)))
+        impls state (logError := logError) (hoverState := hoverState)
+      hoverState := rendered.hoverState
+      let html := rendered.html
       if PreviewResources.htmlIsBlank html then
         continue
       let manifestEntry : Entry := {
-        key := citation.key
+        key := item.previewKey
         targetKind := .citation
-        label := citation.item.label.toName
+        label := item.label.toName
         facet := .statement
-        title := Informal.Cite.citationPreviewTitle citation.item
-        href := citation.item.bibliographyHref? state
+        title := item.previewTitle
+        href := item.bibliographyHref? state
       }
       entries := entries.push manifestEntry
       htmlEntries := htmlEntries.push { key := manifestEntry.key, html := some html }

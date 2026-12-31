@@ -24,6 +24,14 @@ def Preview.showcase.cite : Verso.Genre.Manual.Bibliography.Citable := .arXiv
   , id := "2501.00001"
   }
 
+-- Without a bib attribute this work has a preview but no bibliography row.
+def preview.showcase.unlisted : Verso.Genre.Manual.Bibliography.Citable := .arXiv
+  { title := inlines!"Unlisted preview work"
+  , authors := #[inlines!"D. Reader"]
+  , year := 2024
+  , id := "2401.00001"
+  }
+
 #doc (Manual) "Inline Hover Previews" =>
 
 :::definition "nested_inner"
@@ -41,8 +49,11 @@ second hover target.
 
 :::lemma_ "bibliography_hover"
 See {Informal.citet preview.showcase.cite (kind := lemma) (index := 1)}[] for a
-bibliography-backed inline preview. Compare
+bibliography-backed inline preview. Return to the same work with a page number
+{Informal.citep preview.showcase.cite (kind := page) (index := 42)}[] and
+{Informal.citehere preview.showcase.cite}[without a locator]. Compare
 {Informal.citet Preview.showcase.cite (kind := lemma) (index := 1)}[].
+See also {Informal.citet preview.showcase.unlisted}[].
 :::
 
 :::definition "typed_native_only"

@@ -734,6 +734,7 @@ owners in [Workflow Sources Of Truth](#workflow-sources-of-truth).
 | Statement caption and display label | `Informal.BlockHeading` | `NodeDisplay.numberedHeading?` for document occurrences and `PreviewManifest.Entry.heading` for manifest entries | `BlockHeading.title` also supplies proof and code panel titles |
 | Blueprint inline math, external images and references in Cast | `VersoBlueprint.Vir.Manual.createBlueprintManualRenderers`, with a shared default `CastRenderState` and one per inline panel | declaration docstrings and typed prose bodies | each inline highlighter sends tooltips to a stable portal outside its scrolling body. The page supplies the KaTeX component |
 | Prose reference title, link, nested preview and trigger attributes | `RenderingResolution.reference` and `Reference.previewTarget` | native HTML (`informalReferenceToHtml`) and typed prose bodies (`Informal.PreviewBody.resolveBlocks`) | single resolver; a typed body carries the exact trigger attributes native HTML emits |
+| Bibliography label to Lean declaration | `Cite.bibExt` | `Cite.resolveCitation`, `Cite.allBibEntries` | Each module exports its local bindings. Registration and import check the same label rule. A direct citation reserves its declaration name. Only an explicit attribute lists a work. |
 | Citation text and layout | `Cite.CiteInlineData.layout` | native HTML, TeX and typed prose bodies | single layout; each consumer supplies only its text and link nodes |
 | Node wrapper, heading, title row, label, body container, and folded/open details shape | `Informal.Block.Render.renderInformalBlockModel` through `renderInformalBlockShell` | normal Manual blocks, manifest/cache rendering, grafted nodes, Slides nodes | single Lean owner |
 | Statement metadata panel for owner, effort, priority, tags, PR link, and issue link | `Informal.Block.Render.renderStatementMetadataPanel` fed by `MetadataPresentation` | normal Manual blocks and manifest/cache-backed nodes | single node owner; summary renders separate badge views from the same metadata model |
@@ -1080,8 +1081,9 @@ Preview rendering has a shared-manifest path that reuses stored preview targets
 rather than page-local template bodies:
 
 1. `PreviewSource.lean` and `PreviewCache.lean` store statement/proof preview
-   identities and blocks during traversal; citation traversal stores citation
-   preview payloads under their own preview-data keys.
+   identities and blocks during traversal. `CitationUsages` records each cited
+   work by label and its occurrences by Verso ID. The work supplies one
+   preview and the final traversal tags supply the backlinks.
 2. `PreviewManifest.lean` owns the Blueprint generator entry point and emits
    the semantic Blueprint manifest, typed body/snippet chunk stores, and
    rendered-fragment cache (whose Verso hover side table is merged into
@@ -1218,11 +1220,11 @@ Statement and proof previews are keyed by `(label, facet)`. Lean-code previews
 use `Informal.LeanCodePreview` under code-oriented namespaces: external
 declaration previews are keyed by canonical Lean name, while inline Lean code
 previews are keyed by the source code-block identity and expose their
-declarations as ordered rows. Citation previews use a citation-oriented key
-containing the citation label, citation style, and optional locator.
-The bibliography row and its previews share the registered Lean name encoded
-with `Vir.nameKey`. A locator index is one literal string component, so an
-index of `"none"` stays distinct from an absent index. The bibliography
+declarations as ordered rows. Each cited work has one preview, keyed by its registered
+label. The bibliography row and preview share the name encoding from
+`Vir.nameKey`. A citation's style and note belong to its inline. The panel
+shows the current locator in the heading, so two references to different
+pages share the work's body. The bibliography
 domain supplies the destination page even when its title or position changes.
 
 That split is deliberate:
@@ -1231,8 +1233,7 @@ That split is deliberate:
 - external Lean-code previews are declaration-centric navigation
 - inline Lean-code previews are block-level snippets whose declaration rows are
   identified by the owning informal label plus row index when needed
-- citation previews are bibliography-entry hovers parameterized by rendered
-  citation form and locator
+- citation previews describe a work, with one trigger per occurrence
 - external-markup entries are semantic import witnesses and may intentionally
   have no rendered preview body
 
@@ -1278,7 +1279,7 @@ entries through `TraversalIndex.TraversalPreviews.entries`, because the manifest
 must emit every renderable statement and proof facet, not only the best preview
 for a label. Other preview families expose store-specific enumeration helpers,
 such as `TraversalIndex.LeanCodePreviews.entries` and
-`TraversalIndex.CitationPreviews.entries`, so manifest construction assembles
+`TraversalIndex.CitationUsages.entries`, so manifest construction assembles
 entries without knowing each traversal domain's raw JSON decoding details.
 
 Finished manifest files also own the reusable query helpers for downstream
@@ -1386,9 +1387,8 @@ the main stores in prose.
 | `TraversalPreviews` | runtime cache | `(informal label, preview facet)` -> selected `PreviewCache.Entry` and occurrence anchors | The selected body, canonical target, Lean source location and original-source provenance for each statement/proof facet. Entries may also carry HTML-cache keys for associated Lean-code previews; the code preview payloads themselves remain in `LeanCodePreviews`. |
 | `LeanCodePreviews` | runtime cache | external Lean declaration name or source code-block identity -> `LeanCodePreview.Entry` plus code-preview anchor ids | Preview payloads for external Lean declaration links and inline code blocks. Inline declarations inherit row-level identity from `(code-block identity, declaration index)` inside the owning block metadata. |
 | `ExternalDeclAnchors` | internal index | `(statement occurrence, canonical external declaration)` -> rendered declaration row anchor ids | Row-level destinations for rendered external declaration snippets, so summary and graph links can jump to the specific rendered occurrence. |
-| `CitationPreviews` | runtime cache | `(citation label, citation style, locator kind, locator index)` -> `CitationPreviewData` | Bibliography hover payloads captured during citation traversal and rendered into preview data. |
 | `Bibliography` | semantic domain | citation label -> bibliography block anchor ids | Public cross-references target the block. Inline citations link to individual rows using `Cite.bibliographyEntryId`. |
-| `CitationUsages` | accumulator | citation label -> `CitationUsageData` plus citation use-site ids | Backlink data accumulated from citation inlines, including rendered use-site destinations and human-readable location summaries. |
+| `CitationUsages` | accumulator | citation label -> `CitedWork` | One work for the preview and one use per inline ID. The final traversal state supplies each backlink. |
 | `RelatedPanelUsedByCache` | internal index | informal label -> ordered reverse-dependency metadata keyed by source label | Compact reverse-dependency facts grouped by target label so traversal-time used-by panels avoid a full node scan; canonical source-node data remains in `Nodes`. |
 | `RelatedPanelGroupMembersCache` | internal index | group label -> ordered statement labels | Group-member labels collected once by parent label so group panels and same-document grafts avoid a full node scan; canonical member data remains in `Nodes`. |
 
@@ -1407,8 +1407,7 @@ reasons:
 | `TraversalPreviews` | Informal block traversal, once per statement/proof block | `RenderingResolution.facetByKey?`, prose/candidate selection in `PreviewSource`, and checked whole-domain preview-data construction | Store preview metadata and rendered-preview source blocks once per `(label, facet)`, where facet is statement or proof. Entries may point at associated Lean-code HTML-cache keys even when the rendered body is empty; empty body blocks are not a signal that the semantic preview metadata is empty. This keeps hover/cache consumers from embedding preview bodies into every link or node entry. |
 | `LeanCodePreviews` | Inline Lean code traversal and external declaration snapshot registration | `TraversalIndex.LeanCodePreviews.entry?`, `TraversalIndex.LeanCodePreviews.decodedEntry?`, `TraversalIndex.LeanCodePreviews.entries`, preview-data construction, same-document grafts, and Lean declaration links via the shared lookup key | Store external declaration previews by canonical Lean declaration target and inline code previews by source code-block identity. This keeps external declaration previews shared across references while avoiding duplicate inline preview bodies for multiple declarations from the same code block; declaration-specific inline identity lives in the owning block's ordered inline code metadata. |
 | `ExternalDeclAnchors` | Informal block traversal for rendered external declarations | Informal block rendering plus summary/graph/code-summary links that jump to rendered external rows | Store only occurrence-specific row anchors keyed by `(statement occurrence, canonical declaration)`. Each rendered row has its own destination, including repeated occurrences of one label. Canonical links select the statement facet first and then its declaration row. |
-| `CitationPreviews` | Citation inline traversal | `TraversalIndex.CitationPreviews.entries`, preview-manifest construction, and citation inline hovers via the shared lookup key | Store bibliography hover data once per rendered citation target and locator. Inline citations then carry a manifest key instead of owning page-local preview templates. |
-| `CitationUsages` | Citation inline traversal | `TraversalIndex.CitationUsages.hrefs`, `TraversalIndex.CitationUsages.data?`, and bibliography rendering | Accumulate bibliography backlinks by citation label. Each citation use contributes a rendered href plus a structured location summary, while bibliography entries remain the semantic/linkable destinations in `Bibliography`. |
+| `CitationUsages` | Citation inline traversal | Preview construction reads `entries`. Bibliography rendering reads `backlinks`. | Repeated uses of the same label share one preview. The use ID identifies the location summary and locator. The `Bibliography` domain supplies the destination page. |
 | `RelatedPanelUsedByCache` | `Informal.RelatedPanel.patchRelationCaches` after traversal | `TraversalIndex.RelatedPanelUsedByCache.data?` and traversal-time used-by relation-panel rendering (`Informal/Block/RelatedPanel.lean`) | Store only the source label plus dependency records binding each facet to its origin and intent. Resolve the source's canonical node data through `Nodes` instead of copying a full `BlockData` into every target cache. |
 | `RelatedPanelGroupMembersCache` | `Informal.RelatedPanel.patchRelationCaches` after traversal | `TraversalIndex.RelatedPanelGroupMembersCache.data?`, group relation-panel rendering, and same-document graft construction | Store ordered statement labels once per parent label. Resolve canonical member data through `Nodes` instead of copying full statement records into the group cache. |
 

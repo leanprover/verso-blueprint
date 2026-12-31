@@ -821,23 +821,6 @@ def saveId
 
 end ExternalDeclAnchors
 
-namespace CitationPreviews
-
-def spec : StoreSpec := {
-  name := Resolve.citationPreviewDomainName
-  kind := .runtimeCache
-  key := "(citation label, citation style, locator kind, locator index)"
-  value := "citation preview payload"
-  summary := "Manifest-backed bibliography hover previews keyed by citation target and locator."
-}
-
-def domainName : Name := spec.name
-
-def saveData (state : TraverseState) (previewKey : String) (data : Json) : TraverseState :=
-  saveObjectData state domainName previewKey data
-
-end CitationPreviews
-
 namespace Bibliography
 
 def spec : StoreSpec := {
@@ -864,8 +847,8 @@ def spec : StoreSpec := {
   name := Resolve.citationUsageDomainName
   kind := .accumulator
   key := "citation label"
-  value := "CitationUsageData plus citation use-site ids"
-  summary := "Traversal-local backlink accumulator for bibliography usage details."
+  value := "CitedWork"
+  summary := "One preview per cited work and one backlink per citation occurrence."
 }
 
 def domainName : Name := spec.name
@@ -873,14 +856,8 @@ def domainName : Name := spec.name
 def object? (state : TraverseState) (label : String) : Option Verso.Multi.Object :=
   state.getDomainObject? domainName label
 
-def saveId (state : TraverseState) (label : String) (id : Verso.Multi.InternalId) : TraverseState :=
-  saveObjectId state domainName label id
-
 def modifyData (state : TraverseState) (label : String) (f : Json → Json) : TraverseState :=
   modifyObjectData state domainName label f
-
-def hrefs (state : TraverseState) (label : String) : Array String :=
-  Resolve.resolveDomainHrefs state domainName label
 
 end CitationUsages
 
@@ -979,7 +956,6 @@ def allSpecs : Array StoreSpec := #[
   TraversalPreviews.spec,
   LeanCodePreviews.spec,
   ExternalDeclAnchors.spec,
-  CitationPreviews.spec,
   Bibliography.spec,
   CitationUsages.spec,
   RelatedPanelUsedByCache.spec,

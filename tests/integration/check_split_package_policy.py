@@ -233,14 +233,47 @@ run_cmd liftTermElabM do
 """
 
 
-def run(args: list[str], *, capture: bool = False) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+def run(
+    args: list[str], *, capture: bool = False, reject: tuple[str, ...] = ()
+) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(
         [str(LOW_PRIORITY), "lake", *args],
         cwd=PACKAGE_ROOT,
-        check=True,
+        check=not reject,
         text=True,
-        stdout=subprocess.PIPE if capture else None,
+        stdout=subprocess.PIPE if capture or reject else None,
+        stderr=subprocess.STDOUT if reject else None,
     )
+    if reject and (result.returncode != 1 or not all(text in result.stdout for text in reject)):
+        raise AssertionError(f"Expected failure containing {reject}, got {result}")
+    return result
+
+
+def check_citation_imports(compile_module) -> None:
+    # Each chapter elaborates independently. No bibliography or new citation in
+    # the importing book should be needed to uncover a conflicting binding.
+    def chapter(decl: str, registered: bool) -> str:
+        attr = '@[bib "work"]' if registered else ""
+        return f'''import VersoBlueprint
+open Verso Verso.Genre Verso.Genre.Manual Informal
+{attr}
+def {decl} : Bibliography.Citable := .arXiv
+  {{ title := .text "{decl}", authors := #[.text "Author"], year := 2026, id := "{decl}" }}
+#doc (Manual) "Chapter" =>
+See {{Informal.citet "work"}}[].
+'''
+
+    first = compile_module("ChapterA", "A", chapter("paperA", True))
+    for other in ("paperB", "work"):
+        name = f"Chapter_{other}"
+        second = compile_module(name, "B", chapter(other, other != "work"))
+        imports = {"ChapterA": [first], name: [second]}
+        for left, right in (("ChapterA", name), (name, "ChapterA")):
+            decls = ("paperA", other) if left == "ChapterA" else (other, "paperA")
+            compile_module(
+                "Book", "Book", f"import {left}\nimport {right}\n", imports=imports,
+                reject=("Conflicting bibliography label 'work'", f"'{decls[0]}' and '{decls[1]}'"),
+            )
 
 
 def main() -> int:
@@ -256,7 +289,9 @@ def main() -> int:
         data_dir.mkdir(parents=True)
         manifest_path = data_dir / "blueprint-manifest.json"
 
-        def compile_module(name: str, package: str, source: str, *, imports: dict | None = None) -> list[str]:
+        def compile_module(
+            name: str, package: str, source: str, *, imports: dict | None = None, reject: tuple[str, ...] = ()
+        ) -> list[str]:
             input_path = root / f"{name}.lean"
             config_path = root / f"{name}.json"
             artifact_path = root / f"{name}.olean"
@@ -274,9 +309,14 @@ def main() -> int:
             }
             config.pop("imports", None)
             config_path.write_text(json.dumps(config), encoding="utf-8")
-            run(["env", "lean", f"--root={root}", f"--setup={config_path}", "-o", str(artifact_path), str(input_path)])
+            run(
+                ["env", "lean", f"--root={root}", f"--setup={config_path}", "-o", str(artifact_path), str(input_path)],
+                reject=reject,
+            )
             output_parts = (artifact_path, Path(f"{artifact_path}.server"), Path(f"{artifact_path}.private"))
             return [str(path) for path in output_parts if path.is_file()]
+
+        check_citation_imports(compile_module)
 
         lib_a_arts = compile_module("SplitLibA", "LibA", LIB_A)
         policy_arts = compile_module("SplitPolicy", "LibB", POLICY)
