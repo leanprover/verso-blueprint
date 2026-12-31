@@ -58,7 +58,7 @@ structure PanelEntry where
   status? : Option StatusKeyEntry := none
 
 /-- Finds a related block's heading status mark. Renderers without traversal state
-derive it from the related block's own manifest entry, so the mark has one source. -/
+use the manifest index, including for blocks without a preview entry. -/
 abbrev StatusLookup := Data.Label → Option StatusKeyEntry
 
 /-- The block or group a related-entry panel belongs to. Its header names what the

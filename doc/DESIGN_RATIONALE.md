@@ -744,7 +744,7 @@ owners in [Workflow Sources Of Truth](#workflow-sources-of-truth).
 | Lean status marks | `Informal.StatusKeyEntry` | Headings, declaration badges, the legend and related blocks | A mark determines its symbol, CSS class and meaning. `Informal.statusKey` orders the legend. The heading owns the extra assessment details. |
 | Relation popup opening, selection state, and loading/error messages | `VersoBlueprintVir.PageUi.RelationPanel` building its popup with `VersoBlueprintVir.PageUi.Surface` (`createPreviewPanel` / `createPreviewSurface`) on first open | relation chips emitted by normal, grafted, Slides, and custom generated nodes | single Lean `DomM` owner for click/hover opening, pinning, keyboard focus, and dismissal; pure placement/state transitions live in `VersoBlueprint.Runtime.{PopupPlacement,PopupState}` (modules `VersoBlueprintRuntime.{PopupPlacement,PopupState}`) |
 | Code-summary trigger and template | `Informal.HoverRender.templatePreviewRoot`, configured by `Informal.CodeSummary.renderCodeSummaryPreview` | heading code badges and code-panel indicators | shared wrapper helper; the descriptor names the panel role and eyebrow, and the runtime builds the panel from the shared shell |
-| Declaration-level Lean status labels, classes, and symbols | `Informal.Data.ProvedStatus.presentation` | code-summary declaration rows, summary detail rows, heading status marks, heading code-entry icons, external-code rows/footers, rendered external declaration header badges | single presentation owner for declaration status; renderers still own their surrounding HTML |
+| Declaration-level Lean status labels and badge selection | `Informal.Data.ProvedStatus.presentation` | code-summary declaration rows, summary detail rows, heading status marks, heading code-entry icons, external-code rows/footers, rendered external declaration header badges | The badge selects a shared status mark. Renderers own the surrounding HTML. |
 | Code-summary semantics, declaration rows, status marks, and indicators | `Informal.CodeSummary` using `ProvedStatus.presentation` for declaration-status vocabulary | node heading code extra and code-panel summary indicator | single code-summary owner; declaration status presentation is delegated to `ProvedStatus` |
 | Companion Lean/external-code panel shell | `Informal.mkCodePanel` | inline Lean panels, external declaration panels, Rust panels, manifest/cache-backed code panels | single panel-shell owner |
 | External declaration rows and rendered declaration body strategy | `Informal.ExternalCode.renderExternalDeclRowsWith` and `Informal.ExternalCode.resolveDeclRow` | external-code panels plus standalone and grafted Lean-code previews | shared row/status/footer and success/error-shell owners with self-contained, page-hover, and destination hover-table body strategies |
@@ -1161,8 +1161,8 @@ filter before serialization.
 The current policy is:
 
 - semantic completion remains driven by `ProvedStatus`
-- declaration-level status labels, classes, and symbols come from
-  `ProvedStatus.presentation`
+- `ProvedStatus.presentation` selects the declaration label and badge.
+  `StatusKeyEntry` supplies the mark’s class, symbol and meaning.
 - external render failures surface as local UI warnings
 - optional summary diagnostics can expose those failures for maintainers
 - coverage buckets and completion counts remain semantic rather than

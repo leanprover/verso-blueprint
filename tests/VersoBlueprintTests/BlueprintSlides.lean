@@ -487,7 +487,7 @@ private def writeSlidesPreviewDataFiles
     pure <|
       markOf "thm:slide.status.proved" == some ("✓", "proved") &&
       markOf "thm:slide.status.open" == some ("⚠", "warning") &&
-      -- The table keeps only the symbol. The browser reads the meaning from the shared key.
+      -- Rows carry the mark. The browser derives its class, symbol and meaning.
       (relationRows rendered).toOption.any fun rows =>
         rows.any (fun row => row.label == "thm:slide.status.proved" && row.status == some .proved) &&
         rows.any (fun row => row.label == "thm:slide.status.open" && row.status == some .warning)
