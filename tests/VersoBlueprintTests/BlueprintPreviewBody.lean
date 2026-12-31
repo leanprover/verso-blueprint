@@ -114,6 +114,14 @@ def typedCode : Nat := 0
 def indexedCode : Nat := 0
 ```
 
+:::lemma_ "forward"
+Compare {bpref "back"}[], {bpref "forward"}[] and {bpref "back"}[].
+:::
+
+:::lemma_ "back"
+See {bpref "forward"}[].
+:::
+
 :::lemma_ "refs"
 See {bpref "index_only"}[], {bpref "see_only"}[], {bpref "paragraph_only"}[] and {bpref "indexed_code"}[].
 :::
@@ -170,7 +178,8 @@ private def openingTag (attrs : Array (String × String)) : String :=
   let cells : Array PreviewSource.ManualBlock := #[.ul #[⟨#[.para #[.text "cell"]]⟩]]
   let table := Verso.Genre.Manual.Block.table 1 false (some "original") (some .left)
   let state := TraverseState.initialize {}
-  let blocks ← IO.ofExcept <| PreviewBody.resolveBlocks state (fun _ => false) #[.other table cells]
+  let finish ← IO.ofExcept <| PreviewBody.prepare state #[.other table cells]
+  let blocks := finish (fun _ => false)
   let #[.other ext _] := blocks | throw <| IO.userError "Expected one table"
   unless ext.data == (Verso.Genre.Manual.Block.table 1 false none (some .left)).data do
     throw <| IO.userError "Table should retain alignment but no page tag"
@@ -178,7 +187,7 @@ private def openingTag (attrs : Array (String × String)) : String :=
       .other { table with data := .null } cells, .other table #[], .other table #[.ul #[]],
       .other (Verso.Genre.Manual.Block.table 0 false none none) cells,
       .other (Verso.Genre.Manual.Block.table 2 false none none) cells] : Array PreviewSource.ManualBlock) do
-    if PreviewBody.isTyped state #[block] then
+    if (PreviewBody.prepare state #[block]).isOk then
       throw <| IO.userError "Admitted a malformed Manual container"
   IO.println "ok"
 
@@ -377,6 +386,13 @@ private def checkBodyLocators (files : PreviewManifest.Files) : IO Unit := do
     let key := statementKey label
     if resources.resolves key || (← previewBodyHtml? files key).isSome then
       throw <| IO.userError s!"Page metadata advertised a blank preview for {label}"
+  -- Choosing a trigger depends on the finished set of bodies. It must not
+  -- recursively prepare its target, even under a self or mutual reference.
+  for (label, targets) in [("forward", ["back", "forward", "back"]), ("back", ["forward"])] do
+    let some html ← previewBodyHtml? files (statementKey label) | throw <| IO.userError s!"Lost {label}"
+    let keys := (html.splitOn "data-bp-preview-key=\"").drop 1 |>.map fun part => (part.splitOn "\"")[0]!
+    unless keys == targets.map statementKey do
+      throw <| IO.userError s!"Unexpected nested targets for {label}: {keys}"
   let codeKey := statementKey "indexed_code"
   let some code := files.manifest.findEntry? codeKey | throw <| IO.userError "Lost code-only preview"
   unless code.codeOnlyPreview && code.typedBody.isNone && resources.resolves codeKey do

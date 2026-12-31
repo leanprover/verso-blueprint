@@ -1391,7 +1391,7 @@ def blockEntryOfFacet (state : TraverseState) (resolved : RenderingResolution.Fa
 
 /-- A nonblank excerpt is either Manual blocks awaiting link selection or
 structured native output awaiting deferred presentation decisions. -/
-private abbrev Excerpt := Array PreviewSource.ManualBlock ⊕ Output.Html
+private abbrev Excerpt := PreviewBody.Prepared ⊕ Output.Html
 
 /-- Only the entry owns a key. Code panels supply their own content and a
 metadata-only entry has no excerpt. -/
@@ -1500,7 +1500,7 @@ private def prepareExcerpt (impls : ExtensionImpls) (logError : String → IO Un
     (hovers : Verso.Code.Hover.State Output.Html) :
     IO (Option Excerpt × Verso.Code.Hover.State Output.Html) := do
   if PreviewBody.isBlank blocks then return (none, hovers)
-  if PreviewBody.isTyped state blocks then return (some (.inl blocks), hovers)
+  if let .ok finish := PreviewBody.prepare state blocks then return (some (.inl finish), hovers)
   let rendered ← Informal.renderManualBlocksHtmlWithStateAndHovers blocks impls state
     (logError := logError) (hoverState := hovers)
   let excerpt? : Option Excerpt := if PreviewResources.htmlIsBlank rendered.html then none else some (.inr rendered.html)
@@ -1967,11 +1967,9 @@ def buildPreviewDataFiles
     | .ok html => return some ({ key := entry.key, html := html.render } : HtmlCache.Entry)
     | .error error => throw (IO.userError s!"Blueprint resource {entry.key}: {error}")
   -- Typed bodies select their nested previews with the same default availability as the HTML.
-  let bodies ← siteEntries.filterMapM fun (entry, excerpt?) => do
-    let some (.inl blocks) := excerpt? | return none
-    match PreviewBody.resolveBlocks state defaultAvailable blocks with
-    | .ok blocks => return some (entry.key, blocks)
-    | .error error => throw (IO.userError s!"Blueprint preview {entry.key}: {error}")
+  let bodies := siteEntries.filterMap fun (entry, excerpt?) => do
+    let some (.inl finish) := excerpt? | none
+    return (entry.key, finish defaultAvailable)
   let (bodyChunks, bodyLocators) := PreviewBody.pack bodies (previous := inlineChunks)
   let manifest := { manifest with
     previews := manifest.previews.map fun (entry : Entry) => { entry with typedBody := bodyLocators[entry.key]? } }
