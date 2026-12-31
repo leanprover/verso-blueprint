@@ -17,67 +17,103 @@ namespace VersoBlueprint.LakeWorkspace
 
 open Lean System Informal SourcePath
 
-private def sharedLibExt : String :=
-  if System.Platform.isWindows then "dll"
-  else if System.Platform.isOSX then "dylib"
+private def sharedLibExtFor (isWindows isOSX : Bool) : String :=
+  if isWindows then "dll"
+  else if isOSX then "dylib"
   else "so"
 
 private def leanExe (sysroot : FilePath) : FilePath :=
   sysroot / "bin" / "lean" |>.addExtension FilePath.exeExtension
 
+/-- Shared selection between a Lake install co-located with `sysroot` and a
+standalone `LAKE_HOME` checkout. Reused by both `LakeLayout` (which avoids
+linking `libLake_shared`) and `LakeWorkspace.findLakeInstallForLean`. -/
+inductive LakeInstallChoice where
+  | colocated (sysroot : FilePath)
+  | separate (home : FilePath)
+  deriving BEq, Repr
+
+/-- Pure env-precedence rule for resolving a Lake installation relative to a
+Lean `sysroot`: explicit `LAKE_HOME` wins (co-located when equal to `sysroot`,
+otherwise separate), followed by a co-located `lake` executable or shared
+library. -/
+def resolveLakeInstallChoice? (sysroot : FilePath) (lakeHome? : Option String)
+    (hasColocatedLake hasColocatedSharedLib : Bool) : Option LakeInstallChoice :=
+  match lakeHome? with
+  | some home =>
+      let homePath := FilePath.mk home
+      if homePath == sysroot then
+        some (.colocated sysroot)
+      else
+        some (.separate homePath)
+  | none =>
+      if hasColocatedLake || hasColocatedSharedLib then
+        some (.colocated sysroot)
+      else
+        none
+
+/-- Platform-aware shared-library path matching Lake 4.37.1's `LakeInstall`:
+co-located installs ship `libLake_shared.{dll,dylib,so}` (in `bin/` on Windows,
+`lib/lean/` on Unix), while a separate `LAKE_HOME` build uses `nameToSharedLib "Lake"`
+(`Lake.dll` on Windows, `libLake.{dylib,so}` on Unix). -/
+def lakeSharedLibPath (choice : LakeInstallChoice)
+    (isWindows : Bool := System.Platform.isWindows)
+    (isOSX : Bool := System.Platform.isOSX) : FilePath :=
+  let ext := sharedLibExtFor isWindows isOSX
+  match choice with
+  | .colocated sysroot =>
+      if isWindows then
+        sysroot / "bin" / "libLake_shared.dll"
+      else
+        sysroot / "lib" / "lean" / s!"libLake_shared.{ext}"
+  | .separate home =>
+      let libName := if isWindows then "Lake.dll" else s!"libLake.{ext}"
+      home / ".lake" / "build" / "lib" / "lean" / libName
+
 /-!
 Lean/Lake toolchain path discovery without importing `Lake.*`, so
-`VersoBlueprintAuthoring` never links `libLake_shared`. Keep `LEAN_SYSROOT`,
-`LEAN`, `LAKE_HOME`, and co-located install lookup rules in sync with
-`LakeWorkspace.findLakeInstallForLean` (in `VersoBlueprint/LakeWorkspace.lean`),
-which uses Lake's own `Lake.findLeanInstall?` / `Lake.findLakeInstall?`.
+`VersoBlueprintAuthoring` never links `libLake_shared`. Uses core
+`Lean.findSysroot` and shares `LAKE_HOME` / co-located precedence with
+`LakeWorkspace.findLakeInstallForLean` (in `VersoBlueprint/LakeWorkspace.lean`).
 -/
-private def findLeanSysroot? : BaseIO (Option FilePath) := do
-  if let some sysroot ← IO.getEnv "LEAN_SYSROOT" then
+def findLeanSysrootWith? (leanSysrootEnv? leanEnv? : Option String)
+    (probeSysroot : String → IO (Option FilePath))
+    (appDirFallback : BaseIO (Option FilePath)) : BaseIO (Option FilePath) := do
+  if let some sysroot := leanSysrootEnv? then
     return some (FilePath.mk sysroot)
-  let lean ← do
-    if let some lean ← IO.getEnv "LEAN" then
-      if lean.trimAscii.isEmpty then
-        return none
-      else
-        pure lean
-    else
-      pure "lean"
-  let act : IO (Option FilePath) := do
-    let out ← IO.Process.output {
-      cmd := lean
-      args := #["--print-prefix"]
-    }
-    if out.exitCode == 0 then
-      pure <| some <| FilePath.mk <| out.stdout.trimAscii.copy
-    else
-      pure none
-  if let some sysroot ← act.catchExceptions (fun _ => pure none) then
+  let lean ← match leanEnv? with
+    | some lean =>
+        if lean.trimAscii.isEmpty then
+          return none
+        else
+          pure lean
+    | none => pure "lean"
+  if let some sysroot ← (probeSysroot lean).catchExceptions (fun _ => pure none) then
     return some sysroot
-  if let .ok appDir ← IO.appDir.toBaseIO then
-    if let some parent := appDir.parent then
-      if ← (leanExe parent).pathExists then
-        return some parent
-  return none
+  appDirFallback
+
+private def findLeanSysroot? : BaseIO (Option FilePath) := do
+  findLeanSysrootWith?
+    (← IO.getEnv "LEAN_SYSROOT")
+    (← IO.getEnv "LEAN")
+    (fun lean => do
+      let sysroot ← Lean.findSysroot lean
+      return if sysroot.toString.trimAscii.isEmpty then none else some sysroot)
+    (do
+      if let .ok appDir ← IO.appDir.toBaseIO then
+        if let some parent := appDir.parent then
+          if ← (leanExe parent).pathExists then
+            return some parent
+      return none)
 
 private def findLakeSharedLibForSysroot? (sysroot : FilePath) : IO (Option FilePath) := do
-  let colocatedSharedLib :=
-    if System.Platform.isWindows then
-      sysroot / "bin" / "libLake_shared.dll"
-    else
-      sysroot / "lib" / "lean" / s!"libLake_shared.{sharedLibExt}"
-  if let some home ← IO.getEnv "LAKE_HOME" then
-    let home := FilePath.mk home
-    if home == sysroot then
-      return some colocatedSharedLib
-    else
-      return some (home / ".lake" / "build" / "lib" / "lean" / s!"libLake.{sharedLibExt}")
   let lakeExe := FilePath.addExtension "lake" FilePath.exeExtension
-  if ← (sysroot / "bin" / lakeExe).pathExists then
-    return some colocatedSharedLib
-  if ← colocatedSharedLib.pathExists then
-    return some colocatedSharedLib
-  return none
+  let hasColocatedLake ← (sysroot / "bin" / lakeExe).pathExists
+  let colocatedLib := lakeSharedLibPath (.colocated sysroot)
+  let hasColocatedSharedLib ← colocatedLib.pathExists
+  let choice? := resolveLakeInstallChoice? sysroot (← IO.getEnv "LAKE_HOME")
+    hasColocatedLake hasColocatedSharedLib
+  return choice?.map lakeSharedLibPath
 
 def activeToolchain? : IO (Option (System.FilePath × System.FilePath)) := RuntimeCache.cachedToolchain? do
   let some sysroot ← findLeanSysroot? | return none

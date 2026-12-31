@@ -61,12 +61,26 @@ lean_exe «manifest-resolver-oracle» where
   srcDir := "tests"
   root := `ManifestResolverOracle
 
--- Serialize cold `lean_vir` tool and resource-pack builds before any VIR
--- resource library fetches its packs. Lake 4.37.1's `BuildStoreRef.fetchOrCreate`
--- does not lock across concurrent first fetches, so `virProgram`'s async
--- `bindM` worker thread can otherwise race against sibling `virResourcePack`
--- facets or concurrent `vir_resource_program`/`vir_resource_pack` fetches on
--- cold `lean_vir` artifacts.
+-- Workaround for Lake 4.37.1 unlocked `BuildStoreRef.fetchOrCreate` race on
+-- cold `lean_vir` builds: `lean_vir`'s `virProgram` facet calls
+-- `(← mod.transImports.fetch).bindM ...`, spawning a background FetchM worker
+-- thread that can race against sibling `:virResourcePack` facets or concurrent
+-- `vir_resource_program` / `vir_resource_pack` fetches (`permission denied`,
+-- error code 13 on `.ilean` / exe outputs).
+--
+-- Reproducer (without this workaround):
+--   rm -rf .lake/packages/lean_vir/.lake/build &&
+--   LAKE_ARTIFACT_CACHE=false lake build VersoBlueprint vbp
+--
+-- Removal criteria: delete `virResourceTools`, `fetchVirResourcePackSerial`,
+-- and `*VirResourcePack*`, keeping only the direct `+...:virResourcePack`
+-- entries in `needs`, once upstream Lake locks `BuildStoreRef.fetchOrCreate`
+-- or `lean_vir` removes async `bindM` `.fetch` races in `virProgram`.
+--
+-- Each resource library keeps its direct `+...:virResourcePack` entries in
+-- `needs` AFTER the serialized warm-up target so upstream `lean_vir`'s
+-- `needsResourcePack` cycle detector still observes every pack dependency
+-- directly while the direct fetches hit `BuildStore` in 0ms with zero races.
 target virResourceTools (_pkg) : Unit := do
   let some virPkg ← findPackageByName? `lean_vir
     | error "missing required package `lean_vir`"
@@ -131,7 +145,7 @@ lean_lib VersoBlueprintVirProgram where
 lean_lib VersoBlueprintVirResources where
   srcDir := "src"
   roots := #[`VersoBlueprintVir.Resources]
-  needs := #[pageVirResourcePack]
+  needs := #[pageVirResourcePack, `+VersoBlueprintVir.Program:virResourcePack]
 
 lean_lib VersoBlueprintVirWidgetProgram where
   srcDir := "src"
@@ -144,7 +158,11 @@ lean_lib VersoBlueprintVirWidgetProgram where
 lean_lib VersoBlueprintVirWidgetResources where
   srcDir := "src"
   roots := #[`VersoBlueprintVir.Widget.Resources]
-  needs := #[widgetVirResourcePacks]
+  needs := #[
+    widgetVirResourcePacks,
+    `+VersoBlueprintVir.Widget.Program:virResourcePack,
+    `+VersoBlueprintVir.Widget.Preview:virResourcePack
+  ]
 
 lean_lib VersoBlueprintVirClientTests where
   srcDir := "tests"
@@ -157,7 +175,7 @@ lean_lib VersoBlueprintVirClientTests where
 lean_lib VersoBlueprintVirClientResources where
   srcDir := "tests"
   roots := #[`VersoBlueprintVirClientTests.Resources]
-  needs := #[clientTestsVirResourcePack]
+  needs := #[clientTestsVirResourcePack, `+VersoBlueprintVirClientTests.Program:virResourcePack]
 
 lean_exe «vir-client-example» where
   srcDir := "tests"
