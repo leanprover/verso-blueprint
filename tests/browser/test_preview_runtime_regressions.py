@@ -1627,10 +1627,22 @@ class TestPreviewRuntimeRegressions:
         expect(source.locator('span[id^="--index-"]')).to_have_count(1)
         expect(body.locator('[id^="--index-"]')).to_have_count(0)
         expect(body).not_to_contain_text("typed excerpt")
-        table = body.locator('[data-verso-kind="paragraph-group"] table')
+        group = body.locator('[data-verso-kind="paragraph-group"]')
+        table = group.locator('table[data-verso-table-alignment="center-align"]')
         expect(table.locator("th[scope=col]")).to_have_text(["Example", "Formula"])
         expect(table.locator("td math")).to_have_count(1)
-        expect(body.locator('[data-verso-table-alignment="center-align"]')).to_have_count(1)
+        # Grid resolves auto margins to zero in computed style. Measure the actual gaps.
+        for side in ("left", "right", "center"):
+            aligned = group.locator(f'table[data-verso-table-alignment="{side}-align"]')
+            left, right = aligned.evaluate("""el => {
+                const parent = el.parentElement.getBoundingClientRect();
+                const table = el.getBoundingClientRect();
+                return [table.left - parent.left, parent.right - table.right];
+            }""")
+            assert left + right > 1, (side, left, right)
+            gap = {"left": left, "right": right, "center": left - right}[side]
+            assert abs(gap) < 1, (side, left, right)
+        expect(group.locator("table[id]")).to_have_count(0)
         expect(page.locator("#typed-preview-table")).to_have_count(1)
         nested = table.locator('[data-bp-preview-key="nested_inner--statement"]')
         expect(nested).to_have_text("Inner definition")
@@ -1683,6 +1695,9 @@ class TestPreviewRuntimeRegressions:
         body = page.locator("#bp-inline-preview-panel .bp_preview_panel_body")
         expect(body).to_contain_text("keeps its rendered body")
         expect(body).to_contain_text("Native margin note.")
+        expect(body.locator("table")).to_contain_text("Native cell")
+        expect(body.locator("table[id]")).to_have_count(0)
+        expect(page.locator("#native-preview-table")).to_have_count(1)
         source = page.locator(".bp_content p").filter(has_text="An indexed term")
         expect(source.locator('span[id^="--index-"]')).to_have_count(1)
         expect(body.locator('[id^="--index-"]')).to_have_count(0)

@@ -123,10 +123,13 @@ use VIR’s generated `json-safe-v1` decoders on the provider’s JSON values.
 A typed excerpt can contain Manual paragraph groups and tables, including
 references and formulas in cells. Cast already renders both containers.
 Grafts and Slides reuse Manual's native renderers from the same registry
-that admits them. The generator checks nested children before choosing this
-path. For example, a margin note inside a paragraph group keeps the whole
-excerpt in the rendered-fragment store. Index and table targets belong to
-the page that defined them.
+that admits them. The generator checks the container payload, complete nonempty
+table rows and nested children before choosing this path. A margin note inside a
+paragraph group keeps the whole excerpt in the rendered-fragment store.
+Index and table targets belong to the page that defined them. Typed tables
+retain Manual’s internal traversal ID for native rendering, but omit the
+authored and assigned tags. Native fragments omit the table’s DOM ID even
+when rendered with the page state.
 
 A page mount owns two Lean caches, one for declarations and one for typed
 bodies. The inline, child, relation, template and graph surfaces share them.

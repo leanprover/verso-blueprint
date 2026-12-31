@@ -49,11 +49,16 @@ A paragraph block.{index}[table index key]
 ::::
 :::::
 
-::::lemma_ "lem:typed.inline"
-:::paragraph
+:::::lemma_ "lem:typed.inline"
+::::paragraph
 A marginal note{margin}[Extra context.] stays in native HTML.{index}[native index key]
+
+:::table (tag := "native-table")
+*
+  * Native cell
 :::
 ::::
+:::::
 
 :::lemma_ "lem:typed.index"
 An _indexed term_{index}[hidden index key]{see "hidden index key"}[alias for the key] stays in the excerpt.
@@ -161,6 +166,24 @@ private def openingTag (attrs : Array (String × String)) : String :=
 
 /-- info: ok -/
 #guard_msgs in
+#eval show IO Unit from do
+  let cells : Array PreviewSource.ManualBlock := #[.ul #[⟨#[.para #[.text "cell"]]⟩]]
+  let table := Verso.Genre.Manual.Block.table 1 false (some "original") (some .left)
+  let state := TraverseState.initialize {}
+  let blocks ← IO.ofExcept <| PreviewBody.resolveBlocks state (fun _ => false) #[.other table cells]
+  let #[.other ext _] := blocks | throw <| IO.userError "Expected one table"
+  unless ext.data == (Verso.Genre.Manual.Block.table 1 false none (some .left)).data do
+    throw <| IO.userError "Table should retain alignment but no page tag"
+  for block in (#[.other { Verso.Genre.Manual.Block.paragraph with data := .bool true } #[],
+      .other { table with data := .null } cells, .other table #[], .other table #[.ul #[]],
+      .other (Verso.Genre.Manual.Block.table 0 false none none) cells,
+      .other (Verso.Genre.Manual.Block.table 2 false none none) cells] : Array PreviewSource.ManualBlock) do
+    if PreviewBody.isTyped state #[block] then
+      throw <| IO.userError "Admitted a malformed Manual container"
+  IO.println "ok"
+
+/-- info: ok -/
+#guard_msgs in
 #eval withCapturedModel fun model => do
   let files ← buildSiteFiles model typedBodyDoc
   let source := statementKey "lem:typed.source"
@@ -180,6 +203,8 @@ private def openingTag (attrs : Array (String × String)) : String :=
   -- A nested extension that needs page state keeps the entire group native.
   let some html := files.htmlCache.findHtml? (statementKey "lem:typed.inline")
     | throw <| IO.userError "A paragraph lost its native-only child"
+  unless hasSubstr html "Native cell" && !hasSubstr html "id=\"native-table\"" do
+    throw <| IO.userError s!"Unexpected native table: {html}"
   unless hasSubstr html "Extra context." && !hasSubstr html "--index-" && !hasSubstr html "native index key" do
     throw <| IO.userError s!"Unexpected native paragraph: {html}"
   let some indexed ← previewBodyHtml? files (statementKey "lem:typed.index")

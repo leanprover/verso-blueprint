@@ -84,9 +84,36 @@ no visible content to an excerpt, including their arguments. -/
 private def indexDirectives : Array Name :=
   #[``Verso.Genre.Manual.index, ``Verso.Genre.Manual.see]
 
-/-- Apply the same rule to excerpts containing a native-only extension.
-The original page still uses the author's Manual implementations. -/
+/-- The two renderers require complete, nonempty rows. In particular Manual's
+row loop cannot advance with zero columns. Rebuild the payload without either
+page tag. Manual still needs the block's internal traversal ID for dispatch. -/
+private def excerptTableData (data : Json) (blocks : Array PreviewSource.ManualBlock) :
+    Except String Json := do
+  let (columns, header, _, _, alignment) ← fromJson? (α :=
+    Nat × Bool × Option String × Option Tag × Option TableConfig.Alignment) data
+  let #[.ul cells] := blocks | throw "Expected a list of table cells"
+  if columns == 0 || cells.isEmpty || cells.size % columns != 0 then
+    throw "Expected complete, nonempty table rows"
+  return (Verso.Genre.Manual.Block.table columns header none alignment).data
+
+/-- A native-only sibling keeps the page's traversal state in scope. Manual
+looks up the table ID in that state, independently of the payload's tags.
+Strip only the table's own ID, preserving the markup of its cells. -/
+private def excerptTable : BlockDescr :=
+  let table := Verso.Genre.Manual.Block.table.descr
+  { table with toHtml := table.toHtml.map fun render goI goB id data blocks => do
+      match excerptTableData data blocks with
+      | .error error =>
+        Verso.reportError s!"Malformed preview table: {error}"
+        return .empty
+      | .ok payload =>
+        let html ← render goI goB id payload blocks
+        let .element tag attrs body := html | return html
+        return .element tag (attrs.filter (·.1 != "id")) body }
+
+/-- Suppress page targets when an excerpt needs native rendering. -/
 def withExcerptRendering (impls : ExtensionImpls) : ExtensionImpls :=
+  let impls := impls.insertBlock ``Verso.Genre.Manual.Block.table excerptTable
   indexDirectives.foldl (fun out name => out.insertInline name {
     traverse := fun _ _ _ => pure none
     toTeX := none
@@ -111,7 +138,7 @@ private def excerptImpls : ExtensionImpls :=
     (resolvedReferenceExtension, resolvedReferenceDescr),
     (mathExtension, Informal.Math.Inline.bpMath.descr)] [
     (``Verso.Genre.Manual.Block.paragraph, Verso.Genre.Manual.Block.paragraph.descr),
-    (``Verso.Genre.Manual.Block.table, Verso.Genre.Manual.Block.table.descr)]
+    (``Verso.Genre.Manual.Block.table, excerptTable)]
 
 /-- Lower references and citations with the native resolvers. Check every
 child of a supported container so a nested extension that needs page state
@@ -137,7 +164,12 @@ def resolveBlocks (state : TraverseState) (available : PreviewKey → Bool)
     (fun _ visit ext children => do
       unless (excerptImpls.getBlock? ext.name).isSome do
         throw s!"block extension `{ext.name}` has no typed rendering"
-      return .other ext (← children.mapM visit))
+      let data ← if ext.name == ``Verso.Genre.Manual.Block.table then
+          excerptTableData ext.data children
+        else do
+          unless ext.data == .null do throw "Expected a paragraph without data"
+          pure .null
+      return .other { ext with data } (← children.mapM visit))
 
 /-- Whether this prose has a typed body. Nested preview selection does not affect it. -/
 def isTyped (state : TraverseState) (blocks : Array PreviewSource.ManualBlock) : Bool :=

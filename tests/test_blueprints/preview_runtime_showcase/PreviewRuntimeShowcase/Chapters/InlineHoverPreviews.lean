@@ -56,11 +56,16 @@ bibliography-backed inline preview. Return to the same work with a page number
 See also {Informal.citet preview.showcase.unlisted}[].
 :::
 
-::::definition "typed_native_only"
-:::paragraph
+:::::definition "typed_native_only"
+::::paragraph
 An indexed term{index}[native excerpt] keeps its rendered body.{margin}[Native margin note.]
+
+:::table (tag := "native-preview-table")
+*
+  * Native cell
 :::
 ::::
+:::::
 
 :::::theorem "typed_section_link"
 ::::paragraph
@@ -73,6 +78,16 @@ Read the {ref "issue-130-external-decl-heading-repro"}[nested heading example].{
 *
   * {bpref "nested_inner"}[Inner definition]
   * $`n + 1`
+:::
+
+:::table (align := left)
+*
+  * Left
+:::
+
+:::table (align := right)
+*
+  * Right
 :::
 ::::
 :::::
