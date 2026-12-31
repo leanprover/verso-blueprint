@@ -37,6 +37,7 @@ public import VersoBlueprint.Math.Render
 public import VersoBlueprint.Docstring.Render
 public import VersoBlueprint.Commands.Bibliography.Render
 public import VersoBlueprint.Commands.Graph.Render
+public import VersoBlueprint.Commands.Progress.Render
 public import VersoBlueprint.Commands.Summary.Sections
 public import VersoBlueprint.Informal.Block.Assets
 public import VersoBlueprint.Informal.Block.RelatedPanel

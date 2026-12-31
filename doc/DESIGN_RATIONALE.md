@@ -85,6 +85,7 @@ Command modules are split by concern:
   state
 - `VersoBlueprint/Commands/Graph.lean`
 - `VersoBlueprint/Commands/Summary.lean`
+- `VersoBlueprint/Commands/Progress.lean`
 - `VersoBlueprint/Commands/Bibliography.lean`
 - command debug option in `VersoBlueprint/Commands/Common.lean` and site-only
   command CSS and lightweight asset-bundle plumbing in

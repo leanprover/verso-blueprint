@@ -40,4 +40,24 @@ def serializedBlockTerm {m} [Monad m] [MonadQuotation m] [ToJson α] (name : Nam
   ``(Verso.Doc.Block.other
     (Informal.Commands.blockFromJsonString! $(quote name) $(quote serialized)) #[])
 
+/--
+Construct a Manual inline from extension data serialized while elaborating a document role.
+-/
+def inlineFromJsonString! (name : Name) (serialized : String) : Verso.Genre.Manual.Inline :=
+  let data :=
+    match Json.parse serialized with
+    | .ok data => data
+    | .error error => panic! s!"invalid serialized Blueprint inline extension data: {error}"
+  { name, data }
+
+/--
+Serialize extension data into a compact string literal and reconstruct its Manual inline when the
+generated document term is evaluated.
+-/
+def serializedInlineTerm {m} [Monad m] [MonadQuotation m] [ToJson α] (name : Name) (data : α) :
+    m (TSyntax `term) := do
+  let serialized := (toJson data).compress
+  ``(Verso.Doc.Inline.other
+    (Informal.Commands.inlineFromJsonString! $(quote name) $(quote serialized)) #[])
+
 end Informal.Commands

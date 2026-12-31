@@ -33,6 +33,7 @@ public import VersoBlueprint.PreviewBody
 public import VersoBlueprint.Informal.RealizationDocuments.Store
 public import VersoBlueprint.GraphApi
 public import VersoBlueprint.Commands.Graph.Render
+public import VersoBlueprint.Commands.Progress.Render
 public import VersoBlueprint.Commands.Summary.Sections
 public import VersoBlueprint.Git
 public import VersoBlueprint.Html
@@ -833,10 +834,13 @@ def Files.withPageExtensions (files : Files) (impls : ExtensionImpls)
   let index := PreviewArtifactIndex.ofFiles files
   let available := fun key : PreviewKey => index.resolves key.value
   let renderPreview := PreviewResources.immediate available index.isDefaultKey
-  Informal.Commands.withPreparedGraphs impls files.graphs
+  let impls := Informal.Commands.withPreparedGraphs impls files.graphs
     |> (Informal.Commands.withSummaryPreviewRendering · renderPreview (some index.defaultKey?) progressSession?)
     |> (Inline.withPreviewRendering · renderPreview)
     |> (Block.withPreviewRendering · renderPreview groupTables?)
+  match progressSession? with
+  | some session => Informal.Commands.withProgressSession impls session
+  | none => impls
 
 end Informal.PreviewManifest
 
@@ -2146,6 +2150,7 @@ private def emitBlueprintHtml
     | none =>
       pure <|
         Informal.Commands.withSummaryPreviewRendering impls PreviewResources.immediate none (some progressSession)
+        |> (Informal.Commands.withProgressSession · progressSession)
     | some files => do
       let groupTables ← Informal.RelatedPanel.newGroupTableSession
       pure (files.withPageExtensions impls (some groupTables) (some progressSession))

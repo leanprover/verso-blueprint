@@ -20,7 +20,8 @@ contracts, and site data formats, see [API.md](API.md).
   `Informal.citet`, `Informal.citehere`, `@[bib "key"]`), and bibliography.
 - [Rendering, Dependency Graph, Grafts, and Slides](guides/rendering-and-reuse.md):
   statement cards, status marks, popups, interactive `{blueprint_graph}`,
-  `{blueprint_summary}`, grafting (`{blueprint_node}`), and Slides decks.
+  `{blueprint_summary}`, live progress queries (`{blueprint_count}` /
+  `{blueprint_list}`), grafting (`{blueprint_node}`), and Slides decks.
 - [Building, CLI, PDF Output, and Blueprint Options](guides/build-and-options.md):
   `lake exe vbp build`/`serve`/`discover`, generator flags, output ownership,
   PDF support matrix, and all 24 `verso.blueprint.*` options.

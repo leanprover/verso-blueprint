@@ -294,3 +294,47 @@
     padding-right: 0.6rem;
   }
 }
+
+.bp_progress_count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.bp_progress_list {
+  margin: 0.8rem 0;
+}
+
+.bp_progress_list_title {
+  margin: 0 0 0.4rem;
+  font-weight: 700;
+  color: var(--bp-color-text-strong);
+}
+
+.bp_progress_list_items {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.bp_progress_list_item {
+  margin: 0.25rem 0;
+  line-height: 1.45;
+}
+
+.bp_progress_list_kind {
+  margin-left: 0.35rem;
+  color: var(--bp-color-text-subtle);
+  font-size: 0.85rem;
+}
+
+.bp_progress_list_badges {
+  margin-left: 0.45rem;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.bp_progress_outside_note {
+  margin: 0.35rem 0 0;
+  font-size: 0.82rem;
+  color: var(--bp-color-text-subtle);
+}

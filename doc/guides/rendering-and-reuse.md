@@ -329,6 +329,48 @@ Maintainer-oriented diagnostics such as external declaration render failures are
 available through an explicit summary debug option so they do not appear in the
 default end-user view.
 
+### Live Progress Queries in Prose (`blueprint_count` and `blueprint_list`)
+
+Use the inline `{blueprint_count ...}[]` role and `{blueprint_list ...}` block
+command inside any Manual chapter (such as an overview or roadmap page) to
+embed live counts and linked entry lists derived from the assessed Blueprint
+site at build time, sharing the exact same filter and rollup rules as
+`vbp query labels`, `vbp query work-queue`, `vbp query stats`, and
+`blueprint_summary`:
+
+```lean
+Open steps: {blueprint_count (tag := "count-1-steps") (exclude_tag := "refuted") (completion := "incomplete")}[]
+of {blueprint_count (tag := "count-1-steps") (exclude_tag := "refuted")}[]
+({blueprint_count (tag := "count-1-steps") (exclude_tag := "refuted") (ready := true)}[] ready).
+
+{blueprint_list (tag := "count-1-steps") (exclude_tag := "refuted") (ready := true) (title := "Ready step obligations")}
+```
+
+Both commands accept the shared node filter options:
+
+- `tag` / `exclude_tag`: comma-separated declared `:::tag` IDs
+  (case-normalized to match directive authoring; declared tags with zero
+  entries are valid and evaluate to `0` or exclude nothing, while unknown tags
+  fail)
+- `completion`: `"complete"`, `"incomplete"`, `"unassessed"`, or `"uncaptured"`
+- `native_state`: `"complete"`, `"locally-complete-blocked"`,
+  `"native-actionable"`, `"native-blocked"`, `"prose-only"`, or `"uncaptured"`
+- `owner`: canonical author ID (preferred) or unique display name; declared
+  authors with zero entries are valid and evaluate to `0`
+- `group`: canonical parent group ID (preferred) or unique title
+- `kind`: `"definition"`, `"proposition"`, `"lemma"`, `"theorem"`,
+  `"corollary"`, or `"unknown"`
+- `ready`: boolean (`true` restricts to entries in the unified work queue)
+- `action`: `"finish-native"` or `"create-target"` (implies `ready := true`
+  and restricts ready actions to that kind)
+
+`{blueprint_list}` also accepts optional `title` and `empty_text`. Both
+directives count site-included entries (matching `vbp query stats`), fail with
+an error on unknown tags or unknown/ambiguous owner or group names instead of
+silently rendering `0`, and work in both HTML and TeX. `{blueprint_count}`
+renders the inline site-included count, while `{blueprint_list}` also prints an
+explicit note when matching captured entries lie outside the rendered site.
+
 ## Reusing Blueprint Nodes and Previews
 
 Blueprint has one reusable preview data model. Manual pages can graft from the

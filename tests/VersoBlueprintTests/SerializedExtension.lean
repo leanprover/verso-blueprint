@@ -5,6 +5,8 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoBlueprint.Commands.Graph
+import VersoBlueprint.Commands.Progress
+import VersoBlueprint.Commands.Progress.Render
 import VersoBlueprint.Commands.Summary
 
 namespace Verso.VersoBlueprintTests.SerializedExtension
@@ -25,6 +27,29 @@ namespace Verso.VersoBlueprintTests.SerializedExtension
   let direct := Informal.Commands.Block.summary summary
   let serialized := Informal.Commands.blockFromJsonString!
     `Informal.Commands.Block.summary (Lean.toJson summary).compress
+  direct.name == serialized.name && direct.data.compress == serialized.data.compress
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  let countData : Informal.Commands.BlueprintCountInlineData := {
+    filter := { tags := #["count-steps"], completionState? := some "incomplete", readyOnly := true }
+  }
+  let direct := Informal.Commands.Inline.blueprintCount countData
+  let serialized := Informal.Commands.inlineFromJsonString!
+    `Informal.Commands.Inline.blueprintCount (Lean.toJson countData).compress
+  direct.name == serialized.name && direct.data.compress == serialized.data.compress
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  let listData : Informal.Commands.BlueprintListBlockData := {
+    filter := { tags := #["count-steps"], actionKind? := some .createTarget }
+    title := some "Ready prose"
+  }
+  let direct := Informal.Commands.Block.blueprintList listData
+  let serialized := Informal.Commands.blockFromJsonString!
+    `Informal.Commands.Block.blueprintList (Lean.toJson listData).compress
   direct.name == serialized.name && direct.data.compress == serialized.data.compress
 
 /-- info: true -/
