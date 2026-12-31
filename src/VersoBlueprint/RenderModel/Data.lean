@@ -56,6 +56,7 @@ canonical registry; blocks contain references and presentation settings only.
 structure RenderModel where
   nodes : Array RenderNode := #[]
   tags : Array Data.TagDeclaration := #[]
+  authors : Array (Data.AuthorId × Data.AuthorInfo) := #[]
   graph : Graph.GraphModel := {}
   summary : Commands.Summary := {}
   frontier : Frontier.Snapshot := default

@@ -21,6 +21,7 @@ public import VersoBlueprint.Relation
 public import VersoBlueprint.Resolve
 public import VersoBlueprint.ForeignCode
 public import VersoBlueprint.DeclSnippet
+public import VersoBlueprint.Progress
 public import VersoBlueprint.Source.Data
 
 public section
@@ -473,6 +474,10 @@ def required [FromJson α] (state : TraverseState) (name : Name) : Except String
     | throw s!"Missing captured Blueprint {name}; initialize traversal with the document's RenderModel"
   fromJson? object.data |>.mapError (fun error => s!"Malformed captured Blueprint {name}: {error}")
 
+def optional [FromJson α] (state : TraverseState) (name : Name) : Except String (Option α) := do
+  let some object := state.getDomainObject? spec.name name.toString | return none
+  some <$> (fromJson? object.data |>.mapError (fun error => s!"Malformed captured Blueprint {name}: {error}"))
+
 def saveData [ToJson α] (state : TraverseState) (name : Name) (data : α) : TraverseState :=
   saveObjectData state spec.name name.toString (toJson data)
 
@@ -904,6 +909,105 @@ def saveData (state : TraverseState) (id : Verso.Multi.InternalId) (join : Block
   else saveObjectData state domainName (toJson id).compress (toJson join)
 
 end BlockPartJoins
+
+namespace Progress
+
+/-- Whether a captured node is included in the rendered site, matching
+`PreviewManifest.prepareSiteInputs` (`TraversalPreviews`, nonempty
+`ExternalMarkup`, or a rendered node occurrence). -/
+def isInSite (state : TraverseState) (label : Name) : Bool :=
+  Nodes.hasRenderedOccurrence state label ||
+    (TraversalPreviews.object? state (PreviewCache.statementKey label)).isSome ||
+    (TraversalPreviews.object? state (PreviewCache.proofKey label)).isSome ||
+    (ExternalMarkup.data? state label).any (!·.markup.isEmpty)
+
+def entryOfRenderNode (state : TraverseState) (node : Informal.RenderNode) :
+    Informal.Progress.Entry :=
+  {
+    label := node.label
+    href := Nodes.href? state node.label
+    kind := some node.kind
+    owner := node.owner
+    ownerDisplayName := node.ownerDisplayName
+    parent := node.parent
+    parentTitle := node.parent.map fun parent => (Groups.header state parent).1
+    tags := node.tags
+    completion := node.completion
+    assessment := node.assessment
+    prUrl := node.prUrl
+    priority := node.priority
+    effort := node.effort
+  }
+
+/-- Derive the site-scoped progress index on demand from traversal state without
+storing a second copy of every node. -/
+def buildFromState (state : TraverseState) : Except String Informal.Progress.SiteIndex := do
+  let frontier : Informal.Frontier.Snapshot ←
+    RenderOverviews.required state `frontier
+  let declaredTags : Array Data.TagDeclaration ←
+    RenderOverviews.required state `tags
+  let declaredAuthors : Array (Data.AuthorId × Data.AuthorInfo) :=
+    (← RenderOverviews.optional state `authors).getD #[]
+  let extraOwners : Array (Name × Option String) :=
+    declaredAuthors.map fun (id, info) =>
+      let display := info.displayName.trimAscii.toString
+      (id, if display.isEmpty then none else some display)
+  let mut siteEntries : Array Informal.Progress.Entry := #[]
+  let mut outsideSiteEntries : Array Informal.Progress.Entry := #[]
+  for decoded in Nodes.allEntries state do
+    match decoded with
+    | .ok stored =>
+      let entry := entryOfRenderNode state stored.data
+      if isInSite state stored.data.label then
+        siteEntries := siteEntries.push entry
+      else
+        outsideSiteEntries := outsideSiteEntries.push entry
+    | .error err =>
+      throw s!"Malformed rendering node '{err.canonicalName}': {err.message}"
+  let sortEntries (xs : Array Informal.Progress.Entry) :=
+    xs.qsort fun a b => Data.Label.publicString a.label < Data.Label.publicString b.label
+  let mut extraGroups : Array (Name × Option String) := #[]
+  if let some graphObj := state.getDomainObject? RenderOverviews.spec.name (`graph).toString then
+    if let .ok gmJson := graphObj.data.getObjVal? "groupMetadata" then
+      let gms ← (fromJson? (α := Array Informal.Relation.GroupMetadata) gmJson).mapError
+        (fun err => s!"Malformed captured Blueprint graph groupMetadata: {err}")
+      for g in gms do
+        let title := g.title.trimAscii.toString
+        extraGroups := extraGroups.push (g.label, if title.isEmpty then none else some title)
+  for decoded in decodeStoreEntries (α := Informal.GroupBlockData) state Groups.domainName do
+    match decoded with
+    | .ok stored =>
+      let header := stored.data.header.trimAscii.toString
+      extraGroups := extraGroups.push
+        (stored.data.label, if header.isEmpty then none else some header)
+    | .error err =>
+      throw s!"Malformed Blueprint group '{err.canonicalName}': {err.message}"
+  return Informal.Progress.SiteIndex.build (sortEntries siteEntries) (sortEntries outsideSiteEntries)
+    frontier (declaredTags := declaredTags) (extraOwners := extraOwners) (extraGroups := extraGroups)
+
+/-- Per-emission read-only session that builds `Informal.Progress.SiteIndex`
+at most once across a finalized HTML render pass without storing a second
+copy in `TraverseState`. -/
+structure Session where
+  private mk ::
+  private ref : IO.Ref (Option (Except String Informal.Progress.SiteIndex))
+
+/-- Create a fresh lazy progress-index session for one finalized HTML emit. -/
+def newSession : IO Session :=
+  return ⟨← IO.mkRef none⟩
+
+/-- Resolve `SiteIndex` once for this finalized traversal state and reuse it
+for subsequent summary and live-progress directives in the same render pass. -/
+def Session.resolve (session : Session) (state : TraverseState) :
+    IO (Except String Informal.Progress.SiteIndex) := do
+  match ← session.ref.get with
+  | some cached => pure cached
+  | none =>
+    let built := buildFromState state
+    session.ref.set (some built)
+    pure built
+
+end Progress
 
 /--
 Code-side inventory of the traversal indexes owned by Blueprint.

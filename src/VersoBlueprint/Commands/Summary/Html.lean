@@ -501,18 +501,22 @@ private def summaryProofDebtHotspotRow (item : DebtHotspotItem) : Output.Html :=
     badges
     #[]
 
-private def summaryRollupBadges (totalEntries actionableEntries quickWins linkedPrs : Nat) :
-    Array Output.Html :=
+private def summaryRollupBadges (counts : Informal.Progress.ProgressCounts)
+    (quickWins linkedPrs : Nat) : Array Output.Html :=
+  #[summaryMetricBadge "entries" counts.total] ++
+  (if counts.incomplete > 0 then #[summaryWarnMetricBadge "open" counts.incomplete] else #[]) ++
+  (if counts.complete > 0 then #[summaryMetricBadge "complete" counts.complete] else #[]) ++
+  (if counts.unassessed > 0 then #[summaryMetricBadge "unassessed" counts.unassessed] else #[]) ++
+  (if counts.uncaptured > 0 then #[summaryMetricBadge "uncaptured" counts.uncaptured] else #[]) ++
   #[
-    summaryMetricBadge "entries" totalEntries,
-    summaryWarnMetricBadge "actionable" actionableEntries,
+    summaryWarnMetricBadge "ready" counts.ready,
     summaryMetricBadge "quick wins" quickWins,
     summaryMetricBadge "linked PRs" linkedPrs
   ]
 
 private def summaryOwnerRollupRow (item : OwnerRollupItem) : Output.Html :=
   let badges :=
-    summaryRollupBadges item.totalEntries item.actionableEntries item.quickWins item.linkedPrs
+    summaryRollupBadges item.counts item.quickWins item.linkedPrs
   summaryItemShell
     (.text item.displayName)
     (some html%{<code>{s!"{item.owner}"}</code>})
@@ -522,7 +526,7 @@ private def summaryOwnerRollupRow (item : OwnerRollupItem) : Output.Html :=
 
 private def summaryTagRollupRow (item : TagRollupItem) : Output.Html :=
   let badges :=
-    summaryRollupBadges item.totalEntries item.actionableEntries item.quickWins item.linkedPrs
+    summaryRollupBadges item.counts item.quickWins item.linkedPrs
   summaryItemShell
     (summaryWarnMetricBadge "tag" item.tag)
     Option.none
@@ -651,11 +655,13 @@ private def SummaryRows.withStructureRows
 share label order but their membership overlaps. Resolve each label once
 against the captured traversal. -/
 private def SummaryRows.withMetadataRows
-    (rows : SummaryRows) (ctx : SummaryHtmlContext) (data : Summary) : SummaryHtmlM SummaryRows := do
+    (rows : SummaryRows) (ctx : SummaryHtmlContext) (data : Summary)
+    (ownerRollups : List OwnerRollupItem := [])
+    (tagRollups : List TagRollupItem := []) : SummaryHtmlM SummaryRows := do
   let state ← HtmlT.state
   let mut rows := { rows with
-    ownerRollupRows := data.ownerRollups.toArray.map summaryOwnerRollupRow
-    tagRollupRows := data.tagRollups.toArray.map summaryTagRollupRow }
+    ownerRollupRows := ownerRollups.toArray.map summaryOwnerRollupRow
+    tagRollupRows := tagRollups.toArray.map summaryTagRollupRow }
   let items := data.definitionIndex.toArray ++ data.theoremLikeIndex.toArray
   for item in sortIndexItemsByLabel items do
     match TraversalIndex.Nodes.requiredMetadata state item.label with
@@ -691,10 +697,12 @@ private def SummaryRows.withDiagnosticsRows
   let renderFailureRows := data.renderFailures.toArray.map ctx.renderFailureRow
   { rows with renderFailureRows }
 
-def SummaryRows.render (ctx : SummaryHtmlContext) (data : Summary) : SummaryHtmlM SummaryRows := do
+def SummaryRows.render (ctx : SummaryHtmlContext) (data : Summary)
+    (ownerRollups : List OwnerRollupItem := [])
+    (tagRollups : List TagRollupItem := []) : SummaryHtmlM SummaryRows := do
   let rows ← ({} : SummaryRows).withOverviewRows ctx data
   let rows := rows.withDependencyRows ctx data
-  let rows ← rows.withMetadataRows ctx data
+  let rows ← rows.withMetadataRows ctx data ownerRollups tagRollups
   let rows := rows.withDiagnosticsRows ctx data
   let rows := rows.withStructureRows ctx data
   let rows := rows.withIndexRows ctx data

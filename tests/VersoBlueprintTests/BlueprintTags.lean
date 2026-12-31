@@ -138,6 +138,7 @@ run_cmd Lean.Elab.Command.liftTermElabM do
 --    (so the summary and rendered nodes agree without splitting `"Late"` vs `"late"`), and
 --    undeclared contributed tags are caught at capture time.
 run_cmd Lean.Elab.Command.liftTermElabM do
+  let impls := extension_impls%
   let savedEnv ← getEnv
   try
     Informal.Environment.registerTag "late" {}
@@ -149,13 +150,15 @@ run_cmd Lean.Elab.Command.liftTermElabM do
       | throwError "Missing tags.node1 in captured RenderModel"
     unless node1.tags == #["deferred", "lowercase", "shared-diamond", "late"] do
       throwError "Expected normalized deduplicated tags on tags.node1, got: {repr node1.tags}"
-    let deferredRows := model.summary.tagRollups.filter (·.tag.toLower == "deferred")
-    let lateRows := model.summary.tagRollups.filter (·.tag.toLower == "late")
-    let deferredSummary := deferredRows.map (fun r => (r.tag, r.totalEntries))
-    let lateSummary := lateRows.map (fun r => (r.tag, r.totalEntries))
-    unless deferredSummary == [("deferred", 1)] &&
-        lateSummary == [("late", 1)] do
-      throwError "Summary tag rollups split or duplicated mixed-case contributed tags: deferred={repr deferredSummary}, late={repr lateSummary}"
+    liftM (m := IO) do
+      let (_, st) ← traverseManualDocBlocksAndState impls declaredTagsDoc (model := model)
+      let siteIndex ← IO.ofExcept (Informal.TraversalIndex.Progress.buildFromState st)
+      let (_, tagRollups) :=
+        Informal.Commands.collectOwnerAndTagRollups siteIndex.siteEntries siteIndex.actionsByNode
+      let deferredSummary := (tagRollups.filter (·.tag.toLower == "deferred")).map (fun r => (r.tag, r.counts.total))
+      let lateSummary := (tagRollups.filter (·.tag.toLower == "late")).map (fun r => (r.tag, r.counts.total))
+      ensure (deferredSummary == [("deferred", 1)] && lateSummary == [("late", 1)])
+        s!"Summary tag rollups split or duplicated mixed-case contributed tags: deferred={repr deferredSummary}, late={repr lateSummary}"
   finally
     setEnv savedEnv
 

@@ -228,9 +228,12 @@ def unassessedRenderModel : Lean.Elab.Term.TermElabM Informal.RenderModel := do
   let env ← Lean.getEnv
   let state ← liftM Informal.Environment.resolvedState
   let tags : Array Informal.Data.TagDeclaration := state.declaredTags
+  let authors := state.authors.toArray.qsort fun a b =>
+    Informal.Data.Label.publicString a.1 < Informal.Data.Label.publicString b.1
   return {
     nodes := Informal.RenderNode.capture state none
     tags
+    authors
     projectTexPreludeChunks := Informal.Macros.texPreludeChunksOfEnv env
   }
 

@@ -78,16 +78,16 @@ def sortGroupHealthItems (items : Array GroupHealthItem) : Array GroupHealthItem
 
 def sortOwnerRollupItems (items : Array OwnerRollupItem) : Array OwnerRollupItem :=
   items.qsort fun a b =>
-    byNatDesc a.actionableEntries b.actionableEntries <|
+    byNatDesc a.counts.ready b.counts.ready <|
       byNatDesc a.quickWins b.quickWins <|
-        byNatDesc a.totalEntries b.totalEntries <|
+        byNatDesc a.counts.total b.counts.total <|
           byStringAsc a.displayName b.displayName
 
 def sortTagRollupItems (items : Array TagRollupItem) : Array TagRollupItem :=
   items.qsort fun a b =>
-    byNatDesc a.actionableEntries b.actionableEntries <|
+    byNatDesc a.counts.ready b.counts.ready <|
       byNatDesc a.quickWins b.quickWins <|
-        byNatDesc a.totalEntries b.totalEntries <|
+        byNatDesc a.counts.total b.counts.total <|
           byStringAsc a.tag b.tag
 
 def sortIndexItemsByLabel (items : Array IndexItem) : Array IndexItem :=
