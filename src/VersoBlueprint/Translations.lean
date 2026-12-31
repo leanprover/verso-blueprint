@@ -291,6 +291,8 @@ def Registry.reviewSelections (r : Registry) : Array ReviewSelection := r.review
 
 def Registry.bindingInputs (r : Registry) : Array BindingInput := r.semanticValues
 
+def Registry.node? (r : Registry) (label : Name) : Option Node := r.nodeIndex[label]?
+
 def Registry.object? (r : Registry) (key : ObjectKey) : Option ObjectObservation := r.objectIndex[key]?
 
 def Registry.document? (r : Registry) (key : DocumentKey) : Option Document := r.documentIndex[key]?

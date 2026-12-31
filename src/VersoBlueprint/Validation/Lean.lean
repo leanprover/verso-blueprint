@@ -168,7 +168,7 @@ def checkDeclaration (project : Name) (witness : ObjectKey)
 arrives. No synthetic declaration is needed to validate a requested goal. -/
 private def withGoal (subject : ObjectKey) (expected : TermElabM Expr)
     (documents : Array DocumentKey) (session : Option Data.SorryInspectionSession)
-    (next : Goal → Expr → Data.SorryInspectionSession → TermElabM (Except Diagnostic α)) :
+    (next : Goal → Expr → Array Name → Data.SorryInspectionSession → TermElabM (Except Diagnostic α)) :
     TermElabM (Except Diagnostic α) := do
   let saved ← Term.saveState
   try
@@ -197,7 +197,7 @@ private def withGoal (subject : ObjectKey) (expected : TermElabM Expr)
     -- This is an opaque structural fingerprint, not the equality algorithm. It
     -- comes from the independently checked expectation, never the witness type.
     let goal : Goal := { context := subject.context, fingerprint := Semantic.fingerprint proposition, documents }
-    next goal proposition session
+    next goal proposition dependencies session
   catch ex =>
     return .error <| issue "invalid-expectation-or-witness" subject (← ex.toMessageData.toString)
   finally
@@ -223,8 +223,7 @@ private def checkExpected (project : Name) (witness : ObjectKey) (expected : Ter
   let name ← match nativeName project witness with
     | .ok name => pure name
     | .error diagnostic => return .error diagnostic
-  withGoal witness expected documents session fun goal proposition session => do
-    let dependencies := proposition.getUsedConstants
+  withGoal witness expected documents session fun goal proposition dependencies session => do
     let semanticResult ← semantics .implementation project (#[name] ++ dependencies)
     let (context, semanticDiagnostics) := match semanticResult with
       | .ok context => (some context, #[])
@@ -284,7 +283,7 @@ private def specificationValue (specification : Name) : TermElabM Expr := do
 def checkGoal (project specification : Name) (session : Data.SorryInspectionSession) :
     TermElabM (Except Diagnostic Goal) :=
   withGoal (.ofLean (.forSystem `lean project) specification)
-    (specificationValue specification) #[] (some session) fun goal _ _ => pure (.ok goal)
+    (specificationValue specification) #[] (some session) fun goal _ _ _ => pure (.ok goal)
 
 /-- A named specification selects the value of its checked Prop definition.
 Two owners can independently write the same proposition. Their checked bodies

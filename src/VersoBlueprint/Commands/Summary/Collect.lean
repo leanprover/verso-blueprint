@@ -114,8 +114,28 @@ private structure NodeLeanSummary where
   missingLeanDecls : List MissingLeanDeclItem := []
 deriving Inhabited
 
-private def nodeLeanSummary (snapshot : Realizations.Assessment.Snapshot) (label : Name)
-    (node : Realizations.Node) : NodeLeanSummary := Id.run do
+private abbrev IncompleteNativeChecksByObject :=
+  Std.HashMap Realizations.ObjectKey (Array (Nat × Validation.NativeLean.CheckedDeclaration))
+
+private def indexIncompleteNativeChecks (snapshot : Realizations.Assessment.Snapshot) :
+    IncompleteNativeChecksByObject := Id.run do
+  let mut byObject : IncompleteNativeChecksByObject := {}
+  for h : idx in [:snapshot.nativeChecks.size] do
+    let checked := snapshot.nativeChecks[idx]
+    if checked.status.isIncomplete then
+      byObject := byObject.alter checked.declaration fun prev =>
+        some ((prev.getD #[]).push (idx, checked))
+  return byObject
+
+private def indexFactAssociationsByLabel (state : Environment.State) :
+    Std.HashMap Name (Array SourceData.NativeAssociation) :=
+  state.factRecords.foldl (init := {}) fun acc record =>
+    if record.nativeAssociations.isEmpty then acc
+    else acc.alter record.label fun prev => some ((prev.getD #[]) ++ record.nativeAssociations)
+
+private def nodeLeanSummary (snapshot : Realizations.Assessment.Snapshot)
+    (incompleteChecksByObject : IncompleteNativeChecksByObject)
+    (label : Name) (node : Realizations.Node) : NodeLeanSummary := Id.run do
   let realizations := defaultLeanRealizations snapshot label
   let declarations := (realizations.flatMap (·.declarations)).foldl
     (init := #[]) fun acc declaration =>
@@ -126,10 +146,15 @@ private def nodeLeanSummary (snapshot : Realizations.Assessment.Snapshot) (label
       check.required.any fun (key, _) => !(snapshot.registry.localResult key).complete
   let missing (declaration : Realizations.Declaration) :=
     declaration.sourceIssues.any (·.code == DiagnosticCode.missingDeclaration)
-  let incompleteDetails := snapshot.nativeChecks.foldl (init := #[]) fun items checked =>
-    if !checked.status.isIncomplete || !checks.any (snapshot.acceptsNativeCheck · checked) ||
-        !declarations.any (fun d => d.object == checked.declaration && !missing d) ||
-        items.any (·.decl == checked.declaration.native.toName) then
+  let mut matchedChecks : Array (Nat × Validation.NativeLean.CheckedDeclaration) := #[]
+  for declaration in declarations do
+    if missing declaration then continue
+    for (idx, checked) in incompleteChecksByObject[declaration.object]?.getD #[] do
+      if checks.any (snapshot.acceptsNativeCheck · checked) then
+        matchedChecks := matchedChecks.push (idx, checked)
+  matchedChecks := matchedChecks.qsort (fun a b => a.1 < b.1)
+  let incompleteDetails := matchedChecks.foldl (init := #[]) fun items (_, checked) =>
+    if items.any (·.decl == checked.declaration.native.toName) then
       items
     else
       items.push {
@@ -154,28 +179,27 @@ private def nodeLeanSummary (snapshot : Realizations.Assessment.Snapshot) (label
 /- Render failures are retained registration-time presentation facts, not fresh
 proof evidence. Restrict them to associations selected by this exact current
 default Lean realization and its captured context. -/
-private def nodeRenderFailures (state : Environment.State) (snapshot : Realizations.Assessment.Snapshot)
+private def nodeRenderFailures (factAssociations : Array SourceData.NativeAssociation)
+    (snapshot : Realizations.Assessment.Snapshot)
     (label : Name) (node : Realizations.Node) : List RenderFailureItem := Id.run do
   let realizations := defaultLeanRealizations snapshot label
   let mut failures : Array RenderFailureItem := #[]
-  for record in state.factRecords do
-    if record.label != label then continue
-    for association in record.nativeAssociations do
-      let selected := realizations.any fun realization =>
-        association.context == realization.context &&
-          association.keyFor realization.key.role == realization.key &&
-          realization.declarations.any (fun declaration =>
-            declaration.object.native == Realizations.ObjectKey.leanSpelling association.reference.canonical)
-      if !selected then continue
-      if let some failure := Informal.externalRenderFailure? association.reference then
-        if !failures.any (·.canonical == failure.decl.canonical) then
-          failures := failures.push {
-            label
-            kind := toString node.kind
-            written := failure.decl.written
-            canonical := failure.decl.canonical
-            message := failure.message
-          }
+  for association in factAssociations do
+    let selected := realizations.any fun realization =>
+      association.context == realization.context &&
+        association.keyFor realization.key.role == realization.key &&
+        realization.declarations.any (fun declaration =>
+          declaration.object.native == Realizations.ObjectKey.leanSpelling association.reference.canonical)
+    if !selected then continue
+    if let some failure := Informal.externalRenderFailure? association.reference then
+      if !failures.any (·.canonical == failure.decl.canonical) then
+        failures := failures.push {
+          label
+          kind := toString node.kind
+          written := failure.decl.written
+          canonical := failure.decl.canonical
+          message := failure.message
+        }
   return failures.toList
 
 private def ownerDisplayName (state : Environment.State) (node : Realizations.Node) : Option String :=
@@ -233,6 +257,7 @@ private structure SummaryBuildContext where
   snapshot : Realizations.Assessment.Snapshot
   actionableStages : NameMap String
   entries : Array (Name × Realizations.Node)
+  factAssociationsByLabel : Std.HashMap Name (Array SourceData.NativeAssociation)
   nodeDetails : Std.HashMap Name SummaryNodeDetails
   parentChildren : NameMap (Array Name)
   groupHeaders : NameMap String
@@ -243,10 +268,12 @@ private def mkSummaryBuildContext (state : Environment.State) (snapshot : Realiz
     (assessmentFor : Name → Validation.NodeAssessment)
     (actionableStages : NameMap String) : SummaryBuildContext :=
   let entries := snapshot.registry.nodes.map fun node => (node.label, node)
+  let incompleteChecksByObject := indexIncompleteNativeChecks snapshot
+  let factAssociationsByLabel := indexFactAssociationsByLabel state
   let nodeDetails := entries.foldl (init := ({} : Std.HashMap Name SummaryNodeDetails)) fun acc (label, node) =>
     acc.insert label {
       assessment := assessmentFor label
-      leanSummary := nodeLeanSummary snapshot label node }
+      leanSummary := nodeLeanSummary snapshot incompleteChecksByObject label node }
   let parentChildren := entries.foldl (init := ({} : NameMap (Array Name))) fun acc (child, node) =>
     match node.parent with
     | none => acc
@@ -257,6 +284,7 @@ private def mkSummaryBuildContext (state : Environment.State) (snapshot : Realiz
     snapshot
     actionableStages
     entries
+    factAssociationsByLabel
     nodeDetails
     parentChildren
     groupHeaders := state.groups
@@ -283,10 +311,8 @@ private def SummaryBuildContext.actionableItem? (ctx : SummaryBuildContext)
 
 private def SummaryBuildContext.childEntries (ctx : SummaryBuildContext) (children : Array Name) :
     Array (Name × Realizations.Node) :=
-  children.foldl (init := #[]) fun acc child =>
-    match ctx.entries.find? (·.1 == child) with
-    | some entry => acc.push entry
-    | none => acc
+  children.filterMap fun child =>
+    (ctx.snapshot.registry.node? child).map fun node => (child, node)
 
 private def Summary.bumpNodeKindStatus (summary : Summary)
     (kind : Data.NodeKind) (flags : EntryStatusFlags) : Summary :=
@@ -335,7 +361,8 @@ private def collectSummaryOverview (ctx : SummaryBuildContext) : Summary :=
     let hasCode := assessment.hasNative
     let statusFlags := entryStatusFlags assessment
     let leanSummary := ctx.leanSummaryFor label
-    let renderFailures := nodeRenderFailures ctx.state ctx.snapshot label node
+    let renderFailures := nodeRenderFailures (ctx.factAssociationsByLabel[label]?.getD #[])
+      ctx.snapshot label node
     -- This is authored prose coverage inventory, not a validation requirement:
     -- prose can remain unassessed without erasing the fact that it is absent.
     let missingProseCoverage := hasCode &&
@@ -594,22 +621,17 @@ private def collectTagRollups (ctx : SummaryBuildContext) : List TagRollupItem :
       }
   (sortTagRollupItems (rollups.toArray.map fun pair => pair.2)).toList
 
-def buildSummary (snapshot : Realizations.Assessment.Snapshot)
+def buildSummaryPure (state : Environment.State) (snapshot : Realizations.Assessment.Snapshot)
+    (showDebugDiagnostics : Bool := false)
     (assessmentFor : Name → Validation.NodeAssessment := snapshot.assessmentFor)
     (actionableStages : NameMap String := snapshot.actionableStageMap)
-    (completion : Realizations.Assessment.Completion.Progress := snapshot.completionIndex.progress) : CoreM Summary := do
-  reportImportedConflicts
-  let showDebugDiagnostics :=
-    (← getOptions).get
-      verso.blueprint.summary.debugDiagnostics.name
-      verso.blueprint.summary.debugDiagnostics.defValue
-  let env ← getEnv
-  let state := informalExt.getState env
+    (completion : Realizations.Assessment.Completion.Progress := snapshot.completionIndex.progress) :
+    Summary :=
   let ctx := mkSummaryBuildContext state snapshot assessmentFor actionableStages
   let summary := collectSummaryOverview ctx
   let actionableItems := collectActionableItems ctx
   let actionablePriorities := actionableItems.filter (·.downstreamUses > 0)
-  return {
+  {
     summary with
       completion := some completion
       showDebugDiagnostics := showDebugDiagnostics
@@ -629,5 +651,19 @@ def buildSummary (snapshot : Realizations.Assessment.Snapshot)
       ownerRollups := collectOwnerRollups ctx
       tagRollups := collectTagRollups ctx
   }
+
+def buildSummary (snapshot : Realizations.Assessment.Snapshot)
+    (assessmentFor : Name → Validation.NodeAssessment := snapshot.assessmentFor)
+    (actionableStages : NameMap String := snapshot.actionableStageMap)
+    (completion : Realizations.Assessment.Completion.Progress := snapshot.completionIndex.progress) : CoreM Summary := do
+  reportImportedConflicts
+  let showDebugDiagnostics :=
+    (← getOptions).get
+      verso.blueprint.summary.debugDiagnostics.name
+      verso.blueprint.summary.debugDiagnostics.defValue
+  let env ← getEnv
+  let state := informalExt.getState env
+  return buildSummaryPure state snapshot showDebugDiagnostics
+    (assessmentFor := assessmentFor) (actionableStages := actionableStages) (completion := completion)
 
 end Informal.Commands

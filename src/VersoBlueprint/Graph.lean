@@ -539,8 +539,8 @@ private def styledNodeVisual (kind : Data.NodeKind) (label : Name)
 private def expandLabels (snapshot : Realizations.Assessment.Snapshot) (roots : Array Name) : Array Name :=
   Id.run <| do
     let mut queue : Array Name := uniqueInOrder roots
-    let mut enqueued : NameSet := queue.foldl (init := {}) fun acc label => acc.insert label
-    let mut seen : NameSet := {}
+    let mut enqueued : Std.HashSet Name := queue.foldl (init := {}) fun acc label => acc.insert label
+    let mut seen : Std.HashSet Name := {}
     let mut idx : Nat := 0
     while idx < queue.size do
       let label := queue[idx]!
@@ -822,7 +822,7 @@ private def capturedNodeData
     (resolveHref? : Name → Option String)
     (resolveTitle? : Name → Option String)
     (label : Name) : NodeData :=
-  match snapshot.registry.nodes.find? (·.label == label) with
+  match snapshot.registry.node? label with
   | some node =>
     let assessment := assessmentFor label
     let title := nodeTitle resolveTitle? label node.title
@@ -853,7 +853,8 @@ def buildModel
     (assessmentFor : Name → Validation.NodeAssessment := snapshot.assessmentFor)
     (actionableStages : NameMap String := snapshot.actionableStageMap) : GraphModel :=
   {
-    nodes := (expandLabels snapshot roots).map (capturedNodeData snapshot assessmentFor actionableStages resolveHref? resolveTitle?)
+    nodes := (expandLabels snapshot roots).map
+      (capturedNodeData snapshot assessmentFor actionableStages resolveHref? resolveTitle?)
     groupMetadata := groupMetadataFromTitles groupTitles
   }
 
