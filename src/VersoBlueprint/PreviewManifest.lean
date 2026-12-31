@@ -1389,7 +1389,7 @@ def blockEntryOfFacet (state : TraverseState) (resolved : RenderingResolution.Fa
   blockSemanticManifestEntry state resolved (externalMarkup := externalMarkupArray state resolved.preview.label)
     (codeKeys := RenderingResolution.codePreviewKeys state resolved)
 
-/-- A nonblank excerpt is either Manual blocks awaiting link selection or
+/-- A nonblank excerpt is either checked prose awaiting preview selection or
 structured native output awaiting deferred presentation decisions. -/
 private abbrev Excerpt := PreviewBody.Prepared ⊕ Output.Html
 
@@ -1500,7 +1500,7 @@ private def prepareExcerpt (impls : ExtensionImpls) (logError : String → IO Un
     (hovers : Verso.Code.Hover.State Output.Html) :
     IO (Option Excerpt × Verso.Code.Hover.State Output.Html) := do
   if PreviewBody.isBlank blocks then return (none, hovers)
-  if let .ok finish := PreviewBody.prepare state blocks then return (some (.inl finish), hovers)
+  if let .ok prepared := PreviewBody.prepare state blocks then return (some (.inl prepared), hovers)
   let rendered ← Informal.renderManualBlocksHtmlWithStateAndHovers blocks impls state
     (logError := logError) (hoverState := hovers)
   let excerpt? : Option Excerpt := if PreviewResources.htmlIsBlank rendered.html then none else some (.inr rendered.html)
@@ -1968,8 +1968,8 @@ def buildPreviewDataFiles
     | .error error => throw (IO.userError s!"Blueprint resource {entry.key}: {error}")
   -- Typed bodies select their nested previews with the same default availability as the HTML.
   let bodies := siteEntries.filterMap fun (entry, excerpt?) => do
-    let some (.inl finish) := excerpt? | none
-    return (entry.key, finish defaultAvailable)
+    let some (.inl prepared) := excerpt? | none
+    return (entry.key, prepared.finish defaultAvailable)
   let (bodyChunks, bodyLocators) := PreviewBody.pack bodies (previous := inlineChunks)
   let manifest := { manifest with
     previews := manifest.previews.map fun (entry : Entry) => { entry with typedBody := bodyLocators[entry.key]? } }

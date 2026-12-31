@@ -49,16 +49,32 @@ run_elab do
   Vir.Interface.JsonSafeWriter.generate `Informal.PreviewBody.encodeChunk chunk
   Vir.Interface.JsonSafeReader.generate `Informal.PreviewBody.readChunk chunk
 
-/-- A body checked independently of the order in which its targets occur. -/
-abbrev Prepared := (PreviewKey → Bool) → Array PreviewSource.ManualBlock
+/-- The ordinary link is fixed. Each candidate already carries the trigger
+attributes the native renderer would use if that preview were selected. -/
+structure Prepared.Reference where private mk ::
+  id : Option Verso.Multi.InternalId
+  label : String
+  href : Option String
+  candidates : Array (PreviewKey × Array (String × String))
 
 private def reference (state : TraverseState) (ext : Genre.Manual.Inline) (label : Data.Label)
-    (target : RenderingResolution.Reference) (available : PreviewKey → Bool) : Genre.Manual.Inline :=
-  let trigger := match target.previewKeys.find? available with
-    | some key => (target.previewTarget state label key).attrs
-    | none => #[]
-  let resolved : ResolvedReference := { label := label.toString (escape := false), href := target.href, trigger }
-  { ext with name := resolvedReferenceExtension, data := toJson resolved }
+    (target : RenderingResolution.Reference) : Prepared.Reference :=
+  { id := ext.id, label := label.toString (escape := false), href := target.href
+    candidates := target.previewKeys.map fun key => (key, (target.previewTarget state label key).attrs) }
+
+private def Prepared.Reference.finish (ref : Prepared.Reference) (available : PreviewKey → Bool) :
+    Genre.Manual.Inline :=
+  let trigger := (ref.candidates.find? fun (key, _) => available key).map (·.2) |>.getD #[]
+  let resolved : ResolvedReference := { ref with trigger }
+  { name := resolvedReferenceExtension, id := ref.id, data := toJson resolved }
+
+/-- Only references need to wait for site selection. -/
+abbrev Prepared.genre : Verso.Doc.Genre := { Genre.Manual with
+  Inline := Genre.Manual.Inline ⊕ Prepared.Reference }
+
+/-- A checked excerpt awaiting only the site's default preview keys. -/
+structure Prepared where private mk ::
+  private blocks : Array (Verso.Doc.Block Prepared.genre)
 
 /-- Captured docstrings can contain arbitrary Manual extensions. Only lower
 Blueprint references, preserving rich children and the code-style default label.
@@ -73,7 +89,7 @@ def resolveDocstrings (state : TraverseState) (available : PreviewKey → Bool)
       let .ok (data : InlineData) := fromJson? ext.data | return .concat body
       let content := if body.isEmpty then #[.code (data.label.toString (escape := false))] else body
       let .ok target := RenderingResolution.reference state data.label | return .concat content
-      return .other (reference state ext data.label target available) content)
+      return .other ((reference state ext data.label target).finish available) content)
     (fun _ visit ext children => .other ext (children.map visit))
   let docs := fun blocks => Array.map resolve blocks
   { snippet with
@@ -167,10 +183,7 @@ child of a supported container so a nested extension that needs page state
 keeps the entire excerpt on the native rendering path. -/
 def prepare (state : TraverseState) (blocks : Array PreviewSource.ManualBlock) :
     Except String Prepared := do
-  -- Only inline extensions can depend on the site's eventual defaults.
-  let pendingGenre : Verso.Doc.Genre := { Genre.Manual with
-    Inline := (PreviewKey → Bool) → Genre.Manual.Inline }
-  let pending ← blocks.mapM <| Verso.Doc.Block.rewriteOtherM (genre1 := Genre.Manual) (genre2 := pendingGenre)
+  let pending ← blocks.mapM <| Verso.Doc.Block.rewriteOtherM (genre1 := Genre.Manual) (genre2 := Prepared.genre)
     (fun visit ext children => do
       if indexDirectives.contains ext.name then return .concat #[]
       let body ← children.mapM visit
@@ -178,14 +191,14 @@ def prepare (state : TraverseState) (blocks : Array PreviewSource.ManualBlock) :
         let data : InlineData ← fromJson? ext.data
         let target ← RenderingResolution.reference state data.label
         let content := if body.isEmpty then #[.text target.title] else body
-        return .other (reference state ext data.label target) content
+        return .other (.inr (reference state ext data.label target)) content
       if ext.name == ``Informal.Cite.Inline.bpCite then
         return cite state (← fromJson? ext.data) body
       if ext.name == ``Verso.Genre.Manual.Inline.ref then
         return ← sectionLink ext.data body
       unless (excerptImpls.getInline? ext.name).isSome do
         throw s!"inline extension `{ext.name}` has no typed rendering"
-      return .other (fun _ => ext) body)
+      return .other (.inl ext) body)
     (fun _ visit ext children => do
       unless (excerptImpls.getBlock? ext.name).isSome do
         throw s!"block extension `{ext.name}` has no typed rendering"
@@ -196,12 +209,16 @@ def prepare (state : TraverseState) (blocks : Array PreviewSource.ManualBlock) :
           pure .null
       return .other { ext with data } (← children.mapM visit))
 
-  -- The structural map is total. It neither decodes extensions nor looks up
-  -- authored references, citations or section destinations a second time.
-  return fun available =>
-    pending.map <| Verso.Doc.Block.rewriteOther (genre1 := pendingGenre) (genre2 := Genre.Manual)
-      (fun visit make children => .other (make available) (children.map visit))
-      (fun _ visit ext children => .other ext (children.map visit))
+  return ⟨pending⟩
+
+/-- Selection is total and needs no traversal state. A reference never
+inspects its target's body, even when two bodies refer to each other. -/
+def Prepared.finish (prepared : Prepared) (available : PreviewKey → Bool) :
+    Array PreviewSource.ManualBlock :=
+  prepared.blocks.map <| Verso.Doc.Block.rewriteOther (genre1 := Prepared.genre) (genre2 := Genre.Manual)
+    (fun visit inline children =>
+      .other (inline.elim id (·.finish available)) (children.map visit))
+    (fun _ visit ext children => .other ext (children.map visit))
 
 /-- Page-only directives do not make an excerpt visible. Treat unknown
 extensions as content, even with no children (e.g. an automatic title). -/

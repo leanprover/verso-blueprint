@@ -178,8 +178,8 @@ private def openingTag (attrs : Array (String × String)) : String :=
   let cells : Array PreviewSource.ManualBlock := #[.ul #[⟨#[.para #[.text "cell"]]⟩]]
   let table := Verso.Genre.Manual.Block.table 1 false (some "original") (some .left)
   let state := TraverseState.initialize {}
-  let finish ← IO.ofExcept <| PreviewBody.prepare state #[.other table cells]
-  let blocks := finish (fun _ => false)
+  let prepared ← IO.ofExcept <| PreviewBody.prepare state #[.other table cells]
+  let blocks := prepared.finish (fun _ => false)
   let #[.other ext _] := blocks | throw <| IO.userError "Expected one table"
   unless ext.data == (Verso.Genre.Manual.Block.table 1 false none (some .left)).data do
     throw <| IO.userError "Table should retain alignment but no page tag"
@@ -389,7 +389,10 @@ private def checkBodyLocators (files : PreviewManifest.Files) : IO Unit := do
   -- Choosing a trigger depends on the finished set of bodies. It must not
   -- recursively prepare its target, even under a self or mutual reference.
   for (label, targets) in [("forward", ["back", "forward", "back"]), ("back", ["forward"])] do
-    let some html ← previewBodyHtml? files (statementKey label) | throw <| IO.userError s!"Lost {label}"
+    let key := statementKey label
+    unless (files.manifest.findEntry? key).any (·.typedBody.isSome) && (files.htmlCache.findHtml? key).isNone do
+      throw <| IO.userError s!"Expected only a typed body for {label}"
+    let some html ← previewBodyHtml? files key | throw <| IO.userError s!"Lost {label}"
     let keys := (html.splitOn "data-bp-preview-key=\"").drop 1 |>.map fun part => (part.splitOn "\"")[0]!
     unless keys == targets.map statementKey do
       throw <| IO.userError s!"Unexpected nested targets for {label}: {keys}"
