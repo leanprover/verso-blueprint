@@ -110,19 +110,19 @@ Reproduced and covered by:
 
 ## Current Workaround
 
-- In production, `sourcePathForModule?` in
-  `src/VersoBlueprint/ExternalRefSnapshot.lean` validates cached entries via
+- In production, `ModuleSources.resolve?` in
+  `src/VersoBlueprint/ExternalRefSnapshot/Data.lean` validates cached entries via
   `validatedCachedModuleSourcePath?` (backed by lookup/storage in
   `RuntimeCache.State.moduleSourcePaths` in `src/VersoBlueprint/RuntimeCache.lean`)
   and otherwise combines package ownership (`resolveOwnerFromOLean?` in
   `LakeLayout.lean`), the shared candidate search (`SourceResolution.search?`
   in `Source/Resolution.lean`), and
   declaration-range source-slice scoring (`classifySelectionRange`,
-  `readCandidateMatch`, `moduleExtraEvidence`,
+  `readCandidateMatch`, `collectModuleEvidence`,
   `resolveModuleSourcePathWithCandidates?`) to disambiguate colliding module
   source files.
 - Once Lean/Lake provides a direct loaded-module source query, replace the
-  imported-module branch of `sourcePathForModule?` with that API and delete the
+  imported-module branch of `ModuleSources.resolve?` with that API and delete the
   heuristic candidate scanner, range-matching helpers, `resolveModuleSourcePath?`
   / `resolveCachedModuleSourcePath?` entry points, and `moduleSourcePaths` cache
   plumbing.

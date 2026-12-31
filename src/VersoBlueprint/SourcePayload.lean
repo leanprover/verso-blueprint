@@ -375,7 +375,7 @@ inductive ExternalDeclProvenance where
   | inWorkspace (moduleName : Name) (sourcePath : String)
   | outWorkspace (moduleName : Name) (sourcePath? : Option String := none)
   | unknown
-deriving Repr, Inhabited, DecidableEq, ToJson, FromJson, Quote
+deriving Repr, Inhabited, DecidableEq, Hashable, ToJson, FromJson, Quote
 
 def ExternalDeclProvenance.moduleName? : ExternalDeclProvenance → Option Name
   | .inWorkspace moduleName _ => some moduleName
