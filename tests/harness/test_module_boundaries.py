@@ -214,13 +214,73 @@ class ModuleBoundaryTests(unittest.TestCase):
             "VersoBlueprint.PreviewManifest",
             "VersoBlueprintVir.Resources",
         }
-        for root in ("VersoBlueprint.VbpMain", "VersoBlueprint.Vbp", "VersoBlueprint.Widget"):
+        for root in (
+            "VersoBlueprint.VbpMain",
+            "VersoBlueprint.Vbp",
+            "VersoBlueprint.Widget",
+            "VersoBlueprint.PreviewManifest.RelatedPanel",
+            "VersoBlueprint.PreviewManifest.BlockRender",
+        ):
             reached = sorted(forbidden & transitive_imports(root))
             self.assertEqual(
                 reached,
                 [],
                 f"{root} must use PreviewManifest.{{Data,Index}} instead of site renderer/assets: {reached}",
             )
+
+        declaration_roles_forbidden = {
+            "VersoBlueprint.Util.SHA256",
+            "VersoBlueprint.ProvedStatus",
+            "VersoBlueprint.SorryAnalysis",
+            "VersoBlueprint.Validation.Semantic",
+            "VersoBlueprint.Validation.Lean",
+            "VersoManual",
+        }
+        reached = sorted(declaration_roles_forbidden & transitive_imports("VersoBlueprint.DeclarationRoles"))
+        self.assertEqual(
+            reached,
+            [],
+            f"VersoBlueprint.DeclarationRoles must stay pure and avoid validation/site imports: {reached}",
+        )
+
+        core_validation_forbidden = {
+            "VersoBlueprint.Validation.Lean",
+            "VersoBlueprint.Validation.Semantic",
+            "VersoBlueprint.ProvedStatus",
+            "VersoBlueprint.SorryAnalysis",
+        }
+        for root in ("VersoBlueprint.DependencyAnalysis.Core", "VersoBlueprint.Environment"):
+            reached = sorted(core_validation_forbidden & transitive_imports(root))
+            self.assertEqual(
+                reached,
+                [],
+                f"{root} must use DeclarationRoles instead of pulling in Validation.Lean: {reached}",
+            )
+
+        browser_assets_forbidden = {
+            "VersoBlueprint.PreviewManifest",
+            "VersoManual",
+        }
+        reached = sorted(browser_assets_forbidden & transitive_imports("VersoBlueprint.Site.BrowserAssets"))
+        self.assertEqual(
+            reached,
+            [],
+            f"VersoBlueprint.Site.BrowserAssets must remain a site-only leaf: {reached}",
+        )
+
+        preview_manifest_text = (SRC_ROOT / "VersoBlueprint" / "PreviewManifest.lean").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn(
+            "include_str",
+            preview_manifest_text,
+            "PreviewManifest.lean must keep browser asset embeds in Site/BrowserAssets.lean",
+        )
+        self.assertNotIn(
+            "VersoBlueprintVir.Resources",
+            graph.get("VersoBlueprint.PreviewManifest", []),
+            "PreviewManifest.lean must not directly import VersoBlueprintVir.Resources",
+        )
 
 
 if __name__ == "__main__":

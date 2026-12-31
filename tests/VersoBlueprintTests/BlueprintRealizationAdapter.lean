@@ -642,7 +642,7 @@ private unsafe def hiddenChecks : CoreM Bool := do
     let some (.axiomInfo axiomInfo) := env.checked.get.find? `sorryImportAxiom
       | throwError "Missing axiom control"
     let unknown : ConstantInfo := .axiomInfo { axiomInfo with name := `unknownOriginalKind }
-    ensure ((NativeLean.rolesForDeclarationKind none true false).isEmpty &&
+    ensure ((NativeLean.classifyDeclarationKind none true false).isNone &&
       (← NativeLean.declarationRoles unknown).isEmpty)
       "An unclassified axiom view must not authorize a statement-only contract"
     -- Even a successful body inspection cannot supply either check when the

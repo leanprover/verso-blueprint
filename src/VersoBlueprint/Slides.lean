@@ -10,6 +10,7 @@ public import VersoSlides
 public import Verso.Doc.Elab
 public import VersoBlueprint.Macros
 public import VersoBlueprint.PreviewManifest
+public import VersoBlueprint.Site.BrowserAssets
 public import VersoBlueprint.Slides.Assets
 public import VersoBlueprint.Slides.Node
 public import VersoBlueprint.Slides.Render
@@ -166,7 +167,7 @@ public def slidesMainWithBlueprintPreviews
     let rc ← slidesMainWithBlueprintRenderer { config with outputDir := stage }
       manifest? htmlCache? dataDir? doc
     if rc == 0 then
-      Informal.PreviewManifest.writeBlueprintRuntimeModules (stage / "-verso-data")
+      Informal.Site.BrowserAssets.writeBlueprintRuntimeModules (stage / "-verso-data")
       writeBlueprintSlidesRuntimeModules stage
       copyBlueprintSiteData stage previewManifest? htmlCachePath?
     return rc

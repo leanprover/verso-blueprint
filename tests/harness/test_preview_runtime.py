@@ -222,11 +222,16 @@ class PreviewRuntimeTests(unittest.TestCase):
         preview_manifest = (BLUEPRINT_SRC / "PreviewManifest.lean").read_text(
             encoding="utf-8"
         )
+        browser_assets = (BLUEPRINT_SRC / "Site" / "BrowserAssets.lean").read_text(
+            encoding="utf-8"
+        )
 
         self.assertNotIn('include_str "graph-runtime-core.mjs"', graph_lean)
         self.assertNotIn('include_str "graph.mjs"', graph_lean)
-        self.assertIn('include_str "Commands/graph-runtime-core.mjs"', preview_manifest)
-        self.assertIn('include_str "Commands/graph.mjs"', preview_manifest)
+        self.assertNotIn('include_str "Commands/graph-runtime-core.mjs"', preview_manifest)
+        self.assertNotIn('include_str "Commands/graph.mjs"', preview_manifest)
+        self.assertIn('include_str "../Commands/graph-runtime-core.mjs"', browser_assets)
+        self.assertIn('include_str "../Commands/graph.mjs"', browser_assets)
         self.assertIn("export async function renderGraphs(", graph_runtime)
         self.assertNotIn("globalScope.VersoBlueprintGraphRuntimeCore", graph_core)
         self.assertNotIn("globalScope.VersoBlueprintGraphRuntimeCore", graph_lean)

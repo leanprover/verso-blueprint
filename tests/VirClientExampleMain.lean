@@ -7,7 +7,8 @@ import Lean.Data.Json
 import VersoBlueprintVirClientTests.Program
 import VersoBlueprintVirClientTests.Resources
 import VersoBlueprintVirClientTests.Site
-import VersoBlueprint.PreviewManifest
+import VersoBlueprint.PreviewManifest.Data
+import VersoBlueprint.Site.BrowserAssets
 
 private def sampleEntry : Informal.PreviewManifest.Entry := {
   label := `external_markup_example
@@ -57,7 +58,7 @@ def main (args : List String) : IO Unit := do
     ("cases", Lean.Json.arr cases),
     ("selectionCases", selectionCases)]
   -- Use the existing generated-site asset writer, not a second JS bundler.
-  Informal.PreviewManifest.writeBlueprintRuntimeModules (directory / "-verso-data")
+  Informal.Site.BrowserAssets.writeBlueprintRuntimeModules (directory / "-verso-data")
   IO.FS.writeFile (directory / "example.json") <| (Lean.Json.mkObj [
     ("previews", Lean.toJson sampleEntries)]).compress
   IO.FS.writeFile (directory / "index.html") (include_str "../examples/external-markup/index.html")

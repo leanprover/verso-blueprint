@@ -8,7 +8,7 @@ module
 
 public import Lean
 public import VersoBlueprint.SourceData
-public import VersoBlueprint.Validation.Lean
+public import VersoBlueprint.DeclarationRoles
 
 public section
 

@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprintTests.Blueprint.RelationRows
 import Init.Data.Random
 import VersoBlueprint.Slides
+import VersoBlueprint.Site.BrowserAssets
 import Verso.Doc.Concrete
 import VersoBlueprintTests.Blueprint.Support
 import VersoBlueprintTests.BlueprintPreviewWiring.Shared
@@ -246,7 +247,7 @@ private def writeSlidesPreviewDataFiles
   show IO Bool from do
     let root ← freshSlidesSmokeRoot
     let outDir := root / "slides"
-    Informal.PreviewManifest.writeBlueprintRuntimeModules (outDir / "-verso-data")
+    Informal.Site.BrowserAssets.writeBlueprintRuntimeModules (outDir / "-verso-data")
     Informal.Slides.writeBlueprintSlidesRuntimeModules outDir
     let runtime ← IO.FS.readFile
       (outDir / "-verso-data" / Informal.Slides.blueprintSlideRuntimeModuleFilename)
