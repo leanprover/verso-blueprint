@@ -40,14 +40,10 @@ def parseBibLabel (s : String) : Name :=
 def normalizeLabel (label : String) : String :=
   (parseBibLabel label).toString
 
-/-- `Vir.nameKey` terminates components with `/` and never emits `_` or `-`.
-Use `_` inside fragments and reserve `-` for joining preview fields. -/
-private def keyPart (n : Name) : String :=
-  (Vir.nameKey n).replace "/" "_"
-
-/-- Identity shared by the bibliography row and previews of a registered work. -/
+/-- Identity shared by the bibliography row and previews of a registered work.
+Keep name components distinct and use a fragment-safe separator. -/
 def citationAnchorId (label : String) : String :=
-  keyPart (parseBibLabel label)
+  (Vir.nameKey (parseBibLabel label)).replace "/" "_"
 
 /-- The entry fragment shared by inline citations and their bibliography rows. -/
 def bibliographyEntryId (label : String) : String :=
@@ -138,20 +134,6 @@ structure CiteInlineData where
 deriving Inhabited, FromJson, ToJson
 
 /--
-Manifest payload for one citation hover preview.
-
-The preview is keyed by the rendered citation form and locator, not by the
-inline occurrence that requested it, so repeated citations can share one
-manifest entry without page-local template ownership.
--/
-structure CitationPreviewData where
-  item : CiteItem
-  style : CitationStyle := .parenthetical
-  kind : Option CitePartKind := none
-  index : Option String := none
-deriving FromJson, ToJson
-
-/--
 One numbered document location extracted from the current part-header stack.
 
 `number` is already normalized to display text because the underlying Manual
@@ -187,45 +169,30 @@ structure CitationSummary where
   documentName : Option String := none
 deriving Inhabited, FromJson, ToJson
 
-/--
-One backlink from a bibliography entry to a concrete citation use site in the document.
-
-`summary` captures the location context, while `kind` / `index` preserve any explicit
-locator that the citation inline itself requested.
--/
+/-- One authored citation occurrence. Verso's external tag supplies its destination. -/
 structure CitationUse where
-  href : String
-  summary : CitationSummary := {}
+  id : Verso.Multi.InternalId
+  summary : CitationSummary
   kind : Option CitePartKind := none
   index : Option String := none
-deriving Inhabited, FromJson, ToJson
+deriving FromJson, ToJson
 
-/--
-Accumulated citation-use backlinks for one bibliography label.
+/-- Traversal indexes each cited work by its registered label. The work supplies
+one preview, even when the bibliography is absent. Its uses supply backlinks. -/
+structure CitedWork where
+  citation : Citable
+  uses : Array CitationUse := #[]
+deriving FromJson, ToJson
 
-The bibliography block reads this payload to populate the per-entry "Cited from"
-list and deduplicates entries with `insertUnique`.
--/
-structure CitationUsageData where
-  uses : List CitationUse := []
-deriving Inhabited, FromJson, ToJson
-
-private def CitationUsageData.insertUnique (d : CitationUsageData) (u : CitationUse) : CitationUsageData :=
-  if d.uses.any (fun e =>
-      e.href == u.href
-      && ToJson.toJson e.summary == ToJson.toJson u.summary
-      && e.kind == u.kind
-      && e.index == u.index) then
-    d
-  else
-    { d with uses := d.uses ++ [u] }
-
-private def updateCitationUsageData (u : CitationUse) (j : Json) : Json :=
-  let d : CitationUsageData :=
-    match fromJson? (α := CitationUsageData) j with
-    | .ok data => data
-    | .error _ => {}
-  toJson (d.insertUnique u)
+/-- Traversal may revisit an inline. Refresh its location instead of adding a backlink. -/
+private def recordUse (citation : Citable) (site : CitationUse) (previous : Json) : Json :=
+  let uses := match fromJson? (α := CitedWork) previous with
+    | .ok work => work.uses
+    | .error _ => #[]
+  let uses := match uses.findFinIdx? (·.id == site.id) with
+    | some i => uses.set i.val site i.isLt
+    | none => uses.push site
+  toJson ({ citation, uses } : CitedWork)
 
 private def headerTitle (h : PartHeader) : String :=
   (h.metadata.bind (·.shortContextTitle) <|> h.metadata.bind (·.shortTitle)).getD h.titleString
@@ -360,41 +327,18 @@ def CiteItem.reference (item : CiteItem) (state : TraverseState) (style : Citati
     String × Option String :=
   (pieceText style item.citation, item.bibliographyHref? state)
 
-def citationPreviewKey (item : CiteItem) (style : CitationStyle)
-    (kind : Option CitePartKind) (index : Option String) : String :=
-  let styleKey :=
-    match style with
-    | .textual => "textual"
-    | .parenthetical => "parenthetical"
-    | .here => "here"
-  let kindKey := kind.map (fun k => Informal.HoverRender.previewKey k.text) |>.getD "none"
-  let indexKey := (normalizedLocatorIndex index).map (fun i => keyPart (.mkSimple i)) |>.getD "none"
-  s!"bp-cite-{citationAnchorId item.label}-{styleKey}-{kindKey}-{indexKey}"
+/-- The work determines the body and its destination. Style and notes stay
+inline, and the trigger supplies the locator for this occurrence. -/
+def CiteItem.previewKey (item : CiteItem) : String :=
+  s!"bp-cite-{citationAnchorId item.label}"
 
-def CitationPreviewData.key (data : CitationPreviewData) : String :=
-  citationPreviewKey data.item data.style data.kind data.index
-
-def citationPreviewTitle (item : CiteItem) : String :=
+def CiteItem.previewTitle (item : CiteItem) : String :=
   s!"Bibliography: {item.label}"
 
-def citationPreviewBody (entryHtml : Verso.Output.Html)
-    (kind : Option CitePartKind) (index : Option String) :
-    Verso.Output.Html :=
-  let locator? := locatorText kind index
-  html%{
-    <div class="bp_bibliography_hover">
-      <div class="bp_bibliography_hover_entry">
-        {entryHtml}
-      </div>
-      {match locator? with
-        | some loc =>
-          html%{<div class="bp_bibliography_hover_meta">
-              <span class="bp_bibliography_hover_meta_label">Locator</span>
-              <span class="bp_bibliography_hover_meta_value">{.text loc}</span>
-            </div>}
-        | Option.none => .empty}
-    </div>
-  }
+def CiteInlineData.previewEyebrow (cfg : CiteInlineData) : String :=
+  match locatorText cfg.kind cfg.index with
+  | none => "Citation"
+  | some loc => s!"Citation · {loc}"
 
 open Verso Doc Elab Genre Manual in
 inline_extension Inline.bpCite (citations : List CiteItem) (style : CitationStyle := .parenthetical)
@@ -411,32 +355,12 @@ inline_extension Inline.bpCite (citations : List CiteItem) (style : CitationStyl
       | [] => "--bp-cite"
       | first :: _ => s!"--bp-cite-{citationAnchorId first.label}"
     let _ ← Verso.Genre.Manual.externalTag id path tagBase
-    let href? := (← get).externalTags[id]? |>.map (·.relativeLink)
-    let summary := usageSummary ctxt
-    let locatorIndex := normalizedLocatorIndex cfg.index
+    let site : CitationUse := {
+      id, summary := usageSummary ctxt, kind := cfg.kind, index := normalizedLocatorIndex cfg.index
+    }
     for item in cfg.citations do
-      let previewData : CitationPreviewData := {
-        item
-        style := cfg.style
-        kind := cfg.kind
-        index := locatorIndex
-      }
-      let previewKey := previewData.key
       modify fun st =>
-        let st := Informal.TraversalIndex.CitationPreviews.saveData st previewKey (toJson previewData)
-        let st := Informal.TraversalIndex.CitationUsages.saveId st item.label id
-        match href? with
-        | some href =>
-          Informal.TraversalIndex.CitationUsages.modifyData
-            st
-            item.label
-            (updateCitationUsageData {
-              href,
-              summary,
-              kind := cfg.kind,
-              index := locatorIndex
-            })
-        | Option.none => st
+        Informal.TraversalIndex.CitationUsages.modifyData st item.label (recordUse item.citation site)
     pure none
   extraCss := citeAssetBundle.css
   extraJs := citeAssetBundle.js
@@ -458,50 +382,46 @@ inline_extension Inline.bpCite (citations : List CiteItem) (style : CitationStyl
         | pure .empty
       let st ← HtmlT.state
       let inPreviewRender ← Informal.HoverRender.inInlinePreviewRender
-      let citeAnchorId? := st.externalTags[id]? |>.map (·.htmlId.toString)
-      let wrapTarget (h : Output.Html) : Output.Html :=
-        match citeAnchorId? with
-        | some anchorId => html%{<span id={anchorId}>{h}</span>}
-        | Option.none => h
       let mkLink (item : CiteItem) := do
         let (txt, href?) := item.reference st cfg.style
         let linkNode : Output.Html :=
           match href? with
           | some href => html%{<a href={href}>{.text txt}</a>}
-          | Option.none => html%{<span>{.text txt}</span>}
+          | Option.none => .text txt
         if inPreviewRender then
           pure linkNode
         else
-          let previewKey := citationPreviewKey item cfg.style cfg.kind cfg.index
           let previewTarget := { Informal.HoverRender.InlinePreviewTarget.manifestBacked
-            previewKey (citationPreviewTitle item) with eyebrow? := some "Citation" }
+            item.previewKey item.previewTitle with eyebrow? := some cfg.previewEyebrow }
+          -- A linked citation already has a keyboard stop on the anchor.
           pure <| Informal.HoverRender.inlinePreviewTargetNode linkNode previewTarget
+            (focusable := href?.isNone)
       let links ← cfg.citations.mapM mkLink
       let note? ← if content.isEmpty then pure none else some <$> content.mapM goI
       let span (h : Output.Html) : Output.Html := html%{<span>{h}</span>}
-      pure <| wrapTarget (cfg.layout .text span links (note?.map Output.Html.seq))
+      let inline := cfg.layout .text span links (note?.map Output.Html.seq)
+      -- Only the original occurrence owns the backlink destination.
+      if inPreviewRender then return inline
+      let some tag := st.externalTags[id]? | return inline
+      return html%{<span id={tag.htmlId.toString}>{inline}</span>}
 
 end Informal.Cite
 
-namespace Informal.TraversalIndex.CitationPreviews
-
-/-- Decode every citation-preview store entry, preserving per-entry decode errors. -/
-def entries (state : Verso.Genre.Manual.TraverseState) :
-    Array (Except Informal.TraversalIndex.DecodeError
-      (Informal.TraversalIndex.StoredEntry Informal.Cite.CitationPreviewData)) :=
-  Informal.TraversalIndex.decodeStoreEntries state domainName
-
-end Informal.TraversalIndex.CitationPreviews
-
 namespace Informal.TraversalIndex.CitationUsages
 
-/-- Decode citation-use backlinks for one bibliography label. -/
-def data? (state : Verso.Genre.Manual.TraverseState) (label : String) :
-    Option Informal.Cite.CitationUsageData := do
-  let obj ← object? state label
-  match Informal.TraversalIndex.decodeObjectData obj with
-  | .error _ => none
-  | .ok stored => some stored.data
+/-- Enumerate one work per label, preserving per-work decode errors. -/
+def entries (state : Verso.Genre.Manual.TraverseState) :
+    Array (Except Informal.TraversalIndex.DecodeError
+      (Informal.TraversalIndex.StoredEntry Informal.Cite.CitedWork)) :=
+  Informal.TraversalIndex.decodeStoreEntries state domainName
+
+/-- Resolve links from the final traversal state, in document URL order. -/
+def backlinks (state : Verso.Genre.Manual.TraverseState) (label : String) :
+    Array (String × Informal.Cite.CitationUse) := Id.run do
+  let some obj := object? state label | return #[]
+  let .ok work := Lean.fromJson? (α := Informal.Cite.CitedWork) obj.data | return #[]
+  return (work.uses.filterMap fun site =>
+    state.externalTags[site.id]?.map fun tag => (tag.relativeLink, site)).qsort (·.1 < ·.1)
 
 end Informal.TraversalIndex.CitationUsages
 

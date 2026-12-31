@@ -31,13 +31,8 @@ namespace Informal.Commands
 open Lean Elab Command
 open Verso.Genre.Manual.Bibliography
 
-structure BibliographyEntry where
-  label : String
-  citation : Citable
-deriving FromJson, ToJson
-
 structure BibliographyData where
-  entries : List BibliographyEntry := []
+  entries : List Informal.Cite.CiteItem := []
 deriving FromJson, ToJson
 
 def bibliographyCss : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank (include_str "bibliography.css")
@@ -81,62 +76,48 @@ block_extension Block.bibliography (biblio : BibliographyData) where
       let rows ← entries.mapM fun entry => do
         let rendered ← entry.citation.bibHtml goI
         let itemId := Informal.Cite.bibliographyEntryId entry.label
-        let usageHrefs := Informal.TraversalIndex.CitationUsages.hrefs st entry.label
-        let usageData : Informal.Cite.CitationUsageData :=
-          (Informal.TraversalIndex.CitationUsages.data? st entry.label).getD {}
-        let usageDetails := usageData.uses.toArray.qsort (fun a b => a.href < b.href)
-        let usageRows : Array Output.Html :=
-          if usageDetails.isEmpty then
-            usageHrefs.foldl (init := #[]) fun out href =>
-              out.push html%{<li><a href={href}>{s!"Citation use {out.size + 1}"}</a></li>}
-          else
-            usageDetails.map fun use =>
-              let summaryText := use.summary.text st
-              let inlineMeta : Output.Html :=
-                let index? :=
-                  match use.index.map (·.trimAscii.toString) with
-                  | some i =>
-                    if i.isEmpty then Option.none else some i
-                  | Option.none => Option.none
-                let detailText? : Option String :=
-                  match use.kind, index? with
-                  | some .page, some i => some s!"Cites page {i}"
-                  | some k, some i => some s!"Cites {k.text} {i}"
-                  | some .page, Option.none => some "Cites a page"
-                  | some k, Option.none => some s!"Cites {k.text}"
-                  | Option.none, some i => some s!"Cites reference {i}"
-                  | Option.none, Option.none => Option.none
-                match detailText? with
-                | some detail =>
-                  html%{<span class="bp_bibliography_use_inline_meta">
-                    {.text s!" - {detail}"}
-                  </span>}
-                | Option.none => .empty
-              let lineNode : Output.Html := html%{
-                <a href={use.href} class="bp_bibliography_use_line">
-                  {.text summaryText}
-                  {inlineMeta}
-                </a>}
-              let previewLine : Output.Html :=
-                match use.summary.theoremCtx with
-                | some theoremCtx =>
-                  let previewKey :=
-                    PreviewCache.key theoremCtx.label (if theoremCtx.isProof then .proof else .statement)
-                  let previewId :=
-                    s!"bp-bib-use-{Informal.HoverRender.previewKey use.href}"
-                  let previewTarget := { Informal.HoverRender.InlinePreviewTarget.withLookupKey
-                    previewId summaryText previewKey with eyebrow? := some "Cited in" }
-                  Informal.HoverRender.inlinePreviewTargetNode lineNode previewTarget
-                | Option.none => lineNode
-              html%{<li class="bp_bibliography_use_item">
-                {previewLine}
-              </li>}
-        let usageCount := if usageDetails.isEmpty then usageHrefs.size else usageDetails.size
+        let usageRows := (Informal.TraversalIndex.CitationUsages.backlinks st entry.label).map
+          fun (href, use) =>
+            let summaryText := use.summary.text st
+            let inlineMeta : Output.Html :=
+              let detailText? : Option String :=
+                match use.kind, use.index with
+                | some .page, some i => some s!"Cites page {i}"
+                | some k, some i => some s!"Cites {k.text} {i}"
+                | some .page, Option.none => some "Cites a page"
+                | some k, Option.none => some s!"Cites {k.text}"
+                | Option.none, some i => some s!"Cites reference {i}"
+                | Option.none, Option.none => Option.none
+              match detailText? with
+              | some detail =>
+                html%{<span class="bp_bibliography_use_inline_meta">
+                  {.text s!" - {detail}"}
+                </span>}
+              | Option.none => .empty
+            let lineNode : Output.Html := html%{
+              <a href={href} class="bp_bibliography_use_line">
+                {.text summaryText}
+                {inlineMeta}
+              </a>}
+            let previewLine : Output.Html :=
+              match use.summary.theoremCtx with
+              | some theoremCtx =>
+                let previewKey :=
+                  PreviewCache.key theoremCtx.label (if theoremCtx.isProof then .proof else .statement)
+                let previewId :=
+                  s!"bp-bib-use-{Informal.HoverRender.previewKey href}"
+                let previewTarget := { Informal.HoverRender.InlinePreviewTarget.withLookupKey
+                  previewId summaryText previewKey with eyebrow? := some "Cited in" }
+                Informal.HoverRender.inlinePreviewTargetNode lineNode previewTarget
+              | Option.none => lineNode
+            html%{<li class="bp_bibliography_use_item">
+              {previewLine}
+            </li>}
         pure html%{
           <li id={itemId}>
             {rendered}
             <details class="bp_bibliography_uses">
-              <summary>{s!"Cited from ({usageCount})"}</summary>
+              <summary>{s!"Cited from ({usageRows.size})"}</summary>
               <ul class="bp_bibliography_uses_list">
                 {if usageRows.isEmpty then html%{<li class="bp_bibliography_empty">No citation uses recorded.</li>} else usageRows}
               </ul>
@@ -178,10 +159,10 @@ def mkBibliographyPart (stx : Syntax) (endPos : String.Pos.Raw) : PartElabM Fini
   if verso.blueprint.debug.commands.get (← Lean.getOptions) then
     logInfo m!"Blueprint bibliography for {entries.length} entries"
   let refs : Array (TSyntax `term) ← entries.toArray.mapM fun (label, decl) =>
-    `(BibliographyEntry.mk $(quote label) $(mkIdent decl))
+    `(Informal.Cite.CiteItem.mk $(quote label) $(mkIdent decl))
   let block ← ``(Verso.Doc.Block.other
     (Informal.Commands.Block.bibliography
-      (BibliographyData.mk (entries := ([$refs,*] : List BibliographyEntry)))) #[])
+      (BibliographyData.mk (entries := ([$refs,*] : List Informal.Cite.CiteItem)))) #[])
   let subParts := #[]
   pure <| FinishedPart.mk stx stx expandedTitle titlePreview metadata #[block] subParts endPos
 

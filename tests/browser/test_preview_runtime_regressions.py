@@ -1447,9 +1447,9 @@ class TestPreviewRuntimeRegressions:
     def test_citations_open_their_own_preview_and_bibliography_row(self, server: str, page: Page):
         errors = record_runtime_errors(page)
         _, previews = manifest_entries(server)
-        for label, title in [
-            ("preview.showcase.cite", "Preview showcase citation"),
-            ("Preview.showcase.cite", "Case-sensitive companion work"),
+        for label, title, locators in [
+            ("preview.showcase.cite", "Preview showcase citation", ["Lemma 1", "p. 42", None]),
+            ("Preview.showcase.cite", "Case-sensitive companion work", ["Lemma 1"]),
         ]:
             page.goto(f"{server}/Inline-Hover-Previews/")
             page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
@@ -1457,21 +1457,55 @@ class TestPreviewRuntimeRegressions:
                 entry for entry in previews.values()
                 if entry["targetKind"] == "citation" and entry["authoredLabel"] == label
             )
-            trigger = page.locator(f'.bp_inline_preview_ref[data-bp-preview-key="{entry["key"]}"]')
-            expect(trigger).to_have_count(1)
-            assert entry["href"] == trigger.locator("a").get_attribute("href")
+            triggers = page.locator(f'.bp_inline_preview_ref[data-bp-preview-key="{entry["key"]}"]')
+            expect(triggers).to_have_count(len(locators))
+            occurrences = triggers.evaluate_all("nodes => nodes.map(node => node.closest('[id]').id)")
             assert "bp_inline_preview_tpl" not in page.content()
 
-            trigger.hover()
             panel = page.locator("#bp-inline-preview-panel")
-            expect(panel).to_be_visible()
-            expect(panel.locator(".bp_preview_panel_title")).to_have_text(f"Bibliography: {label}")
-            body = panel.locator(".bp_preview_panel_body")
-            expect(body).to_contain_text(title)
-            expect(body).to_contain_text("Locator")
+            for i, locator in enumerate(locators):
+                trigger = triggers.nth(i)
+                expect(trigger.locator("a")).to_have_attribute("href", entry["href"])
+                trigger.hover()
+                expect(panel).to_be_visible()
+                expect(panel.locator(".bp_preview_panel_eyebrow")).to_have_text(
+                    f"Citation · {locator}" if locator else "Citation"
+                )
+                expect(panel.locator(".bp_preview_panel_title")).to_have_text(f"Bibliography: {label}")
+                expect(panel.locator(".bp_preview_panel_body > .citation")).to_contain_text(title)
 
-            trigger.locator("a").click()
-            expect(page.locator(".bp_bibliography_list > li:target")).to_contain_text(title)
+            triggers.last.locator("a").click()
+            row = page.locator(".bp_bibliography_list > li:target")
+            expect(row).to_contain_text(title)
+            links = row.locator("a.bp_bibliography_use_line")
+            expect(links).to_have_count(len(locators))
+            for href in links.evaluate_all("links => links.map(link => link.href)"):
+                page.goto(href)
+                target = page.locator(":target")
+                expect(target.locator("a")).to_have_attribute("href", entry["href"])
+                occurrences.remove(target.get_attribute("id"))
+            assert not occurrences
+
+        assert_no_runtime_errors(errors)
+
+    def test_unlinked_citation_opens_on_tab(self, server: str, page: Page):
+        errors = record_runtime_errors(page)
+        page.goto(f"{server}/Inline-Hover-Previews/")
+        page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+        # The preceding linked work already has one keyboard stop, its anchor.
+        page.locator('[data-bp-preview-title="Bibliography: Preview.showcase.cite"] a').focus()
+        page.keyboard.press("Tab")
+        trigger = page.locator('[data-bp-preview-title="Bibliography: preview.showcase.unlisted"]')
+        expect(trigger).to_be_focused()
+        expect(trigger.locator("a")).to_have_count(0)
+        panel = page.locator("#bp-inline-preview-panel")
+        expect(panel).to_be_visible()
+        expect(panel.locator(".bp_preview_panel_eyebrow")).to_have_text("Citation")
+        expect(panel.locator(".bp_preview_panel_title")).to_have_text("Bibliography: preview.showcase.unlisted")
+        expect(panel.locator(".bp_preview_panel_body")).to_contain_text("Unlisted preview work")
+        page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+        expect(trigger).to_be_focused()
 
         assert_no_runtime_errors(errors)
 

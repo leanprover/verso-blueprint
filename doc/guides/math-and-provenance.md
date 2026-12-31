@@ -408,11 +408,16 @@ def knuthBib : Book where
 ```
 
 Labels are case-sensitive. `Books.Test` and `books.test` refer to distinct
-works. Each inline citation links to its own row. A public citation lookup
+works. Hover over a citation or focus it with the keyboard to preview the
+work. The heading shows the locator for that particular use.
+When the bibliography includes the work, the citation links to its row
+and **Cited from** links back to each occurrence.
+A public citation lookup
 through `find/` opens the bibliography containing the entry.
 
 If your site used the older lowercase fragments, rebuild it and copy fresh
 links for bookmarks to bibliography rows or individual citations. In Lean,
 `Informal.Cite.bibliographyEntryId` returns a row fragment without the leading `#`.
 
-Projects that do not use citations can omit `{blueprint_bibliography}` entirely.
+You can omit `{blueprint_bibliography}` even when you cite works.
+Previews still work, but there are no bibliography links or backlinks.

@@ -320,38 +320,13 @@ def inlinePreviewCss : String := Informal.Stylesheet.mark Informal.Stylesheet.in
   left: auto;
 }
 
-.bp_bibliography_hover_entry {
+.bp_preview_panel_body > .citation {
+  display: block;
+  line-height: 1.35;
   border: 1px solid var(--bp-color-border-soft);
   border-radius: 0.4rem;
   padding: 0.35rem 0.45rem;
   background: var(--bp-color-surface-muted);
-}
-
-.bp_bibliography_hover_entry .citation {
-  display: block;
-  line-height: 1.35;
-}
-
-.bp_bibliography_hover_meta {
-  margin-top: 0.42rem;
-  display: flex;
-  align-items: baseline;
-  gap: 0.42rem;
-  flex-wrap: wrap;
-}
-
-.bp_bibliography_hover_meta_label {
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--bp-color-text-faint);
-}
-
-.bp_bibliography_hover_meta_value {
-  font-size: 0.76rem;
-  font-weight: 600;
-  color: var(--bp-color-text-strong);
 }
 
 .bp_code_hover_section {

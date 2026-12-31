@@ -234,11 +234,12 @@ def inlinePreviewTrigger (trigger : Array (String × String)) (node : Verso.Outp
     Verso.Output.Html :=
   if trigger.isEmpty then node else .element "span" trigger node
 
-/-- Render one inline preview trigger. Blueprint emits no page-local preview
-templates: the runtime loads the body by `lookupKey?`. -/
+/-- Render one inline preview trigger. Set `focusable` when the content has
+no keyboard stop of its own. The runtime loads the body by `lookupKey?`. -/
 def inlinePreviewTargetNode
-    (node : Verso.Output.Html) (target : InlinePreviewTarget) : Verso.Output.Html :=
-  inlinePreviewTrigger target.attrs node
+    (node : Verso.Output.Html) (target : InlinePreviewTarget) (focusable := false) : Verso.Output.Html :=
+  let attrs := if focusable then target.attrs.push ("tabindex", "0") else target.attrs
+  inlinePreviewTrigger attrs node
 
 /-- A reference to `label`: a link to `href?` titled with the label, or a titled span when
 the target has no destination. Native HTML and typed preview bodies share it, and the

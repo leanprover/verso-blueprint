@@ -45,12 +45,6 @@ run_cmd Lean.Elab.Command.liftCoreM do
 private def hoverCiteItem : Informal.Cite.CiteItem :=
   { label := "hover.cite", citation := hover.cite }
 
-private def hoverCitePreviewKey : String :=
-  Informal.Cite.citationPreviewKey hoverCiteItem
-    Informal.Cite.CitationStyle.textual
-    (some Informal.Cite.CitePartKind.lemma)
-    (some "3")
-
 /-- Native HTML and TeX share one citation layout. Brackets mark the parts HTML
 wraps in a span. -/
 private def citeLayout (style : Informal.Cite.CitationStyle) (index : Option String)
@@ -78,15 +72,14 @@ A[; ]B
 #guard_msgs in
 #eval
   let row := Informal.Cite.bibliographyEntryId
-  let preview := Informal.Cite.citationPreviewKey hoverCiteItem .textual none
   row "hover.cite" == row "  hover.cite " &&
   row "hover.cite" != row "Hover.Cite" &&
   row "hover.cite" != row "«hover.cite»" &&
   -- U+10000 and U+1000 followed by the digit zero share an unframed hex encoding.
   row "𐀀" != row "က0" &&
-  preview none != preview (some "none") &&
-  preview (some "𐀀") != preview (some "က0") &&
-  preview (some " 3 ") == preview (some "3") &&
+  Informal.Cite.locatorText none none == none &&
+  Informal.Cite.locatorText none (some "none") == some "none" &&
+  Informal.Cite.locatorText (some .lemma) (some " 3 ") == some "Lemma 3" &&
   Informal.HtmlId.key "hover.cite" == "hover-002Ecite"
 
 /-- info: true -/
@@ -150,8 +143,9 @@ technical edge is declared in block metadata.
 
 #docs (Genre.Manual) hoverCiteOnlyDoc "Hover Cite Only Doc" :=
 :::::::
-Cite once {Informal.citet hover.cite (kind := lemma) (index := 3)}[] and cite twice
-{Informal.citet hover.cite (kind := lemma) (index := 3)}[].
+Cite {Informal.citet hover.cite (kind := lemma) (index := 3)}[] in the text, again
+{Informal.citep hover.cite (kind := page) (index := 4)}[] and here
+{Informal.citehere hover.cite}[for context].
 
 {blueprint_bibliography}
 :::::::
@@ -313,11 +307,12 @@ Mention {uses "lem:hover.reject.inline.intent.target" (intent := "aux")}[].
       countSubstr out "class=\"bp_inline_preview_ref\"" >= 3 &&
       !hasSubstr out "class=\"bp_inline_preview_tpl\"" &&
       hasSubstr out "Bibliography: hover.cite" &&
+      hasSubstr out "data-bp-preview-eyebrow=\"Citation · Lemma 3\"" &&
       hasSubstr out ("#" ++ Informal.Cite.bibliographyEntryId hoverCiteItem.label) &&
       hasSubstr out "class=\"bp_bibliography_use_line\"" &&
       hasSubstr out "data-bp-preview-key=\"«lem:hover.link»--statement\"" &&
       !hasSubstr out "data-bp-preview-fallback-label" &&
-      hasSubstr out s!"data-bp-preview-key=\"{hoverCitePreviewKey}\""
+      hasSubstr out s!"data-bp-preview-key=\"{hoverCiteItem.previewKey}\""
     )
 
 /-- info: true -/
@@ -410,13 +405,40 @@ Mention {uses "lem:hover.reject.inline.intent.target" (intent := "aux")}[].
 #eval
   withCapturedModel fun model => do
     let (out, st) ← renderManualDocHtmlStringAndState manualImpls hoverCiteOnlyDoc (model := model)
+    let works := Informal.TraversalIndex.CitationUsages.entries st
+    let links := Informal.TraversalIndex.CitationUsages.backlinks st hoverCiteItem.label
     pure (
-      countSubstr out "class=\"bp_inline_preview_ref\"" == 2 &&
+      works.size == 1 && links.size == 3 && (links.map Prod.fst).toList.eraseDups.length == 3 &&
+      hasSubstr out "Cited from (3)" && hasSubstr out "Cites page 4" &&
+      countSubstr out "class=\"bp_inline_preview_ref\"" == 3 &&
       !hasSubstr out "class=\"bp_inline_preview_tpl\"" &&
-      countSubstr out s!"data-bp-preview-key=\"{hoverCitePreviewKey}\"" == 2 &&
+      countSubstr out s!"data-bp-preview-key=\"{hoverCiteItem.previewKey}\"" == 3 &&
       !hasExtraJs st "bindInlinePreview" &&
       hasExtraCss st ".bp_inline_preview_panel"
     )
+
+-- A bibliography is optional. Its absence affects navigation, not preview availability.
+#docs (Genre.Manual) citedWithoutBibliography "Without a bibliography" :=
+:::::::
+Read {Informal.citet hover.cite}[] and compare {Informal.citep hover.cite (index := "none")}[].
+:::::::
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  withCapturedModel fun model => do
+    let (out, st) ← renderManualDocHtmlStringAndState manualImpls citedWithoutBibliography (model := model)
+    let (blocks, state) ← traverseManualDocBlocksAndState manualImpls citedWithoutBibliography (model := model)
+    let excerpt ← renderManualBlocksHtmlWithState blocks manualImpls state
+    let files ← Informal.PreviewManifest.buildPreviewDataFiles manualImpls
+      (fun msg => throw (IO.userError msg)) (Informal.PreviewManifest.PreparedPreviewState.prepare st)
+    let #[entry] := files.manifest.previews.filter (·.targetKind == .citation) | return false
+    return entry.key == hoverCiteItem.previewKey && entry.href.isNone &&
+      countSubstr out "id=\"--bp-cite-" == 2 &&
+      !hasSubstr excerpt.render "id=\"--bp-cite-" &&
+      hasSubstr excerpt.render "2026" &&
+      countSubstr out s!"data-bp-preview-key=\"{entry.key}\"" == 2 &&
+      hasSubstr out "data-bp-preview-eyebrow=\"Citation · none\""
 
 -- References are validated against the completed capture, independently of blocks or graphs.
 run_cmd discard <| Environment.contribute `reference_known_omitted { introduces := true, kind := some .theorem }
