@@ -11,6 +11,7 @@ public import VersoBlueprint.Lib.HtmlId
 public import VersoBlueprint.Lib.PreviewKey
 public import VersoBlueprint.Relation
 public import VersoBlueprint.Realizations.Snapshot
+public import VersoBlueprintRuntime.GraphDot
 
 public section
 
@@ -111,9 +112,6 @@ structure GraphOptions where
   pack : Bool := false
 deriving Inhabited, Repr, BEq, FromJson, ToJson
 
-private def graphPackAttr (pack : Bool) : String :=
-  if pack then "true" else "false"
-
 /--
 One rendered graph view.
 
@@ -143,17 +141,9 @@ deriving Inhabited, Repr, BEq, ToJson, FromJson
 def allGraphDirections : Array GraphDirection := #[.TB, .LR, .RL, .BT]
 
 /-- Public visual metadata for a graph node (render-facing DOT attributes). -/
-structure NodeVisual where
-  shape : String := "box"
-  style : String := "filled"
-  fillcolor : String
-  color : String := "#6b7280"
-  penwidth : String := "1.8"
-  fontcolor : String := "#111827"
-  peripheries : Nat := 1
-  gradientangle? : Option String := none
-  tooltip? : Option String := none
-deriving Inhabited, Repr, DecidableEq, ToJson, FromJson
+abbrev NodeVisual := VersoBlueprint.Runtime.GraphDot.Visual
+
+deriving instance ToJson, FromJson for VersoBlueprint.Runtime.GraphDot.Visual
 
 /-- Axis represented by a dependency edge in the public graph API. -/
 inductive EdgeAxis where
@@ -669,7 +659,7 @@ def GraphModel.mergePreferLeft (preferred fallback : GraphModel) : GraphModel :=
 Induce a submodel keeping only nodes in `keep` and group metadata referenced by
 those nodes' parents.
 
-Node dependency lists stay intact; derived edges (`edgesForGraph`, `nodesToDot`)
+Node dependency lists stay intact; derived edges (`edgesForGraph`, `GraphDot.renderVariantDot`)
 automatically drop endpoints outside the induced node set.
 -/
 def GraphModel.induce (model : GraphModel) (keep : NameSet) : GraphModel :=
@@ -734,10 +724,6 @@ def GraphModel.neighborhoodOf (model : GraphModel) (seeds : Array Name)
 /-- Select the symmetric directed `hops`-hop neighborhood around a single `focus` node. -/
 def GraphModel.neighborhood (model : GraphModel) (focus : Name) (hops : Nat) : GraphModel :=
   model.neighborhoodOf #[focus] hops hops
-
-private def GraphModel.groupTitleMap (model : GraphModel) : Lean.NameMap String :=
-  (groupMetadataMap model.groupMetadata).foldl (init := ({} : Lean.NameMap String))
-    fun acc label metadata => acc.insert label metadata.title
 
 /--
 Derive group membership from node parents while retaining group title and
@@ -858,71 +844,10 @@ def buildModel
   }
 
 def escapeDotString (s : String) : String :=
-  let s := s.replace "\\" "\\\\"
-  let s := s.replace "\"" "\\\""
-  let s := s.replace "\n" "\\n"
-  s.replace "\r" ""
-
-/-- Quote a Graphviz DOT node identifier.
-In DOT quoted strings, Graphviz unescapes `\"` → `"` while leaving ordinary backslashes
-(such as `a\b`) literal; an even count of backslashes immediately before `"` or the closing
-quote is a lexer syntax error. Emit `2*bs + 1` backslashes before `"` and `2*bs` before
-end-of-string so every Lean `Name` yields valid DOT with a single node. -/
-private def quoteDotId (label : Name) : String :=
-  let pushBackslashes (acc : String) (n : Nat) : String :=
-    acc ++ String.ofList (List.replicate n '\\')
-  let (body, trailingBs) :=
-    label.toString.toList.foldl (init := ("", 0)) fun (acc, bs) ch =>
-      if ch == '\\' then
-        (acc, bs + 1)
-      else if ch == '"' then
-        (pushBackslashes acc (2 * bs + 1) ++ "\"", 0)
-      else if ch == '\r' then
-        (acc, bs)
-      else
-        ((pushBackslashes acc bs).push ch, 0)
-  let body := if trailingBs == 0 then body else pushBackslashes body (2 * trailingBs)
-  s!"\"{body}\""
-
-def dotIndent (n : Nat) : String := String.ofList (List.replicate n ' ')
+  VersoBlueprint.Runtime.GraphDot.escapeDotString s
 
 def graphNodeSvgId (label : Name) : String :=
-  Informal.HtmlId.prefixed "bp-node" (toString label)
-
-partial def emitGroupClusterLines (nodeDefs : NameMap String) (groupMembers : NameMap (Array Name))
-    (groupChildren : NameMap (Array Name)) (groupIds : NameMap Nat)
-    (groupLabel? : Name → Option String) (group : Name) (level fuel : Nat)
-    (visited : NameSet) : Array String × NameSet :=
-  if fuel == 0 || visited.contains group then
-    (#[], visited)
-  else
-    let visited := visited.insert group
-    let pad := dotIndent level
-    let pad2 := dotIndent (level + 2)
-    let clusterName := s!"cluster_{groupIds.getD group 0}"
-    let groupLabel :=
-      match groupLabel? group with
-      | some label =>
-        let label := label.trimAscii.toString
-        if label.isEmpty then Data.Label.publicString group else label
-      | none => Data.Label.publicString group
-    let openLine := pad ++ s!"subgraph \"{escapeDotString clusterName}\" " ++ "{"
-    let clusterMeta : Array String := #[
-      s!"{pad2}label=\"{escapeDotString groupLabel}\";",
-      s!"{pad2}style=\"rounded,dashed\";",
-      s!"{pad2}color=\"#cbd5e1\";",
-      s!"{pad2}penwidth=1.2;"
-    ]
-    let memberLines := (groupMembers.getD group #[]).foldl (init := (#[] : Array String)) fun acc label =>
-      match nodeDefs.get? label with
-      | some line => acc.push s!"{pad2}{line}"
-      | none => acc
-    let (childLines, visited) :=
-      (groupChildren.getD group #[]).foldl (init := ((#[] : Array String), visited)) fun (acc, visited) child =>
-        let (lines, visited) := emitGroupClusterLines nodeDefs groupMembers groupChildren groupIds groupLabel? child (level + 2) (fuel - 1) visited
-        (acc ++ lines, visited)
-    let closeLine := pad ++ "}"
-    ((#[openLine] ++ clusterMeta ++ memberLines ++ childLines).push closeLine, visited)
+  VersoBlueprint.Runtime.GraphDot.nodeSvgId (toString label)
 
 /-- Common DOT header for rendered Blueprint graphs.
 
@@ -931,253 +856,78 @@ the SVG into the canvas. Without it, sparse multi-component graphs can be
 placed far from the top of the viewport after variant or direction switches.
 -/
 def graphDotHeader (options : GraphOptions := {}) (bgcolor : String := "white") : String :=
-  "strict digraph \"\" {\n" ++
-  s!"    rankdir={options.direction.rankdir};\n" ++
-  s!"    bgcolor=\"{escapeDotString bgcolor}\";\n" ++
-  s!"    pack={graphPackAttr options.pack};\n" ++
-  "    splines=true;\n" ++
-  "    nodesep=0.35;\n" ++
-  "    ranksep=0.45;\n" ++
-  "    node [shape=box, style=\"rounded,filled\", fontname=\"Helvetica\", fontsize=10, margin=\"0.08,0.04\", color=\"#6b7280\", penwidth=1.8];\n" ++
-  "    edge [color=\"#6b7280\", arrowhead=vee, arrowsize=0.6, penwidth=1];\n" ++
-  "    graph [fontname=\"Helvetica\"];\n" ++
-  "  "
+  VersoBlueprint.Runtime.GraphDot.graphDotHeader {
+    direction := options.direction.rankdir
+    pack := options.pack
+    bgcolor
+  }
 
-private def nodesToDot (nodes : Array NodeData) (options : GraphOptions := {})
-    (bgcolor : String := "white")
-    (resolveGroupTitle : Name → Option String := fun _ => none)
-    (includeLinks : Bool := true)
-    (nodeClass? : Option (NodeData → String) := none) : String :=
-  let known : NameSet := nodes.foldl (init := {}) fun acc node => acc.insert node.label
-  let defLike : NameSet := nodes.foldl (init := {}) fun acc node =>
-    if node.visual.shape == "box" then acc.insert node.label else acc
-  let nodeByLabel : NameMap NodeData :=
-    nodes.foldl (init := ({} : NameMap NodeData)) fun acc node => acc.insert node.label node
-  let (nodeDefs, groupMembers, edges) :=
-    nodes.foldl
-      (init := (({} : NameMap String), ({} : NameMap (Array Name)), (#[] : Array String)))
-      fun (nodeDefs, groupMembers, edges) node =>
-        let v := node.visual
-        let base : Array String := #[
-          s!"id=\"{escapeDotString (graphNodeSvgId node.label)}\"",
-          s!"label=\"{escapeDotString node.displayLabel}\"",
-          s!"shape=\"{escapeDotString v.shape}\"",
-          s!"style=\"{escapeDotString v.style}\"",
-          s!"fillcolor=\"{escapeDotString v.fillcolor}\"",
-          s!"color=\"{escapeDotString v.color}\"",
-          s!"penwidth=\"{escapeDotString v.penwidth}\"",
-          s!"fontcolor=\"{escapeDotString v.fontcolor}\"",
-          s!"peripheries={v.peripheries}"
-        ]
-        let base := match v.gradientangle? with
-          | some gradientangle => base.push s!"gradientangle={gradientangle}"
-          | none => base
-        let base := match v.tooltip? with
-          | some tooltip => base.push s!"tooltip=\"{escapeDotString tooltip}\""
-          | none => base
-        let base := match if includeLinks then node.href else none with
-          | some href => base.push s!"URL=\"{href}\", target=\"_self\""
-          | none => base
-        let base := match nodeClass? with
-          | some classes => base.push s!"class=\"{escapeDotString (classes node)}\""
-          | none => base
-        let attrs := String.intercalate ", " base.toList
-        let nodeId := quoteDotId node.label
-        let nodeDefs := nodeDefs.insert node.label s!"{nodeId} [{attrs}];"
-        let groupMembers := match node.parent with
-          | none => groupMembers
-          | some parent => groupMembers.insert parent ((groupMembers.getD parent #[]).push node.label)
-        let edges := (edgesForNode node).foldl (init := edges) fun edges edge =>
-          if !known.contains edge.source then
-            edges
-          else
-            let depId := quoteDotId edge.source
-            let isStmt := edge.axes.contains .statement
-            let isProof := edge.axes.contains .proof
-            if isStmt then
-              if defLike.contains edge.source then
-                if isProof then
-                  edges.push s!"  {depId} -> {nodeId} [style=dashed, penwidth=1.7];"
-                else
-                  edges.push s!"  {depId} -> {nodeId} [style=dashed, penwidth=1.2];"
-              else if isProof then
-                edges.push s!"  {depId} -> {nodeId} [penwidth=1.7];"
-              else
-                edges.push s!"  {depId} -> {nodeId};"
-            else if isProof then
-              edges.push s!"  {depId} -> {nodeId} [style=dotted, penwidth=1.2];"
-            else
-              edges
-        (nodeDefs, groupMembers, edges)
-  let groupMembers :=
-    groupMembers.foldl (init := ({} : NameMap (Array Name))) fun acc parent members =>
-      if members.size > 1 then acc.insert parent members else acc
-  let groupedLabels : NameSet :=
-    groupMembers.foldl (init := ({} : NameSet)) fun acc _parent members =>
-      members.foldl (init := acc) fun acc label => acc.insert label
-  let groups : Array Name := groupMembers.toArray.map (·.1)
-  let groupSet : NameSet := groups.foldl (init := ({} : NameSet)) fun acc group => acc.insert group
-  let groupParent : NameMap Name :=
-    groups.foldl (init := ({} : NameMap Name)) fun acc group =>
-      match nodeByLabel.get? group with
-      | some node =>
-        match node.parent with
-        | some parent => if groupSet.contains parent then acc.insert group parent else acc
-        | none => acc
-      | none => acc
-  let groupChildren : NameMap (Array Name) :=
-    groupParent.toArray.foldl (init := ({} : NameMap (Array Name))) fun acc (child, parent) =>
-      let children := acc.getD parent #[]
-      if children.contains child then acc else acc.insert parent (children.push child)
-  let (groupIds, _nextId) :=
-    groups.foldl (init := (({} : NameMap Nat), 0)) fun (acc, i) group =>
-      (acc.insert group i, i + 1)
-  let rootGroups :=
-    let roots := groups.filter (fun group => !(groupParent.contains group))
-    if roots.isEmpty then groups else roots
-  let (clusterLines, visitedGroups) :=
-    rootGroups.foldl (init := ((#[] : Array String), ({} : NameSet))) fun (acc, visited) group =>
-      let (lines, visited) := emitGroupClusterLines nodeDefs groupMembers groupChildren groupIds resolveGroupTitle group 2 (groups.size + 1) visited
-      (acc ++ lines, visited)
-  let (clusterLines, _visitedGroups) :=
-    groups.foldl (init := (clusterLines, visitedGroups)) fun (acc, visited) group =>
-      if visited.contains group then (acc, visited)
-      else
-        let (lines, visited) := emitGroupClusterLines nodeDefs groupMembers groupChildren groupIds resolveGroupTitle group 2 (groups.size + 1) visited
-        (acc ++ lines, visited)
-  let ungroupedNodeLines :=
-    nodes.foldl (init := (#[] : Array String)) fun acc node =>
-      if groupedLabels.contains node.label then acc
-      else match nodeDefs.get? node.label with
-        | some line => acc.push s!"  {line}"
-        | none => acc
-  let lines := (#[graphDotHeader options bgcolor] ++ ungroupedNodeLines ++ clusterLines ++ edges).push "}"
-  lines.foldl (init := "") fun acc line =>
-    if acc.isEmpty then line else acc ++ "\n" ++ line
+private def toDotNode (node : NodeData) (cssClass? : Option String := none) :
+    VersoBlueprint.Runtime.GraphDot.Node := {
+  label := toString node.label
+  displayLabel := node.displayLabel
+  parent? := node.parent.map toString
+  href? := node.href
+  cssClass?
+  visual := node.visual
+}
+
+private def toDotEdge (edge : EdgeData) : VersoBlueprint.Runtime.GraphDot.Edge := {
+  source := toString edge.source
+  target := toString edge.target
+  hasStatement := edge.axes.contains .statement
+  hasProof := edge.axes.contains .proof
+}
+
+private def toDotGroup (group : GroupData) : VersoBlueprint.Runtime.GraphDot.Group := {
+  label := toString group.label
+  title := group.title
+}
+
+private def mkDotInput (nodes : Array NodeData) (edges : Array EdgeData) (groups : Array GroupData)
+    (nodeClass? : Option (NodeData → String) := none) :
+    VersoBlueprint.Runtime.GraphDot.Input := {
+  nodes := nodes.map fun node => toDotNode node (nodeClass?.map (· node))
+  edges := edges.map toDotEdge
+  groups := groups.map toDotGroup
+}
+
+private def toDotOptions (options : GraphOptions)
+    (bgcolor : String := "white") (includeLinks : Bool := true) :
+    VersoBlueprint.Runtime.GraphDot.Options := {
+  direction := options.direction.rankdir
+  pack := options.pack
+  bgcolor
+  includeLinks
+}
+
+/-- Project a semantic graph model into the shared pure DOT emitter input. -/
+def GraphModel.toDotInput (model : GraphModel)
+    (nodeClass? : Option (NodeData → String) := none) :
+    VersoBlueprint.Runtime.GraphDot.Input :=
+  let model := model.canonicalize
+  let edges := edgesForGraph model.nodes
+  let groups := groupDataForGraphFromMetadata model.nodes model.groupMetadata
+  mkDotInput model.nodes edges groups nodeClass?
+
+/-- Project finalized graph data into the shared pure DOT emitter input. -/
+def GraphData.toDotInput (data : GraphData)
+    (nodeClass? : Option (NodeData → String) := none) :
+    VersoBlueprint.Runtime.GraphDot.Input :=
+  mkDotInput data.nodes data.edges data.groups nodeClass?
 
 /-- Render a semantic graph model directly for standalone or editor DOT consumers. -/
 def GraphModel.toDotWith (model : GraphModel) (options : GraphOptions := {})
     (bgcolor : String := "white") (includeLinks : Bool := true)
     (nodeClass? : Option (NodeData → String) := none) : String :=
-  let model := model.canonicalize
-  nodesToDot model.nodes options bgcolor (fun group => model.groupTitleMap.get? group) includeLinks nodeClass?
+  VersoBlueprint.Runtime.GraphDot.renderVariantDot
+    (model.toDotInput nodeClass?)
+    "full"
+    (toDotOptions options bgcolor includeLinks)
 
 /-- Stable key for the synthetic group overview variant. -/
 def groupVariantKey : String := "group"
 private def parentVariantKey (parent : Name) : String := s!"parent:{parent}"
-
-private partial def wrapGraphLabelWords (words : List String) (lineWidth maxLines : Nat)
-    (current : String) (lines : Array String) : Array String :=
-  match words with
-  | [] =>
-    if current.isEmpty then lines else lines.push current
-  | word :: rest =>
-    if lines.size + 1 == maxLines then
-      let finalLine :=
-        if current.isEmpty then
-          String.intercalate " " (word :: rest)
-        else
-          String.intercalate " " (current :: word :: rest)
-      lines.push finalLine
-    else
-      let candidate := if current.isEmpty then word else current ++ " " ++ word
-      if !current.isEmpty && candidate.length > lineWidth then
-        wrapGraphLabelWords words lineWidth maxLines "" (lines.push current)
-      else
-        wrapGraphLabelWords rest lineWidth maxLines candidate lines
-
-private def wrapGraphLabel (title : String) (lineWidth : Nat := 26) (maxLines : Nat := 3) : String :=
-  let words :=
-    (title.splitOn " ").foldr (init := ([] : List String)) fun word acc =>
-      let word := word.trimAscii.toString
-      if word.isEmpty then acc else word :: acc
-  match words with
-  | [] => title.trimAscii.toString
-  | _ =>
-    let lines := wrapGraphLabelWords words lineWidth maxLines "" #[]
-    String.intercalate "\n" lines.toList
-
-private def graphParentDisplayLabel (groupTitles : Lean.NameMap String) (parent : Name) : String :=
-  wrapGraphLabel (groupTitle groupTitles parent)
-
-private def hexNibble? (c : Char) : Option Nat :=
-  match c with
-  | '0' => some 0
-  | '1' => some 1
-  | '2' => some 2
-  | '3' => some 3
-  | '4' => some 4
-  | '5' => some 5
-  | '6' => some 6
-  | '7' => some 7
-  | '8' => some 8
-  | '9' => some 9
-  | 'a' | 'A' => some 10
-  | 'b' | 'B' => some 11
-  | 'c' | 'C' => some 12
-  | 'd' | 'D' => some 13
-  | 'e' | 'E' => some 14
-  | 'f' | 'F' => some 15
-  | _ => none
-
-private def parseHexByte? (c1 c2 : Char) : Option Nat := do
-  let hi ← hexNibble? c1
-  let lo ← hexNibble? c2
-  return hi * 16 + lo
-
-private def parseHexColor? (s : String) : Option (Nat × Nat × Nat) := do
-  let chars :=
-    match s.trimAscii.toString.toList with
-    | '#' :: rest => rest
-    | xs => xs
-  match chars with
-  | r1 :: r2 :: g1 :: g2 :: b1 :: b2 :: [] =>
-    return (← parseHexByte? r1 r2, ← parseHexByte? g1 g2, ← parseHexByte? b1 b2)
-  | _ => none
-
-private def hexChar (n : Nat) : Char :=
-  if n < 10 then
-    Char.ofNat ('0'.toNat + n)
-  else
-    Char.ofNat ('a'.toNat + (n - 10))
-
-private def byteToHex (n : Nat) : String :=
-  let n := n % 256
-  let hi := n / 16
-  let lo := n % 16
-  String.ofList [hexChar hi, hexChar lo]
-
-private def rgbToHex (r g b : Nat) : String :=
-  "#" ++ byteToHex r ++ byteToHex g ++ byteToHex b
-
-private def primaryColorToken (s : String) : String :=
-  match s.splitOn ":" with
-  | token :: _ => token.trimAscii.toString
-  | [] => s.trimAscii.toString
-
-private def averageHexColor (colors : Array (Nat × Nat × Nat)) (fallback : String) : String :=
-  if colors.isEmpty then
-    fallback
-  else
-    let (sumR, sumG, sumB) := colors.foldl (init := (0, 0, 0)) fun (r, g, b) (r', g', b') =>
-      (r + r', g + g', b + b')
-    let n := colors.size
-    rgbToHex (sumR / n) (sumG / n) (sumB / n)
-
-private def mixedNodeColor (nodes : Array NodeData) (colorOf : NodeData → String)
-    (fallback : String) : String :=
-  let colors := nodes.foldl (init := (#[] : Array (Nat × Nat × Nat))) fun acc node =>
-    match parseHexColor? (primaryColorToken (colorOf node)) with
-    | some rgb => acc.push rgb
-    | none => acc
-  averageHexColor colors fallback
-
-private def fontColorForFill (fillColor : String) : String :=
-  match parseHexColor? fillColor with
-  | some (r, g, b) =>
-    -- Relative luminance approximation, keeps labels readable on dark mixes.
-    if (299 * r + 587 * g + 114 * b) < 140000 then "#f8fafc" else "#0f172a"
-  | none => "#0f172a"
 
 private def nodeHasAncestorParent (parentMap : Lean.NameMap Name) (label ancestor : Name) : Bool :=
   Id.run <| do
@@ -1203,68 +953,6 @@ private def subgraphForParent (nodes : Array NodeData) (parent : Name) : Array N
     node.label == parent || nodeHasAncestorParent parentMap node.label parent
 
 /--
-Build the synthetic group overview graph used by graph view variants.
-
-Each parent with multiple children becomes one aggregate node whose colors are
-derived from its children and whose edges summarize cross-group dependencies.
--/
-def mkParentOverviewGraph (nodes : Array NodeData) (parents : Array Name)
-    (groupTitles : Lean.NameMap String) : Array NodeData :=
-  let parentChildren := graphParentChildren nodes
-  let nodeByLabel : Lean.NameMap NodeData :=
-    nodes.foldl (init := ({} : Lean.NameMap NodeData)) fun acc node =>
-      acc.insert node.label node
-  let parentSet : Lean.NameSet :=
-    parents.foldl (init := ({} : Lean.NameSet)) fun acc parent => acc.insert parent
-  let parentMap := graphNodeParents nodes
-  let addParentDep (acc : Lean.NameMap (Array Name)) (target source : Name) : Lean.NameMap (Array Name) :=
-    let deps := acc.getD target #[]
-    if deps.contains source then acc else acc.insert target (deps.push source)
-  let collectParentDeps (depsOf : NodeData → Array Data.UseRef) :=
-    nodes.foldl (init := ({} : Lean.NameMap (Array Name))) fun acc node =>
-      match node.parent with
-      | none => acc
-      | some target =>
-        if !parentSet.contains target then
-          acc
-        else
-          (depsOf node).foldl (init := acc) fun acc useRef =>
-            match parentMap.get? useRef.label with
-            | some source =>
-              if parentSet.contains source && source != target then
-                addParentDep acc target source
-              else
-                acc
-            | none => acc
-  let parentStatementDeps := collectParentDeps (·.statementUses)
-  let parentProofDeps := collectParentDeps (·.proofUses)
-  parents.map fun parent =>
-    let childNodes :=
-      (parentChildren.getD parent #[]).foldl (init := (#[] : Array NodeData)) fun acc child =>
-        match nodeByLabel.get? child with
-        | some node => acc.push node
-        | none => acc
-    let mixedFillColor := mixedNodeColor childNodes (·.visual.fillcolor) "#e2e8f0"
-    let mixedBorderColor := mixedNodeColor childNodes (·.visual.color) "#475569"
-    let title := groupTitle groupTitles parent
-    {
-      label := parent
-      title
-      displayLabel := graphParentDisplayLabel groupTitles parent
-      statementUses := (parentStatementDeps.getD parent #[]).map ({ label := · })
-      proofUses := (parentProofDeps.getD parent #[]).map ({ label := · })
-      visual := {
-        shape := "tab"
-        style := "filled"
-        fillcolor := mixedFillColor
-        color := mixedBorderColor
-        penwidth := "2.4"
-        fontcolor := fontColorForFill mixedFillColor
-        tooltip? := some s!"Group View: {title} ({childNodes.size} nodes)"
-      }
-    }
-
-/--
 Build the render variants for the bundled graph UI.
 
 Graphs without multi-child groups produce just the full graph variant. Grouped
@@ -1273,20 +961,23 @@ per parent group.
 -/
 private def mkGraphVariants (nodes : Array NodeData) (parents : Array Name) (options : GraphOptions)
     (groupTitles : Lean.NameMap String)
+    (dotInput : VersoBlueprint.Runtime.GraphDot.Input)
     (previewKeyForLabel : Name → Option PreviewKey := fun _ => none) :
     Array GraphRenderVariant :=
   let previewKeyByNodeId (nodes : Array NodeData) : Array (String × String) :=
     nodes.filterMap fun node =>
       previewKeyForLabel node.label |>.map fun previewKey =>
         (graphNodeSvgId node.label, toString previewKey)
-  let resolveGroupTitle : Name → Option String := fun group =>
-    groupTitles.get? group
-  let parents := parents.qsort (fun a b => groupTitle groupTitles a < groupTitle groupTitles b)
+  let dotOpts := toDotOptions options
+  let parents := parents.qsort fun a b =>
+    let ta := groupTitle groupTitles a
+    let tb := groupTitle groupTitles b
+    ta < tb || (ta == tb && a.toString < b.toString)
   if parents.isEmpty then
     #[{
       key := "full"
       label := "Full Graph"
-      dot := nodesToDot nodes options (resolveGroupTitle := resolveGroupTitle)
+      dot := VersoBlueprint.Runtime.GraphDot.renderVariantDot dotInput "full" dotOpts
       options
       selectOnNodeId := #[]
       hoverOnNodeId := #[]
@@ -1297,7 +988,7 @@ private def mkGraphVariants (nodes : Array NodeData) (parents : Array Name) (opt
     let groupVariant : GraphRenderVariant := {
       key := groupVariantKey
       label := "Group View"
-      dot := nodesToDot (mkParentOverviewGraph nodes parents groupTitles) options
+      dot := VersoBlueprint.Runtime.GraphDot.renderVariantDot dotInput groupVariantKey dotOpts
       options
       selectOnNodeId := parentVariantRefs
       hoverOnNodeId := parentVariantRefs
@@ -1306,7 +997,7 @@ private def mkGraphVariants (nodes : Array NodeData) (parents : Array Name) (opt
     let fullVariant : GraphRenderVariant := {
       key := "full"
       label := "Full Graph"
-      dot := nodesToDot nodes options (resolveGroupTitle := resolveGroupTitle)
+      dot := VersoBlueprint.Runtime.GraphDot.renderVariantDot dotInput "full" dotOpts
       options
       selectOnNodeId := #[]
       hoverOnNodeId := #[]
@@ -1315,10 +1006,11 @@ private def mkGraphVariants (nodes : Array NodeData) (parents : Array Name) (opt
     let parentVariants := parents.map fun parent =>
       let parentSubgraph := subgraphForParent nodes parent
       let title := groupTitle groupTitles parent
+      let key := parentVariantKey parent
       {
-        key := parentVariantKey parent
+        key
         label := title
-        dot := nodesToDot parentSubgraph options (resolveGroupTitle := resolveGroupTitle)
+        dot := VersoBlueprint.Runtime.GraphDot.renderVariantDot dotInput key dotOpts
         options
         selectOnNodeId := #[]
         hoverOnNodeId := #[]
@@ -1331,6 +1023,7 @@ variant once, preserving the model's statuses and actionability. -/
 def GraphModel.finish (model : GraphModel) (key : String) (options : GraphOptions) : GraphData :=
   let model := model.canonicalize
   let nodes := model.nodes
+  let edges := edgesForGraph nodes
   let groups := groupDataForGraphFromMetadata nodes model.groupMetadata
   let groupTitles := groups.foldl (init := ({} : Lean.NameMap String)) fun acc group =>
     acc.insert group.label group.title
@@ -1339,13 +1032,14 @@ def GraphModel.finish (model : GraphModel) (key : String) (options : GraphOption
     | some key => acc.insert node.label key
     | none => acc
   let parents := groupViewParents nodes
-  let variants := mkGraphVariants nodes parents options groupTitles previewKeys.get?
+  let dotInput := mkDotInput nodes edges groups
+  let variants := mkGraphVariants nodes parents options groupTitles dotInput previewKeys.get?
   let legends := GraphModel.legendsFor !parents.isEmpty
   {
     schemaVersion := graphDataSchemaVersion
     key
     nodes
-    edges := edgesForGraph nodes
+    edges
     groups
     legends
     variants

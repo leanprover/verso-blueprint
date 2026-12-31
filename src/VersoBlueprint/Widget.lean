@@ -29,6 +29,7 @@ public meta import VersoBlueprint.Informal.ExternalCode.Data
 public meta import VersoBlueprint.Informal.ExternalMarkupView
 public meta import VersoBlueprint.PreviewManifest.Index
 public meta import VersoBlueprint.Realizations.Assessment
+public meta import VersoBlueprintRuntime.GraphDot
 public meta import VersoBlueprintRuntime.Widget
 public meta import VersoBlueprintRuntime.Statement
 public meta import VersoBlueprint.Lib.PreviewSource
@@ -549,8 +550,10 @@ def projectGraphView (cached : CachedGraphModel) (params : GraphViewParams) : Gr
             cached.model
     let locs := viewModel.nodes.filterMap fun node =>
       (cached.locations.get? node.label).map fun loc => (node.label, loc)
-    let dot := viewModel.toDotWith { direction := .TB }
-      (bgcolor := "transparent") (includeLinks := false) (nodeClass? := some graphNodeClasses)
+    let dot := VersoBlueprint.Runtime.GraphDot.renderVariantDot
+      (viewModel.toDotInput (some graphNodeClasses))
+      "full"
+      { direction := "TB", bgcolor := "transparent", includeLinks := false }
     {
       dot
       locs
