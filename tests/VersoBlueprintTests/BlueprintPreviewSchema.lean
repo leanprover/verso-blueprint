@@ -10,7 +10,7 @@ open Informal.PreviewManifest
 run_meta do
   let fields ← schemaFieldSources
   for (record, key, projection) in #[
-      (``Informal.Frontier.Snapshot, "uses", ``Informal.Frontier.Work.uses),
+      (``Informal.Frontier.Layout.Snapshot, "uses", ``Informal.Frontier.Layout.Work.uses),
       (``Entry, "label", ``Informal.BlockMetadata.label)] do
     let matchesKey := fields.filter fun (name, k, _) => name == record && k == key
     unless matchesKey == #[(record, key, projection)] do
@@ -51,6 +51,10 @@ private def refSchema (expected : String) (schema : Json) : Bool :=
 private def arrayOfRef (expected : String) (schema : Json) : Bool :=
   (schema.getObjValAs? String "type" |>.toOption) == some "array" &&
     (schema.getObjVal? "items").toOption.any (refSchema expected)
+
+private def rowIndices (schema : Json) : Bool :=
+  (schema.getObjValAs? String "type" |>.toOption) == some "array" &&
+    (schema.getObjVal? "items").toOption.any nonNegativeIntegerSchema
 
 private def schemaHasValueNull (valueSchema : Json → Bool) (schema : Json) : Bool :=
   match schema.getObjValAs? (Array Json) "anyOf" with
@@ -101,7 +105,7 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
       let Except.ok defs := defsJson.getObj? | return false
       let Except.ok rootRefJson := rootRef? | return false
       let Except.ok rootRef := fromJson? (α := String) rootRefJson | return false
-      let some fileSchema := defs.get? "Informal.PreviewManifest.File" | return false
+      let some fileSchema := defs.get? "Informal.PreviewManifest.StoredFile" | return false
       let some entrySchema := defs.get? "Informal.PreviewManifest.Entry" | return false
       let Except.ok filePropsJson := Json.getObjVal? fileSchema "properties" | return false
       let Except.ok fileProps := filePropsJson.getObj? | return false
@@ -157,14 +161,14 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         let propsJson ← nodeRowSchema.getObjVal? "properties" |>.toOption
         propsJson.getObj? |>.toOption
       let nodeRowHasRealizations := nodeRowProps?.any (·.contains "realizations")
-      rootRef == "#/$defs/Informal.PreviewManifest.File" &&
+      rootRef == "#/$defs/Informal.PreviewManifest.StoredFile" &&
         !fileProps.contains "graphs" &&
         !fileProps.contains "version" &&
         !fileProps.contains "schemaVersion" &&
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 45 &&
+        manifestInternalSchemaVersion == 46 &&
         fileProps.contains "nodes" && fileProps.contains "completion" &&
         nodeRowProps?.any (·.contains "completion") &&
         fileProps.contains "frontier" && fileRequired.contains "frontier" &&
@@ -263,13 +267,13 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         defs.contains "Informal.PreviewCache.Facet"
 
 #guard_msgs in
-#eval checkObjectSchema "Informal.PreviewManifest.File" #[
+#eval checkObjectSchema "Informal.PreviewManifest.StoredFile" #[
   ("nodes", arrayOfRef "#/$defs/Informal.PreviewManifest.NodeRow"),
   ("groups", arrayOfRef "#/$defs/Informal.Relation.GroupMetadata")
 ]
 
 #guard_msgs in
-#eval checkObjectSchema "Informal.Frontier.Snapshot" #[
+#eval checkObjectSchema "Informal.Frontier.Layout.Snapshot" #[
   ("sourceDiagnostics", arrayOfRef "#/$defs/Informal.Frontier.NodeDiagnostic")
 ]
 
@@ -297,10 +301,17 @@ private def standingSchema (schema : Json) : Bool :=
 ] #["context", "status", "localComplete"]
 
 #guard_msgs in
-#eval checkObjectSchema "Informal.Frontier.RequirementRow" #[
+#eval checkObjectSchema "Informal.Frontier.Layout.RequirementRow" #[
   ("key", refSchema "#/$defs/Informal.Realizations.RequirementKey"),
+  ("prerequisites", rowIndices),
+  ("blockedBy", arrayOfRef "#/$defs/Informal.Realizations.RequirementKey"),
   ("binding", fun schema => (schema.getObjValAs? String "type").toOption == some "string")
 ] (optional := #["binding"])
+
+#guard_msgs in
+#eval checkObjectSchema "Informal.Frontier.Layout.Resolution" #[
+  ("requirements", rowIndices)
+]
 
 #guard_msgs in
 #eval checkObjectSchema "Informal.Frontier.RelationIncidence" #[
@@ -506,6 +517,35 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     requirements := #[completed, requirement], actions := #[action]
     realizations := #[{ key := realization, system := some `lean, project := "example"
                         declarations := #[declaration.native], standing := .unfinished }] }
+  -- The same semantic references survive a different table order. Selection
+  -- multiplicity and partial failure survive too. A retired blocker has no row.
+  let retired := Informal.Realizations.RequirementKey.named completed.key.subject `retired
+  let withBlocker := { requirement with blockedBy := #[retired] }
+  let edge := fixtureUseEdge `custom_assessed `proof `missing (missingNode := true)
+  let selection := { edge.resolutionOutcome with
+    requirements := #[completed.key, requirement.key, completed.key] }
+  for i in [:2] do
+    let rows := if i == 0 then #[completed, withBlocker] else #[withBlocker, completed]
+    let work := { frontier with
+      requirements := rows, uses := #[{ edge with resolutionOutcome := selection }] }
+    let input : File := { frontier := fixtureSnapshot work }
+    let json ← IO.ofExcept input.encode
+    let stored : StoredFile ← IO.ofExcept (fromJson? json)
+    unless stored.frontier.requirements[1 - i]!.prerequisites == #[i] &&
+        stored.frontier.uses[0]!.resolutionOutcome.requirements == #[i, 1 - i, i] &&
+        stored.frontier.requirements[1 - i]!.blockedBy == #[retired] do
+      throw <| IO.userError "File-local references did not follow their table"
+    let decoded : File ← IO.ofExcept (fromJson? json)
+    unless toJson decoded.frontier == toJson input.frontier do
+      throw <| IO.userError "Manifest encoding changed a semantic frontier reference"
+  let invalid : Informal.Frontier.Layout.Work Nat := {
+    uses := #[{ edge with resolutionOutcome := { requirements := #[0] } }] }
+  let malformed := (toJson (default : Informal.Frontier.Layout.Snapshot Nat)).mergeObj (toJson invalid)
+  let empty ← IO.ofExcept ({} : File).encode
+  let .error message := fromJson? (α := File) (empty.setObjVal! "frontier" malformed)
+    | throw <| IO.userError "Reader accepted a reference into an empty table"
+  unless message.contains "invalid frontier requirement index" do
+    throw <| IO.userError s!"Wrong reason for rejecting a dangling reference: {message}"
   let capturedState := state
     |> (Informal.TraversalIndex.RenderOverviews.saveData · `frontier (fixtureSnapshot frontier))
   let captured ← buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
@@ -537,13 +577,29 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
       (PreparedPreviewState.prepare incoherentState)
   IO.FS.withTempDir fun dir => do
     let path := dir / "test-manifest.json"
-    let readFixture (manifest : File) : IO File := do
-      IO.FS.writeFile path (toJson manifest).compress
+    let readStored (json : Json) : IO File := do
+      IO.FS.writeFile path json.compress
       readFile path
-    let loaded ← readFixture capturedManifest
+    let readFixture (manifest : File) : IO File := do
+      readStored (← IO.ofExcept manifest.encode)
+    let encoded ← IO.ofExcept capturedManifest.encode
+    let loaded ← readStored encoded
     unless (loaded.index.nodesByLabel.get? `custom_assessed).any (fun row =>
         (loaded.realizationIndex.node row.label).realizations.any (·.key == realization)) do
       throw <| IO.userError "Round-tripped manifest lost the node's captured realization"
+    -- Edit the persisted rows after encoding so the writer cannot reject them first.
+    let storedFrontier ← IO.ofExcept (encoded.getObjVal? "frontier")
+    let rows ← IO.ofExcept (storedFrontier.getObjValAs? (Array Json) "requirements")
+    let #[statementRow, proofRow] := rows
+      | throw <| IO.userError "Expected the statement and proof requirement rows"
+    let readWithProof (row : Json) :=
+      let updated := storedFrontier.setObjVal! "requirements" (.arr #[statementRow, row])
+      readStored (encoded.setObjVal! "frontier" updated)
+    let statementKey ← IO.ofExcept (statementRow.getObjVal? "key")
+    expectManifestError "duplicate frontier requirement" do
+      discard <| readWithProof (proofRow.setObjVal! "key" statementKey)
+    expectManifestError s!"invalid frontier requirement index {rows.size}" do
+      discard <| readWithProof (proofRow.setObjVal! "prerequisites" (toJson #[rows.size]))
     let proseAxiom := { capturedManifest with nodes := capturedManifest.nodes.map fun row =>
       if row.label == `custom_prose then { row with assessment := some { axiomLike := true } } else row }
     expectManifestError "prose-only node custom_prose cannot set axiomLike" do
@@ -599,7 +655,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
           (withFrontier { withHelper with actions := frontier.actions },
             s!"missing finishNative action for pending ordinary requirement: {(toJson helperKey).compress}"),
           (withFrontier { frontier with requirements := #[requirement] },
-            "requires completed prerequisite"),
+            "no live requirement"),
           (withFrontier { frontier with requirements := #[{ completed with status := .blocked }, requirement] },
             "requires completed prerequisite"),
           (withFrontier { frontier with actions := #[{ action with anchors := #[helper] }] },

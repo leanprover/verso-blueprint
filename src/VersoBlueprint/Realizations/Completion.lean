@@ -20,14 +20,42 @@ open Lean
 
 /-- Final site projection. Only this stage supports queries for unfinished work.
 The inherited fields stay flat on the wire. -/
-structure Snapshot extends Work where
+structure Layout.Snapshot (Ref : Type) extends Layout.Work Ref where
   private mk ::
   openRealizations? : Option (Array OpenRealization) := none
   deriving Inhabited, Repr, ToJson, FromJson
 
+abbrev Snapshot := Layout.Snapshot Realizations.RequirementKey
+
+/-- Convert exactly the two lists whose entries must refer to a live row.
+The row order and the order and multiplicity of each list are preserved. -/
+private def mapReferences (data : Layout.Snapshot α) (visit : α → Except String β) :
+    Except String (Layout.Snapshot β) := do
+  let requirements ← data.requirements.mapM fun row => do
+    return { row with prerequisites := ← row.prerequisites.mapM visit : Layout.RequirementRow β }
+  let uses ← data.uses.mapM fun edge => do
+    let resolutionOutcome : Layout.Resolution β := { edge.resolutionOutcome with
+      requirements := ← edge.resolutionOutcome.requirements.mapM visit }
+    return { edge with resolutionOutcome : Layout.UseEdge β }
+  return { data with requirements, uses }
+
+/-- Row numbers are local to this emission. They never enter a review binding. -/
+def Layout.Snapshot.pack (data : Frontier.Snapshot) : Except String (Layout.Snapshot Nat) := do
+  let indices ← data.requirementIndices
+  mapReferences data fun key => do
+    let some i := indices[key]? | throw s!"no live requirement for {(toJson key).compress}"
+    return i
+
+/-- Resolve references while the complete table is available, before any
+filtering or presentation ordering. -/
+def Layout.Snapshot.unpack (data : Layout.Snapshot Nat) : Except String Frontier.Snapshot :=
+  mapReferences data fun i => do
+    let some row := data.requirements[i]? | throw s!"invalid frontier requirement index {i}"
+    return row.key
+
 /-- Off-site endpoints still participate in relations and slug allocation.
 Drop their document selections but retain the format for display. -/
-def Snapshot.restrictDocuments (data : Snapshot) (included : NameSet) : Snapshot :=
+def Layout.Snapshot.restrictDocuments (data : Frontier.Snapshot) (included : NameSet) : Frontier.Snapshot :=
   { data with realizations := data.realizations.map fun row =>
       if included.contains row.key.node then row else
         { row with documents := #[], externalFormat? := row.externalFormat? <|> row.documents[0]?.map (·.format) } }

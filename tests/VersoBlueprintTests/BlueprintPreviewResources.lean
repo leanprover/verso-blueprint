@@ -264,7 +264,7 @@ private def readFiles (root : System.FilePath) : IO EmittedFiles := do
       let projected := (emitted.manifest.findNodeRow? "resource_statement").bind (·.assessment)
       unless projected == some sourceAssessment do
         throw <| IO.userError "Preview manifest did not preserve the captured node assessment"
-      unless toJson files.manifest == toJson emitted.manifest &&
+      unless (← IO.ofExcept files.manifest.encode) == (← IO.ofExcept emitted.manifest.encode) &&
           toJson files.htmlCache == toJson emitted.htmlCache do
         throw <| IO.userError "Export rebuilt or changed the prepared resources"
       let page ← IO.FS.readFile (path / "index.html")
