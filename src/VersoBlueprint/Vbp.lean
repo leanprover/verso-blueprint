@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import Lean
+public import VersoBlueprint.Informal.RealizationDocuments.Store
 public import VersoBlueprint.Vbp.Common
 public import VersoBlueprint.Vbp.Frontier
 
@@ -530,17 +531,20 @@ def parseQueryPlan (args : List String) : Except String (Option QueryPlan) :=
       | some selector => (selector.parse rest).map some
       | none => .error s!"unknown query selector '{name}'"
 
-def readManifestForSite (site : FilePath) : IO ManifestFile := do
+def readManifestIndexForSite (site : FilePath) : IO ManifestIndex := do
   let manifestPath ← manifestPathForSite site
   unless ← manifestPath.pathExists do
     let displayPath ← formatSiteArtifactPath manifestPath
     throw <| IO.userError s!"missing Blueprint manifest at {displayPath}; run `lake exe vbp build` first"
-  Informal.PreviewManifest.readFile manifestPath
+  Informal.PreviewManifest.readIndex manifestPath
+
+def readManifestForSite (site : FilePath) : IO ManifestFile :=
+  (·.file) <$> readManifestIndexForSite site
 
 /-- Run one plan on a generated site. To run several, read the manifest once and pass its
 index to `QueryPlan.run`. -/
 def QueryPlan.runOnSite (plan : QueryPlan) (site : FilePath) : IO (Except MissingLabel Json) := do
-  let index := (← readManifestForSite site).index
+  let index ← readManifestIndexForSite site
   let dataDir ← dataDirForSite site
   plan.run index (Informal.RealizationDocuments.readTexts dataDir)
 

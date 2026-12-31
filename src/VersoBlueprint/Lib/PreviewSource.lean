@@ -58,7 +58,7 @@ def traversalLookupKey?
   pure (PreviewCache.key label facet)
 
 def externalMarkupKey (label : Name) : String :=
-  s!"externalMarkup:{label}"
+  PreviewKey.externalMarkup label
 
 def traversalExternalMarkupLookupKey?
     (s : Verso.Genre.Manual.TraverseState) (label : Name) : Option String := do

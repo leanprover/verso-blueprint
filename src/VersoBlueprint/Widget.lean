@@ -20,12 +20,14 @@ public meta import ProofWidgets.Component.Maximizable
 public meta import VersoBlueprint.Lib.VersoCast
 public meta import VersoUtil.Base64
 public meta import Verso.Output.Html.KaTeX
+public meta import VersoBlueprint.Cite.Data
 public meta import VersoBlueprint.Data
 public meta import VersoBlueprint.Source.Resolution
 public meta import VersoBlueprint.Environment
 public meta import VersoBlueprint.Graph
+public meta import VersoBlueprint.Informal.ExternalCode.Data
 public meta import VersoBlueprint.Informal.ExternalMarkupView
-public meta import VersoBlueprint.PreviewManifest
+public meta import VersoBlueprint.PreviewManifest.Index
 public meta import VersoBlueprint.Realizations.Assessment
 public meta import VersoBlueprintRuntime.Widget
 public meta import VersoBlueprintRuntime.Statement
@@ -222,17 +224,20 @@ structure DiskGraphSnapshot where
   locationsByLabel : Std.HashMap Name Informal.Data.SourceLocation := {}
 deriving Inhabited
 
-def DiskGraphSnapshot.ofFile (file : PreviewManifest.File) : DiskGraphSnapshot :=
-  let index := file.index
+def DiskGraphSnapshot.ofIndex (index : PreviewManifest.Index) : DiskGraphSnapshot :=
+  let file := index.file
   let locationsByKey := file.previews.foldl (init := {}) fun acc entry =>
     match entry.sourceLocation.location with
-    | some loc => acc.insert entry.key loc
+    | some loc => acc.insert entry.key.trimAscii.toString loc
     | none => acc
   let locationsByLabel := file.nodes.foldl (init := {}) fun acc row =>
     match (index.primaryEntry? row).bind (·.sourceLocation.location) with
     | some loc => acc.insert row.label loc
     | none => acc
   { model := index.toGraphModel, locationsByKey, locationsByLabel }
+
+def DiskGraphSnapshot.ofFile (file : PreviewManifest.File) : DiskGraphSnapshot :=
+  DiskGraphSnapshot.ofIndex file.index
 
 /-- Fallback source location from the projected disk manifest snapshot. -/
 def diskSourceLocation? (disk : DiskGraphSnapshot)
@@ -351,8 +356,8 @@ def readDiskGraphCached (path : System.FilePath) :
         if cached.path == path && cached.stamp == stamp then
           return (some stamp, .ok cached.snapshot)
     try
-      let file ← PreviewManifest.readFile path
-      let snapshot := DiskGraphSnapshot.ofFile file
+      let index ← PreviewManifest.readIndex path
+      let snapshot := DiskGraphSnapshot.ofIndex index
       if let some stamp := stamp? then
         manifestCacheRef.set (some { path, stamp, snapshot })
       return (stamp?, .ok snapshot)

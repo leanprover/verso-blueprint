@@ -8,7 +8,7 @@ module
 
 public import Lean
 public import Std.Data.HashMap
-public import VersoBlueprint.PreviewManifest
+public import VersoBlueprint.PreviewManifest.Index
 
 public section
 

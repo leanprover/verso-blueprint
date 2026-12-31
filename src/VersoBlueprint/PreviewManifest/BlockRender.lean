@@ -12,7 +12,7 @@ public import VersoBlueprint.Informal.Block.Render
 public import VersoBlueprint.Informal.CodeSummary
 public import VersoBlueprint.Informal.CardLinks
 public import VersoBlueprint.Informal.OpenWork
-public import VersoBlueprint.PreviewManifest
+public import VersoBlueprint.PreviewManifest.Index
 public import VersoBlueprint.PreviewManifest.RelatedPanel
 
 public section

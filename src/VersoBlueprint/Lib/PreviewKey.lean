@@ -43,6 +43,10 @@ instance : Lean.FromJson PreviewKey where
     | some key => pure key
     | none => .error "expected non-empty preview key"
 
+/-- Canonical preview/manifest key for a node's source-backed external-markup entry. -/
+def externalMarkup (label : Name) : String :=
+  s!"externalMarkup:{label}"
+
 end PreviewKey
 
 end Informal

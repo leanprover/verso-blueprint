@@ -8,7 +8,7 @@ module
 
 public import VersoBlueprint.Informal.Block.RelatedPanel
 public import VersoBlueprint.Lib.HoverRender
-public import VersoBlueprint.PreviewManifest
+public import VersoBlueprint.PreviewManifest.Data
 
 public section
 
