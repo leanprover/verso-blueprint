@@ -96,11 +96,12 @@ reference blueprints, test blueprints, and browser regressions):
 Cheaper targeted checks while iterating:
 
 ```bash
-scripts/lean-low-priority lake build VersoBlueprint vbp   # production gate (no law modules)
+scripts/lean-low-priority lake build VersoBlueprint VersoBlueprintSite vbp   # production gate (no law modules)
 scripts/lean-low-priority lake build \
   +VersoBlueprint.Contributions.Laws:olean \
   +VersoBlueprint.NodeAssembly.Laws:olean                 # law verification
-./scripts/run-lean-tests.sh                               # Lean tests + axiom policy + schema checks
+./scripts/run-lean-tests.sh                               # Lean tests + Lake ownership + axiom policy + schema checks
+python3 tests/integration/check_incremental_rebuilds.py   # incremental rebuild isolation across split libraries
 python3 -m unittest discover -s tests/harness -p 'test_*.py'
 python3 scripts/check_docs.py
 ./scripts/generate-test-blueprints.sh preview_runtime_showcase
@@ -560,8 +561,8 @@ python3 -m scripts.blueprint_harness release-tag --check-mathlib-pins --create
 
 | Job | Trigger | Checks |
 | --- | --- | --- |
-| `Blueprint Build` | PR & `v*` push | `lake build VersoBlueprint vbp` (production gate without law modules) |
-| `Blueprint Tests` | PR & `v*` push | Contribution/assembly law oleans, `run-lean-tests.sh` (Lean tests + axiom policy), assessment & semantic-binding freshness, `rosetta-docs` plan + `tests/lsp/check_vbp_replay.py`, `check_math_lint_fresh_repo.py` |
+| `Blueprint Build` | PR & `v*` push | `lake build VersoBlueprint VersoBlueprintSite vbp` (production gate without law modules) |
+| `Blueprint Tests` | PR & `v*` push | Contribution/assembly law oleans, `run-lean-tests.sh` (Lean tests + Lake ownership guard + axiom policy), assessment & semantic-binding freshness, `rosetta-docs` plan + `tests/lsp/check_vbp_replay.py`, `check_math_lint_fresh_repo.py` |
 | `VIR Client` | PR & `v*` push | VIR vs native browser comparison, `VersoBlueprintVirWidgetResources`, `check:react-host`, `check:widget-host`, `widget_graph.test.mjs`, Playwright widget tests, `WidgetDocumentRpc.lean` |
 | `Browser Regressions` | PR & `v*` push | Generates and validates all curated + standalone test blueprints and Playwright regressions |
 | `Harness Tests` | PR & `v*` push | Python-only (no Lean/Lake): `unittest discover -s tests/harness`, `compileall -q scripts`, `python3 scripts/check_docs.py`, `python3 scripts/check_mathlib_pin_alignment.py --allow-missing-mathlib-ref` |

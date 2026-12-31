@@ -167,7 +167,7 @@ and entries with `inCycle: true`; `cyclicCount` is the number of nodes with at
 least one target in a cycle.
 
 ```lean
-import VersoBlueprint.PreviewManifest
+import VersoBlueprint.PreviewManifest.Index
 
 def nodeTitle?
     (manifest : Informal.PreviewManifest.File)

@@ -31,7 +31,7 @@ pages remains a reference and contributes no missing label. This example
 also works on sites without a graph block.
 
 ```lean
-import VersoBlueprint.PreviewManifest
+import VersoBlueprint.PreviewManifest.Index
 
 open Lean Informal
 
