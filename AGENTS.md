@@ -152,10 +152,11 @@ Start from `doc/README.md` for the full audience-tiered index:
 ## Duplication
 
 Apply [Normalization and query boundaries](doc/DESIGN_RATIONALE.md#normalization-and-query-boundaries)
-when adding a field, a query or a saved view. Name the key that determines a
-fact. If the answer is already determined, expose a projection and remove the
-second way to supply it. In tests, vary the number of references to a single
-object independently of the number of objects.
+when adding a field, a query or a saved view, and before optimizing storage.
+Name the key that determines a fact. If the answer is already determined,
+expose a projection and remove the second way to supply it. In tests, vary
+the number of references to a single object independently of the number of
+objects.
 
 Duplicated code and data are the main source of drift in this repository. Check
 these rules before publishing a change, and in every review:

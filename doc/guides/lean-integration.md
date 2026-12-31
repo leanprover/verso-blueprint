@@ -414,8 +414,14 @@ statement, so a reference to `S` contributes a statement dependency. A data
 definition contributes type dependencies to its statement and body
 dependencies to its implementation. Blueprint classifies each checked
 declaration's dependencies by role, including in blocks that contain several
-declarations. Each inferred use gates the checked declarations in its source
-origin and role and selects the origin of the reached declaration. At an unassociated
+declarations. Each inferred use gates only the declaration whose type or
+body produced it. It selects the declaration reached at the associated origin.
+For example, if proofs `p` and `q` share a label and only `p` uses `r`, an
+unfinished `r` can block `p` while `q` remains complete. This also applies
+when `r` shares their label. An explicit `proofUses` on that group still
+applies to both proofs.
+
+At an unassociated
 definition, theorem, or opaque declaration, when helper expansion is enabled,
 each walk follows both its type and body, keeping the axis of the walk that
 reached it. For example, a helper's type can introduce a proof dependency when
@@ -446,9 +452,10 @@ inventory or capturing the project.
 Enabling inference in an importing chapter, placing an imported node with
 `{blueprint_node}`, or including its module with `{includeBlueprintModule}`
 leaves an existing site's `autoDeps := false` setting intact. A declaration
-exclusion such as `-helper` has no effect if that declaration never receives
-a Blueprint association. Positive declaration references still require an
-association when authored.
+exclusion such as `-helper` removes each associated Blueprint base on that
+axis, including hits on other declarations at the same label and origin.
+It has no effect if the declaration never receives a Blueprint association.
+Positive declaration references still require an association when authored.
 
 These rules use the exact Lean declaration, including its macro scopes.
 With helper expansion enabled, inference follows a hidden helper through its
@@ -463,9 +470,14 @@ deduplicates repeated references within each source realization and dependency a
 
 Inferred edges carry origin `"automatic"`. When a theorem mentions the same
 target theorem in its type and proof, both edges survive. Its statement requires the
-target's statement and its proof requires the target's proof. Self-edges are
-suppressed. When the relationship panel combines references to the same label
+target's statement and its proof requires the target's proof. The graph hides
+arrows from a label to itself. Two declarations under that label can still
+depend on one another. When the relationship panel combines references to the same label
 on one axis, an explicit reference takes precedence over an inferred one.
+
+Lean defines mutually inductive types together. Each type depends on the
+external fields of the whole family. Recursive occurrences of the family in
+its constructors do not create prerequisites, even across labels.
 
 #### Dependencies through helpers
 
@@ -536,8 +548,9 @@ theorem addition_assoc_compiled (a b c : Nat) : (a + b) + c = a + (b + c) := by
 `uses` affects statement dependencies and `proofUses` affects proof
 dependencies. Each list accepts Lean declaration names or Blueprint label
 strings. Use string labels for ordinary Blueprint-only nodes. Prefix an entry
-with `-` to remove that inferred or explicit edge from the same axis after
-inference and manual entries have been resolved.
+with `-` to exclude the associated bases from the same axis. For example,
+if `first` and `second` share a label and origin, `-first` also excludes
+inferred references to `second` on that axis.
 
 A tagged declaration can still receive a prose statement or proof block with the
 same Blueprint label. If the attribute has only created dependency metadata for

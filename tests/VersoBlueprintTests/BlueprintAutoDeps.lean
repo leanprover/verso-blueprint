@@ -14,3 +14,4 @@ import VersoBlueprintTests.BlueprintAutoDeps.ExpansionPolicy
 import VersoBlueprintTests.BlueprintAutoDeps.OrderImportedOnly
 import VersoBlueprintTests.BlueprintAutoDeps.OrderReversed
 import VersoBlueprintTests.BlueprintAutoDeps.AuthoringOrder
+import VersoBlueprintTests.BlueprintAutoDeps.DeclarationScope

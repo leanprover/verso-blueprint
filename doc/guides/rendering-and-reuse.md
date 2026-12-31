@@ -229,10 +229,12 @@ If several declaration checks on a node are ready, the order is `statement`,
 `implementation` step. Prose-only nodes have no native work item. Missing or
 unusable external declarations appear in diagnostics and do not create work items.
 
-Each dependency on a label with Lean declarations requires Lean checks of that
-target. All ordinary Lean declarations associated with the target label form one
-development, and the dependency requires every one of them. The dependency's
-axis decides which check of each declaration it requires:
+An explicit dependency on a label requires every ordinary Lean declaration
+at the selected origin. An automatic dependency requires only the declarations
+reached by the [Lean expression walk](lean-integration.md#automatic-dependency-inference).
+The graph groups these uses by label and hides internal arrows. A drawn cycle
+can therefore connect independent declarations even when their checks have no
+cycle. The dependency's axis decides which check each selected declaration needs.
 
 | Target declaration | Statement dependency (`uses`) | Proof dependency (`proofUses`) |
 | --- | --- | --- |

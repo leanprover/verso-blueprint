@@ -334,12 +334,11 @@ Manual external-code authoring retains the same authority evidence.
 run_cmd liftCoreM do
   for label in #[`attr_authorities, `manual_authorities] do
     let some node ← Environment.getNodeInventory? label | throwError "Missing node"
-    let statementUses := (node.uses.filter (·.sourceAxis == `statement)).map (·.reference)
-    let expectedUses := if label == `attr_authorities then #[
-        { label := `atomic_type, origin := .automatic },
-        { label := `atomic_type }, { label := `atomic_type }, { label := `atomic_type }]
-      else #[{ label := `atomic_type, origin := .automatic }, { label := `atomic_type }]
-    unless statementUses == expectedUses &&
+    let authored := node.authoredUses.filter (·.sourceAxis == `statement)
+    let inferred := node.inferredUses.filter (·.source.role == `statement)
+    let expectedCount := if label == `attr_authorities then 3 else 1
+    unless authored.size == expectedCount && authored.all (·.reference == { label := `atomic_type }) &&
+        inferred.size == 1 && inferred.all (·.target.node == `atomic_type) &&
         node.usesOn `statement == #[{ label := `atomic_type }] do
       throwError "Normalization erased authority evidence or retained equal duplicates"
 

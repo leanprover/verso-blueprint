@@ -218,6 +218,12 @@ Proposition definitions (`def P : Prop`) and `Prop` axioms have only a
 statement role and cannot own `proofUses` or proof-block `(lean := ...)`.
 Move proof-only prerequisites from statement blocks onto `:::proof` blocks.
 
+With `autoDeps`, rebuild the site to recompute prerequisites for each Lean
+declaration. Explicit dependencies still apply across the declared group.
+A saved review that includes changed prerequisites can become stale even
+when the proof text is unchanged. Check the new selection before renewing
+that review. A review of the unchanged proof alone stays current.
+
 ### Common Migration Diagnostics
 
 - **`missing-node`:** fix typos or references pointing at `:::group` containers.

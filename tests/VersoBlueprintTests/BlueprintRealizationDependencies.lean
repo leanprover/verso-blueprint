@@ -10,8 +10,8 @@ import VersoBlueprint.Realizations.Assessment
 /-! Which native contracts each declared use selects. Every selection below comes
 from an ordinary capture of this module's real declarations; nothing is mocked.
 
-A label's ordinary Lean declarations form one development, and a use requires
-all of them. The use's axis decides the contract of each declaration: a
+An authored label use requires all its ordinary Lean declarations. Inference
+selects the reached declarations. The use's axis decides the contract of each declaration: a
 proof-axis use requires each theorem's proof, a statement-axis use only each
 theorem's statement; both require each data definition's implementation and
 each proposition definition's statement. -/
@@ -76,6 +76,12 @@ theorem proofUser : True := True.intro
 /-- A proof using a mixed development requires all of it. -/
 @[blueprint "dependencies.mixedUser" (proofUses := ["dependencies.mixed"])]
 theorem mixedUser : True := True.intro
+
+@[blueprint "dependencies.shared" (proofUses := ["dependencies.clean", "dependencies.missing"])]
+theorem sharedClean : True := True.intro
+
+@[blueprint "dependencies.shared"]
+theorem sharedAdmitted : True := admitted
 
 /-- A definition's body is part of its meaning, so it gates a statement using it. -/
 @[blueprint "dependencies.admittedDefinitionUser" (uses := ["dependencies.admittedDefinition"])]
@@ -327,6 +333,23 @@ run_cmd liftTermElabM do
       s!"Native validity and Blueprint closure were conflated for {repr key}"
   ensure (!(registry.resultForRequirement (contract "consumer" ``consumer `proof)).complete)
     "A dependent completed through an unfinished dependency"
+
+  -- The use belongs to the proof realization. Each declaration owns its
+  -- statement, selection check and native evidence, even on partial selection.
+  let selectionBinding (decl : Name) (locallyComplete : Bool) : TermElabM ContentBinding := do
+    let proof := contract "shared" decl `proof
+    let statement := contract "shared" decl `statement
+    let check := RequirementKey.named proof.subject `proof.dependencySelection
+    ensure ((registry.localResult proof).complete == locallyComplete &&
+        (registry.requirement? proof).any (·.prerequisites == canonical #[statement, check, cleanProof]) &&
+        (registry.resultForRequirement proof).blockedBy == #[check])
+      s!"Shared dependency selection lost the exact prerequisites or evidence of {decl}"
+    let some binding := registry.bindingFor check | throwError "Missing selection binding for {decl}"
+    return binding
+  let first ← selectionBinding ``sharedClean true
+  let second ← selectionBinding ``sharedAdmitted false
+  ensure (first != second)
+    "Identical use selections must still bind distinct declarations"
 
   -- The failed selection alone gates a node with no admitted dependency.
   let unresolvedStatement := contract "unresolved" ``unresolved `statement
@@ -599,7 +622,7 @@ run_cmd liftTermElabM do
   let explicitUse := { originalUse with target := .reachedBase ⟨helper, `iris_v1, `lean⟩ .complete }
   let statementDemand := { implicitUse with target := .bare helper .statement }
   let withUses (raw : Capture.Raw) (uses : Array AuthoredUse) :=
-    { raw with nodes := raw.nodes.map fun (label, node) => (label, if label == iris then { node with uses } else node) }
+    { raw with nodes := raw.nodes.map fun (label, node) => (label, if label == iris then { node with authoredUses := uses, inferredUses := #[] } else node) }
   let failedPlan := Capture.plan (withUses irisRaw #[statementDemand])
   let observations ← obtain (← Capture.observe failedPlan)
   let failedChecks := observations.checks.map fun row =>
@@ -622,7 +645,7 @@ run_cmd liftTermElabM do
 
   let conflicting := { explicitUse with intent := .technical }
   let replaceUses (uses : Array AuthoredUse) := { irisRaw with nodes := irisRaw.nodes.map fun (label, node) =>
-    (label, if label == iris then { node with uses } else node) }
+    (label, if label == iris then { node with authoredUses := uses, inferredUses := #[] } else node) }
   for uses in #[#[implicitUse, conflicting], #[conflicting, implicitUse]] do
     let plan := Capture.plan (replaceUses uses)
     let observations ← obtain (← Capture.observe plan)

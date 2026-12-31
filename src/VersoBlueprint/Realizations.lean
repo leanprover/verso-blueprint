@@ -33,6 +33,14 @@ structure ObjectKey where
   native : String
   deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson, Quote
 
+/-- Canonical native component of a Lean object key. Preserve the exact
+declaration name, including private prefixes and quoted components. -/
+def ObjectKey.leanSpelling (name : Name) : String := name.toString
+
+/-- Attach a compiled Lean declaration to its selected source context. -/
+def ObjectKey.ofLean (context : Context) (name : Name) : ObjectKey :=
+  ⟨context, ObjectKey.leanSpelling name⟩
+
 structure DocumentKey where
   context : Context
   path : String

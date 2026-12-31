@@ -74,19 +74,31 @@ private def bodyConstants (info : ConstantInfo) : Array Name :=
   | .inductInfo info => info.ctors.toArray
   | .axiomInfo _ | .quotInfo _ => #[]
 
-/-- Constructor types are the root inductive's own body, not helper expansion.
-Keep direct-only inference for inductive roots while respecting any explicit
-constructor associations supplied through the contribution API. -/
-private def rootBodyConstants (env : Environment) (attachmentsFor : Name → Array RealizationBase)
-    (info : ConstantInfo) : Array Name := Id.run do
-  let .inductInfo info := info | return bodyConstants info
-  let mut constants := #[]
-  for ctor in info.ctors do
-    if !(attachmentsFor ctor).isEmpty then
-      constants := constants.push ctor
-    else if let some ctorInfo := env.find? ctor then
-      constants := constants ++ ctorInfo.type.getUsedConstants
-  return constants
+/-- The declarations Lean introduces in one mutual inductive block share
+one definition. Constructor references to its types are recursive occurrences,
+not prerequisites. Inspect every member's constructors for external inputs,
+including in direct-only mode. An attached constructor remains a boundary. -/
+private def rootConstants (env : Environment) (attachmentsFor : Name → Array RealizationBase)
+    (info : ConstantInfo) : Array Name × Array Name := Id.run do
+  let type := info.type.getUsedConstants
+  match info with
+  | .inductInfo root =>
+    let mut body := #[]
+    for name in root.all do
+      let some (.inductInfo member) := env.find? name | continue
+      for ctor in member.ctors do
+        if !(attachmentsFor ctor).isEmpty then
+          body := body.push ctor
+        else if let some ctorInfo := env.find? ctor then
+          body := body ++ ctorInfo.type.getUsedConstants
+    return (type, body.filter (!root.all.contains ·))
+  | .ctorInfo ctor =>
+    -- The definition can depend on an attached constructor. Its return
+    -- type must not send the walk back to the definition.
+    let some (.inductInfo root) := env.find? ctor.induct | return (type, type)
+    let external := type.filter (!root.all.contains ·)
+    return (external, external)
+  | _ => return (type, bodyConstants info)
 
 /-- The memo is valid for exactly this environment and attachment lookup. -/
 private structure Search where
@@ -110,11 +122,11 @@ labelled declaration can have the same spelling once macro scopes are erased.
 -/
 private def Search.frontierAttachments (search : Search)
     (root : Name) (seeds : Array Name) (expandHelpers : Bool) :
-    CoreM (Array RealizationBase) := do
+    CoreM (Array (Name × RealizationBase)) := do
   let empty ← search.empty.get
   let mut pending := seeds
   let mut visited : Std.HashSet Name := ({} : Std.HashSet Name).insert root
-  let mut attachments : Std.HashSet RealizationBase := {}
+  let mut attachments : Std.HashSet (Name × RealizationBase) := {}
   let mut parents : Std.HashMap Name (Array Name) := {}
   let mut barriers := #[root]
   while !pending.isEmpty do
@@ -126,7 +138,7 @@ private def Search.frontierAttachments (search : Search)
     let associated := search.attachmentsFor decl
     if !associated.isEmpty then
       barriers := barriers.push decl
-      for base in associated do attachments := attachments.insert base
+      for base in associated do attachments := attachments.insert (decl, base)
       continue
     if !expandHelpers then continue
     match search.env.find? decl with
@@ -149,19 +161,21 @@ private def Search.frontierAttachments (search : Search)
       barriers := barriers ++ parents.getD decl #[]
     unless visited.isEmpty do
       search.empty.modify fun known => visited.fold (·.insert ·) known
-  return canonical attachments.toArray
+  return attachments.toArray
 
 private def Search.infer (search : Search) (expandHelpers : Bool)
-    (decl : Name) (info : ConstantInfo) : CoreM DeclarationReferences := do
+    (decl : Name) (info : ConstantInfo) : CoreM (Array (Name × RealizationBase) × Array (Name × RealizationBase)) := do
   let walk := search.frontierAttachments decl
-  let type ← walk info.type.getUsedConstants expandHelpers
-  let body ← walk (rootBodyConstants search.env search.attachmentsFor info) expandHelpers
-  return { type, body }
+  let (types, bodies) := rootConstants search.env search.attachmentsFor info
+  let type ← walk types expandHelpers
+  let body ← walk bodies expandHelpers
+  return (type, body)
 
 /-- Inspect one declaration independently of any inventory capture. -/
 def inferWith (env : Environment) (attachmentsFor : Name → Array RealizationBase)
     (expandHelpers : Bool) (decl : Name) (info : ConstantInfo) : CoreM DeclarationReferences := do
-  (← startSearch env attachmentsFor).infer expandHelpers decl info
+  let (type, body) ← (← startSearch env attachmentsFor).infer expandHelpers decl info
+  return { type := canonical (type.map (·.2)), body := canonical (body.map (·.2)) }
 
 /-- Resolve exclusions at the same time and against the same associations as positive uses. -/
 private def resolveSpecExclusions (attachmentsFor : Name → Array RealizationBase)
@@ -183,23 +197,26 @@ private def Search.inferDeclUsesFor (search : Search)
     (spec : SourceData.AutoDepSpec)
     (stmtExcl proofExcl : Array AuthoredTarget)
     (decl : SourceData.AutoDepDecl) (info : ConstantInfo) :
-    CoreM (Array AuthoredUse) := do
-  let refs ← search.infer spec.expandHelpers decl.name info
-  let mkUses (role : Name) (demand : UseDemand) (targets : Array RealizationBase) :=
-    targets.filterMap fun target =>
-      let use : AuthoredUse := {
-        source := spec.base.keyFor role
-        target := .reachedBase target demand
-        origin := .automatic }
-      if spec.allowsUse stmtExcl proofExcl use then some use else none
-  let bodyDemand := if decl.bodyRole == `statement then UseDemand.statement else .complete
-  let uses := mkUses `statement .statement refs.type ++ mkUses decl.bodyRole bodyDemand refs.body
-  return uses
+    CoreM (Array SourceData.InferredUse) := do
+  let (type, body) ← search.infer spec.expandHelpers decl.name info
+  let mkUses (role : Name) (targets : Array (Name × RealizationBase)) :=
+    targets.filterMap fun (reached, target) =>
+      let hit : SourceData.InferredUse := { source := spec.base.keyFor role, owner := decl.name, target, reached }
+      -- The search already reserves the root. Other declarations under the
+      -- same label still supply contracts, even when the graph hides the edge.
+      let excluded := if role == `statement then stmtExcl else proofExcl
+      if SourceData.excludedDependency excluded target then none else some hit
+  return mkUses `statement type ++ mkUses decl.bodyRole body
+
+structure Resolution where
+  inferred : Array SourceData.InferredUse
+  authored : Array AuthoredUse
+  planning : Array (RealizationKey × Context)
 
 /-- Resolve all sites together. Only inferred edges are canonicalized. An exclusion
 belongs to the site that declared it, even when another site uses the same label. -/
 private def Search.resolve (search : Search) (specs : Array SourceData.AutoDepSpec) :
-    CoreM (Array AuthoredUse × Array (RealizationKey × Context)) := do
+    CoreM Resolution := do
   let mut inferred := #[]
   let mut authored := #[]
   let mut planning := #[]
@@ -215,10 +232,10 @@ private def Search.resolve (search : Search) (specs : Array SourceData.AutoDepSp
       let key := spec.base.keyFor `proof
       if localUses.any (·.source == key) then
         planning := planning.push (key, ctx)
-  return (canonical inferred ++ authored, planning)
+  return { inferred := canonical inferred, authored, planning }
 
 abbrev SpecResolver := Array SourceData.AutoDepSpec →
-  CoreM (Array AuthoredUse × Array (RealizationKey × Context))
+  CoreM Resolution
 
 /-- Bind the associations once. No names or lookup results are saved in the environment. -/
 def makeResolver (env : Environment) (attachmentsFor : Name → Array RealizationBase) :

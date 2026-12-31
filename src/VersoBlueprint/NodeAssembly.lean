@@ -42,19 +42,20 @@ private def occupiesProseOrText : SourceData.ProviderPayload → Bool
   | .ownDocstring _ | .attachedDocstring _ | .namedDocstring _ | .text .. => true
   | _ => false
 
-/-- Append exact source-owned dependency declarations, checking equal authority
-before any duplicate presentation edges are merged. -/
-def mergeUses (label : Label) (current incoming : Array Realizations.AuthoredUse) :
-    StateM (Array String) (Array Realizations.AuthoredUse) := do
+/-- Check intent conflicts on authored selectors. Assessment also checks
+selectors with different spellings that resolve to the same endpoint. -/
+def useIntentIssues (label : Label) (uses : Array Realizations.AuthoredUse) : Array String := Id.run do
+  let mut issues := #[]
   let mut byEdge : Std.HashMap (Realizations.RealizationKey × Realizations.AuthoredTarget × Bool)
       Data.UseIntent := {}
-  for use in current ++ incoming do
+  for use in uses do
     let key := (use.source, use.target, use.origin == .manual)
     if let some previous := byEdge[key]? then
       if previous != use.intent then
-        conflict s!"Label {label} declares conflicting {use.sourceAxis} dependency intents for '{use.target.node}' ({use.origin}): existing '{previous}', new '{use.intent}'"
+        let message := s!"Label {label} declares conflicting {use.sourceAxis} dependency intents for '{use.target.node}' ({use.origin}): existing '{previous}', new '{use.intent}'"
+        unless issues.contains message do issues := issues.push message
     else byEdge := byEdge.insert key use.intent
-  return current ++ incoming
+  return issues
 
 /-- Pure registration reducer step, public for specification and law proofs. -/
 def mergeContribution (label : Label) (node : NodeInventory)
@@ -72,7 +73,8 @@ def mergeContribution (label : Label) (node : NodeInventory)
           let article := if "aeiou".contains role.front then "an" else "a"
           conflict s!"Label {label}: duplicate-source: realization '{source.destination.realization.address}' already has {article} {role} source"
     sources := sources.push source
-  let uses ← mergeUses label node.uses incoming.uses
+  let authoredUses := node.authoredUses ++ incoming.uses
+  for message in useIntentIssues label authoredUses do conflict message
   let autoDeps := node.autoDeps ++ incoming.autoDeps
   let planning := node.planning ++ incoming.planning
   let parent ← mergeMetadata label "parents" node.parent incoming.parent
@@ -91,7 +93,7 @@ def mergeContribution (label : Label) (node : NodeInventory)
   return { node with
     kind, kindIsExplicit
     count := if node.count == 0 then incoming.count else node.count
-    sources, uses, autoDeps, planning, parent, owner, effort, prUrl, issueUrl
+    sources, authoredUses, autoDeps, planning, parent, owner, effort, prUrl, issueUrl
     tags := incoming.tags.foldl pushUnique node.tags
     policyOptOuts := Realizations.canonical (node.policyOptOuts ++ incoming.policyOptOuts) }
 

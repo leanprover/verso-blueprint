@@ -72,7 +72,7 @@ private def checkOwner (request : Request) : CoreM (Except Diagnostic ConstantIn
   let name := request.canonical
   if request.project.isAnonymous || name.isAnonymous || request.moduleName.isAnonymous then
     return .error <| issue DiagnosticCode.invalidSourceRequest name "Expected explicit project, typed declaration and owning module"
-  unless name.toString.toName == name do
+  unless (ObjectKey.leanSpelling name).toName == name do
     return .error <| issue DiagnosticCode.unsupportedIdentity name "Canonical Lean name cannot be represented losslessly by this adapter"
   let env ← getEnv
   let some info := env.checked.get.find? name |
@@ -147,7 +147,7 @@ def identify (request : Request) :
   let roles ← NativeLean.declarationRoles info
   return .ok {
     canonical := request.canonical
-    declaration := ⟨⟨some `lean, request.project⟩, request.canonical.toString⟩
+    declaration := .ofLean (.forSystem `lean request.project) request.canonical
     roles := roles.map NativeLean.NativeRole.toName, moduleName := request.moduleName, ranges }
 
 /-- Prepare an owned declaration from compiled identity, ranges and semantics. -/
