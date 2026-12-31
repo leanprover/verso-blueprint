@@ -115,7 +115,7 @@ private def renderDeclSummaryItems (items : Array DeclSummaryItem) : Array Outpu
       | none => txt
     -- The ✓ says complete; only other states need a word.
     let statusNode : Output.Html :=
-      if mark.classSuffix == "proved" then .empty else
+      if mark == .proved then .empty else
         html%{<span class={s!"bp_code_decl_status {view.codeDeclClass}"}>{.text view.summaryText}</span>}
     html%{
       <li class="bp_code_decl_item">
@@ -216,10 +216,10 @@ private def renderSummaryPreview (cdata : ComputedData)
   let lead : Output.Html := match lead? with
     | some mark => html%{
         <p class="bp_code_summary_status">
-          <span class={s!"bp_code_summary_status_mark bp_code_link_status_{mark.classSuffix}"} aria-hidden="true">
-            <span class="bp_code_status_symbol">{.text mark.symbol}</span>
+          <span class={s!"bp_code_summary_status_mark bp_code_link_status_{mark.status.classSuffix}"} aria-hidden="true">
+            <span class="bp_code_status_symbol">{.text mark.status.symbol}</span>
           </span>
-          {.text (if items.isEmpty then mark.title else mark.lead)}
+          {.text (if items.isEmpty then mark.title else mark.status.lead)}
         </p>
       }
     | none => .empty
@@ -241,17 +241,8 @@ private def renderSummaryPreview (cdata : ComputedData)
     </div>
   }
 
-/-- How a block's Lean status shows: its symbol and the status class suffix that colours it.
-Headings and previews that list blocks share it, so a block looks the same everywhere. -/
-structure StatusVisual where
-  classSuffix : String
-  symbol : String
-  absent : Bool := false
-deriving Inhabited, Repr
-
-private def statusVisual : Option BlockStatusMark → StatusVisual
-  | none => { classSuffix := "absent", symbol := "○", absent := true }
-  | some mark => { classSuffix := mark.classSuffix, symbol := mark.symbol }
+private def statusVisual (mark? : Option BlockStatusMark) : StatusKeyEntry :=
+  (mark?.map (·.status)).getD .absent
 
 private structure ExternalRenderHealth where
   failureCount : Nat := 0
@@ -275,10 +266,10 @@ private def renderCodeHeadingRenderHealthBadge (health : ExternalRenderHealth) :
   else
     html%{<span class="bp_render_warning_badge bp_code_render_warning_badge" title={health.summaryText}>!</span>}
 
-private def renderCodeEntryNode (href : Option String) (title : String) (visual : StatusVisual)
+private def renderCodeEntryNode (href : Option String) (title : String) (visual : StatusKeyEntry)
     (renderHealth : ExternalRenderHealth := {}) : Output.Html :=
   let linkClass := s!"bp_code_link bp_code_link_status bp_code_link_status_{visual.classSuffix}" ++
-    (if visual.absent then " bp_code_link_empty" else "")
+    (if visual == .absent then " bp_code_link_empty" else "")
   let body : Output.Html := html%{
     {renderCodeHeadingRenderHealthBadge renderHealth}
     <span class="bp_code_status_symbol">{.text visual.symbol}</span>
@@ -317,7 +308,7 @@ private def renderCodeSummaryPreview (previewTitle : String) (trigger : Output.H
 /-- The heading's Lean code entry. It sits on its block's heading, so its popup's header
 is just "Lean code"; the entry itself links to the code, and so do the names listed. -/
 private def renderCodeEntryWrap (href : Option String) (title : String)
-    (previewBody : Output.Html) (visual : StatusVisual)
+    (previewBody : Output.Html) (visual : StatusKeyEntry)
     (renderHealth : ExternalRenderHealth := {}) : Output.Html :=
   renderCodeSummaryPreview ""
     (renderCodeEntryNode href title visual renderHealth)
@@ -329,28 +320,17 @@ private def renderCodeEntryWrap (href : Option String) (title : String)
 external declaration. An uncaptured heading remains unassessed. -/
 private def statusMarkFromAssessment (missingDeclaration : Bool)
     (assessment? : Option Validation.NodeAssessment) : BlockStatusMark := Id.run do
-  -- The lead is the mark's meaning from `statusKey`, as a sentence, so the legend,
-  -- tooltips and popups say the same thing.
-  let lead (symbol : String) := s!"{(statusMeaning symbol).capitalize}."
-  let mark (classSuffix symbol details : String) : BlockStatusMark :=
-    { classSuffix, symbol, lead := lead symbol, title := lead symbol ++ " " ++ details }
-  -- Without an assessment there is nothing to say beyond why.
-  let unassessed (title : String) : BlockStatusMark :=
-    { classSuffix := "warning", symbol := "?", lead := lead "?", title }
+  let unassessed (title : String) : BlockStatusMark := { status := .unassessed, title }
   let some assessment := assessment?
     | return unassessed "Validation unavailable: this occurrence has no captured realization assessment"
-  let details := assessment.nativeStatusMessage
-  if assessment.hasMissing || missingDeclaration then
-    return mark "missing" "!" details
-  if !assessment.hasNative then
-    return unassessed assessment.leanRequirementMessage
-  if assessment.axiomLike then
-    return mark "axiom" "A" details
-  if assessment.isComplete then
-    return mark "proved" "✓" details
-  if assessment.isLocallyComplete then
-    return mark "requirements_open" "◐" details
-  return mark "warning" "⚠" details
+  let mark (status : StatusKeyEntry) : BlockStatusMark :=
+    { status, title := s!"{status.lead} {assessment.nativeStatusMessage}" }
+  if assessment.hasMissing || missingDeclaration then return mark .missing
+  if !assessment.hasNative then return unassessed assessment.leanRequirementMessage
+  if assessment.axiomLike then return mark .axiomLike
+  if assessment.isComplete then return mark .proved
+  if assessment.isLocallyComplete then return mark .requirementsOpen
+  return mark .warning
 
 private def sortDeclsByCommand (decls : Array CodeDeclData) : Array CodeDeclData :=
   decls.qsort (fun a b =>
@@ -373,9 +353,25 @@ private def codeSummaryText (label : Data.Label)
         String.intercalate ", " (sorries.toList.map fun item => s!"{item.displayName} [{declSummaryStatusText item}]")
     s!"{label}\nLean declarations: {decls}\nIncomplete source snapshots: {sorriesTxt}"
 
-private def isProvedStatus : Data.ProvedStatus → Bool
-  | .proved => true
-  | _ => false
+private structure StatusCounts where
+  totalDecls : Nat := 0
+  missingDecls : Nat := 0
+  awaitingCapture : Nat := 0
+  incompleteDecls : Nat := 0
+
+private def StatusCounts.presentDecls (counts : StatusCounts) : Nat :=
+  counts.totalDecls - counts.missingDecls
+
+/-- The panel counts displayed rows. The external summary first merges repeated
+references to one declaration. Both classify each observation the same way. -/
+private def StatusCounts.add (counts : StatusCounts) (status : Option Data.ProvedStatus) : StatusCounts :=
+  let counts := { counts with totalDecls := counts.totalDecls + 1 }
+  match status with
+  | none => { counts with awaitingCapture := counts.awaitingCapture + 1 }
+  | some .missing => { counts with missingDecls := counts.missingDecls + 1 }
+  | some status =>
+    if status.isProved then counts
+    else { counts with incompleteDecls := counts.incompleteDecls + 1 }
 
 /--
 A code panel's summary: its declarations' names and one status for all of them.
@@ -383,24 +379,17 @@ This is the source snapshots' status, for display; the block's heading carries i
 validated status.
 -/
 private def panelStatusNode (items : Array DeclSummaryItem) : Output.Html :=
-  let missing := (items.filter fun item => !item.present || item.status.any (·.isMissing)).size
-  let unfinished := (items.filter fun item =>
-    item.present && item.status.any fun status => !status.isMissing && !isProvedStatus status).size
-  let awaiting := (items.filter fun item => item.present && item.status.isNone).size
-  let singleView : Option (String × String × String) := match items with
+  let (mark, statusText) : StatusKeyEntry × String := match items with
     | #[item] =>
       let view := declarationStatusPresentation item.status item.present
-      let mark := view.badge.mark
-      some (mark.classSuffix, mark.symbol, view.summaryText)
-    | _ => none
-  let (suffix, symbol, statusText) : String × String × String :=
-    if missing > 0 then
-      ("missing", "!", if items.size == 1 then "missing declaration" else s!"{missing} of {items.size} missing")
-    else if unfinished > 0 then
-      singleView.getD ("warning", "⚠", s!"{unfinished} of {items.size} unfinished")
-    else if awaiting > 0 then
-      singleView.getD ("awaiting", "…", s!"{awaiting} of {items.size} awaiting capture")
-    else ("proved", "✓", "complete")
+      (view.badge.mark, view.summaryText)
+    | _ =>
+      let counts := items.foldl (init := ({} : StatusCounts)) fun counts item =>
+        counts.add (if item.present then item.status else some .missing)
+      if counts.missingDecls > 0 then (.missing, s!"{counts.missingDecls} of {items.size} missing")
+      else if counts.incompleteDecls > 0 then (.warning, s!"{counts.incompleteDecls} of {items.size} unfinished")
+      else if counts.awaitingCapture > 0 then (.awaiting, s!"{counts.awaitingCapture} of {items.size} awaiting capture")
+      else (.proved, "complete")
   let shown := items.toList.take 3
   let names : Array Output.Html := (shown.map fun item =>
     (html%{<code>{.text s!"{item.displayName}"}</code>} : Output.Html)).toArray
@@ -415,8 +404,8 @@ private def panelStatusNode (items : Array DeclSummaryItem) : Output.Html :=
     <span class="bp_code_panel_summary">
       <span class="bp_code_panel_decls">{names}{more}</span>
       {count}
-      <span class={s!"bp_code_panel_status bp_code_link_status_{suffix}"}>
-        <span class="bp_code_status_symbol">{.text symbol}</span>
+      <span class={s!"bp_code_panel_status bp_code_link_status_{mark.classSuffix}"}>
+        <span class="bp_code_status_symbol">{.text mark.symbol}</span>
         {.text statusText}
       </span>
     </span>
@@ -453,27 +442,11 @@ private def renderInlinePanelIndicator (label : Data.Label) (cdata : ComputedDat
     indicator
   }
 
-private structure ExternalStatusCounts where
-  totalDecls : Nat := 0
-  missingDecls : Nat := 0
-  awaitingCapture : Nat := 0
-  incompleteDecls : Nat := 0
-
-private def ExternalStatusCounts.presentDecls (counts : ExternalStatusCounts) : Nat :=
-  counts.totalDecls - counts.missingDecls
-
-private def countExternalStatuses (decls : Array Data.ExternalRef) : ExternalStatusCounts :=
+private def countExternalStatuses (decls : Array Data.ExternalRef) : StatusCounts :=
   let statuses := decls.foldl (init := ({} : Lean.NameMap (Option Data.ProvedStatus))) fun statuses decl =>
     let name := decl.canonical.eraseMacroScopes
     statuses.insert name (Data.ExternalRef.mergeStatus (statuses.getD name none) decl.observedStatus)
-  statuses.foldl (init := { totalDecls := statuses.size }) fun counts _ status =>
-    match status with
-    | none => { counts with awaitingCapture := counts.awaitingCapture + 1 }
-    | some status => {
-        counts with
-        missingDecls := counts.missingDecls + if status.isMissing then 1 else 0
-        incompleteDecls := counts.incompleteDecls + if !status.isMissing && status.isIncomplete then 1 else 0
-      }
+  statuses.foldl (init := {}) fun counts _ status => counts.add status
 
 private def renderExternalPanelIndicator (decls : Array Data.ExternalRef)
     (label : Data.Label) (hrefOf : Name → Option String) : PanelIndicatorParts :=
@@ -519,7 +492,7 @@ private def headingStatusMark? (data : BlockData) (source : BlockCodeData) : Opt
   return { mark with title := s!"{mark.title} {progress}." }
 
 /-- The status mark a block's heading shows, for previews that list the block. -/
-def blockStatusVisual (data : BlockData) : StatusVisual :=
+def blockStatusVisual (data : BlockData) : StatusKeyEntry :=
   statusVisual (headingStatusMark? data (data.codeData.getD {}))
 
 /-- Heading status and tooltip cover every association, independent of panel layout.

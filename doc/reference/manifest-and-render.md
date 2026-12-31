@@ -245,11 +245,11 @@ with their `codeData`, so panel status follows the included bodies. Heading
 and relation marks use the node's captured assessment even when the statement
 has no `codeData`. A declaration attached only to the proof remains on that facet.
 Treat these keys as opaque; regenerate artifacts after changing source locations.
-Relation entries now carry `dependencies`, an array of records binding `facet`,
-`origin`, and `intent` together, instead of a separate `axes` array. Facet-specific
-views filter these records before deriving badge codes; statement metadata cannot
-leak into a proof panel. Graph-edge `axes` are unchanged. `PanelEntry` uses the same
-records and derives `badgeCodes`; relation-header helpers now return pure HTML.
+Relation entries carry `dependencies`, an array of records binding `facet`,
+`origin` and `intent` together. Facet views filter these records before deriving
+`PanelEntry.badges`. Graph-edge `axes` are unchanged. In a group, pass the
+current block's label to `renderPanel`. The chip carries its position, so
+every member can use the same table. VIR chooses the first other member on open.
 The shared `HeaderExtras.forFacet isProof uses statementExtras` policy selects
 before building: the statement-only builder is lazy and never runs for proofs.
 Attach source/custom extras to its result explicitly. Live and manifest-backed

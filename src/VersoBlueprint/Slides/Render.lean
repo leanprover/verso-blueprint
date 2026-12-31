@@ -33,11 +33,6 @@ private def slideManifestBlockConfig : Informal.PreviewManifest.BlockRender.Rend
          ]
     relationPanels := {
       wrapClass := fun kind => "bp_relation_wrap bp_slide_" ++ kind.key ++ "_wrap"
-      idPrefix := fun kind entry =>
-        match kind with
-        | .group => s!"bp-slide-group-{entry.label}"
-        | .uses => "bp-slide-uses"
-        | .usedBy => "bp-slide-used-by"
     }
   }
 

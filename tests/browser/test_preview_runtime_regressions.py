@@ -140,6 +140,8 @@ class TestPreviewRuntimeRegressions:
         expect(status).to_have_text(re.compile(r"\S"))
         # Hovering the mark says what it means.
         expect(status).to_have_attribute("title", re.compile(r"\w"))
+        expect(status).to_have_role("img")
+        expect(status).to_have_accessible_name(status.get_attribute("title"))
         expect(single.locator(".bp_relation_preview_body")).to_contain_text("has no rendered preview")
         assert cache_requests == []
         page.keyboard.press("Escape")

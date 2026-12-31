@@ -7,7 +7,6 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprint.Informal.Block.RelatedPanel
-public import VersoBlueprint.Lib.HoverRender
 public import VersoBlueprint.PreviewManifest.Data
 
 public section
@@ -28,32 +27,26 @@ def RelatedEntry.displayTitle (entry : RelatedEntry) : String :=
   if title.isEmpty then entry.displayLabel else title
 
 /-- Shared badge policy over the manifest's facet-bound relation facts. -/
-def RelatedEntry.badgeCodes (entry : RelatedEntry) : Array String :=
-  Informal.RelatedPanel.dependencyBadgeCodes entry.dependencies
+def RelatedEntry.badges (entry : RelatedEntry) : Array Informal.RelatedPanel.Badge :=
+  Informal.RelatedPanel.dependencyBadges entry.dependencies
 
 def RelatedEntry.panelEntry
     (entry : RelatedEntry)
-    (currentLabel : Name)
-    (idPrefix : String)
     (statusOf : Informal.RelatedPanel.StatusLookup := fun _ => none) :
     Informal.RelatedPanel.PanelEntry :=
   {
-    previewId := Informal.HoverRender.previewId idPrefix entry.displayLabel
     previewKeys := entry.previewKey.toArray
     previewTitle := entry.displayTitle
     label := entry.label
     href := entry.href
     dependencies := entry.dependencies
-    current := entry.label == currentLabel
     status? := statusOf entry.label
   }
 
 def relatedPanelEntries
     (entries : Array RelatedEntry)
-    (currentLabel : Name)
-    (idPrefix : String)
     (statusOf : Informal.RelatedPanel.StatusLookup := fun _ => none) :
     Array Informal.RelatedPanel.PanelEntry :=
-  entries.map fun entry => entry.panelEntry currentLabel idPrefix statusOf
+  entries.map fun entry => entry.panelEntry statusOf
 
 end Informal.PreviewManifest

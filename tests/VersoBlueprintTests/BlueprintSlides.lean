@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+import VersoBlueprintTests.Blueprint.RelationRows
 import Init.Data.Random
 import VersoBlueprint.Slides
 import Verso.Doc.Concrete
@@ -486,10 +487,10 @@ private def writeSlidesPreviewDataFiles
     pure <|
       markOf "thm:slide.status.proved" == some ("✓", "proved") &&
       markOf "thm:slide.status.open" == some ("⚠", "warning") &&
-      -- Each row's mark carries its meaning, for the mark's tooltip.
-      hasSubstr rendered s!"[\"✓\",\"proved\",\"{Informal.statusMeaning "✓"}\"]" &&
-        hasSubstr rendered s!"[\"⚠\",\"warning\",\"{Informal.statusMeaning "⚠"}\"]" &&
-        !hasSubstr rendered "[\"?\",\"warning\""
+      -- Rows carry the mark. The browser derives its class, symbol and meaning.
+      (relationRows rendered).toOption.any fun rows =>
+        rows.any (fun row => row.label == "thm:slide.status.proved" && row.status == some .proved) &&
+        rows.any (fun row => row.label == "thm:slide.status.open" && row.status == some .warning)
 
 -- A bodyless node has no preview entry; its relation row still gets the mark its
 -- heading shows: no Lean code yet.
@@ -531,6 +532,9 @@ private def writeSlidesPreviewDataFiles
     let renderedHtml ← Informal.Slides.renderBlueprintSlideNode ctx
       (blueprintNode "def:group.target" key)
     let rendered := renderedHtml.render
+    let some group := panels.group? | return false
+    let some position := group.entries.findIdx? (·.label == entry.label) | return false
+    let .ok rows := relationRows rendered | return false
     pure <|
       groupManifestOk &&
         usedByManifestOk &&
@@ -541,11 +545,11 @@ private def writeSlidesPreviewDataFiles
         -- The popup lists the whole group, as on Manual pages: both peers and the
         -- block itself, which is the one current row.
         hasSubstr rendered "data-bp-relation-eyebrow=\"Group · Preview group title. · 3 blocks\"" &&
-        (rendered.splitOn ",true]").length == 2 &&
+        hasSubstr rendered s!"data-bp-relation-current-index=\"{position}\"" &&
+        countSubstr rendered "data-bp-relation-current-index=" == 1 &&
         hasSubstr rendered "data-bp-relation-title=\"Preview group title.\"" &&
-        -- Rows carry their blocks' status marks, read from the manifest entries;
-        -- a row without one would end `...,null,<current>]`.
-        !hasSubstr rendered ",null,false]" && !hasSubstr rendered ",null,true]" &&
+        rows.size == group.entries.size + panels.usedBy.size &&
+        rows.all (·.status.isSome) &&
         hasSubstr rendered "class=\"bp-relation-entries\"" &&
         !hasSubstr rendered "bp_relation_item_active" &&
         !hasSubstr rendered "Loading Blueprint node"

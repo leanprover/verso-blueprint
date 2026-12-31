@@ -24,7 +24,7 @@ namespace Verso.VersoBlueprintTests.BlueprintProofLeanRefs
     knownSorry := #[{ location := .proof, origin := .direct }] }) }
   let badge := ExternalCode.headerBadgeForDecl
   return badge proved == .proved && badge hole == .containsSorry &&
-    (badge hole).title == s!"{statusMeaning "⚠"} (contains sorry)" &&
+    (badge hole).title == s!"{StatusKeyEntry.warning.meaning} (contains sorry)" &&
     (declarationStatusPresentation hole.provedStatus true).summaryText == "sorry in proof" &&
     badge ref == .awaiting && badge { proved with present := false } == .missing &&
     badge { ref with provedStatus := some (.incomplete {}) } == .unverified &&
@@ -101,7 +101,7 @@ theorem dependentAttachedResult : True := True.intro
     let data : BlockData := { label := `overlap, kind := .theorem, count := 1, codeData := some source }
     let rendered := CodeSummary.renderParts data { source := some source } (fun _ => none)
     unless rendered.statusMark.any (fun mark =>
-        mark.title.contains "Validation unavailable" && mark.symbol == "?") do
+        mark.title.contains "Validation unavailable" && mark.status == .unassessed) do
       throw <| IO.userError "Provider display status supplied a missing realization assessment"
   let code : Data.Code := { definedTheorems := #[{
     kind := .thm
@@ -210,7 +210,7 @@ This imported statement association also has a proof-facet occurrence.
   let preview := (ExternalCode.renderPreviewHtml refs lookupSnippet).render
   -- Both uncaptured rows show the awaiting mark, whose tooltip says so.
   unless countSubstr preview "bp_external_decl_awaiting bp_code_link_status_awaiting" == 2 &&
-      countSubstr preview s!"title=\"{statusMeaning "…"}\"" == 2 &&
+      countSubstr preview s!"title=\"{StatusKeyEntry.awaiting.meaning}\"" == 2 &&
       hasSubstr preview "declaration not found" && !hasSubstr preview "unverified" do
     throwError "Uncaptured display confused waiting, missing and unverified declarations"
   let name := ``attachedResult
@@ -377,7 +377,7 @@ run_meta do
       | throw <| IO.userError s!"Missing captured node {name}"
     let heading := CodeSummary.renderParts data { source := data.codeData } (fun _ => none)
     let entry := heading.codeEntry.render
-    unless data.codeData.isNone && heading.statusMark.any (·.classSuffix == expected) &&
+    unless data.codeData.isNone && heading.statusMark.any (·.status.classSuffix == expected) &&
         entry.contains s!"bp_code_link_status_{expected}" && entry.contains "bp_code_summary_status" &&
         !entry.contains "bp_code_hover_none" && !entry.contains "bp_code_decl_list" &&
         !entry.contains "No associated Lean declarations" do
@@ -412,7 +412,7 @@ run_meta do
   -- Each row shows its mark; the tooltip says what it means and, when unfinished, where.
   unless hasSubstr html "bp_external_decl_header_status bp_external_decl_ok bp_code_link_status_proved" &&
       hasSubstr html "bp_external_decl_header_status bp_external_decl_sorry bp_code_link_status_warning" &&
-      hasSubstr html s!"title=\"{statusMeaning "⚠"} (contains sorry)\"" &&
+      hasSubstr html s!"title=\"{StatusKeyEntry.warning.meaning} (contains sorry)\"" &&
       hasSubstr html "declaration not found" && !hasSubstr html "awaiting capture" do
     throw <| IO.userError "Page HTML did not show current per-declaration statuses and source errors"
   for (decl, badge) in #[( ``attachedResult, "bp_external_decl_ok bp_code_link_status_proved"),

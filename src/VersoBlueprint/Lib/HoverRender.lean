@@ -49,9 +49,6 @@ def PreviewPlacement.dataValue : PreviewPlacement → String
 def previewKey (s : String) : String :=
   Informal.HtmlId.key s
 
-def previewId (idPrefix value : String) : String :=
-  Informal.HtmlId.prefixed idPrefix value
-
 def inlinePreviewRenderProperty : Name := Name.mkSimple "Informal.inlinePreview.rendering"
 
 def inlinePreviewMarkerBlock : Verso.Genre.Manual.Block := {

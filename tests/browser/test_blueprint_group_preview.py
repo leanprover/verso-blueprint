@@ -1,3 +1,4 @@
+import json
 import re
 
 from playwright.sync_api import expect, Page
@@ -69,7 +70,10 @@ class TestBlueprintGroupPreview:
         current = panel.locator(".bp_relation_item_current")
         expect(current).to_have_count(1)
         expect(current).to_contain_text("this block")
-        expect(panel.locator(".bp_relation_item.bp_relation_item_active")).to_have_count(1)
+        active = panel.locator(".bp_relation_item.bp_relation_item_active")
+        expect(active).to_have_count(1)
+        expect(active.get_by_role("img", name="no Lean code yet", exact=True)).to_be_visible()
+        expect(active.get_by_role("link")).to_have_accessible_name(re.compile("no Lean code yet"))
         expect(panel.locator(".bp_relation_preview_body")).to_contain_text("First peer in the same group.")
         panel.locator(".bp_relation_item:not(.bp_relation_item_current)").nth(1).hover()
 
@@ -219,7 +223,10 @@ class TestBlueprintGroupPreview:
         diagnostic = "Blueprint: missing or invalid group table 'preview_group'"
 
         # Neither a broken table nor an empty popup should survive the failed open.
-        invalid_tables = ("{", "[]", "[null]")
+        # A partial decode would move the last peer into the missing row's slot.
+        broken = json.loads(original)
+        del broken[1]["label"]
+        invalid_tables = ("{", "[]", "[null]", json.dumps(broken))
         for payload in invalid_tables:
             table.evaluate("(node, data) => { node.textContent = data; }", payload)
             with page.expect_console_message(lambda msg: msg.text == diagnostic, timeout=5000):
@@ -252,7 +259,7 @@ class TestBlueprintGroupPreview:
         page.goto(f"{server}/Group-Previews/")
 
         # Clear previewKey for group_peer_two in the shared table before first open
-        # to verify the browser runtime handles null preview keys in shared tables
+        # to verify the browser runtime handles absent preview keys in shared tables
         # while keeping links and sibling previews working across chips.
         page.evaluate(
             """
@@ -261,7 +268,7 @@ class TestBlueprintGroupPreview:
                 'script.bp-relation-table[data-bp-relation-table="preview_group"]'
               );
               const rows = JSON.parse(script.textContent);
-              rows[2][1] = null;
+              rows[2].previewKey = {kind: "none"};
               script.textContent = JSON.stringify(rows);
             }
             """

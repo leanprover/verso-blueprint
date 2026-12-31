@@ -54,14 +54,15 @@ def appendExternalRenderFailureSummary (title : String) (count : Nat) : String :
   else
     s!"{title}; {externalRenderFailureSummaryText count}"
 
+/-- A heading selects a status from the legend and adds its own assessment details. -/
 structure BlockStatusMark where
-  classSuffix : String
-  symbol : String
-  /-- One plain sentence saying what the status means for this block. -/
-  lead : String := ""
-  /-- The lead followed by the validation details, for tooltips. -/
+  status : StatusKeyEntry
   title : String
 deriving Repr, Inhabited
+
+/-- The shared opening sentence of a status tooltip. -/
+def StatusKeyEntry.lead (status : StatusKeyEntry) : String :=
+  s!"{status.meaning.capitalize}."
 
 def codeHoverListItem (body : Output.Html) : Output.Html :=
   html%{<li>{body}</li>}

@@ -340,5 +340,5 @@ count before display-level deduplication.
   `.bp_code_origin`, `.bp_inline_code_end`, and `.bp_inline_code_body` (old
   `bp_external_decl_kicker*`, `bp_external_decl_kind`, `bp_external_decl_source*`,
   `bp_preview_panel_label`, `bp_preview_panel_footer`, and `bp_code_summary_go`
-  classes are removed). Status marks and legends come from `Informal.statusKey`
-  / `Informal.statusKeyHtml`.
+  classes are removed). `Informal.StatusKeyEntry` defines the marks.
+  `Informal.statusKeyHtml` displays them in `Informal.statusKey` order.

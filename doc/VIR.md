@@ -128,6 +128,14 @@ next demand. Disposing the mount aborts its requests and releases both caches.
 A custom `fetchJson(url, signal)` provider may use the optional signal to stop
 work early. The lifetime guard also covers providers that ignore it.
 
+Relation chips use `Informal.RelatedPanel.Row`. The native writer and VIR
+decoder derive the same private `json-safe-v1` format. A shared table is
+decoded once per mount. A failed read discards the whole table, preserving
+row positions for a retry. Each chip supplies its own current position when
+it opens. A row carries an optional `Informal.StatusKeyEntry`. The heading,
+legend and browser project its symbol, CSS class and tooltip from that same
+value.
+
 ## Resource ownership
 
 Applications own their published resources and call `dispose()` when finished.

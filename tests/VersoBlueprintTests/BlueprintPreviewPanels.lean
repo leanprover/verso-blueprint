@@ -14,7 +14,6 @@ open Informal.HoverRender
 open Verso.VersoBlueprintTests.Blueprint.Support
 
 #guard previewKey "alpha.beta" == Informal.HtmlId.key "alpha.beta"
-#guard previewId "bp-preview" "alpha.beta" == Informal.HtmlId.prefixed "bp-preview" "alpha.beta"
 
 -- Template preview roots describe their panel; the runtime builds it from the shared shell.
 /-- info: true -/

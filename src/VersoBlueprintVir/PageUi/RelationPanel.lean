@@ -7,13 +7,15 @@ module
 
 public import VersoBlueprintVir.PageUi.Surface
 public import VersoBlueprintVir.PageUi.TypedPopup
+public import VersoBlueprintRuntime.Relation
+meta import Vir.Compiler.Interface.JsonSafeDecoder
 
 public section
 
 /-!
 Relation popups (`uses`, `used by`, `group`) implemented directly in Lean `DomM`
-using event delegation on `document`, lazy per-popup DOM construction,
-`RuntimeRef RelationPopupState`, and full keyboard accessibility.
+using event delegation on `document` and lazy per-popup DOM construction.
+Chips sharing one table each own their current position and selection.
 -/
 
 namespace VersoBlueprint.Vir.PageUi
@@ -24,91 +26,61 @@ open Lean.Vir.Browser
 open VersoBlueprint.Runtime.PopupPlacement
 open VersoBlueprint.Runtime.PopupState
 
-private def relationBadgeSpec? (code : String) : Option (String × String × String) :=
-  match code with
-  | "s" => some ("bp_relation_badge_axis bp_relation_badge_statement", "Declared in the statement", "statement")
-  | "p" => some ("bp_relation_badge_axis bp_relation_badge_proof", "Declared in the proof", "proof")
-  | "oa" => some ("bp_relation_badge_origin bp_relation_badge_origin_automatic", "Origin: automatic", "automatic")
-  | "ia" => some ("bp_relation_badge_intent bp_relation_badge_intent_auxiliary", "Intent: auxiliary", "auxiliary")
-  | "it" => some ("bp_relation_badge_intent bp_relation_badge_intent_technical", "Intent: technical", "technical")
-  | _ => none
+open Informal.RelatedPanel (Badge Row)
+
+deriving instance Lean.Vir.Js.FromJsonSafe for Row
+
+private def relationBadgeSpec : Badge → String × String × String
+  | .statement => ("bp_relation_badge_axis bp_relation_badge_statement", "Declared in the statement", "statement")
+  | .proof => ("bp_relation_badge_axis bp_relation_badge_proof", "Declared in the proof", "proof")
+  | .automatic => ("bp_relation_badge_origin bp_relation_badge_origin_automatic", "Origin: automatic", "automatic")
+  | .auxiliary => ("bp_relation_badge_intent bp_relation_badge_intent_auxiliary", "Intent: auxiliary", "auxiliary")
+  | .technical => ("bp_relation_badge_intent bp_relation_badge_intent_technical", "Intent: technical", "technical")
 
 private structure RelationRow where
   index : Nat
   title : String
-  previewKey : String
-  label : String
-  href : String
-  initialActive : Bool
+  previewKey : Option String
   current : Bool
   element : Element
 
-private def createStatusMark (doc : @& Document) (statusVal : Js.Any) : DomM Element := do
+private def createStatusMark (doc : @& Document) (status? : Option Informal.StatusKeyEntry) : DomM Element := do
   let mark ← createEl doc "span" "bp_relation_status"
-  setAttr mark "aria-hidden" "true"
-  if let some arr ← jsAsArray? statusVal then
-    let items ← arr.toLeanArray
-    if h : 1 < items.size then
-      let sym ← jsAsString items[0]
-      let clsSuffix ← jsAsString items[1]
-      if !sym.isEmpty && !clsSuffix.isEmpty then
-        addClass mark s!"bp_code_link_status_{clsSuffix}"
-        let symEl ← createEl doc "span" "bp_code_status_symbol" (some sym)
-        let _ ← mark.appendChild symEl
-        if h2 : 2 < items.size then
-          let meaning ← jsAsString items[2]
-          if !meaning.isEmpty then setAttr mark "title" meaning
+  if let some status := status? then
+    -- Give the symbol one accessible name in the list and the single-row heading.
+    setAttr mark "role" "img"
+    setAttr mark "aria-label" status.meaning
+    addClass mark s!"bp_code_link_status_{status.classSuffix}"
+    setAttr mark "title" status.meaning
+    let _ ← mark.appendChild (← createEl doc "span" "bp_code_status_symbol" (some status.symbol))
   return mark
 
-/-- Build one relation list `<li>` matching `RelatedPanel.panelEntryDataHtml`:
-`[title, previewKey?, label, href?, badgeCodes, active, status?, current]`.
-Shared page-local tables supply per-occurrence `current` and `active` overrides. -/
-private def createRelationRow (doc : @& Document) (idx : Nat) (entry : Js.Array Js.Any)
-    (overrideCurrent? : Option Bool := none) (overrideInitialActive? : Option Bool := none) :
-    DomM RelationRow := do
-  let items ← entry.toLeanArray
-  let itemAt (i : Nat) : DomM Js.Any := do
-    if h : i < items.size then pure items[i]
-    else toAny <$> Js.UndefinedOr.undefined (α := Js.Any)
-  let title ← jsAsString (← itemAt 0)
-  let previewKey ← jsAsString (← itemAt 1)
-  let label ← jsAsString (← itemAt 2)
-  let href ← jsAsString (← itemAt 3)
-  let badgesVal ← itemAt 4
-  let initialActive ← match overrideInitialActive? with
-    | some value => pure value
-    | none => jsAsBool (← itemAt 5)
-  let statusVal ← itemAt 6
-  let current ← match overrideCurrent? with
-    | some value => pure value
-    | none => jsAsBool (← itemAt 7)
-
+private def createRelationRow (doc : @& Document) (index : Nat) (row : Row)
+    (current : Bool) : DomM RelationRow := do
   let item ← createEl doc "li" "bp_relation_item"
   if current then addClass item "bp_relation_item_current"
-  if !previewKey.isEmpty then setAttr item "data-bp-relation-preview-key" previewKey
-  if !label.isEmpty then setAttr item "data-bp-preview-header-label" label
-  if !href.isEmpty then setAttr item "data-bp-preview-header-href" href
+  if let some key := row.previewKey then setAttr item "data-bp-relation-preview-key" key
+  setAttr item "data-bp-preview-header-label" row.label
+  if let some href := row.href then setAttr item "data-bp-preview-header-href" href
 
-  let isLink := !href.isEmpty && !current
-  let target ← createEl doc (if isLink then "a" else "span") "bp_relation_target"
-  if isLink then setAttr target "href" href
-  if !label.isEmpty then setAttr target "title" label
-  let _ ← target.appendChild (← createStatusMark doc statusVal)
-  let nameText := if title.isEmpty then label else title
-  let _ ← target.appendChild (← createEl doc "span" "bp_relation_target_name" (some nameText))
+  let link? := if current then none else row.href
+  let target ← createEl doc (if link?.isSome then "a" else "span") "bp_relation_target"
+  if let some href := link? then setAttr target "href" href
+  setAttr target "title" row.label
+  let _ ← target.appendChild (← createStatusMark doc row.status)
+  let name := if row.title.isEmpty then row.label else row.title
+  let _ ← target.appendChild (← createEl doc "span" "bp_relation_target_name" (some name))
   if current then
     let _ ← target.appendChild (← createEl doc "span" "bp_relation_current_tag" (some "this block"))
-  if let some badgesArr ← jsAsArray? badgesVal then
-    for badgeVal in ← badgesArr.toLeanArray do
-      let code ← jsAsString badgeVal
-      if let some (cls, bTitle, bText) := relationBadgeSpec? code then
-        let badge ← createEl doc "span" s!"bp_relation_axis_badge {cls}" (some bText)
-        setAttr badge "title" bTitle
-        let _ ← target.appendChild badge
+  for code in row.badges do
+    let (cls, title, text) := relationBadgeSpec code
+    let badge ← createEl doc "span" s!"bp_relation_axis_badge {cls}" (some text)
+    setAttr badge "title" title
+    let _ ← target.appendChild badge
   let _ ← item.appendChild target
-  return { index := idx, title, previewKey, label, href, initialActive, current, element := item }
+  return { index, title := name, previewKey := row.previewKey, current, element := item }
 
-private abbrev RelationTable := Array (Js.Array Js.Any)
+private abbrev RelationTable := Array Row
 private abbrev RelationTables := Array (String × RelationTable)
 
 private def readRelationScript (script : @& Element) : DomM RelationTable := do
@@ -118,14 +90,8 @@ private def readRelationScript (script : @& Element) : DomM RelationTable := do
   catch e =>
     if (← e.name?) == some "SyntaxError" then return #[]
     throw e
-  let some rows ← jsAsArray? value | return #[]
-  let mut table := #[]
-  for entry in ← rows.toLeanArray do
-    -- Dropping a malformed row would shift every subsequent chip index.
-    let some row ← jsAsArray? entry | return #[]
-    if (← row.length) == 0 then return #[]
-    table := table.push row
-  return table
+  -- Never drop an individual row. That would shift every later chip position.
+  return (← Js.decode? (α := RelationTable) value).toOption.getD #[]
 
 private def readSharedRelationTable (tablesRef : RuntimeRef RelationTables)
     (wrap : @& Element) (tableId : String) : DomM RelationTable := do
@@ -155,29 +121,15 @@ private def readRelationEntries (tablesRef : RuntimeRef RelationTables)
     DomM (Array RelationRow) := do
   let doc ← Document.current
   let tableId ← getAttr wrap "data-bp-relation-table"
-  if !tableId.isEmpty then
-    let items ← readSharedRelationTable tablesRef wrap tableId
-    if items.isEmpty then return #[]
-    let currentIndex? := (← getAttr wrap "data-bp-relation-current-index").toNat?
-    let firstOtherIndex? : Option Nat :=
-      if currentIndex? == some 0 then
-        if 1 < items.size then some 1 else none
-      else
-        some 0
-    let mut rows := Array.mkEmpty items.size
-    for h : i in [:items.size] do
-      let isCurrent := currentIndex? == some i
-      let isInitialActive := firstOtherIndex? == some i
-      rows := rows.push (← createRelationRow doc i items[i]
-        (overrideCurrent? := some isCurrent)
-        (overrideInitialActive? := some isInitialActive))
-    return rows
-  let some script ← querySel wrap ":scope > script.bp-relation-entries"
-    | return #[]
-  let items ← readRelationScript script
+  let items ←
+    if !tableId.isEmpty then readSharedRelationTable tablesRef wrap tableId
+    else if let some script ← querySel wrap ":scope > script.bp-relation-entries" then
+      readRelationScript script
+    else pure #[]
+  let currentIndex? := (← getAttr wrap "data-bp-relation-current-index").toNat?
   let mut rows := Array.mkEmpty items.size
   for h : i in [:items.size] do
-    rows := rows.push (← createRelationRow doc i items[i])
+    rows := rows.push (← createRelationRow doc i items[i] (currentIndex? == some i))
   return rows
 
 private structure RelationView where
@@ -282,7 +234,7 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
     toggleClass other.element "bp_relation_item_active" (other.index == row.index)
   -- A transient status message has no links, templates or math.
   let initialHtml :=
-    if !row.previewKey.isEmpty then ctx.loadingHtml
+    if row.previewKey.isSome then ctx.loadingHtml
     else previewMessageHtml "error" "Preview unavailable" "This block has no rendered preview."
   v.surface.replace row.title (.inr initialHtml) (some row.element)
     (hydrateHtml := false)
@@ -290,10 +242,10 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
     if let some rowLink ← querySel row.element ":scope > a.bp_relation_target" then
       copyRowLinkAttrs previewLabel rowLink
   showRowMarks v row
-  if row.previewKey.isEmpty then
+  let some previewKey := row.previewKey | do
     ctx.fitHeight v
     return ()
-  ctx.typed.resolve row.previewKey isCurrent (panelKey := "relation")
+  ctx.typed.resolve previewKey isCurrent (panelKey := "relation")
     (onCommitted := ctx.fitHeight v)
     fun content title => v.surface.replace (if title.isEmpty then row.title else title) content
 
@@ -392,9 +344,6 @@ private def RelationCtx.focusPopup (v : RelationView) : DomM Unit := do
           htmlNode.focus
           return ()
 
-private def selectedRow (rows : Array RelationRow) : Option RelationRow :=
-  (rows.find? fun r => r.initialActive && !r.current) <|> (rows.find? fun r => !r.current)
-
 private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit := do
   ctx.hideTimer.cancel
   let v? ← match ← ctx.viewRef.get with
@@ -415,7 +364,7 @@ private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit :
   if v.rows.size >= 2 then
     if let some htmlPanel ← v.panel.as? HTMLElement then
       removeStyleProp (← htmlPanel.getStyle) "height"
-  if let some row := selectedRow v.rows then
+  if let some row := v.rows.find? (!·.current) then
     ctx.activateRow v row
 
 private def RelationCtx.handleClick (ctx : RelationCtx) (detail : Float) : DomM Unit := do
