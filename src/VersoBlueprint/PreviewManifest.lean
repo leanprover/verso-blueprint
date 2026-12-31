@@ -2818,7 +2818,7 @@ private def buildCitationEntries
         label := citation.item.label.toName
         facet := .statement
         title := Informal.Cite.citationPreviewTitle citation.item
-        href := Informal.TraversalIndex.Bibliography.href? state citation.item.label
+        href := citation.item.bibliographyHref? state
       }
       entries := entries.push manifestEntry
       htmlEntries := htmlEntries.push { key := manifestEntry.key, html := some html }

@@ -7,6 +7,7 @@ from playwright.sync_api import expect, Locator, Page
 from support import (
     assert_no_runtime_errors,
     blueprint_render_api_script,
+    manifest_entries,
     open_relation_popup,
     open_source_popup,
     preview_body_texts,
@@ -856,19 +857,13 @@ class TestPreviewRuntimeRegressions:
         assert "missing sourceLocation" in result
 
     def test_generated_manifest_carries_source_metadata_for_external_markup(self, server: str):
-        with urllib.request.urlopen(f"{server}/-verso-data/blueprint-manifest.json") as response:
-            manifest = json.load(response)
-
+        manifest, previews = manifest_entries(server)
         source_document = next(
             document
             for document in manifest["sourceDocuments"]
             if document["id"] == "custom-client-paper"
         )
-        entry = next(
-            entry
-            for entry in manifest["previews"]
-            if entry["key"] == "custom_client_external_markdown_metadata--statement"
-        )
+        entry = previews["custom_client_external_markdown_metadata--statement"]
         source_ref = entry["sources"][0]
         span = source_ref["spans"][0]
         page_less_span = source_ref["spans"][1]
@@ -1451,19 +1446,26 @@ class TestPreviewRuntimeRegressions:
 
     def test_citations_open_their_own_preview_and_bibliography_row(self, server: str, page: Page):
         errors = record_runtime_errors(page)
+        _, previews = manifest_entries(server)
         for label, title in [
             ("preview.showcase.cite", "Preview showcase citation"),
             ("Preview.showcase.cite", "Case-sensitive companion work"),
         ]:
             page.goto(f"{server}/Inline-Hover-Previews/")
             page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
-            trigger = page.locator(f'.bp_inline_preview_ref[data-bp-preview-title="Bibliography: {label}"]')
+            entry, = (
+                entry for entry in previews.values()
+                if entry["targetKind"] == "citation" and entry["authoredLabel"] == label
+            )
+            trigger = page.locator(f'.bp_inline_preview_ref[data-bp-preview-key="{entry["key"]}"]')
             expect(trigger).to_have_count(1)
+            assert entry["href"] == trigger.locator("a").get_attribute("href")
             assert "bp_inline_preview_tpl" not in page.content()
 
             trigger.hover()
             panel = page.locator("#bp-inline-preview-panel")
             expect(panel).to_be_visible()
+            expect(panel.locator(".bp_preview_panel_title")).to_have_text(f"Bibliography: {label}")
             body = panel.locator(".bp_preview_panel_body")
             expect(body).to_contain_text(title)
             expect(body).to_contain_text("Locator")

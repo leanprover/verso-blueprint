@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import fcntl
+import json
 import socket
 import subprocess
 import time
@@ -167,6 +168,12 @@ def hold_preview_response(page: Page, resource: str, trigger):
             // Let the promise chain settle and the browser report unhandled rejections.
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         }""")
+
+
+def manifest_entries(server):
+    with urllib.request.urlopen(f"{server}/-verso-data/blueprint-manifest.json") as response:
+        manifest = json.load(response)
+    return manifest, {entry["key"]: entry for entry in manifest["previews"]}
 
 
 def preview_body_texts(page: Page, keys: list[str]) -> list[str]:

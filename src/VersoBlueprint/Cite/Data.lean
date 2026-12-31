@@ -349,12 +349,16 @@ private def pieceText (style : CitationStyle) (c : Citable) : String :=
   | .textual => s!"{who} ({year})"
   | .parenthetical | .here => s!"{who}, {year}"
 
+/-- The traversal index locates the bibliography. Readers of a citation
+need the row identified by its exact label on that page. -/
+def CiteItem.bibliographyHref? (item : CiteItem) (state : TraverseState) : Option String :=
+  (TraversalIndex.Bibliography.href? state item.label).map fun href =>
+    s!"{href.takeWhile (· != '#')}#{bibliographyEntryId item.label}"
+
 /-- The text of one cited item and its bibliography destination, if the site has one. -/
 def CiteItem.reference (item : CiteItem) (state : TraverseState) (style : CitationStyle) :
     String × Option String :=
-  let href? := (TraversalIndex.Bibliography.href? state item.label).map fun href =>
-    s!"{href.takeWhile (· != '#')}#{bibliographyEntryId item.label}"
-  (pieceText style item.citation, href?)
+  (pieceText style item.citation, item.bibliographyHref? state)
 
 def citationPreviewKey (item : CiteItem) (style : CitationStyle)
     (kind : Option CitePartKind) (index : Option String) : String :=
