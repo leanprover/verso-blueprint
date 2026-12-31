@@ -1835,6 +1835,43 @@ private def validateSourceRefs
               if range.validationErrors.isEmpty then
                 validateTextSpan logError projectRoot key document range
 
+/-- Resolve references once per shared declaration after preview selection.
+Traversal locators refer to the unlinked captures. A changed chunk gets a
+new content revision everywhere, including panel overrides. -/
+private def finalizeSnippets (state : TraverseState) (available : PreviewKey → Bool)
+    (snippets : DeclSnippet.Lookup) (loadedChunks : Array DeclSnippet.EmittedDeclChunk)
+    (manifest : File) : IO (File × Array DeclSnippet.EmittedDeclChunk) := do
+  let mut referencedChunks : Std.HashSet String := {}
+  for entry in manifest.previews do
+    for item in entry.declPopupItems ++ ((entry.panelOverrides?.getD #[]).map (·.2)) do
+      let .snippet loc _ _ := item | continue
+      unless (snippets.resolve? loc).isSome do
+        throw <| IO.userError
+          s!"Blueprint manifest: preview {entry.key} has a declaration popup for record {loc.recordKey} of snippet chunk {loc.chunkName} ({loc.revision}), which was not produced"
+      referencedChunks := referencedChunks.insert loc.chunkName
+  let mut chunks := #[]
+  let mut changed : Std.HashMap String (String × String) := {}
+  for old in loadedChunks, i in [0:loadedChunks.size] do
+    unless referencedChunks.contains old.chunkName do continue
+    let records := old.chunk.records.map fun (key, snippet) =>
+      (key, PreviewBody.resolveDocstrings state available snippet)
+    if records == old.chunk.records then
+      chunks := chunks.push old
+    else
+      let emitted := VersoBlueprint.declSnippetStore.named i VersoBlueprint.DeclSnippet.encodeDeclChunk
+        { old.chunk with records }
+      changed := changed.insert old.chunkName (emitted.chunkName, emitted.revision)
+      chunks := chunks.push emitted
+  if changed.isEmpty then return (manifest, chunks)
+  let relocate := fun (item : VersoBlueprint.DeclSnippet.DeclPopupItem) => Id.run do
+    let .snippet loc badge origin := item | return item
+    let some (chunkName, revision) := changed[loc.chunkName]? | return item
+    return .snippet { loc with chunkName, revision } badge origin
+  let previews := manifest.previews.map fun entry => { entry with
+    declPopupItems := entry.declPopupItems.map relocate
+    panelOverrides? := entry.panelOverrides?.map fun rows => rows.map fun (k, row) => (k, relocate row) }
+  return ({ manifest with previews }, chunks)
+
 /--
 Build the semantic Blueprint manifest and rendered-fragment cache from a
 completed Manual traversal state.
@@ -1953,15 +1990,7 @@ def buildPreviewDataFiles
     entries := resolvedEntries
     hoverDocs := hoverDocs.qsort (fun a b => a.id < b.id)
   }
-  let mut referencedChunks : Std.HashSet String := {}
-  for entry in previews do
-    for item in entry.declPopupItems ++ ((entry.panelOverrides?.getD #[]).map (·.2)) do
-      let .snippet loc _ _ := item | continue
-      unless (snippets.resolve? loc).isSome do
-        throw <| IO.userError
-          s!"Blueprint manifest: preview {entry.key} has a declaration popup for record {loc.recordKey} of snippet chunk {loc.chunkName} ({loc.revision}), which was not produced"
-      referencedChunks := referencedChunks.insert loc.chunkName
-  let declSnippetChunks := loadedChunks.filter fun c => referencedChunks.contains c.chunkName
+  let (manifest, declSnippetChunks) ← finalizeSnippets state defaultAvailable snippets loadedChunks manifest
   let manifest ← IO.ofExcept <| (manifest.finalizePreviewReferences index).mapError
     fun error => IO.userError s!"Blueprint manifest: {error}"
   pure { manifest, graphs, htmlCache, declSnippetChunks, bodyChunks, documentChunks }

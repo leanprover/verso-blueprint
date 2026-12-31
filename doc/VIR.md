@@ -156,27 +156,6 @@ The [VIR client guide](https://github.com/leanprover/lean-vir/blob/v4.37.1/docs/
 describes the upstream API. This example is a repository fixture, not a document
 generator or a replacement for `lake exe vbp build`.
 
-## Manifest resolver
-
-`VersoBlueprint.Runtime.ManifestPolicy` (module `VersoBlueprintRuntime.ManifestPolicy`)
-owns label selection for the native test oracle (`tests/ManifestResolverOracle.lean`)
-and the browser VIR program (`VersoBlueprintVir.Program`).
-Keeping `Lean.Json` and `Std.HashMap` out of `VersoBlueprintVir.Program` reduces
-the published `.irpkg` package set substantially and avoids JSON parsing inside
-the Wasm interpreter.
-
-The private preview store invokes this policy for label lookups
-through the shared VIR program. Lean queries the host Map directly by key
-and asks for candidates only when that key is insufficient. The first such
-request indexes canonical and authored labels together for that manifest.
-Lean selects the target kind and gives a canonical default priority over the
-first matching authored alias. Native generation and saved-site loading reject
-duplicate canonical defaults. The browser adapter (`VersoBlueprintVir.Manifest`)
-reads only the candidates for the requested label. The selected key reattaches
-the original host entry and source location without cloning. Declaration
-previews already carry their generated keys and use `loadManifestEntry`
-directly. The private store no longer resolves declaration names.
-
 ## Page context and lifetime
 
 Each page context captures its base URL and fetch provider once. A slide deck
@@ -265,6 +244,19 @@ failures to the console because the event dispatcher does not await them.
 
 ## Preview lookup
 
+Page links, typed prose and declaration docstrings share the generator's
+reference resolver. The link destination and the selected preview can differ.
+For instance a statement can link to its own heading and show its proof on
+hover. A node without a preview keeps its link. Explicit reference text
+is preserved. With no explicit text, prose uses the node title and a
+declaration docstring uses the label in code style. A docstring that
+mentions a node absent from the site keeps its text without a link.
+
+Traversal captures declaration docstrings before the site selects previews.
+Generation resolves references in each shared snippet, including member
+docstrings, then names the chunk from the final bytes. Cast renders the
+result without a browser label index or a second manifest request.
+
 The browser indexes preview entries by key. It skips the node, group and
 source document catalogs. Lean builds source chips and their panel templates
 during generation. The page controller displays the template directly, so
@@ -282,25 +274,14 @@ A direct manifest or fragment lookup fulfills with the original entry or
 with a readable error. Lean uses that same attempt to choose the panel message,
 so a retry cannot change what an earlier caller sees. For external markup,
 only an absent fragment means that no preview body was generated.
-The page controller and label lookup require the matching generated-site VIR
-resources served over HTTP.
 
-The fixture expectations, native reference campaign and real-browser consumer
-and lifetime gates are:
+Run the private data transport checks and exercise the real page, including
+declaration links and their nested previews, with the following commands.
 
 ```sh
-lake build manifest-resolver-oracle
-node tests/runtime_manifest_resolver_conformance.mjs .lake/build/bin/manifest-resolver-oracle
-uv run --project tests/browser --extra test python -m pytest tests/browser/test_vir_manifest_resolver.py -q --browser chromium
+node --test tests/preview_runtime_data.test.mjs
+uv run --project tests/browser --extra test python -m pytest tests/browser/test_vir_client.py tests/browser/test_vir_popup_lifetime.py -q --browser chromium
 ```
-
-The browser gate replays the full native oracle campaign through the
-private preview stores used by generated pages and the published VIR resources.
-It checks label selection against native results, original entry and source
-location identity, retries after failed loads, isolation between sites during
-shared startup, idle prewarm failure recovery, disposal and large-manifest
-responsiveness. There is no JavaScript selection
-fallback, private codec, alternate loader or renderer.
 
 ## Program lifetime and external-markup selection
 
@@ -310,8 +291,8 @@ or example asset is needed by a production site. Builds prepare the program
 through the resource library's `needs` declaration for
 `+VersoBlueprintVir.Program:virResourcePack`.
 
-`Commands/blueprint-vir-client.mjs` owns the single lazy program, opt-in idle
-pre-warming (`prewarmBlueprintProgram`), and disposal. It handles `pagehide`
+`Commands/blueprint-vir-client.mjs` owns lazy startup and disposal of the
+shared program. It handles `pagehide`
 and runs callbacks registered via `registerBeforeProgramDispose` in reverse
 order. This lets the page UI unmount React roots and Cast portals while the
 program is live. The client then disposes the React host and the VIR program.

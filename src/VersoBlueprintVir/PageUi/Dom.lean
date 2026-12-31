@@ -107,8 +107,6 @@ structure HostBridge where
   loadManifestEntry : Js.Function1 Js.String (Js.Promise Js.Any)
   /-- Synchronous member lookup in the already loaded manifest. -/
   manifestEntry : Js.Function1 Js.String Js.Any
-  /-- Optional `resolveLabel(label, opts)` -> `Promise<BlueprintResolveLabelResult>` -/
-  resolveLabel? : Option (Js.Function2 Js.String Js.Any (Js.Promise Js.Any)) := none
   /-- Transport a generated data path using the page's configured provider. -/
   fetchChunk : Js.Function2 Js.String AbortSignal (Js.Promise Js.Any)
   reportChunkFailure : Js.Function2 Js.String Js.String Unit
@@ -240,7 +238,6 @@ def parseHostBridge (scope : DomScope) (obj : @& Js.Object) : DomM HostBridge :=
     ensureReactHost := ← getFn "ensureReactHost"
     loadManifestEntry := ← getFn "loadManifestEntry"
     manifestEntry := ← getFn "manifestEntry"
-    resolveLabel? := ← getFnOpt "resolveLabel"
     fetchChunk := ← getFn "fetchChunk"
     reportChunkFailure := ← getFn "reportChunkFailure"
     resolveMathComponent? := ← getFnOpt "resolveMathComponent"

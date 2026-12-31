@@ -17,14 +17,6 @@ from support import (
 )
 
 
-def preview_store_script(body: str) -> str:
-    return blueprint_render_api_script("""
-        const { createBlueprintDataApi } = await import(
-            new URL("-verso-data/Commands/preview-runtime-data.mjs", document.baseURI).href
-        );
-    """ + body)
-
-
 def hover_summary_preview(page: Page, key: str) -> Locator:
     page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
     trigger = page.locator(f'.bp_summary_preview_wrap_active[data-bp-preview-key="{key}"]').first
@@ -44,12 +36,6 @@ def assert_source_location_path(result: dict, needle: str):
     source_location = result["sourceLocation"]
     assert source_location["ok"] is True
     assert needle in source_location["location"]["path"]
-
-
-def assert_source_location_error(result: dict, needle: str):
-    source_location = result["sourceLocation"]
-    assert source_location["ok"] is False
-    assert needle in source_location["error"]
 
 
 def text_baseline(locator: Locator) -> float:
@@ -184,9 +170,9 @@ class TestPreviewRuntimeRegressions:
         paragraph = page.locator("p").filter(has_text="An automatic title follows:").filter(
             has=page.locator(".bp_inline_preview_ref")
         ).first
-        triggers = paragraph.locator(".bp_inline_preview_ref")
-        expect(triggers).to_have_count(2)  # Authored uses and bpref, not header chips.
         key = "panel_docstring_target--statement"
+        triggers = paragraph.locator(f'.bp_inline_preview_ref[data-bp-preview-key="{key}"]')
+        expect(triggers).to_have_count(2)
         declarations = ["docstringReferenceTarget", "additionalCodeOnlyWitness"]
         for declaration in declarations:
             # The full graft must not repeat declarations in its body and code panel.
@@ -195,7 +181,6 @@ class TestPreviewRuntimeRegressions:
             )).to_have_count(1)
         for index in range(2):
             trigger = triggers.nth(index)
-            expect(trigger).to_have_attribute("data-bp-preview-key", key)
             trigger.hover()
             panel = page.locator("#bp-inline-preview-panel")
             expect(panel).to_be_visible()
@@ -780,42 +765,21 @@ class TestPreviewRuntimeRegressions:
 
         assert_no_runtime_errors(errors)
 
-    def test_preview_runtime_resolves_labels(self, server: str, page: Page):
+    def test_generated_manifest_keeps_the_source_of_each_preview(self, server: str, page: Page):
         errors = record_runtime_errors(page)
         page.goto(f"{server}/Preview-Relationships/")
-
-        previews = page.evaluate(
-            preview_store_script(
-                """
-                return {
-                    labelStatement: await api.dataApi.resolveLabel("preview_facets"),
-                    labelProof: await api.dataApi.resolveLabel("preview_facets", { facet: "proof" }),
-                    missingLabel: await api.dataApi.resolveLabel("missing_preview_runtime_label"),
-                    declaration: await api.dataApi.loadManifestEntry("Informal.LeanCodePreview.Nat.add"),
-                    missingDeclaration: await api.dataApi.loadManifestEntry("Informal.LeanCodePreview.Missing"),
-                };
-                """
-            )
-        )
-
-        assert previews["labelStatement"]["ok"]
-        assert previews["labelStatement"]["reason"] == ""
-        assert previews["labelStatement"]["key"] == "preview_facets--statement"
-        assert previews["labelStatement"]["label"] == "preview_facets"
-        assert previews["labelStatement"]["facet"] == "statement"
-        assert previews["labelStatement"]["href"].endswith("preview_facets--statement")
-        assert_source_location_path(previews["labelStatement"], "PreviewRelationships.lean")
-        assert previews["labelProof"]["ok"]
-        assert previews["labelProof"]["reason"] == ""
-        assert previews["labelProof"]["key"] == "preview_facets--proof"
-        assert previews["labelProof"]["label"] == "preview_facets"
-        assert previews["labelProof"]["facet"] == "proof"
-        assert previews["labelProof"]["href"].endswith("preview_facets--proof")
-        assert_source_location_path(previews["labelProof"], "PreviewRelationships.lean")
-        assert previews["missingLabel"]["ok"] is False
-        assert previews["missingLabel"]["reason"] == "label-entry-missing"
-        assert previews["missingLabel"]["key"] == "missing_preview_runtime_label--statement"
-        assert_source_location_error(previews["missingLabel"], "label entry missing")
+        previews = page.evaluate(blueprint_render_api_script("""
+            return {
+                statement: await api.dataApi.loadManifestEntry("preview_facets--statement"),
+                proof: await api.dataApi.loadManifestEntry("preview_facets--proof"),
+                declaration: await api.dataApi.loadManifestEntry("Informal.LeanCodePreview.Nat.add"),
+                missingDeclaration: await api.dataApi.loadManifestEntry("Informal.LeanCodePreview.Missing"),
+            };
+        """))
+        for facet in ("statement", "proof"):
+            entry = previews[facet]
+            assert entry["href"].endswith("preview_facets--" + facet)
+            assert_source_location_path(entry, "PreviewRelationships.lean")
         declaration = previews["declaration"]
         assert declaration["targetKind"] == "leanDecl"
         assert declaration["href"].startswith("Core-Previews/")
@@ -824,39 +788,6 @@ class TestPreviewRuntimeRegressions:
         assert previews["missingDeclaration"] is None
 
         assert_no_runtime_errors(errors)
-
-    def test_preview_store_requires_manifest_source_location(
-        self, server: str, page: Page
-    ):
-        page.goto(f"{server}/Source-Metadata/")
-
-        result = page.evaluate(
-            preview_store_script(
-                """
-                const data = createBlueprintDataApi({
-                    fetchJson(url) {
-                        if (url.endsWith("blueprint-manifest.json")) {
-                            return Promise.resolve({
-                                previews: [
-                                    {
-                                        key: "missing_source_location--statement",
-                                        label: "missing_source_location",
-                                        facet: "statement",
-                                        title: "Missing source location"
-                                    }
-                                ],
-                                nodes: [],
-                                groups: [],
-                            });
-                        }
-                        throw new Error("Unexpected custom loader URL: " + url);
-                    }
-                });
-                return data.loadManifest().then(() => null, error => error.message);
-                """
-            )
-        )
-        assert "missing sourceLocation" in result
 
     def test_generated_manifest_carries_source_metadata_for_external_markup(self, server: str):
         manifest, previews = manifest_entries(server)
@@ -963,91 +894,6 @@ class TestPreviewRuntimeRegressions:
         expect(panel.locator(".bp_preview_panel_title")).to_have_text("custom_client_external_markdown")
         expect(panel.locator(".bp_preview_panel_body")).to_contain_text("Preview body unavailable")
         expect(panel.locator(".bp_preview_panel_body")).to_contain_text(key)
-        assert_no_runtime_errors(errors)
-
-    def test_semantic_only_entries_resolve_authored_labels_and_facets(self, server: str, page: Page):
-        errors = record_runtime_errors(page)
-        page.goto(f"{server}/Source-Metadata/")
-
-        result = page.evaluate(
-            preview_store_script(
-                """
-                const unavailableSourceLocation = {
-                    ok: false,
-                    location: null,
-                    error: "source location unavailable"
-                };
-                const manifestPayload = {
-                    sourceDocuments: [],
-                    previews: [
-                        {
-                            key: "externalMarkup:semantic_only_external",
-                            targetKind: "externalMarkup",
-                            label: "semantic_only_external",
-                            authoredLabel: "semantic_only_external",
-                            facet: "statement",
-                            title: "Semantic-only external theorem",
-                            sourceLocation: unavailableSourceLocation,
-                            externalMarkup: [],
-                            sources: []
-                        },
-                        {
-                            key: "«E8-Lattice»--statement",
-                            targetKind: "block",
-                            label: "«E8-Lattice»",
-                            authoredLabel: "E8-Lattice",
-                            facet: "statement",
-                            title: "E8 lattice",
-                            defaultPreview: true,
-                            codeOnlyPreview: true,
-                            leanCodePreviewKeys: [],
-                            sourceLocation: unavailableSourceLocation,
-                            externalMarkup: [],
-                            sources: []
-                        },
-                        {
-                            key: "proof_missing_cache--proof",
-                            targetKind: "block",
-                            label: "proof_missing_cache",
-                            authoredLabel: "proof_missing_cache",
-                            facet: "proof",
-                            title: "Proof missing cache",
-                            sourceLocation: unavailableSourceLocation,
-                            externalMarkup: [
-                                { language: "markdown", slot: "statement", raw: "Statement only" }
-                            ],
-                            sources: []
-                        }
-                    ],
-                    nodes: [],
-                    groups: [],
-                };
-                const requests = [];
-                const preview = createBlueprintDataApi({fetchJson(url) {
-                    requests.push(url);
-                    return manifestPayload;
-                }});
-                const byAuthoredDefault = await preview.resolveLabel("E8-Lattice");
-                const byAuthoredStatement = await preview.resolveLabel("E8-Lattice", { facet: "statement" });
-                const externalStatement = await preview.resolveLabel("semantic_only_external", { facet: "statement" });
-                const externalProof = await preview.resolveLabel("semantic_only_external", { facet: "proof" });
-                return {
-                    byAuthoredDefaultKey: byAuthoredDefault.ok ? byAuthoredDefault.key : null,
-                    byAuthoredStatementKey: byAuthoredStatement.ok ? byAuthoredStatement.key : null,
-                    externalStatementKey: externalStatement.ok ? externalStatement.key : null,
-                    externalProofOk: externalProof.ok,
-                    requests
-                };
-                """
-            )
-        )
-
-        assert result["byAuthoredDefaultKey"] == "«E8-Lattice»--statement"
-        assert result["byAuthoredStatementKey"] == "«E8-Lattice»--statement"
-        assert result["externalStatementKey"] == "externalMarkup:semantic_only_external"
-        assert result["externalProofOk"] is False
-        assert len(result["requests"]) == 1
-        assert result["requests"][0].endswith("blueprint-manifest.json")
         assert_no_runtime_errors(errors)
 
     def test_relation_panel_fits_after_keyboard_open(self, server: str, page: Page):

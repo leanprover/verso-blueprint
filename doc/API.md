@@ -74,4 +74,4 @@ internals. Regenerate site artifacts and update callers together when changing
   `GraphData`, `GraphApi`, `PreviewSource`, `Informal.Graft`, `RenderContext`,
   `BlockRender`, and `BlockHeading`.
 - [VIR Runtime and Client Guide](VIR.md): VIR resource embedding, browser and
-  Infoview hosts, `ManifestPolicy`, and client examples.
+  Infoview hosts, preview lookup, and client examples.

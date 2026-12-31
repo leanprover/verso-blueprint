@@ -235,6 +235,28 @@ def test_retired_bootstrap_cannot_start_graphs_on_document_ready(page, vir_clien
     assert started == ["current"]
 
 
+def test_failed_shared_program_open_can_retry(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    requests = []
+
+    def fail_first_pack(route):
+        requests.append(route.request.url)
+        if len(requests) == 1:
+            route.fulfill(status=503, content_type="text/plain", body="transient")
+        else:
+            route.continue_()
+
+    page.route("**/vir/*.virres", fail_first_pack)
+    result = page.evaluate("""async () => {
+        const { getBlueprintProgram } = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
+        const attempts = await Promise.allSettled([getBlueprintProgram(), getBlueprintProgram()]);
+        const recovered = await getBlueprintProgram();
+        return [attempts.map(item => item.status), recovered === await getBlueprintProgram()];
+    }""")
+    assert result == [["rejected", "rejected"], True]
+    assert len(requests) == 2
+
+
 def test_vir_selector_disposes_a_pending_open(page, vir_client_site):
     page.route("**/Commands/blueprint-vir.mjs", lambda route: route.fulfill(
         content_type="text/javascript", body="""export default {
@@ -879,12 +901,13 @@ def test_non_decl_vir_calls_do_not_load_react_host(page, external_markup_manifes
         page.goto(f"{base_url}/Code-Panels/index.html", wait_until="networkidle")
         page.wait_for_selector("body[data-bp-inline-preview-bound='1']", timeout=10000)
 
-        # Resolve a label via the VIR manifest bridge (no declaration popup opened).
-        resolved = page.evaluate("""async () => {
+        # Starting the controller and looking up an entry do not render a typed body.
+        key = page.evaluate("""async () => {
             const { blueprintPageRuntime } = await import('../-verso-data/blueprint-page-runtime.mjs');
-            return await blueprintPageRuntime.dataApi.resolveLabel("panel_docstring_target");
+            await blueprintPageRuntime.mountPageUi();
+            return (await blueprintPageRuntime.dataApi.loadManifestEntry("preview_facets--statement")).key;
         }""")
-        assert resolved and resolved.get("ok") is True, resolved
+        assert key == "preview_facets--statement"
         assert any("/vir/" in u for u in requests), requests
         assert not any("blueprint-react-host.mjs" in u for u in requests), requests
         assert not any("/snippets/" in u for u in requests), requests
@@ -894,14 +917,26 @@ def test_non_decl_vir_calls_do_not_load_react_host(page, external_markup_manifes
 def test_docstring_ref_inside_decl_popup_resolves_canonically_into_child_panel(
     page, external_markup_manifest
 ):
-    """Hovering a `{uses}`/`{bpref}` reference inside a declaration docstring resolves
-    canonically via `resolveLabel` into `#bp-inline-preview-child-panel` with no duplicate IDs."""
+    """Cast and native HTML agree on docstring links, including quoted names."""
     site_root = external_markup_manifest.parent.parent
     page_errors: list[str] = []
     page.on("pageerror", lambda err: page_errors.append(str(err)))
 
     with serve_site(site_root) as base_url:
         page.route("**/blueprint-html-cache.json", lambda route: route.abort())
+        page.goto(f"{base_url}/Code-Panels/")
+        native = page.locator("p").filter(has_text="An automatic title follows:").filter(
+            has=page.locator(".bp_inline_preview_ref")
+        ).first
+        targets = """refs => refs.map(ref => [
+            ref.dataset.bpPreviewKey, ref.dataset.bpPreviewTitle, ref.querySelector("a")?.getAttribute("href")
+        ])"""
+        ordinary_link = "a link without a preview"
+        destination = native.get_by_role("link", name=ordinary_link).get_attribute("href")
+        neighbor_href = native.get_by_role("link", name="the related definition").get_attribute("href")
+        assert neighbor_href
+        assert destination
+        native_targets = native.locator(".bp_inline_preview_ref").evaluate_all(targets)
         page.goto(f"{base_url}/Blueprint-Summary/index.html", wait_until="networkidle")
         page.wait_for_selector("body[data-bp-inline-preview-bound='1']", timeout=10000)
 
@@ -911,12 +946,28 @@ def test_docstring_ref_inside_decl_popup_resolves_canonically_into_child_panel(
 
         main_panel = page.locator("#bp-inline-preview-panel")
         expect(main_panel).to_be_visible(timeout=15000)
-        doc_ref = main_panel.locator(
-            '.bp_inline_preview_ref[data-bp-preview-label="panel_docstring_target"]'
-        ).first
-        expect(doc_ref).to_be_visible(timeout=15000)
-        # Canonical reference carries `data-bp-preview-label` instead of hardcoded `--statement`.
-        assert doc_ref.get_attribute("data-bp-preview-key") is None
+        refs = main_panel.locator(".bp_inline_preview_ref")
+        matches = main_panel.locator('[data-bp-preview-key="panel_docstring_target--statement"]')
+        expect(matches).to_have_count(2)
+        doc_ref = matches.first
+        expect(doc_ref.locator("strong")).to_have_text("rendered premise")
+        expect(doc_ref.locator(".katex")).to_be_visible()
+        expect(matches.last.locator("code")).to_have_text("panel_docstring_target")
+        assert [key for key, _, _ in native_targets] == [
+            "panel_docstring_target--statement", "panel_proof_default--proof",
+            "panel_docstring_target--statement", "«docstring-neighbor»--statement",
+            "externalMarkup:custom_client_external_markdown",
+        ]
+        assert refs.evaluate_all(targets) == native_targets
+        expect(main_panel.get_by_role("link", name=ordinary_link)).to_have_attribute("href", destination)
+        expect(refs.filter(has_text=ordinary_link)).to_have_count(0)
+        proof = refs.filter(has_text="a statement with a proof preview")
+        expect(proof).to_have_attribute("data-bp-preview-key", "panel_proof_default--proof")
+        proof.hover()
+        expect(page.locator("#bp-inline-preview-child-panel")).to_contain_text(
+            "Only the proof has visible content.", timeout=15000
+        )
+        neighbor = refs.filter(has_text="the related definition")
 
         doc_ref.hover()
         child_panel = page.locator("#bp-inline-preview-child-panel")
@@ -938,6 +989,14 @@ def test_docstring_ref_inside_decl_popup_resolves_canonically_into_child_panel(
             return [...counts.entries()].filter(([, n]) => n > 1);
         }""")
         assert duplicate_ids == [], f"Duplicate IDs across main/child panels: {duplicate_ids}"
+
+        page.keyboard.press("Escape")
+        expect(child_panel).to_be_hidden()
+        expect(main_panel).to_be_visible()
+        neighbor.get_by_role("link").focus()
+        expect(child_panel).to_contain_text("A related definition with punctuation in its label.")
+        page.keyboard.press("Enter")
+        expect(page).to_have_url(base_url + "/" + neighbor_href)
         assert not page_errors, page_errors
 
 

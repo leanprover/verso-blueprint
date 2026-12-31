@@ -626,17 +626,10 @@ Manifest entries serialize several label-like fields with distinct roles:
 
 Generation and native saved-site reads reject multiple defaults for a canonical
 label and defaults on non-node entries. The browser trusts those checks.
-Declaration previews use their generated keys directly. For a nonblank label,
-VIR probes the key first and builds the label index only if it needs candidates.
-The native resolver and VIR index entries in manifest order under each
-canonical label and any distinct authored alias. The browser keeps references
-to the original objects.
-
-If the manifest fetch or decode fails, label resolution uses an empty index
-for that attempt. The next lookup retries the load. A failure to load the
-VIR program always rejects the label lookup. Direct [preview entry
-lookups](../VIR.md#manifest-resolver) distinguish load errors from absent keys
-through the lookup promise itself.
+The browser uses generated keys directly. The generator resolves declaration
+[docstring links](../VIR.md#preview-lookup) independently of the optional
+popup, even when only a proof has preview content. A failed manifest request is retryable, and a
+missing key in a loaded manifest produces a distinct diagnostic.
 
 ## Reading dependencies and groups
 

@@ -126,79 +126,36 @@ private def bindPanelTokenHover (scope : DomScope) (panel : Element) : DomM Unit
       if let some tok ← closestEl target ".hl.lean .token[data-binding]" then
         applyBindingHighlight panel (← getAttr tok "data-binding") false
 
-private def InlineCtx.showChildForKey (ctx : InlineCtx) (childSurface : PreviewSurface)
-    (trigger : Element) (key lookupKey : String) (isCurrent : DomM Bool) (titleOverride : String := "") :
-    DomM Unit := do
-  let resolveHeading : DomM String := do
-    if !titleOverride.isEmpty then return titleOverride
-    let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
-    return if rawTitle.isEmpty then key else rawTitle
-  ctx.child.resolve lookupKey isCurrent (panelKey := "child") fun content _ => do
-    childSurface.showResolved (← resolveHeading) content (some trigger)
-
-private def InlineCtx.showChildFromTrigger (ctx : InlineCtx) (trigger : Element) : DomM Unit := do
-  let some childSurface ← ctx.childSurfaceRef.get | return ()
+private def InlineCtx.showFromTrigger (ctx : InlineCtx) (trigger : Element) (child : Bool) : DomM Unit := do
+  let some surface ← (if child then ctx.childSurfaceRef else ctx.mainSurfaceRef).get | return ()
   let key ← getAttrTrimmed trigger "data-bp-preview-id"
-  if key.isEmpty then
-    ctx.hideChild
-    return ()
   let lookupKey ← getAttrTrimmed trigger "data-bp-preview-key"
-  ctx.childActiveTriggerRef.set (some trigger)
-  let isCurrent ← childSurface.beginRequest
-  if !lookupKey.isEmpty then
-    ctx.showChildForKey childSurface trigger key lookupKey isCurrent
+  if key.isEmpty || lookupKey.isEmpty then
+    if child then ctx.hideChild else ctx.hideMain
     return ()
-  -- Canonical label resolution for docstring `{uses}`/`{bpref}` references (handles
-  -- quoted names, proof-only previews, and missing statements via `ManifestPolicy.resolveLabel`).
-  let label ← getAttrTrimmed trigger "data-bp-preview-label"
-  if label.isEmpty then
-    ctx.hideChild
-    return ()
-  match ctx.child.bridge.resolveLabel? with
-  | none => ctx.hideChild
-  | some resolveLabel =>
-    let prom ← resolveLabel.call (← jsStr label) (toAny (← js%{}))
-    let onOk (res : Js.Any) : DomM Unit := do
-      if !(← isCurrent) then return ()
-      if !(← jsIsPresent res) || !(← jsBoolField res "ok") then
-        ctx.hideChild
-        return ()
-      let resolvedKey ← jsStringField res "key"
-      if resolvedKey.isEmpty then
-        ctx.hideChild
-        return ()
-      let titleOverride ← do
-        if let some entry ← jsFieldOpt res "manifestEntry" then
-          let title ← jsStringField entry "title"
-          if !title.isEmpty then pure title else pure label
-        else pure label
-      ctx.showChildForKey childSurface trigger key resolvedKey isCurrent titleOverride
-    discard <| ctx.child.bridge.scope.onSettled prom onOk fun _ => do
-      if ← isCurrent then ctx.hideChild
-
-private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Element) : DomM Unit := do
-  let some mainSurface ← ctx.mainSurfaceRef.get | return ()
-  let key ← getAttrTrimmed trigger "data-bp-preview-id"
-  if key.isEmpty then
-    ctx.hideMain
-    return ()
-  let lookupKey ← getAttrTrimmed trigger "data-bp-preview-key"
-  if lookupKey.isEmpty then
-    ctx.hideMain
-    return ()
-  ctx.activeTriggerRef.set (some trigger)
+  let activeRef := if child then ctx.childActiveTriggerRef else ctx.activeTriggerRef
+  activeRef.set (some trigger)
   -- A link in another panel (for example the code summary) keeps Escape
   -- with that panel until its preview is visible. Closing or replacing the
   -- containing panel detaches the link and invalidates the pending request.
-  if (← closestEl trigger ".bp_preview_panel").isNone then
-    mainSurface.armDismissal
-  let current ← mainSurface.beginRequest
-  let isCurrent : DomM Bool := do return (← current) && (← trigger.isConnected)
-  ctx.main.resolve lookupKey isCurrent (panelKey := "main") fun content _ => do
-    ctx.hideChild
-    setInlinePreviewHost mainSurface.panel trigger
+  if !child && (← closestEl trigger ".bp_preview_panel").isNone then
+    surface.armDismissal
+  let current ← surface.beginRequest
+  -- A link in the child can replace its own panel. Check the link before
+  -- showing the result, but let the surface token guard the ensuing React
+  -- commit, which removes that link. External anchors must stay connected.
+  let isCurrent : DomM Bool ← if ← elContains surface.body trigger then
+      pure current
+    else
+      pure (do return (← current) && (← trigger.isConnected))
+  let previews := if child then ctx.child else ctx.main
+  previews.resolve lookupKey isCurrent (panelKey := if child then "child" else "main") fun content _ => do
+    unless ← trigger.isConnected do return ()
+    unless child do
+      ctx.hideChild
+      setInlinePreviewHost surface.panel trigger
     let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
-    mainSurface.showResolved (if rawTitle.isEmpty then key else rawTitle) content (some trigger)
+    surface.showResolved (if rawTitle.isEmpty then key else rawTitle) content (some trigger)
 
 private def InlineCtx.handleTriggerEnter (ctx : InlineCtx) (ev : Event) : DomM Unit := do
   let some trigger ← resolveInlineTrigger ev | return ()
@@ -206,11 +163,9 @@ private def InlineCtx.handleTriggerEnter (ctx : InlineCtx) (ev : Event) : DomM U
   -- Only entry cancels a pending hide. A later response must respect any
   -- departure that happened while the content was loading.
   ctx.mainHide.cancel
-  if ← ctx.triggerInsidePanels trigger then
-    ctx.childHide.cancel
-    ctx.showChildFromTrigger trigger
-  else
-    ctx.showMainFromTrigger trigger
+  let child ← ctx.triggerInsidePanels trigger
+  if child then ctx.childHide.cancel
+  ctx.showFromTrigger trigger child
 
 private def InlineCtx.handleTriggerLeave (ctx : InlineCtx) (ev : Event) : DomM Unit := do
   let (some mainSurface, some childSurface) := (← ctx.mainSurfaceRef.get, ← ctx.childSurfaceRef.get)

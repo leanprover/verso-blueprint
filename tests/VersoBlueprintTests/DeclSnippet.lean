@@ -407,6 +407,9 @@ inductive UndocumentedAnnotatedChoice where
 -- 13. End-to-end `registerExternalRef` → `RenderModel` → `PreviewManifest` chunk emission
 tex_prelude "\\newcommand{\\DeclSnipMacro}{\\mathbb{N}}"
 
+open Informal in
+set_option doc.verso true in
+/-- See {bpref "decl_snippet_manifest_thm"}[the statement]. -/
 @[blueprint "decl_snippet_manifest_thm"]
 theorem declSnippetManifestThm : Fixtures.sampleDef = 0 := rfl
 
@@ -448,6 +451,10 @@ end ManifestDoc
     throw <| IO.userError "expected prose blocks to use HTML previews"
   let some emittedChunk := files.declSnippetChunks.find? (·.chunkName == loc.chunkName)
     | throw <| IO.userError s!"missing emitted chunk {loc.chunkName} in files.declSnippetChunks"
+  let some capture := Informal.TraversalIndex.ExternalDeclSnippets.lookupLocator? state ``declSnippetManifestThm
+    | throw <| IO.userError "missing traversal locator"
+  unless capture.revision != loc.revision && capture.recordKey == loc.recordKey do
+    throw <| IO.userError "resolving a docstring link should re-key its chunk, preserving record identity"
   unless emittedChunk.revision == loc.revision &&
       VersoBlueprint.contentRevisionHex emittedChunk.json == loc.revision do
     throw <| IO.userError "emitted chunk revision mismatch"
@@ -455,10 +462,28 @@ end ManifestDoc
     throw <| IO.userError s!"emitted chunk JSON missing {expectedDecl}"
   let snippets := Informal.DeclSnippet.Lookup.ofChunks
     (fun name => if name == declEntry.label then some loc else none) files.declSnippetChunks
+  let some (exports, linked) := snippets.snippet? declEntry.label
+    | throw <| IO.userError "Native lookup lost the re-keyed declaration"
+  unless hasSubstr (Informal.DeclSnippet.renderDeclSnippetSelfContained exports linked).render "the statement" do
+    throw <| IO.userError "Native replay lost the authored link text"
+  -- Reuse the same captured reference in a field. Its owner must not change
+  -- link selection. Replaying the capture outside this site keeps only the text.
+  let some (_, raw) := Informal.TraversalIndex.ExternalDeclSnippets.lookupSnippet? state declEntry.label
+    | throw <| IO.userError "Missing the original declaration capture"
+  let field := { raw with docstring? := none, sections := #[{
+    kind := .fields, label := "Fields", members := #[{
+      owner := raw.decl, name := "field", signature := raw.signatureWide, docstring? := raw.docstring? }] }] }
+  let index := Informal.PreviewManifest.PreviewArtifactIndex.ofFiles files
+  let resolved := Informal.PreviewBody.resolveDocstrings state index.isDefaultKey field
+  unless resolved.sections[0]!.members[0]!.docstring? == linked.docstring? && linked.docstring? != raw.docstring? do
+    throw <| IO.userError "Field references should resolve exactly as declaration references"
+  let absent := Informal.PreviewBody.resolveDocstrings (Verso.Genre.Manual.TraverseState.initialize {}) (fun _ => false) field
+  let docs := absent.sections[0]!.members[0]!.docstring?
+  unless docs != raw.docstring? && hasSubstr (Informal.DeclSnippet.renderDocstringBlocksHtml docs).render "the statement" do
+    throw <| IO.userError "A missing site target should leave plain authored text"
   -- A traversal lookup can return a chunk whose embedded name differs from its key.
   let misnamed := { snippets with chunk? := fun _ => some { emittedChunk with chunkName := "other" } }
-  unless (snippets.snippet? declEntry.label).isSome &&
-      (misnamed.resolve? loc).isNone &&
+  unless (misnamed.resolve? loc).isNone &&
       (snippets.resolve? { loc with revision := "stale" }).isNone &&
       (snippets.resolve? { loc with recordKey := "absent" }).isNone do
     throw <| IO.userError "Native lookup must select the emitted chunk, revision and record"

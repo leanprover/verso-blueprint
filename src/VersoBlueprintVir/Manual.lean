@@ -19,6 +19,7 @@ public section
 namespace VersoBlueprint.Vir.Manual
 
 open Lean.Vir Lean.Vir.React
+open VersoBlueprint.PreviewBody (ResolvedReference)
 open scoped Lean.Vir.Js Lean.Vir.ProofWidgets.Jsx
 
 deriving instance Lean.FromJson for VersoBlueprint.PreviewBody.ResolvedReference
@@ -30,13 +31,10 @@ private def mathModeOfJson? (j : Lean.Json) : Option Lean.Doc.MathMode :=
   | _ => none
 
 
-/-- A reference resolved by the generator, as native HTML renders it: the trigger
-attributes around a link titled with the label, or around a titled span when the
-target has no destination. React spells `class` as `className`. -/
-private def renderResolvedReference (key : String) (data : Lean.Json) (content : Array Node) :
+/-- All Cast references use the same trigger attributes as native HTML.
+React spells `class` as `className`. -/
+private def renderReference (key : String) (reference : ResolvedReference) (content : Array Node) :
     ReactM (Option Node) := do
-  let .ok (reference : VersoBlueprint.PreviewBody.ResolvedReference) := Lean.fromJson? data
-    | return none
   let title ← JsValue.ofString reference.label
   let body ← match reference.href with
     | some href => jsx%{<a key="link" href={← JsValue.ofString href} title={title}>{Js.Array.ofArray content}</a>}
@@ -70,25 +68,18 @@ def createBlueprintManualRenderers
         return some (← jsx%{<img key={← JsValue.ofString key}
           src={← JsValue.ofString url} alt={← JsValue.ofString alt}/>})
       else if ext.name == VersoBlueprint.PreviewBody.resolvedReferenceExtension then
-        renderResolvedReference key ext.data (← children ())
+        let .ok reference := Lean.fromJson? (α := ResolvedReference) ext.data | return none
+        renderReference key reference (← children ())
       else if ext.name == `Informal.Inline.informal then
-        let label? : Option String :=
-          match ext.data.getObjValAs? Lean.Name "label" with
-          | .ok n => some (n.toString (escape := false))
-          | .error _ => (ext.data.getObjValAs? String "label").toOption
-        let some label := label? | return none
+        let .ok name := ext.data.getObjValAs? String "label" | return none
+        -- Standalone widgets have no site at which to resolve this reference.
+        let label := name.toName.toString (escape := false)
         let renderedChildren ← children ()
         let body ← if renderedChildren.isEmpty then
           pure #[← jsx%{<code key="lbl">{ProofWidgets.Html.text label}</code>}]
         else
           pure renderedChildren
-        let props ← js%{
-          "key" := (← JsValue.ofString key),
-          "className" := (← js#"bp_inline_preview_ref"),
-          "data-bp-preview-id" := (← JsValue.ofString label),
-          "data-bp-preview-label" := (← JsValue.ofString label)
-        }
-        return some (← jsx%{<span @props={props}>{Js.Array.ofArray body}</span>})
+        renderReference key { label, href := none, trigger := #[] } body
       else
         base.renderInline? key ext children
   }

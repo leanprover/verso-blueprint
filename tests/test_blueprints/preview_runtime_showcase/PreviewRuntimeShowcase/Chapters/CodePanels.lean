@@ -18,7 +18,10 @@ def additionalCodeOnlyWitness : Nat := 3
 set_option doc.verso true in
 /--
 Docstring reference: {uses "panel_docstring_target"}[a *rendered premise* $`n + 1`].
+See {bpref "panel_proof_default"}[a statement with a proof preview] or {bpref "panel_link_only"}[a link without a preview].
 An automatic title follows: {bpref "panel_docstring_target"}[].
+See {bpref "docstring-neighbor"}[the related definition] and
+{bpref "custom_client_external_markdown"}[the Markdown source].
 -/
 @[blueprint "panel_docstring_source"]
 def docstringReferenceSource : Nat := 2
@@ -138,6 +141,22 @@ open PreviewRuntimeShowcase.CodePanelDecls
 {blueprint_node "panel_docstring_source"}
 
 {blueprint_node "panel_docstring_target"}
+
+:::theorem "panel_proof_default"
+{index}[Only metadata]
+:::
+
+:::proof "panel_proof_default"
+Only the proof has visible content.
+:::
+
+:::theorem "panel_link_only"
+{index}[Also metadata]
+:::
+
+:::definition "docstring-neighbor"
+A related definition with punctuation in its label.
+:::
 
 :::definition "panel_external_definition" (lean := "PreviewRuntimeShowcase.CodePanelDecls.previewExternalDefinition")
 In-module external definition panel sample.
