@@ -46,8 +46,10 @@ private structure RelationRow where
 
 private def createStatusMark (doc : @& Document) (status? : Option Informal.StatusKeyEntry) : DomM Element := do
   let mark ← createEl doc "span" "bp_relation_status"
-  setAttr mark "aria-hidden" "true"
   if let some status := status? then
+    -- Give the symbol one accessible name in the list and the single-row heading.
+    setAttr mark "role" "img"
+    setAttr mark "aria-label" status.meaning
     addClass mark s!"bp_code_link_status_{status.classSuffix}"
     setAttr mark "title" status.meaning
     let _ ← mark.appendChild (← createEl doc "span" "bp_code_status_symbol" (some status.symbol))

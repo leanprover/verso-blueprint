@@ -70,7 +70,10 @@ class TestBlueprintGroupPreview:
         current = panel.locator(".bp_relation_item_current")
         expect(current).to_have_count(1)
         expect(current).to_contain_text("this block")
-        expect(panel.locator(".bp_relation_item.bp_relation_item_active")).to_have_count(1)
+        active = panel.locator(".bp_relation_item.bp_relation_item_active")
+        expect(active).to_have_count(1)
+        expect(active.get_by_role("img", name="no Lean code yet", exact=True)).to_be_visible()
+        expect(active.get_by_role("link")).to_have_accessible_name(re.compile("no Lean code yet"))
         expect(panel.locator(".bp_relation_preview_body")).to_contain_text("First peer in the same group.")
         panel.locator(".bp_relation_item:not(.bp_relation_item_current)").nth(1).hover()
 

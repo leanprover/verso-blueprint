@@ -353,9 +353,25 @@ private def codeSummaryText (label : Data.Label)
         String.intercalate ", " (sorries.toList.map fun item => s!"{item.displayName} [{declSummaryStatusText item}]")
     s!"{label}\nLean declarations: {decls}\nIncomplete source snapshots: {sorriesTxt}"
 
-private def isProvedStatus : Data.ProvedStatus → Bool
-  | .proved => true
-  | _ => false
+private structure StatusCounts where
+  totalDecls : Nat := 0
+  missingDecls : Nat := 0
+  awaitingCapture : Nat := 0
+  incompleteDecls : Nat := 0
+
+private def StatusCounts.presentDecls (counts : StatusCounts) : Nat :=
+  counts.totalDecls - counts.missingDecls
+
+/-- The panel counts displayed rows. The external summary first merges repeated
+references to one declaration. Both classify each observation the same way. -/
+private def StatusCounts.add (counts : StatusCounts) (status : Option Data.ProvedStatus) : StatusCounts :=
+  let counts := { counts with totalDecls := counts.totalDecls + 1 }
+  match status with
+  | none => { counts with awaitingCapture := counts.awaitingCapture + 1 }
+  | some .missing => { counts with missingDecls := counts.missingDecls + 1 }
+  | some status =>
+    if status.isProved then counts
+    else { counts with incompleteDecls := counts.incompleteDecls + 1 }
 
 /--
 A code panel's summary: its declarations' names and one status for all of them.
@@ -368,13 +384,11 @@ private def panelStatusNode (items : Array DeclSummaryItem) : Output.Html :=
       let view := declarationStatusPresentation item.status item.present
       (view.badge.mark, view.summaryText)
     | _ =>
-      let missing := (items.filter fun item => !item.present || item.status.any (·.isMissing)).size
-      let unfinished := (items.filter fun item =>
-        item.present && item.status.any fun status => !status.isMissing && !isProvedStatus status).size
-      let awaiting := (items.filter fun item => item.present && item.status.isNone).size
-      if missing > 0 then (.missing, s!"{missing} of {items.size} missing")
-      else if unfinished > 0 then (.warning, s!"{unfinished} of {items.size} unfinished")
-      else if awaiting > 0 then (.awaiting, s!"{awaiting} of {items.size} awaiting capture")
+      let counts := items.foldl (init := ({} : StatusCounts)) fun counts item =>
+        counts.add (if item.present then item.status else some .missing)
+      if counts.missingDecls > 0 then (.missing, s!"{counts.missingDecls} of {items.size} missing")
+      else if counts.incompleteDecls > 0 then (.warning, s!"{counts.incompleteDecls} of {items.size} unfinished")
+      else if counts.awaitingCapture > 0 then (.awaiting, s!"{counts.awaitingCapture} of {items.size} awaiting capture")
       else (.proved, "complete")
   let shown := items.toList.take 3
   let names : Array Output.Html := (shown.map fun item =>
@@ -428,27 +442,11 @@ private def renderInlinePanelIndicator (label : Data.Label) (cdata : ComputedDat
     indicator
   }
 
-private structure ExternalStatusCounts where
-  totalDecls : Nat := 0
-  missingDecls : Nat := 0
-  awaitingCapture : Nat := 0
-  incompleteDecls : Nat := 0
-
-private def ExternalStatusCounts.presentDecls (counts : ExternalStatusCounts) : Nat :=
-  counts.totalDecls - counts.missingDecls
-
-private def countExternalStatuses (decls : Array Data.ExternalRef) : ExternalStatusCounts :=
+private def countExternalStatuses (decls : Array Data.ExternalRef) : StatusCounts :=
   let statuses := decls.foldl (init := ({} : Lean.NameMap (Option Data.ProvedStatus))) fun statuses decl =>
     let name := decl.canonical.eraseMacroScopes
     statuses.insert name (Data.ExternalRef.mergeStatus (statuses.getD name none) decl.observedStatus)
-  statuses.foldl (init := { totalDecls := statuses.size }) fun counts _ status =>
-    match status with
-    | none => { counts with awaitingCapture := counts.awaitingCapture + 1 }
-    | some status => {
-        counts with
-        missingDecls := counts.missingDecls + if status.isMissing then 1 else 0
-        incompleteDecls := counts.incompleteDecls + if !status.isMissing && status.isIncomplete then 1 else 0
-      }
+  statuses.foldl (init := {}) fun counts _ status => counts.add status
 
 private def renderExternalPanelIndicator (decls : Array Data.ExternalRef)
     (label : Data.Label) (hrefOf : Name → Option String) : PanelIndicatorParts :=

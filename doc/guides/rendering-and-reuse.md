@@ -91,8 +91,9 @@ and declaration rows:
 | … | the declaration awaits capture |
 | ○ | no Lean code yet |
 
-Hovering any mark shows its meaning, and the summary page's overview lists them
-all. `Informal.StatusKeyEntry.meaning` supplies the wording.
+Hovering a mark shows its meaning. Relation popups also expose that meaning
+to screen readers. The summary page’s overview lists all the marks.
+`Informal.StatusKeyEntry.meaning` supplies the wording.
 
 A node can exist in several forms, such as prose, Lean and Rocq, and links relate
 them to each other or to other nodes. The card lists its node's links under the

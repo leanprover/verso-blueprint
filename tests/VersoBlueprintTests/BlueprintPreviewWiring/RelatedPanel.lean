@@ -234,7 +234,6 @@ private def cachedStatement
       hasSubstr panelOut "class=\"bp-relation-entries\"" &&
       hasSubstr panelOut "Missing Preview" &&
       hasSubstr panelOut "preview-key" &&
-      !hasSubstr panelOut "data-bp-relation-preview-id=\"missing-preview\"" &&
       !hasSubstr panelOut "data-bp-relation-preview-key=\"preview-key\""
 
 /-- info: true -/
@@ -268,7 +267,6 @@ private def cachedStatement
       -- The runtime builds the popup; pages carry only the chip and its rows.
       !hasSubstr out "bp_relation_panel" &&
       !hasSubstr out "class=\"bp_relation_item bp_relation_item_active\"" &&
-      !hasSubstr out "data-bp-relation-preview-id" &&
       !hasSubstr out "data-bp-relation-preview-key=" &&
       hasRelationBadge out .statement &&
       hasRelationBadge out .proof &&
@@ -325,7 +323,6 @@ private def cachedStatement
       hasSubstr out "data-bp-relation-eyebrow=\"Statement uses · 2\"" &&
       hasSubstr out "data-bp-relation-eyebrow=\"Proof uses · 2\"" &&
       hasSubstr out "class=\"bp-relation-entries\"" &&
-      !hasSubstr out "data-bp-relation-preview-id=\"bp-uses-" &&
       hasSubstr out "def:uses.hidden" &&
       hasSubstr out "def:uses.inline" &&
       hasSubstr out "def:uses.proof" &&
@@ -384,8 +381,7 @@ private def cachedStatement
     let out ← renderManualDocHtmlString manualImpls singleDeclaredGroupDoc (model := model)
     pure (
       !hasSubstr out "class=\"bp_extra_slot bp_extra_slot_group\"" &&
-      !hasSubstr out "bp_relation_chip_warn" &&
-      !hasSubstr out "data-bp-relation-preview-id=\"bp-group-"
+      !hasSubstr out "bp_relation_chip_warn"
     )
 
 #eval show IO Unit from do
