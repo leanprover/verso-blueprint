@@ -9,7 +9,7 @@ module
 public import Lean
 public import Verso
 public import VersoManual
-public import VersoBlueprint.Commands.Common
+public import VersoBlueprint.Commands.Assets
 public import VersoBlueprint.Commands.Graph.Data
 public import VersoBlueprint.Graph
 public import VersoBlueprint.GraphApi
@@ -17,6 +17,7 @@ public import VersoBlueprint.Lib.ExtensionDecode
 public import VersoBlueprint.Lib.HoverRender
 public import VersoBlueprint.Lib.HtmlId
 public import VersoBlueprint.Lib.PreviewResources
+public import VersoBlueprint.Site.EmbeddedAssets
 public import VersoBlueprint.Stylesheet
 public import VersoBlueprint.TeX
 public import VersoBlueprint.TraversalIndex
@@ -36,7 +37,7 @@ def GraphBlockData.resolveModel (data : GraphBlockData) (state : Verso.Genre.Man
 -- Keep this module rebuilt when the embedded graph assets change.
 -- This module owns the embedded graph CSS boundary, so adjacent edits here
 -- should land whenever graph CSS assets are intentionally refreshed.
-def graphCss : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank (include_str "../graph.css")
+def graphCss : String := Informal.Site.EmbeddedAssets.graphCss
 
 def fallbackGraphControlId (id : Verso.Multi.InternalId) (suffix : String) : String :=
   s!"{Informal.HtmlId.prefixed "bp-graph" (toString id)}{suffix}"

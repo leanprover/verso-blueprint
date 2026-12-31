@@ -9,6 +9,7 @@ module
 public import Lean
 public import Verso
 public import VersoManual
+public import VersoBlueprint.DeclSnippet.Render
 public import VersoBlueprint.Informal.Block.Common
 public import VersoBlueprint.Informal.ExternalCode.Data
 public import VersoBlueprint.Informal.LeanCodeLink

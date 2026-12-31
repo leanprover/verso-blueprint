@@ -9,7 +9,7 @@ module
 public import Lean
 public import VersoManual.Bibliography
 public import VersoBlueprint.Cite.Data
-public import VersoBlueprint.Commands.Common
+public import VersoBlueprint.Commands.Assets
 public import VersoBlueprint.Informal.Block.Store
 public import VersoBlueprint.Lib.ExtensionDecode
 public import VersoBlueprint.Lib.HoverRender

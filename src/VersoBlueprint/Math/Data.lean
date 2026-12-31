@@ -32,6 +32,13 @@ deriving FromJson, ToJson, Quote
 @[expose] def projectPreludeKey : Name := `Informal.Math.projectPrelude
 @[expose] def hasProjectPreludeKey : Name := `Informal.Math.hasProjectPrelude
 
+/-- Record the ordered project TeX prelude chunks and presence flag in traversal state
+without installing page HTML/JS math assets. -/
+def installProjectPreludeData (state : TraverseState) (chunks : Array String) : TraverseState :=
+  let prelude := Macros.joinChunks chunks
+  let state := state.set projectPreludeKey chunks (by unfold projectPreludeKey; grind)
+  state.set hasProjectPreludeKey (!prelude.trimAscii.isEmpty) (by unfold hasProjectPreludeKey; grind)
+
 /-- Record whether the project has a TeX prelude without installing it, for rendering
 math outside the site that owns the prelude. -/
 def withProjectPreludeFlag (state : TraverseState) (hasPrelude : Bool) : TraverseState :=

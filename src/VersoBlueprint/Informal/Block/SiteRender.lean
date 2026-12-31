@@ -7,7 +7,7 @@ Author: Emilio J. Gallego Arias, David Thrane Christiansen
 module
 
 public import VersoManual
-public import VersoBlueprint.Commands.Common
+public import VersoBlueprint.Commands.Assets
 public import VersoBlueprint.Data
 public import VersoBlueprint.Informal.Block
 public import VersoBlueprint.Informal.Block.Assets

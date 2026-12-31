@@ -103,7 +103,10 @@ class TestBlueprintHarnessUtils(unittest.TestCase):
         self.assertNotIn("needs :=", facade_lib)
 
         site_lib = lib_section("VersoBlueprintSite")
-        self.assertIn("needs := #[embeddedBlueprintAssets, blueprintMathJs]", site_lib)
+        self.assertNotIn("needs :=", site_lib)
+
+        site_assets_lib = lib_section("VersoBlueprintSiteAssets")
+        self.assertIn("needs := #[embeddedBlueprintAssets, blueprintMathJs]", site_assets_lib)
 
     def test_preview_showcase_needs_no_fixture_browser_assets(self) -> None:
         root = Path(__file__).resolve().parents[1] / "test_blueprints" / "preview_runtime_showcase"

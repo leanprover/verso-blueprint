@@ -15,8 +15,16 @@ module
 -- descriptors so `extension_impls%` discovers them.
 
 public import VersoManual
+public import VersoBlueprint.Commands.Assets
+public import VersoBlueprint.DeclSnippet.Render
+public import VersoBlueprint.ExternalDeclRender.Render
+public import VersoBlueprint.ForeignCode.Render
+public import VersoBlueprint.Macros.Render
+public import VersoBlueprint.PageBehavior
 public import VersoBlueprint.RenderModel.Data
 public import VersoBlueprint.RenderModel.Install
+public import VersoBlueprint.Rust
+public import VersoBlueprint.Site.Assets
 public import VersoBlueprint.PreviewManifest
 public import VersoBlueprint.TraversalIndex
 public import VersoBlueprint.Resolve

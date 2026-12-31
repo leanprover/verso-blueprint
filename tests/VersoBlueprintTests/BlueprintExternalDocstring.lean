@@ -154,7 +154,7 @@ run_cmd liftTermElabM do
     let observations ← obtain (← Capture.observe plan readFile)
     obtain (Assessment.evaluate plan observations)
   let valid ← obtain (← Assessment.run)
-  let validNodes := TraversalIndex.Nodes.capture state (some valid)
+  let validNodes := Informal.RenderNode.capture state (some valid)
   for (label, marker) in #[(one, markdownMarker), (two, markdownMarker),
       (verso, versoMarker), (versoWithProof, versoMarker)] do
     ensurePreviewSelection label (.ok valid) (some (.statement, marker))
@@ -261,7 +261,7 @@ run_cmd liftTermElabM do
       | _ => source }
     let wrongState := { state with inventory := state.inventory.insert one forged }
     let wrong ← capture (Capture.plan (Capture.Raw.ofState wrongState))
-    let wrongNodes := TraversalIndex.Nodes.capture wrongState (some wrong)
+    let wrongNodes := Informal.RenderNode.capture wrongState (some wrong)
     ensureAdoptedBody wrongState wrong wrongNodes one false
     ensureAdoptedBody wrongState wrong wrongNodes two true
     ensure (hasNoMarkdown wrong one && hasNativeProof wrong one canonical && hasStatement wrong two &&
@@ -685,7 +685,7 @@ run_cmd liftTermElabM do
       let snapshot ← obtain (← Assessment.run)
       let graph := (Graph.buildModel snapshot #[mixed]).finish "mixed-owners" {}
       let state := Environment.informalExt.getState (← getEnv)
-      let some rendered := (TraversalIndex.Nodes.capture state (some snapshot)).find? (·.label == mixed)
+      let some rendered := (Informal.RenderNode.capture state (some snapshot)).find? (·.label == mixed)
         | throwError "Missing mixed-owner panel"
       ensure ((snapshot.nativeRealizationsFor mixed).any (·.key.role == `implementation) &&
         snapshot.uses.any (fun edge => edge.source == mixed && edge.reference.label == target && edge.use.source == use.source) &&
@@ -727,7 +727,7 @@ run_cmd liftTermElabM do
   let some adoption := (sources.inventory.get? label).bind (·.defaultAdoptedStatement?)
     | throwError "Missing the adopted source selection for the re-traversal fixture"
   let forSnapshot (snapshot : Assessment.Snapshot) : RenderModel :=
-    { nodes := TraversalIndex.Nodes.capture sources (some snapshot)
+    { nodes := Informal.RenderNode.capture sources (some snapshot)
       docstringBlocks := snapshot.renderDocstringBlocks }
   let verifiedModel := forSnapshot captured
   ensure ((verifiedModel.nodes.find? (·.label == label)).any (·.adoptedStatement.isSome))

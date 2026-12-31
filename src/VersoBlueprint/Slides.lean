@@ -9,6 +9,7 @@ module
 public import VersoSlides
 public import Verso.Doc.Elab
 public import VersoBlueprint.Macros
+public import VersoBlueprint.Macros.Render
 public import VersoBlueprint.PreviewManifest
 import VersoBlueprint.Site.BrowserAssets
 public import VersoBlueprint.Slides.Assets

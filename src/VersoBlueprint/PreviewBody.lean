@@ -13,6 +13,7 @@ public import VersoBlueprint.Informal.Reference
 public import VersoBlueprint.Informal.Uses.Render
 public import VersoBlueprint.Lib.BrowserString
 public import VersoBlueprint.Math.Data
+public import VersoBlueprint.Math.Render
 public import VersoBlueprint.PreviewRender
 public import VersoBlueprint.RenderingResolution
 public import VersoBlueprintRuntime.PreviewBody

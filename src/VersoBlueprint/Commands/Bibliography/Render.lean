@@ -10,11 +10,12 @@ public import Lean
 public import Verso
 public import VersoManual
 public import VersoBlueprint.Cite.Render
+public import VersoBlueprint.Commands.Assets
 public import VersoBlueprint.Commands.Bibliography
-public import VersoBlueprint.Commands.Common
 public import VersoBlueprint.Lib.ExtensionDecode
 public import VersoBlueprint.PreviewCache
 public import VersoBlueprint.Resolve
+public import VersoBlueprint.Site.EmbeddedAssets
 public import VersoBlueprint.Stylesheet
 public import VersoBlueprint.TeX
 public import VersoBlueprint.TraversalIndex
@@ -26,7 +27,7 @@ namespace Informal.Commands
 open Lean
 open Verso.Genre.Manual.Bibliography
 
-def bibliographyCss : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank (include_str "../bibliography.css")
+def bibliographyCss : String := Informal.Site.EmbeddedAssets.bibliographyCss
 
 def bibliographyAssetBundle : BlueprintAssetBundle :=
   previewPanelAssetBundle (cssExtras := [bibliographyCss])

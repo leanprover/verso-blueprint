@@ -7,7 +7,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoManual
-public import VersoBlueprint.Commands.Common
+public import VersoBlueprint.Commands.Assets
 public import VersoBlueprint.Data
 public import VersoBlueprint.Informal.CodeSummary
 public import VersoBlueprint.Informal.Reference

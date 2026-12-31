@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoManual
+public import VersoBlueprint.ExternalDeclRender.Render
 public import VersoBlueprint.Informal.Block.Assets
 public import VersoBlueprint.Informal.Block.Common
 public import VersoBlueprint.Informal.Block.Store

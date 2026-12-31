@@ -8,6 +8,7 @@ module
 
 public import VersoBlueprint.Informal.CardLinks
 public import VersoBlueprint.Informal.OpenWork
+public import VersoBlueprint.Math.Render
 public import VersoBlueprint.RenderModel.Data
 public import VersoBlueprint.TraversalIndex
 
@@ -21,6 +22,7 @@ namespace Informal
 def RenderModel.install (model : RenderModel) (state : TraverseState) : TraverseState :=
   let state := TraversalIndex.installRenderSources state model.nodes model.docstringBlocks
     model.projectTexPreludeChunks model.externalDeclSnippets
+  let state := Informal.Math.installProjectPreludeAssets state model.projectTexPreludeChunks
   let state := TraversalIndex.RenderOverviews.saveData state `graph model.graph
   let state := TraversalIndex.RenderOverviews.saveData state `summary model.summary
   let state := TraversalIndex.RenderOverviews.saveData state `completion model.summary.completion

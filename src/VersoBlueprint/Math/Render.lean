@@ -10,14 +10,16 @@ public import Lean
 public import VersoManual
 public import VersoBlueprint.Lib.ExtensionDecode
 public import VersoBlueprint.Macros.Data
+public import VersoBlueprint.Macros.Render
 public import VersoBlueprint.Math.Data
+public import VersoBlueprint.Site.EmbeddedAssets
 public import VersoBlueprint.TeX
 
 public section
 
 namespace Informal.Macros
 
-def blueprintMathJs : String := include_str "../../../static-web/math.js"
+def blueprintMathJs : String := Informal.Site.EmbeddedAssets.blueprintMathJs
 
 end Informal.Macros
 
@@ -57,12 +59,13 @@ private def mathHtmlAssets (prelude : String) : HtmlAssets :=
       (if prelude.trimAscii.isEmpty then [] else [Macros.texPreludeTableJs prelude]) ++
         [Macros.blueprintMathJs] }
 
+/-- Install the project's math HTML/JS assets in the traversal state. -/
+def installProjectPreludeAssets (state : TraverseState) (chunks : Array String) : TraverseState :=
+  state.modifyHtmlAssets (·.combine (mathHtmlAssets (Macros.joinChunks chunks)))
+
 /-- Install the project's math assets and ordered prelude in the traversal state. -/
 def installProjectPrelude (state : TraverseState) (chunks : Array String) : TraverseState :=
-  let prelude := Macros.joinChunks chunks
-  let state := state.set projectPreludeKey chunks (by unfold projectPreludeKey; grind)
-  let state := state.set hasProjectPreludeKey (!prelude.trimAscii.isEmpty) (by unfold hasProjectPreludeKey; grind)
-  state.modifyHtmlAssets (·.combine (mathHtmlAssets prelude))
+  installProjectPreludeAssets (installProjectPreludeData state chunks) chunks
 
 private def mathToTeX (mode : MathMode) (source : String) : Verso.Output.TeX :=
   match mode with

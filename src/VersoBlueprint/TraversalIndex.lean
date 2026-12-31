@@ -10,7 +10,7 @@ public import Lean
 public import VersoManual
 public import VersoBlueprint.Informal.Block.Model
 public import VersoBlueprint.RenderModel.Data
-public import VersoBlueprint.Math.Render
+public import VersoBlueprint.Math.Data
 public import VersoBlueprint.Realizations.Snapshot
 public import VersoBlueprint.Informal.GroupData
 public import VersoBlueprint.Informal.RealizationDisplay
@@ -340,10 +340,6 @@ def saveOccurrence (state : TraverseState) (occurrence : Informal.BlockOccurrenc
     saveObjectData state domainName occurrence.label.toString
       (object.data.setObjVal! "occurrence" (toJson (some occurrence)))
 
-/-- Project an optional completed capture into the node records used by rendering.
-Without a capture, checks are absent and adopted statement bodies stay hidden. -/
-abbrev capture := @Informal.RenderNode.capture
-
 def install (state : TraverseState) (nodes : Array Informal.RenderNode) : TraverseState :=
   nodes.foldl saveNode state
 
@@ -456,7 +452,7 @@ def installRenderSources (state : TraverseState) (nodes : Array Informal.RenderN
     (docstringBlocks : Informal.Realizations.Capture.RenderDocstrings)
     (projectPreludeChunks : Array String)
     (externalDeclSnippets : Informal.DeclSnippet.RenderExternalDeclSnippets := {}) : TraverseState :=
-  let state := Informal.Math.installProjectPrelude state projectPreludeChunks
+  let state := Informal.Math.installProjectPreludeData state projectPreludeChunks
   let state := Nodes.install state nodes
   let state := DocstringBlocks.install state docstringBlocks
   ExternalDeclSnippets.install state externalDeclSnippets

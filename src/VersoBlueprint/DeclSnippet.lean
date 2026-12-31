@@ -267,27 +267,3 @@ def captureDeclPayload (decl : Name) (cinfo : ConstantInfo) :
     return .error (.exception decl (← ex.toMessageData.toString))
 
 end Informal.DeclSnippet
-
-namespace Informal
-
-open Lean Meta
-
-/-- Render one declaration directly from the in-memory `Environment` via the canonical
-`DeclSnippet` capture and static HTML renderer (no database, no source parsing). -/
-def renderDeclHtmlNodeDirect? (decl : Name) : MetaM (Option ExternalDeclHtml) := do
-  let decl := decl.eraseMacroScopes
-  try
-    let env ← getEnv
-    let some cinfo := env.find? decl
-      | return none
-    match ← Informal.DeclSnippet.captureDeclPayload decl cinfo with
-    | .ok payload =>
-      return some (Informal.DeclSnippet.renderDeclSnippetSelfContained payload.exports payload.snippet)
-    | .error err =>
-      logError m!"External declaration rendering failed for {decl}: {err.message}"
-      return none
-  catch ex =>
-    logError m!"External declaration rendering failed for {decl}: {← ex.toMessageData.toString}"
-    return none
-
-end Informal

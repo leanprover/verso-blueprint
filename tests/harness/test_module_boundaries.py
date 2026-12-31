@@ -213,8 +213,17 @@ class ModuleBoundaryTests(unittest.TestCase):
         forbidden = {
             "VersoBlueprint.PreviewManifest",
             "VersoBlueprint.Site",
+            "VersoBlueprint.Site.Assets",
             "VersoBlueprint.Site.BrowserAssets",
+            "VersoBlueprint.Site.EmbeddedAssets",
             "VersoBlueprint.SiteBuild",
+            "VersoBlueprint.PageBehavior",
+            "VersoBlueprint.Commands.Assets",
+            "VersoBlueprint.Rust",
+            "VersoBlueprint.ForeignCode.Render",
+            "VersoBlueprint.Macros.Render",
+            "VersoBlueprint.ExternalDeclRender.Render",
+            "VersoBlueprint.DeclSnippet.Render",
             "VersoBlueprintVir.Resources",
         }
         for root in (
@@ -279,6 +288,7 @@ class ModuleBoundaryTests(unittest.TestCase):
             "VersoBlueprint",
             "VersoBlueprint.CliSupport",
             "VersoBlueprint.Site",
+            "VersoBlueprint.Site.Assets",
         ):
             lake_imports = sorted(
                 mod for mod in transitive_imports(root)
@@ -288,6 +298,15 @@ class ModuleBoundaryTests(unittest.TestCase):
                 lake_imports,
                 [],
                 f"{root} must not transitively import Lake.* (links libLake_shared): {lake_imports}",
+            )
+            law_imports = sorted(
+                mod for mod in transitive_imports(root)
+                if mod.endswith("Laws")
+            )
+            self.assertEqual(
+                law_imports,
+                [],
+                f"{root} must not transitively import proof-only *Laws modules: {law_imports}",
             )
 
         declaration_roles_forbidden = {
@@ -365,6 +384,7 @@ class ModuleBoundaryTests(unittest.TestCase):
             "VersoBlueprintWidget",
             "VersoBlueprintCliSupport",
             "VersoBlueprintSite",
+            "VersoBlueprintSiteAssets",
         ):
             self.assertIn(plugin_lib, libs)
             self.assertEqual(
@@ -385,9 +405,11 @@ class ModuleBoundaryTests(unittest.TestCase):
         checked_libs = (
             "VersoBlueprint",
             "VersoBlueprintAuthoring",
+            "VersoBlueprintLaws",
             "VersoBlueprintWidget",
             "VersoBlueprintCliSupport",
             "VersoBlueprintSite",
+            "VersoBlueprintSiteAssets",
             "VersoBlueprintHtmlId",
             "VersoBlueprintRuntime",
             "VersoBlueprintLakeWorkspace",

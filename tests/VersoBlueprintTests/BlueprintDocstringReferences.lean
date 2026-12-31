@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoBlueprint.DeclSnippet
+import VersoBlueprint.DeclSnippet.Render
 import VersoBlueprint.Lib.PreviewSource
 import VersoBlueprintTests.BlueprintAttribute.DocstringProvider
 import VersoBlueprintTests.Blueprint.Support

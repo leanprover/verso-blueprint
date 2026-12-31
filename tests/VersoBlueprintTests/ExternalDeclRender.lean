@@ -4,6 +4,8 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+import VersoBlueprint.DeclSnippet
+import VersoBlueprint.DeclSnippet.Render
 import VersoBlueprint.ExternalRefSnapshot
 import VersoBlueprint.Docstring.Compiled
 import VersoBlueprint.Informal.ExternalCode.Render
@@ -13,6 +15,22 @@ import VersoBlueprintTests.SorryImport.Provider
 namespace Verso.VersoBlueprintTests.ExternalDeclRender
 
 open Lean
+
+private def renderDeclHtmlNodeDirect? (decl : Name) : MetaM (Option Informal.ExternalDeclHtml) := do
+  let decl := decl.eraseMacroScopes
+  try
+    let env ← getEnv
+    let some cinfo := env.find? decl
+      | return none
+    match ← Informal.DeclSnippet.captureDeclPayload decl cinfo with
+    | .ok payload =>
+      return some (Informal.DeclSnippet.renderDeclSnippetSelfContained payload.exports payload.snippet)
+    | .error err =>
+      logError m!"External declaration rendering failed for {decl}: {err.message}"
+      return none
+  catch ex =>
+    logError m!"External declaration rendering failed for {decl}: {← ex.toMessageData.toString}"
+    return none
 
 def sameModuleRenderDef : Nat := 0
 
@@ -56,16 +74,16 @@ theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
 #guard_msgs in
 #eval
   show Lean.CoreM Bool from do
-    let natAdd? ← (Informal.renderDeclHtmlNodeDirect? `Nat.add).run'
-    let prod? ← (Informal.renderDeclHtmlNodeDirect? `Prod).run'
-    let sameDef? ← (Informal.renderDeclHtmlNodeDirect? `Verso.VersoBlueprintTests.ExternalDeclRender.sameModuleRenderDef).run'
-    let sameAbbrev? ← (Informal.renderDeclHtmlNodeDirect? `Verso.VersoBlueprintTests.ExternalDeclRender.sameModuleRenderAbbrev).run'
-    let sameUnsafeDef? ← (Informal.renderDeclHtmlNodeDirect? `Verso.VersoBlueprintTests.ExternalDeclRender.sameModuleRenderUnsafeDef).run'
-    let sameUnsafeAbbrev? ← (Informal.renderDeclHtmlNodeDirect? `Verso.VersoBlueprintTests.ExternalDeclRender.sameModuleRenderUnsafeAbbrev).run'
-    let sameThm? ← (Informal.renderDeclHtmlNodeDirect? `Verso.VersoBlueprintTests.ExternalDeclRender.sameModuleRenderThm).run'
-    let samePackage? ← (Informal.renderDeclHtmlNodeDirect? `Verso.VersoBlueprintTests.ExternalDeclRender.sameModuleRenderPackage).run'
-    let samePackageExists? ← (Informal.renderDeclHtmlNodeDirect? `Verso.VersoBlueprintTests.ExternalDeclRender.sameModuleRenderPackageExists).run'
-    let missing? ← (Informal.renderDeclHtmlNodeDirect? `No.Such.Declaration).run'
+    let natAdd? ← (renderDeclHtmlNodeDirect? `Nat.add).run'
+    let prod? ← (renderDeclHtmlNodeDirect? `Prod).run'
+    let sameDef? ← (renderDeclHtmlNodeDirect? `Verso.VersoBlueprintTests.ExternalDeclRender.sameModuleRenderDef).run'
+    let sameAbbrev? ← (renderDeclHtmlNodeDirect? `Verso.VersoBlueprintTests.ExternalDeclRender.sameModuleRenderAbbrev).run'
+    let sameUnsafeDef? ← (renderDeclHtmlNodeDirect? `Verso.VersoBlueprintTests.ExternalDeclRender.sameModuleRenderUnsafeDef).run'
+    let sameUnsafeAbbrev? ← (renderDeclHtmlNodeDirect? `Verso.VersoBlueprintTests.ExternalDeclRender.sameModuleRenderUnsafeAbbrev).run'
+    let sameThm? ← (renderDeclHtmlNodeDirect? `Verso.VersoBlueprintTests.ExternalDeclRender.sameModuleRenderThm).run'
+    let samePackage? ← (renderDeclHtmlNodeDirect? `Verso.VersoBlueprintTests.ExternalDeclRender.sameModuleRenderPackage).run'
+    let samePackageExists? ← (renderDeclHtmlNodeDirect? `Verso.VersoBlueprintTests.ExternalDeclRender.sameModuleRenderPackageExists).run'
+    let missing? ← (renderDeclHtmlNodeDirect? `No.Such.Declaration).run'
     let natAddHasPayload :=
       match natAdd? with
       | some html => html.render.length > 0

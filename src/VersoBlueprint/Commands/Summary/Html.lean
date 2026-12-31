@@ -9,7 +9,7 @@ module
 public import Lean
 public import Verso
 public import VersoManual
-public import VersoBlueprint.Commands.Common
+public import VersoBlueprint.Commands.Assets
 public import VersoBlueprint.Commands.Summary.Collect
 public import VersoBlueprint.Commands.Summary.Order
 public import VersoBlueprint.Informal.LeanCodeLink
@@ -17,6 +17,7 @@ public import VersoBlueprint.Informal.LeanCodePreview
 public import VersoBlueprint.Informal.MetadataView
 public import VersoBlueprint.Lib.HoverRender
 public import VersoBlueprint.Lib.PreviewResources
+public import VersoBlueprint.Site.EmbeddedAssets
 public import VersoBlueprint.Stylesheet
 public import VersoBlueprint.TraversalIndex
 
@@ -51,7 +52,7 @@ private def metadataPresentationOfPriorityItem (item : PriorityItem) : MetadataP
 }
 
 -- Keep this binding in Lean so summary CSS edits ride along with command module rebuilds.
-def summaryCss : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank (include_str "../summary.css")
+def summaryCss : String := Informal.Site.EmbeddedAssets.summaryCss
 
 def summaryAssetBundle : BlueprintAssetBundle :=
   previewPanelAssetBundle (cssExtras := [summaryCss])

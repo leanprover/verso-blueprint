@@ -27,7 +27,6 @@ public import VersoBlueprint.RuntimeCache
 public import VersoBlueprint.ExternalRefSnapshot
 public import VersoBlueprint.Macros
 public import VersoBlueprint.Math
-public import VersoBlueprint.Rust
 public import VersoBlueprint.ForeignCode
 public import VersoBlueprint.Source
 public import VersoBlueprint.Environment
@@ -55,7 +54,6 @@ public import VersoBlueprint.LeanNameParsing
 public import VersoBlueprint.PreviewCache
 public import VersoBlueprint.Graft
 public import VersoBlueprint.ModuleInclude
-public import VersoBlueprint.PageBehavior
 public import VersoBlueprint.Profiling
 
 set_option doc.verso true

@@ -200,9 +200,10 @@ lean_lib VersoBlueprintAuthoring where
     .one `VersoBlueprint.Commands.Summary,
     .one `VersoBlueprint.Commands.Summary.Data,
     .one `VersoBlueprint.ConceptMetadata,
-    .andSubmodules `VersoBlueprint.Contributions,
+    .one `VersoBlueprint.Contributions,
     .one `VersoBlueprint.Data,
-    .andSubmodules `VersoBlueprint.DeclSnippet,
+    .one `VersoBlueprint.DeclSnippet,
+    .one `VersoBlueprint.DeclSnippet.Data,
     .one `VersoBlueprint.DeclarationRoles,
     .andSubmodules `VersoBlueprint.DependencyAnalysis,
     .one `VersoBlueprint.DirectiveArgParsing,
@@ -213,8 +214,6 @@ lean_lib VersoBlueprintAuthoring where
     .one `VersoBlueprint.Environment,
     .one `VersoBlueprint.ExternalDeclRender,
     .one `VersoBlueprint.ExternalModuleSource,
-    .one `VersoBlueprint.ExternalRef.FoldLaws,
-    .one `VersoBlueprint.ExternalRef.Laws,
     .andSubmodules `VersoBlueprint.ExternalRefSnapshot,
     .one `VersoBlueprint.ForeignCode,
     .one `VersoBlueprint.Git,
@@ -253,25 +252,35 @@ lean_lib VersoBlueprintAuthoring where
     .one `VersoBlueprint.Lib.PreviewMode,
     .one `VersoBlueprint.Lib.PreviewSource.Env,
     .one `VersoBlueprint.Lib.VersoCast,
-    .andSubmodules `VersoBlueprint.Macros,
+    .one `VersoBlueprint.Macros,
+    .one `VersoBlueprint.Macros.Data,
     .one `VersoBlueprint.Math,
     .one `VersoBlueprint.Math.Data,
     .one `VersoBlueprint.MathLint,
     .one `VersoBlueprint.ModuleInclude,
-    .one `VersoBlueprint.Node.MembershipLaws,
-    .andSubmodules `VersoBlueprint.NodeAssembly,
-    .one `VersoBlueprint.PageBehavior,
+    .one `VersoBlueprint.NodeAssembly,
     .one `VersoBlueprint.PreviewCache,
     .one `VersoBlueprint.PreviewManifest.Data,
     .one `VersoBlueprint.PreviewManifest.Index,
     .one `VersoBlueprint.Process,
     .one `VersoBlueprint.Profiling,
     .one `VersoBlueprint.ProvedStatus,
-    .andSubmodules `VersoBlueprint.Realizations,
+    .one `VersoBlueprint.Realizations,
+    .one `VersoBlueprint.Realizations.Assessment,
+    .one `VersoBlueprint.Realizations.Authoring,
+    .one `VersoBlueprint.Realizations.Capture,
+    .one `VersoBlueprint.Realizations.Completion,
+    .one `VersoBlueprint.Realizations.Elaboration,
+    .one `VersoBlueprint.Realizations.Frontier,
+    .one `VersoBlueprint.Realizations.NativeSource,
+    .one `VersoBlueprint.Realizations.Policy,
+    .one `VersoBlueprint.Realizations.PreparedBlocks,
+    .one `VersoBlueprint.Realizations.Progress,
+    .one `VersoBlueprint.Realizations.Records,
+    .one `VersoBlueprint.Realizations.Snapshot,
     .one `VersoBlueprint.Relation,
     .one `VersoBlueprint.RenderModel.Data,
     .one `VersoBlueprint.RuntimeCache,
-    .one `VersoBlueprint.Rust,
     .andSubmodules `VersoBlueprint.Slides.Node,
     .one `VersoBlueprint.Slides.VersoBridge,
     .one `VersoBlueprint.SorryAnalysis,
@@ -285,13 +294,36 @@ lean_lib VersoBlueprintAuthoring where
     .one `VersoBlueprint.Stylesheet,
     .one `VersoBlueprint.Translations,
     .one `VersoBlueprint.Util.Merkle,
-    .one `VersoBlueprint.Util.NameMapLaws,
-    .one `VersoBlueprint.Util.QSortLaws,
     .one `VersoBlueprint.Util.SHA256,
-    .andSubmodules `VersoBlueprint.Validation
+    .one `VersoBlueprint.Validation,
+    .one `VersoBlueprint.Validation.BindingEncoding,
+    .one `VersoBlueprint.Validation.Lean,
+    .one `VersoBlueprint.Validation.Semantic
   ]
   precompileModules := true
   needs := #[mathLintWorkerJs, lakeConfigReader]
+
+-- Proof-only law modules: kept outside all `@[default_target]` production
+-- plugins so production builds (`lake build VersoBlueprint VersoBlueprintSite vbp`)
+-- compile and link zero law modules while law verification targets and
+-- `VersoBlueprintTests` can still import them directly.
+lean_lib VersoBlueprintLaws where
+  srcDir := "src"
+  roots := #[]
+  globs := #[
+    .one `VersoBlueprint.Contributions.Laws,
+    .one `VersoBlueprint.ExternalRef.FoldLaws,
+    .one `VersoBlueprint.ExternalRef.Laws,
+    .one `VersoBlueprint.Node.MembershipLaws,
+    .one `VersoBlueprint.NodeAssembly.Laws,
+    .one `VersoBlueprint.NodeAssembly.MembershipLaws,
+    .one `VersoBlueprint.Realizations.DeclarationSelectionLaws,
+    .one `VersoBlueprint.Realizations.Laws,
+    .one `VersoBlueprint.Util.NameMapLaws,
+    .one `VersoBlueprint.Util.QSortLaws,
+    .one `VersoBlueprint.Validation.Laws,
+    .one `VersoBlueprint.Validation.NativeLaws
+  ]
 
 -- Infoview widget library: depends only on `widgetHostJs`, not page assets.
 @[default_target]
@@ -321,15 +353,18 @@ lean_lib VersoBlueprintCliSupport where
   precompileModules := true
 
 -- Site generation library: HTML/TeX extension descriptors, manifest/cache
--- emission, browser runtime assets, and `#blueprint_build`. Imported only by
--- custom `<Lib>/Site.lean` and the `#blueprint_build default` wrapper.
+-- emission, inline site JS/CSS renderers, and `#blueprint_build`. Imported only
+-- by custom `<Lib>/Site.lean` and the `#blueprint_build default` wrapper.
+-- Embedded page/slide `.mjs`/`.css`/`.txt` assets live in the narrower
+-- `VersoBlueprintSiteAssets` carrier declared below so asset edits do not
+-- invalidate unrelated site modules.
 @[default_target]
 lean_lib VersoBlueprintSite where
   srcDir := "src"
   libName := "VersoBlueprint_VersoBlueprint_Site"
   roots := #[`VersoBlueprint.Site]
   globs := #[
-    .andSubmodules `VersoBlueprint.Site,
+    .one `VersoBlueprint.Site,
     .one `VersoBlueprint.SiteBuild,
     .one `VersoBlueprint.PreviewManifest,
     .one `VersoBlueprint.PreviewManifest.BlockRender,
@@ -338,11 +373,14 @@ lean_lib VersoBlueprintSite where
     .one `VersoBlueprint.PreviewBody,
     .one `VersoBlueprint.PreviewRender,
     .one `VersoBlueprint.HtmlDocument,
+    .one `VersoBlueprint.PageBehavior,
     .one `VersoBlueprint.RenderModel,
     .one `VersoBlueprint.RenderModel.Install,
     .one `VersoBlueprint.RenderingResolution,
     .one `VersoBlueprint.TraversalIndex,
     .one `VersoBlueprint.Resolve,
+    .one `VersoBlueprint.Rust,
+    .one `VersoBlueprint.ForeignCode.Render,
     .one `VersoBlueprint.GraphApi,
     .andSubmodules `VersoBlueprint.TeX,
     .one `VersoBlueprint.Graft.Assets,
@@ -353,11 +391,14 @@ lean_lib VersoBlueprintSite where
     .one `VersoBlueprint.Slides.Render,
     .one `VersoBlueprint.Cite.Render,
     .one `VersoBlueprint.Source.Render,
+    .one `VersoBlueprint.Macros.Render,
     .one `VersoBlueprint.Math.Render,
     .one `VersoBlueprint.Docstring.Render,
+    .one `VersoBlueprint.ExternalDeclRender.Render,
+    .one `VersoBlueprint.DeclSnippet.Render,
+    .one `VersoBlueprint.Commands.Assets,
     .one `VersoBlueprint.Commands.Bibliography.Render,
     .one `VersoBlueprint.Commands.Graph.Render,
-    .one `VersoBlueprint.Commands.GraphvizBundle,
     .one `VersoBlueprint.Commands.Summary.Collect,
     .one `VersoBlueprint.Commands.Summary.Html,
     .one `VersoBlueprint.Commands.Summary.Order,
@@ -384,6 +425,23 @@ lean_lib VersoBlueprintSite where
     .one `VersoBlueprint.Lib.PreviewResources,
     .one `VersoBlueprint.Lib.PreviewSource,
     .one `VersoBlueprint.Rosetta
+  ]
+  precompileModules := true
+
+-- Narrow embedded-asset carrier for page/slide `.mjs`/`.css`/`.txt` files and
+-- `static-web/math.js`. Declared after `VersoBlueprintSite` so Lake's
+-- reverse-order lookup assigns `VersoBlueprint.Site.{Assets,BrowserAssets,
+-- EmbeddedAssets}` here rather than to `VersoBlueprintSite`.
+@[default_target]
+lean_lib VersoBlueprintSiteAssets where
+  srcDir := "src"
+  libName := "VersoBlueprint_VersoBlueprint_Site_Assets"
+  roots := #[`VersoBlueprint.Site.Assets]
+  globs := #[
+    .one `VersoBlueprint.Site.Assets,
+    .one `VersoBlueprint.Site.BrowserAssets,
+    .one `VersoBlueprint.Site.EmbeddedAssets,
+    .one `VersoBlueprint.Commands.GraphvizBundle
   ]
   precompileModules := true
   needs := #[embeddedBlueprintAssets, blueprintMathJs]

@@ -200,7 +200,7 @@ def unassessedRenderModel : Lean.Elab.Term.TermElabM Informal.RenderModel := do
   let env ← Lean.getEnv
   let state ← liftM Informal.Environment.resolvedState
   return {
-    nodes := Informal.TraversalIndex.Nodes.capture state none
+    nodes := Informal.RenderNode.capture state none
     projectTexPreludeChunks := Informal.Macros.texPreludeChunksOfEnv env
   }
 

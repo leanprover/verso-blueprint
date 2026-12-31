@@ -1646,7 +1646,7 @@ run_cmd liftTermElabM do
     forwardResult.status == .blocked && forwardResult.diagnostics.any (·.code == "missing-declaration") &&
     forwardView.statement == some .missing && !forwardView.isComplete)
     "A forward-only registration cannot acquire fresh native evidence from its parsed name"
-  let some rendered := (TraversalIndex.Nodes.capture state (some snapshot)).find? (·.label == forwardLabel)
+  let some rendered := (Informal.RenderNode.capture state (some snapshot)).find? (·.label == forwardLabel)
     | throwError "Missing captured forward-reference panel"
   let some code := rendered.toBlockData.codeData | throwError "Missing forward-reference code panel"
   let #[reference] := code.displayExternalDecls | throwError "Expected one forward-reference panel entry"
@@ -1667,7 +1667,7 @@ run_cmd liftTermElabM do
   let missing := Name.mkSimple "capture.forwardNative"
   let resolved := Name.mkSimple "capture.resolvedLater"
   let state ← Environment.resolvedState
-  let panels := TraversalIndex.Nodes.capture state (some snapshot)
+  let panels := Informal.RenderNode.capture state (some snapshot)
   let checks (label : Name) := (panels.find? (·.label == label)).map (·.statementExternalChecks)
   let summary ← Commands.buildSummary snapshot
   ensure ((← Environment.attachmentsForLeanDecl ``declaredLater).map (·.node) == #[resolved] &&
@@ -1708,7 +1708,7 @@ run_cmd liftTermElabM do
     !(snapshot.assessmentFor disagreed).statementLocallyComplete &&
     (snapshot.assessmentFor passed).isComplete)
     "The disagreement must reject only the sibling label's native observations"
-  let panels := TraversalIndex.Nodes.capture { state with inventory := state.inventory.insert disagreed disagreedNode }
+  let panels := Informal.RenderNode.capture { state with inventory := state.inventory.insert disagreed disagreedNode }
     (some snapshot)
   let checks (label : Name) := (panels.find? (·.label == label)).map (·.statementExternalChecks)
   let some checked := snapshot.nativeChecks.find? (·.declaration.native == toString ``admitted)
@@ -1754,7 +1754,7 @@ run_cmd liftTermElabM do
     snapshot.sourceDiagnostics.nodes.any (fun (owner, issue) =>
       owner == label && issue.code == "native-role-disagreement" && issue.subject == name.toString))
     "The replay must reject the alternate realization while keeping the original check"
-  let panels := TraversalIndex.Nodes.capture { state with inventory := state.inventory.insert label node } (some snapshot)
+  let panels := Informal.RenderNode.capture { state with inventory := state.inventory.insert label node } (some snapshot)
   let some panel := panels.find? (·.label == label) | throwError "Missing captured panels"
   ensure (panel.statementExternalChecks == #[(name, some .proved)] &&
     panel.proofExternalChecks == #[(name, none)])
