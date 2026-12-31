@@ -103,33 +103,25 @@ private def nodeStatusJson (manifest : ManifestFile) (row : NodeRow)
 
 private def statsJson (index : ManifestIndex) : Json :=
   let manifest := index.file
-  let entries := index.nodeMetadata
   let census := siteCensus index
-  let byKind := entries.foldl (fun counts entry => incrementCount counts (kindString entry.kind)) {}
-  let byOwner := entries.foldl
-    (fun counts entry => entry.ownerDisplayName.map (incrementCount counts ·) |>.getD counts)
-    {}
-  let byTag := entries.foldl
-    (fun counts entry => entry.tags.foldl incrementCount counts)
-    {}
+  let rollup := census.rollup
   responseJson [
-    ("statements", Json.num entries.size),
+    ("statements", Json.num rollup.total.total),
     ("capturedNodeCount", Json.num census.capturedNodeCount),
     ("uncapturedNodeCount", Json.num census.uncapturedNodeCount),
-    ("actionableCount", Json.num census.actionableCount),
+    ("ready", toJson rollup.ready),
     ("proseOnlyCount", Json.num census.proseOnlyCount),
-    ("readyProseCount", Json.num census.readyProseCount),
     ("unresolvedReferenceCount", Json.num census.unresolvedReferenceCount),
     ("failedSelectionCount", Json.num census.failedSelectionCount),
     ("failedNativeSelectionCount", Json.num census.failedNativeSelectionCount),
     ("failedSelectionsByCode", countsJson census.failedSelectionsByCode),
     ("sourceDiagnosticCount", Json.num census.sourceDiagnosticCount),
-    ("byCompletionState", countsJson census.byCompletionState),
-    ("byNativeState", countsJson census.byNativeState),
+    ("byCompletionState", countsJson rollup.byCompletionState),
+    ("byNativeState", countsJson rollup.byNativeState),
     ("completion", toJson manifest.completion),
-    ("byKind", countsJson byKind),
-    ("byOwner", countsJson byOwner),
-    ("byTag", countsJson byTag)
+    ("byKind", progressCountsMapJson rollup.byKind),
+    ("byOwner", nameProgressCountsMapJson rollup.byOwner),
+    ("byTag", progressCountsMapJson rollup.byTag)
   ]
 
 /-- Typed failure when a node-scoped query addresses a label absent from the manifest. -/
@@ -154,12 +146,9 @@ private def withNode (index : ManifestIndex) (label : String)
   | some answer => .ok answer
   | none => .error { label }
 
-private structure LabelFilter where
-  completionState? : Option String := none
-  nativeState? : Option String := none
-  owner? : Option String := none
-  tags : Array String := #[]
-  kind? : Option String := none
+private def nodeFilterValueOptions : List String := [
+  "--completion", "--native-state", "--owner", "--group", "--tag", "--exclude-tag", "--kind"
+]
 
 private def parseFilterValue (option raw : String) : Except String String :=
   let value := raw.trimAscii.toString
@@ -170,53 +159,69 @@ private def parseFilterValue (option raw : String) : Except String String :=
   else
     .ok value
 
-private partial def parseLabelFilter : List String → LabelFilter → Except String LabelFilter
+private partial def parseNodeFilter (selectorName : String) (allowAction : Bool := false) :
+    List String → Informal.Progress.NodeFilter → Except String Informal.Progress.NodeFilter
   | [], filter => .ok filter
   | "--state" :: _, _ =>
-      .error "labels --state is ambiguous. Use --completion for requested work or --native-state for Lean checks."
+      .error s!"{selectorName} --state is ambiguous. Use --completion for requested work or --native-state for Lean checks."
   | option@"--completion" :: args, filter | option@"--native-state" :: args, filter => do
       let native := option == "--native-state"
       let selected := if native then filter.nativeState? else filter.completionState?
       if selected.isSome then throw s!"duplicate {option} option"
       let raw :: rest := args | throw s!"missing value after {option}"
-      let state ← parseFilterValue option raw
+      let state := (← parseFilterValue option raw).toLower
       let states := if native then validNativeStates else validCompletionStates
       unless states.contains state do
-        throw s!"unknown {option} value '{state}', expected one of {String.intercalate ", " states}"
+        throw s!"unknown {option} value '{raw}', expected one of {String.intercalate ", " states}"
       let next := if native then { filter with nativeState? := some state } else { filter with completionState? := some state }
-      parseLabelFilter rest next
+      parseNodeFilter selectorName allowAction rest next
   | "--owner" :: raw :: rest, filter => do
       if filter.owner?.isSome then
         .error "duplicate --owner option"
       else
         let owner ← parseFilterValue "--owner" raw
-        parseLabelFilter rest { filter with owner? := some owner }
+        parseNodeFilter selectorName allowAction rest { filter with owner? := some owner }
   | "--owner" :: [], _ => .error "missing value after --owner"
+  | "--group" :: raw :: rest, filter => do
+      if filter.group?.isSome then
+        .error "duplicate --group option"
+      else
+        let group ← parseFilterValue "--group" raw
+        parseNodeFilter selectorName allowAction rest { filter with group? := some group }
+  | "--group" :: [], _ => .error "missing value after --group"
   | "--tag" :: raw :: rest, filter => do
-      let tag ← parseFilterValue "--tag" raw
-      parseLabelFilter rest { filter with tags := filter.tags.push tag }
+      let tag := Informal.DirectiveArgParsing.normalizeTag (← parseFilterValue "--tag" raw)
+      parseNodeFilter selectorName allowAction rest { filter with tags := filter.tags.push tag }
   | "--tag" :: [], _ => .error "missing value after --tag"
+  | "--exclude-tag" :: raw :: rest, filter => do
+      let tag := Informal.DirectiveArgParsing.normalizeTag (← parseFilterValue "--exclude-tag" raw)
+      parseNodeFilter selectorName allowAction rest { filter with excludeTags := filter.excludeTags.push tag }
+  | "--exclude-tag" :: [], _ => .error "missing value after --exclude-tag"
   | "--kind" :: raw :: rest, filter => do
       if filter.kind?.isSome then
         .error "duplicate --kind option"
       else
         let kind := (← parseFilterValue "--kind" raw).toLower
         if validNodeKinds.contains kind then
-          parseLabelFilter rest { filter with kind? := some kind }
+          parseNodeFilter selectorName allowAction rest { filter with kind? := some kind }
         else
           .error s!"unknown --kind value '{raw}'; expected one of {String.intercalate ", " validNodeKinds}"
   | "--kind" :: [], _ => .error "missing value after --kind"
-  | arg :: _, _ => .error s!"unknown labels option '{arg}'"
-
-private def LabelFilter.matches (filter : LabelFilter) (row : NodeRow)
-    (node : NodeOccurrenceMetadata) (actionableStage? : Option String) : Bool :=
-  filter.completionState?.all (fun state => completionState row == state) &&
-  filter.nativeState?.all (fun state => nativeState row.assessment actionableStage? == state) &&
-  filter.owner?.all (fun owner =>
-    node.ownerDisplayName == some owner ||
-      node.owner.any (fun n => Informal.PreviewManifest.labelString n == owner)) &&
-  filter.tags.all (fun tag => node.tags.contains tag) &&
-  filter.kind?.all (fun kind => kindString node.kind == kind)
+  | "--action" :: raw :: rest, filter => do
+      unless allowAction do
+        throw s!"unknown {selectorName} option '--action'"
+      if filter.actionKind?.isSome then
+        throw "duplicate --action option"
+      let value ← parseFilterValue "--action" raw
+      match Informal.Progress.ReadyActionKind.parse? value with
+      | some kind =>
+        parseNodeFilter selectorName allowAction rest { filter with actionKind? := some kind }
+      | none =>
+        throw s!"unknown --action value '{raw}'; expected one of {String.intercalate ", " Informal.Progress.validReadyActionKinds}"
+  | "--action" :: [], _ =>
+      if allowAction then .error "missing value after --action"
+      else .error s!"unknown {selectorName} option '--action'"
+  | arg :: _, _ => .error s!"unknown {selectorName} option '{arg}'"
 
 private def parseOutstandingPage (args : List String) : Except String (Nat × Nat) := do
   let rec parse (offset limit : Option Nat) : List String → Except String (Nat × Nat)
@@ -271,22 +276,27 @@ private structure Answer where
 
 /-- A parsed query. Run many plans against the same `file.index` to share lookups and joins. -/
 structure QueryPlan where
-  private answer : ManifestIndex → Except MissingLabel Answer
+  private answer : ManifestIndex → Except String (Except MissingLabel Answer)
 
 /-- A query that the manifest answers. -/
 private def QueryPlan.ofManifest (run : ManifestIndex → Except MissingLabel Json) : QueryPlan :=
-  { answer := fun index => (run index).map fun json => { json := fun _ => json } }
+  { answer := fun index => .ok ((run index).map fun json => { json := fun _ => json }) }
+
+/-- A query whose manifest-backed filter resolution may fail with a user diagnostic. -/
+private def QueryPlan.ofManifestChecked (run : ManifestIndex → Except String Json) : QueryPlan :=
+  { answer := fun index => (run index).map fun json => .ok { json := fun _ => json } }
 
 /-- Run the plan. `loadDocuments` reads the texts at the given directory entries, by
 digest, and is called only if the answer shows some (`RealizationDocuments.readTexts`).
-An unknown label is a result. A text that cannot be read is an error of `m`. -/
+An unknown label is a result. A filter or document-loading failure is an error of `m`. -/
 def QueryPlan.run [Monad m] [MonadExceptOf IO.Error m] (plan : QueryPlan) (index : ManifestIndex)
     (loadDocuments : Array Informal.RealizationDocuments.DirectoryEntry → m (Std.HashMap String String) :=
       fun _ => throw <| IO.userError "this query shows realization documents; pass a loader for them") :
     m (Except MissingLabel Json) := do
   match plan.answer index with
-  | .error missing => return .error missing
-  | .ok answer =>
+  | .error message => throw <| IO.userError message
+  | .ok (.error missing) => return .error missing
+  | .ok (.ok answer) =>
     if answer.digests.isEmpty then return .ok (answer.json {})
     let texts ← loadDocuments (index.file.realizationDocuments.filter (answer.digests.contains ·.recordKey))
     for digest in answer.digests do
@@ -372,7 +382,7 @@ private def QuerySelector.oneNodeWithFull (name : String)
   let invalid := s!"invalid arguments for query selector '{name}'; expected '{usage}'"
   let plan (label : String) (full : Bool) : Except String QueryPlan :=
     .ok { answer := fun index =>
-      withNode index label fun resolved => answer index resolved full }
+            .ok (withNode index label fun resolved => answer index resolved full) }
   let plain (label : String) (full : Bool) :=
     if label.startsWith "--" then .error (invalid ++ " (use '--' before labels starting with '--')")
     else plan label full
@@ -391,16 +401,27 @@ private def QuerySelector.custom
 
 private def querySelectors : List QuerySelector := [
   QuerySelector.custom "labels"
-    "labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]"
-    ["--completion", "--native-state", "--owner", "--tag", "--kind"]
+    "labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--group <group>] [--tag <tag>] [--exclude-tag <tag>] [--kind <kind>]"
+    nodeFilterValueOptions
     fun args => do
-      let filter ← parseLabelFilter args {}
-      return .ofManifest fun index =>
-          let stageMap := if filter.nativeState?.isSome then index.file.frontier.actionableStageMap else {}
-          .ok <| responseJson [
-            ("labels", Json.arr (nodeSummaries index fun resolved =>
-              filter.matches resolved.row resolved.node (stageMap.get? resolved.row.label)))
-          ],
+      let filter ← parseNodeFilter "labels" (allowAction := false) args {}
+      return .ofManifestChecked fun index => do
+        let resolvedRows : Array (ResolvedNode × Informal.Progress.Entry) :=
+          index.file.nodes.filterMap fun row => do
+            let resolved ← index.resolveNode? row
+            return (resolved, progressEntryOf index resolved)
+        let entriesArr := resolvedRows.map Prod.snd
+        let catalog := manifestKnownCatalog index entriesArr
+        let resolvedFilter ← filter.resolve catalog "vbp query labels" (siteOnlyOwners := true)
+        let actionsByNode :=
+          if resolvedFilter.nativeState?.isSome then
+            Informal.Progress.readyActionsByNode entriesArr index.file.frontier
+          else {}
+        let mut labels : Array Json := #[]
+        for (resolved, entry) in resolvedRows do
+          if entry.matches (actionsByNode.getD entry.label {}) resolvedFilter then
+            labels := labels.push (Json.mkObj (compactNodeSummaryFields index resolved))
+        return responseJson [("labels", Json.arr labels)],
   QuerySelector.oneNode "node" fun index resolved =>
     nodeResponseJson index resolved,
   QuerySelector.oneNode "node-compact" fun index resolved =>
@@ -460,17 +481,12 @@ private def querySelectors : List QuerySelector := [
     responseJson [("owners", stringArrayJson index.ownerValues)],
   QuerySelector.noArg "tags" fun index =>
     responseJson [("tags", stringArrayJson index.tagValues)],
-  QuerySelector.noArg "work-queue" fun index =>
-    let stageMap := index.file.frontier.actionableStageMap
-    let entries := index.file.nodes.filterMap fun row => do
-      let (assessment, nextStep) ← workQueueAssessment? stageMap row
-      let resolved ← index.resolveNode? row
-      let (statementStatus, proofStatus) := Informal.Graph.statusesForAssessment assessment (some nextStep)
-      return Json.mkObj <| compactNodeSummaryFields index resolved ++ [
-        ("nextStep", Json.str nextStep),
-        ("statementStatus", Json.str statementStatus.toText),
-        ("proofStatus", Json.str proofStatus.toText)]
-    responseJson [("entries", Json.arr entries)],
+  QuerySelector.custom "work-queue"
+    "work-queue [--action <kind>] [--completion <state>] [--native-state <state>] [--owner <owner>] [--group <group>] [--tag <tag>] [--exclude-tag <tag>] [--kind <kind>]"
+    ("--action" :: nodeFilterValueOptions)
+    fun args => do
+      let filter ← parseNodeFilter "work-queue" (allowAction := true) args {}
+      return .ofManifestChecked fun index => workQueueJson index filter,
   QuerySelector.custom "prose-backlog"
     "prose-backlog [--ready-only] [--full]"
     []

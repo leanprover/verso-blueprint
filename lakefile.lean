@@ -279,6 +279,7 @@ lean_lib VersoBlueprintAuthoring where
     .one `VersoBlueprint.PreviewManifest.Index,
     .one `VersoBlueprint.Process,
     .one `VersoBlueprint.Profiling,
+    .one `VersoBlueprint.Progress,
     .one `VersoBlueprint.ProvedStatus,
     .one `VersoBlueprint.Realizations,
     .one `VersoBlueprint.Realizations.Assessment,

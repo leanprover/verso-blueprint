@@ -458,11 +458,8 @@ private def relationJson (row : RelationIncidence) (link? : Option Link) (full :
 structure SiteCensus where
   capturedNodeCount : Nat
   uncapturedNodeCount : Nat
-  byCompletionState : Std.HashMap String Nat
-  byNativeState : Std.HashMap String Nat
-  actionableCount : Nat
+  rollup : Informal.Progress.Rollup
   proseOnlyCount : Nat
-  readyProseCount : Nat
   unresolvedReferenceCount : Nat
   failedSelectionCount : Nat
   failedNativeSelectionCount : Nat
@@ -543,12 +540,11 @@ private def formalizationWork (site : ManifestIndex) (index : FrontierIndex) :
     FormalizationWork :=
   let data := site.file.frontier
   -- Both explicit goals and policy deliveries can request Lean targets.
+  let includedNode (node : Name) :=
+    (site.nodesByLabel[node]?).any (fun row => (site.nodeMetadata? row).isSome)
   let included (target : RealizationKey) :=
-    target.format == `lean && (site.nodesByLabel[target.node]?).any (fun row => (site.nodeMetadata? row).isSome)
-  let readyTargets := data.actions.filterMap fun row => do
-    let .createTarget target := row.action | none
-    guard (included target)
-    return target
+    target.format == `lean && includedNode target.node
+  let readyTargets := data.readyLeanCreationTargets includedNode
   -- An unwitnessed goal is still a candidate when its policy gates
   -- creation before citation checks run. Only an action grants readiness.
   let goals := data.proofTargets.filterMap fun goal => do
@@ -560,23 +556,69 @@ private def formalizationWork (site : ManifestIndex) (index : FrontierIndex) :
   let targets := canonical (readyTargets ++ cited ++ goals)
   { targets := groupBy (targets.map fun target => (target.node, target)), ready := .ofArray readyTargets }
 
+private def workQueueActionsJson (actions : Informal.Progress.ReadyActions) : Array Json := Id.run do
+  let mut out : Array Json := #[]
+  for native in actions.finishNative do
+    out := out.push <| Json.mkObj [
+      ("kind", Json.str Informal.Progress.ReadyActionKind.finishNative.wireName),
+      ("requirement", toJson native.requirement),
+      ("realization", compactRealizationRef native.realization),
+      ("stage", Json.str native.stage)
+    ]
+  for target in actions.createTargets do
+    out := out.push <| Json.mkObj [
+      ("kind", Json.str Informal.Progress.ReadyActionKind.createTarget.wireName),
+      ("target", compactRealizationRef target)
+    ]
+  return out
+
+private def workQueueEntryStatusFields (assessment? : Option Informal.Validation.NodeAssessment)
+    (actions : Informal.Progress.ReadyActions) : List (String × Json) :=
+  match assessment?, actions.nativeStage? with
+  | some assessment, some stage =>
+    let (statementStatus, proofStatus) :=
+      Informal.Graph.statusesForAssessment assessment (some stage)
+    [("statementStatus", Json.str statementStatus.toText),
+     ("proofStatus", Json.str proofStatus.toText)]
+  | _, _ => []
+
+def workQueueJson (site : ManifestIndex) (filter : Informal.Progress.NodeFilter := {}) :
+    Except String Json := do
+  let manifest := site.file
+  let resolvedRows : Array (ResolvedNode × Informal.Progress.Entry) :=
+    manifest.nodes.filterMap fun row => do
+      let resolved ← site.resolveNode? row
+      return (resolved, progressEntryOf site resolved)
+  let entriesArr := resolvedRows.map Prod.snd
+  let catalog := manifestKnownCatalog site entriesArr
+  let resolvedFilter ← filter.resolve catalog "vbp query work-queue" (siteOnlyOwners := true)
+  let actionsByNode := Informal.Progress.readyActionsByNode entriesArr manifest.frontier
+  let effectiveFilter := { resolvedFilter with readyOnly := true }
+  let mut entries : Array Json := #[]
+  for (resolved, entry) in resolvedRows do
+    let rawActions := actionsByNode.getD entry.label {}
+    unless entry.matches rawActions effectiveFilter do continue
+    let filteredActions := rawActions.filterKind resolvedFilter.actionKind?
+    entries := entries.push <| Json.mkObj <|
+      compactNodeSummaryFields site resolved ++
+      workQueueEntryStatusFields resolved.row.assessment filteredActions ++
+      [("actions", Json.arr (workQueueActionsJson filteredActions))]
+  return responseJson [("entries", Json.arr entries)]
+
 def siteCensus (index : ManifestIndex) : SiteCensus := Id.run do
   let manifest := index.file
   let frontier := FrontierIndex.build manifest
-  let work := formalizationWork index frontier
-  let stageMap := manifest.frontier.actionableStageMap
+  let entries : Array Informal.Progress.Entry :=
+    manifest.nodes.filterMap fun row => (index.resolveNode? row).map (progressEntryOf index)
+  let rollup := Informal.Progress.computeRollup entries manifest.frontier
   let prose := manifest.frontier.realizations.foldl (init := ({} : NameSet)) fun seen row =>
     if !row.planned && isProseFormat row.key.format then seen.insert row.key.node else seen
-  let mut byCompletionState := {}
-  let mut byNativeState := {}
   let mut capturedNodeCount := 0
   let mut failedSelectionsByCode := {}
   let mut failedSelectionCount := 0
   let mut failedNativeSelectionCount := 0
   let mut unresolvedReferenceCount := 0
   for row in manifest.nodes do
-    byCompletionState := incrementCount byCompletionState (completionState row)
-    byNativeState := incrementCount byNativeState (nativeState row.assessment (stageMap.get? row.label))
     if row.assessment.isSome then
       capturedNodeCount := capturedNodeCount + 1
   let sourceDiagnosticCount := (activeSourceDiagnostics index).size
@@ -590,12 +632,10 @@ def siteCensus (index : ManifestIndex) : SiteCensus := Id.run do
       if edge.ordinaryNative then
         failedNativeSelectionCount := failedNativeSelectionCount + 1
   return {
-    capturedNodeCount, uncapturedNodeCount := manifest.nodes.size - capturedNodeCount, byCompletionState, byNativeState
-    actionableCount := manifest.nodes.countP (fun row => (workQueueAssessment? stageMap row).isSome)
+    capturedNodeCount, uncapturedNodeCount := manifest.nodes.size - capturedNodeCount, rollup
     proseOnlyCount := (manifest.nodes.filter fun row =>
       prose.contains row.label &&
       !(row.assessment.any (·.hasNative))).size
-    readyProseCount := work.readyNodeCount
     unresolvedReferenceCount, failedSelectionCount, failedNativeSelectionCount, failedSelectionsByCode
     sourceDiagnosticCount }
 

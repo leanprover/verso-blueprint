@@ -207,7 +207,7 @@ try {
     assert.equal(backlog.readyCount, 1);
     assert.deepEqual(backlog.entries[0].targetCandidates.map(t => t.readyToCreate), [true, true]);
   }
-  assert.equal(response(twoTargets, "stats").readyProseCount, 1);
+  assert.equal(response(twoTargets, "stats").ready.createTarget, 1);
   // Mixed readiness: a ready statement with a blocked proof keeps the node in
   // the ready-only backlog, and only the statement may be dispatched.
   const mixed = structuredClone(manifest);
@@ -219,12 +219,12 @@ try {
     assert.deepEqual(backlog.entries[0].targetCandidates.map(t => [targetRole(t), t.readyToCreate]).sort(),
       [["proof", false], ["statement", true]]);
   }
-  assert.equal(response(mixed, "stats").readyProseCount, 1);
+  assert.equal(response(mixed, "stats").ready.createTarget, 1);
   const partial = structuredClone(pending);
   partial.frontier.actions = [twoTargets.frontier.actions[1]];
   const partialStats = response(partial, "stats");
   assert.equal(partialStats.proseOnlyCount, 0);
-  assert.equal(partialStats.readyProseCount, 1);
+  assert.equal(partialStats.ready.createTarget, 1);
 
   // The same anchor can carry two distinct selected judgments. Only the
   // policy destination contributes them to a node's local counts.

@@ -21,6 +21,7 @@ public import VersoBlueprint.Data
 public import VersoBlueprint.DeclarationRoles
 public import VersoBlueprint.ProvedStatus
 public import VersoBlueprint.Process
+public import VersoBlueprint.Progress
 public import VersoBlueprint.Git
 public import VersoBlueprint.Html
 public import VersoBlueprint.RuntimeCache

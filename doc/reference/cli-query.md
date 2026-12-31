@@ -143,6 +143,35 @@ List queries (`labels`, `work-queue`, `prose-backlog`, `metadata`, `search` and
 `[node, origin, format, role]` target tuples. As with `diagnostics`, pass
 `--full` for the full node summary, `RealizationKey`, citations and selections.
 
+`vbp query stats` exposes `ready` (`{nodes, finishNative, createTarget}`, where
+`ready.nodes` matches `work-queue`, `ready.finishNative` matches
+`work-queue --action finish-native`, and `ready.createTarget` matches
+`work-queue --action create-target` and `prose-backlog.readyCount`), and maps
+each key in `byTag`, `byOwner` (keyed by canonical owner ID), and `byKind` to
+the same `{total, complete, incomplete, unassessed, uncaptured, ready}` progress
+record.
+
+`vbp query work-queue` and `vbp query labels` share the same node filter flags:
+`[--completion <state>] [--native-state <state>] [--owner <owner>] [--group <group>] [--tag <tag>] [--exclude-tag <tag>] [--kind <kind>]`,
+with case-normalized tag matching validated against declared `:::tag` entries in
+`manifest.tags` (unknown tags fail for both `--tag` and `--exclude-tag`; a
+declared tag with zero nodes matches zero entries and excludes nothing).
+`--owner` and `--group` resolve once per query against canonical IDs first and accept a
+display-name or group-title alias only when it identifies a single ID, failing
+on unknown or ambiguous names (use canonical IDs as the portable spelling).
+Because the manifest does not store a separate table of unused project authors,
+CLI `--owner` resolves only against owners that appear on at least one
+site-included entry (whereas live prose directives also accept declared authors
+with zero entries). By default `work-queue` lists every site-included node with
+ready native (`finish-native`) or prose creation (`create-target`) work as one
+row carrying entry-level `statementStatus` / `proofStatus` (when native actions
+are present) and an `actions` array; each `finish-native` item carries its exact
+`requirement` key, `realization`, and `stage` without collapsing multiple
+actionable requirements on the same node, and each `create-target` item carries
+its exact `target`. Pass `--action finish-native` or `--action create-target` to
+filter by action kind. `prose-backlog` remains the dedicated report on
+formalization candidates, citation deadlocks, and unresolved references.
+
 `title` and `href` describe the ordinary link to a node throughout these lists,
 `node`, `node-compact` and the `frontier` target. Search matches this title.
 `key` and `facet`, when present, describe the primary preview resource. For
@@ -382,7 +411,7 @@ An unwitnessed proof target remains a candidate even when its policy has
 yet to evaluate citations. Only a matching creation action makes it ready.
 The backlog covers Lean creation actions, citation checks and unwitnessed
 proof targets. Use `outstanding` for the full set of open judgments.
-In `stats`, `readyProseCount` counts nodes with a ready candidate, including
+In `stats`, `ready.createTarget` counts nodes with a ready candidate, including
 a node with a Lean statement ready for a proof. `proseOnlyCount` instead
 counts nodes with prose and no native role. Neither count bounds the other.
 
@@ -636,7 +665,8 @@ If `standing.statement` is `complete` and `standing.implementation` is
 `unfinished`, show “Signature checked, implementation unfinished”. The
 graph cell can say “ready to formalize” while the signature is already checked.
 When `actionableStage` is `implementation`, offer “Finish implementation”.
-The corresponding `work-queue` entry carries that action in `nextStep`.
+The corresponding `work-queue` entry carries that action in `actions` with
+`kind: "finish-native"` and `stage`.
 Use `status <label>` for the individual standings.
 
 Use `lake exe vbp query realizations <label>` and `why-not-complete <label>` for

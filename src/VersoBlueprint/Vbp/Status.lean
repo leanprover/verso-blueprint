@@ -15,35 +15,16 @@ namespace VersoBlueprint.Vbp.Internal
 open Lean Informal.Frontier Informal.Realizations Informal.Validation
 open Informal.RealizationDisplay (Link)
 
-def validCompletionStates : List String := ["complete", "incomplete", "unassessed", "uncaptured"]
+def validCompletionStates : List String := Informal.Progress.validCompletionStates
 
 def completionState (row : NodeRow) : String :=
-  (row.completion.map (·.state)).getD "uncaptured"
+  Informal.Progress.completionStateOf row.completion
 
-def validNativeStates : List String := [
-  "complete",
-  "locally-complete-blocked",
-  "native-actionable",
-  "native-blocked",
-  "prose-only",
-  "uncaptured"
-]
+def validNativeStates : List String := Informal.Progress.validNativeStates
 
 def nativeState (assessment? : Option Informal.Validation.NodeAssessment)
     (actionableStage? : Option String) : String :=
-  match assessment? with
-  | none => "uncaptured"
-  | some assessment =>
-      if !assessment.hasNative then
-        "prose-only"
-      else if assessment.isComplete then
-        "complete"
-      else if assessment.isLocallyComplete then
-        "locally-complete-blocked"
-      else if actionableStage?.isSome then
-        "native-actionable"
-      else
-        "native-blocked"
+  Informal.Progress.nativeStateOf assessment? actionableStage?
 
 private def aggregateStatus (statuses : Array Status) : String :=
   if statuses.all (· == .complete) then "complete"
