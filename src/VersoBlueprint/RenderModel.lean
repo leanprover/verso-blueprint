@@ -118,9 +118,8 @@ private def projectSite (collected : CollectedSite) : ProjectedSite :=
     inlineLocations
   }
 
-/-- Stage 3: IO-only finalization of external declaration source links and inline
-declaration source paths, deduplicating search paths, `.olean` lookups, external ref
-resolution, and module path reconciliation across all nodes. -/
+/-- Stage 3: use the capture's bound refresher for external declarations and
+reconcile each inline module and path pair once across the site. -/
 private def finishSite (root : System.FilePath) (refreshExternalRef : ExternalRefRefresher)
     (projected : ProjectedSite) : IO RenderModel := do
   let reconcileCache ← IO.mkRef ({} : Std.HashMap (Option Name × String) (Except String String))

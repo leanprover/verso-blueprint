@@ -363,6 +363,12 @@ private def htmlTestContext :
       !missing.present &&
       missing.renderError?.isSome
 
+-- Each call observes a new workspace state. Session reuse is tested separately below.
+private def refreshOnce (opts : Options) (root : System.FilePath)
+    (ref : Informal.Data.ExternalRef) : CoreM Informal.Data.ExternalRef := do
+  let refresh ← Informal.makeExternalRefRefresher opts root
+  liftM <| refresh ref
+
 /-- Presentation links resolve through the workspace without Lake trace inputs. -/
 private def importedSourceLinkControl : CoreM Bool := do
   let workspace ← Informal.workspaceRoot
@@ -375,8 +381,9 @@ private def importedSourceLinkControl : CoreM Bool := do
   let expected := s!"https://source.example.invalid/{relative}#L{range.start.line + 1}"
   let fullTemplate := "https://source.example.invalid/{repoRelpath}#L{line}:{column}-L{endLine}:{endColumn}"
   let fullOptions := options.set `verso.blueprint.externalCode.sourceLinkTemplate fullTemplate
-  let multi := { custom with range? := some ⟨⟨1, 3⟩, ⟨4, 7⟩⟩ }
-  let link ← Informal.resolveExternalRefSourceHref? fullOptions workspace multi
+  -- Check template formatting at a supplied range independently of live range lookup.
+  let link ← Informal.sourceLinkHref? fullOptions workspace custom.provenance.moduleName?
+    (some (workspace / relative)) (some ⟨⟨1, 3⟩, ⟨4, 7⟩⟩)
   return link == some s!"https://source.example.invalid/{relative}#L2:3-L5:7" &&
     custom.provenance == .inWorkspace `VersoBlueprintTests.SorryImport.Provider relative &&
     custom.selectionRange?.isSome && custom.sourceHref? == some expected
@@ -777,7 +784,7 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
     let ref : Informal.Data.ExternalRef := {
       written := `first, canonical := `first, present := true, provenance := recorded
       range? := some sel, selectionRange? := some sel }
-    let refresh := Informal.refreshExternalRefSourceHref opts ws
+    let refresh := refreshOnce opts ws
     let missing ← refresh ref
     unless missing.provenance == .outWorkspace `Claims none && missing.sourceHref?.isNone &&
         (← refresh missing).provenance == missing.provenance do
@@ -904,8 +911,8 @@ including with three contributors (`A` and `C` identical, `B` differing). -/
     conflictBCA.conflicts == #[expectedConflict] &&
     conflictCBA.conflicts == #[expectedConflict]
 
-/-- Project-owned `refreshExternalRefSourceHref` + `externalDeclHeaderSourceOfRef?`
-passes the resolved origin link directly when rendering, while `present = false` and
+/-- The project refresher and `externalDeclHeaderSourceOfRef?`
+pass the resolved origin link directly when rendering, while `present = false` and
 explicit `renderError?` always take precedence over stored canonical snippets. -/
 private def projectSourceLinkAndOccurrencePrecedenceTest : CoreM Bool := do
   let workspace ← Informal.workspaceRoot
@@ -915,7 +922,7 @@ private def projectSourceLinkAndOccurrencePrecedenceTest : CoreM Bool := do
     "https://project.example.invalid/{module}#L{line}"
   let ref ← Informal.registerExternalRef optsChapter workspace
     (Informal.Data.ExternalRef.ofName `sorryImportCompleteDef)
-  let refreshed ← Informal.refreshExternalRefSourceHref optsProject workspace ref
+  let refreshed ← refreshOnce optsProject workspace ref
   let lookupSnippet := Informal.externalDeclSnippetPairLookup? (← getEnv)
   let rendered := (Informal.ExternalCode.renderPreviewHtml #[refreshed] lookupSnippet).render
   let missingOccurrence := { refreshed with present := false }
@@ -1091,10 +1098,6 @@ private def capturePathRelativizationTest : IO Bool := do
 #guard_msgs in
 #eval capturePathRelativizationTest
 
-/-- Templates must never leak host worktree paths (`{path}`/`{relpath}`), and
-`refreshExternalRefSourceHref` must resolve the live owning module so both `{repoRelpath}`
-and clearing a chapter override to an empty project template work identically for
-out-of-workspace declarations like `Nat.recOn`. -/
 private def initConsumerShadowRepo (repoDir : System.FilePath)
     (shadowRelPath : System.FilePath) (shadowContents : String) : CoreM Unit := do
   let shadowPath := repoDir / shadowRelPath
@@ -1111,13 +1114,15 @@ private def initConsumerShadowRepo (repoDir : System.FilePath)
   runGit #["add", "."]
   runGit #["commit", "--no-gpg-sign", "-qm", "init"]
 
+/-- Templates keep host paths out of links. Refresh resolves the owning module
+and uses the project options even when the chapter supplied another template. -/
 private def templatePortabilityAndRefreshParityTest : CoreM Bool := do
   let workspace ← Informal.workspaceRoot
   let pathOpts := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate
     "https://chapter.example.invalid/{path}#L{line}"
   let wsRef ← Informal.registerExternalRef pathOpts workspace
     (Informal.Data.ExternalRef.ofName `sorryImportCompleteDef)
-  let wsRefreshed ← Informal.refreshExternalRefSourceHref pathOpts workspace wsRef
+  let wsRefreshed ← refreshOnce pathOpts workspace wsRef
   let wsUrlOk :=
     wsRef.sourceHref?.any (fun u =>
       u.startsWith "https://chapter.example.invalid/tests/VersoBlueprintTests/SorryImport/Provider.lean#L" &&
@@ -1132,8 +1137,8 @@ private def templatePortabilityAndRefreshParityTest : CoreM Bool := do
     "https://chapter.example.invalid/{module}#L{line}"
   let recModRef ← Informal.registerExternalRef modOpts workspace
     (Informal.Data.ExternalRef.ofName `Nat.recOn)
-  let recModRefreshed ← Informal.refreshExternalRefSourceHref modOpts workspace recModRef
-  let recCleared ← Informal.refreshExternalRefSourceHref ({} : Options) workspace recModRef
+  let recModRefreshed ← refreshOnce modOpts workspace recModRef
+  let recCleared ← refreshOnce ({} : Options) workspace recModRef
   -- Two-repo same-filename control: refreshing `sorryImportCompleteDef` against a different
   -- workspace that has its own file at the same relative path must still resolve via the
   -- owning module's `.olean`/source search path rather than binding to the consumer's file.
@@ -1144,13 +1149,13 @@ private def templatePortabilityAndRefreshParityTest : CoreM Bool := do
       "def fakeConsumerShadow := 0\n"
     let autoRef ← Informal.registerExternalRef ({} : Options) workspace
       (Informal.Data.ExternalRef.ofName `sorryImportCompleteDef)
-    let autoRefreshedInConsumer ← Informal.refreshExternalRefSourceHref ({} : Options) tmpConsumer autoRef
+    let autoRefreshedInConsumer ← refreshOnce ({} : Options) tmpConsumer autoRef
     let producerNotHijacked :=
       !(autoRefreshedInConsumer.sourceHref?.any (·.contains "consumer-org/consumer-repo")) &&
       autoRefreshedInConsumer.sourceHref? == autoRef.sourceHref? &&
       autoRefreshedInConsumer.provenance == .outWorkspace `VersoBlueprintTests.SorryImport.Provider none
     -- Symlinked `.lake/packages/Dep` dependency: `registerExternalRef` and
-    -- `refreshExternalRefSourceHref` must preserve `.lake/packages/Dep/...` provenance
+    -- The project refresher must preserve `.lake/packages/Dep/...` provenance
     -- and `{relpath}` URLs even after module-source discovery canonicalizes the path.
     let tmpDepWs := tmpConsumer / "symlink-dep-ws"
     let tmpDepLink := tmpDepWs / ".lake" / "packages" / "Dep"
@@ -1160,7 +1165,7 @@ private def templatePortabilityAndRefreshParityTest : CoreM Bool := do
       "https://dep.example.invalid/{relpath}#L{line}"
     let symlinkReg ← Informal.registerExternalRef relPathOpts tmpDepWs
       (Informal.Data.ExternalRef.ofName `sorryImportCompleteDef)
-    let symlinkRefreshed ← Informal.refreshExternalRefSourceHref relPathOpts tmpDepWs symlinkReg
+    let symlinkRefreshed ← refreshOnce relPathOpts tmpDepWs symlinkReg
     let expectedDepRel := ".lake/packages/Dep/tests/VersoBlueprintTests/SorryImport/Provider.lean"
     let symlinkDepOk :=
       lnDep.exitCode == 0 &&
@@ -1168,11 +1173,8 @@ private def templatePortabilityAndRefreshParityTest : CoreM Bool := do
       symlinkReg.sourceHref?.any (·.startsWith s!"https://dep.example.invalid/{expectedDepRel}#L") &&
       symlinkRefreshed.provenance == symlinkReg.provenance &&
       symlinkRefreshed.sourceHref? == symlinkReg.sourceHref?
-    -- Unknown provenance with `{module}` template must return `none` rather than a trailing slash URL.
-    let unknownRef : Informal.Data.ExternalRef := {
-      written := `unknownDecl, canonical := `unknownDecl, present := true, provenance := .unknown
-    }
-    let unknownHref ← Informal.resolveExternalRefSourceHref? modOpts workspace unknownRef
+    -- Even an available declaration cannot supply a missing recorded owner.
+    let unknown ← refreshOnce modOpts workspace { wsRef with provenance := .unknown }
     return wsUrlOk &&
       recPathRef.sourceHref?.isNone &&
       recModRef.sourceHref?.isSome &&
@@ -1180,7 +1182,7 @@ private def templatePortabilityAndRefreshParityTest : CoreM Bool := do
       !(recCleared.sourceHref?.any (·.contains "chapter.example.invalid")) &&
       producerNotHijacked &&
       symlinkDepOk &&
-      unknownHref.isNone
+      unknown.provenance == .unknown && unknown.sourceHref?.isNone
   finally
     try IO.FS.removeDirAll tmpConsumer catch _ => pure ()
 
@@ -1192,9 +1194,8 @@ private def templatePortabilityAndRefreshParityTest : CoreM Bool := do
 filesystem deletion), distinct templates over one environment, distinct
 fallback ranges and provenance for the same canonical declaration in one session, and
 fresh-session relocation into another checkout with independent path and range assertions. -/
-private def externalRefRefreshSessionTest : CoreM Unit := do
+private def externalRefRefreshSessionTest : CoreM Unit := IO.FS.withTempDir fun tmpRoot => do
   let workspace ← Informal.workspaceRoot
-  let tmpRoot : System.FilePath := "/tmp" / s!"vbp-refresh-session-{← IO.monoNanosNow}"
   let ws := tmpRoot / "ws"
   let depA := ws / ".lake" / "packages" / "DepA"
   let depB := ws / ".lake" / "packages" / "DepB"
@@ -1237,7 +1238,13 @@ private def externalRefRefreshSessionTest : CoreM Unit := do
     -- must return its bound cached result, while a fresh refresher sees deletion.
     IO.FS.removeFile depAClaims
     Informal.RuntimeCache.clear
-    let hitRes ← liftM <| refresh refA1
+    let absent ← refresh { firstRes with present := false }
+    unless absent.sourceHref?.isNone do
+      throwError "An absent declaration kept a link from an earlier lookup"
+    let scopedName := Lean.addMacroScope `RefreshTest refA1.canonical 1
+    let hitRes ← refresh { refA1 with canonical := scopedName, written := `Alias }
+    unless hitRes.canonical == scopedName && hitRes.written == `Alias do
+      throwError "A cache hit replaced the reference's own spelling"
     let altHitRes ← liftM <| altRefresh refA1
     unless hitRes.provenance == provA && hitRes.sourceHref? == some expectedA1 &&
         altHitRes.provenance == provA && altHitRes.sourceHref? == some expectedAltA1 do
@@ -1323,7 +1330,6 @@ private def externalRefRefreshSessionTest : CoreM Unit := do
         throwError "Symlinked Dep refresher failed for {decl}: {repr depRef.provenance}, {repr depRef.sourceHref?}"
   finally
     Informal.RuntimeCache.clear
-    try IO.FS.removeDirAll tmpRoot catch _ => pure ()
 
 #eval externalRefRefreshSessionTest
 

@@ -10,7 +10,6 @@ public import VersoBlueprint.ExternalRefSnapshot.Data
 public meta import Lean
 public meta import VersoBlueprint.Data
 public meta import VersoBlueprint.DeclSnippet
-public meta import VersoBlueprint.ExternalModuleSource
 public meta import VersoBlueprint.ExternalRefSnapshot.Data
 
 public meta section
@@ -45,19 +44,7 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
       provedStatus := none
       kind := Data.DeclarationKind.ofConstantInfo env cinfo
     }
-    let ranges? ← findDeclarationRanges? canonical
-    let range? := ranges?.map (·.range.toLspRange)
-    let selectionRange? := ranges?.map (·.selectionRange.toLspRange)
-    let moduleName? := ExternalModuleSource.moduleNameForDecl? env canonical
-    let sourcePath? ←
-      match moduleName? with
-      | some moduleName =>
-          sourcePathForModule? workspaceRoot moduleName
-            canonical selectionRange?
-      | none => pure none
-    let provenance ← liftM <| mkProvenance workspaceRoot moduleName? sourcePath?
-    let sourceHref? ←
-      liftM <| sourceLinkHref? opts workspaceRoot moduleName? sourcePath? range?
+    let ref ← registerExternalRefSource opts workspaceRoot ref
     let renderError? ←
       -- `module` files cannot see imported `.olean.server`/`.olean.private` data;
       -- skip chapter-time snippet capture here so capture computes them once.
@@ -70,14 +57,7 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
           pure none
         | .error err =>
           pure (some err)
-    pure {
-      ref with
-      provenance
-      range?
-      selectionRange?
-      sourceHref?
-      renderError?
-    }
+    pure { ref with renderError? }
 
 def registerExternalRefAtCurrentDir (opts : Lean.Options)
     (ref : Data.ExternalRef) : Lean.CoreM Data.ExternalRef := do
@@ -106,7 +86,9 @@ def checkedExternalDeclSnippetStore (inventory : NameMap Data.NodeInventory) :
     throwError m!"Conflicting canonical external declaration snippet payloads across imported modules:\n{String.intercalate "\n" lines.toList}"
   let mut payloads : Array (Name × VersoBlueprint.DeclSnippet.ManualDeclPayload) :=
     extState.groups.toArray.filterMap fun (decl, buckets) =>
-      if buckets.size == 1 then some (decl, buckets[0]!.1) else none
+      match buckets with
+      | #[(payload, _)] => some (decl, payload)
+      | _ => none
   let mut seen : Std.HashSet Name := {}
   for (_, node) in inventory do
     for ref in node.externalAssociationSnapshots do
