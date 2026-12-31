@@ -84,19 +84,65 @@ no visible content to an excerpt, including their arguments. -/
 private def indexDirectives : Array Name :=
   #[``Verso.Genre.Manual.index, ``Verso.Genre.Manual.see]
 
-/-- Apply the same rule to excerpts containing a native-only extension.
-The original page still uses the author's Manual implementations. -/
+/-- The two renderers require complete, nonempty rows. In particular Manual's
+row loop cannot advance with zero columns. Rebuild the payload without either
+page tag. Manual still needs the block's internal traversal ID for dispatch. -/
+private def excerptTableData (data : Json) (blocks : Array PreviewSource.ManualBlock) :
+    Except String Json := do
+  let (columns, header, _, _, alignment) ← fromJson? (α :=
+    Nat × Bool × Option String × Option Tag × Option TableConfig.Alignment) data
+  let #[.ul cells] := blocks | throw "Expected a list of table cells"
+  if columns == 0 || cells.isEmpty || cells.size % columns != 0 then
+    throw "Expected complete, nonempty table rows"
+  return (Verso.Genre.Manual.Block.table columns header none alignment).data
+
+/-- A native-only sibling keeps the page's traversal state in scope. Manual
+looks up the table ID in that state, independently of the payload's tags.
+Strip only the table's own ID, preserving the markup of its cells. -/
+private def excerptTable : BlockDescr :=
+  let table := Verso.Genre.Manual.Block.table.descr
+  { table with toHtml := table.toHtml.map fun render goI goB id data blocks => do
+      match excerptTableData data blocks with
+      | .error error =>
+        Verso.reportError s!"Malformed preview table: {error}"
+        return .empty
+      | .ok payload =>
+        let html ← render goI goB id payload blocks
+        let .element tag attrs body := html | return html
+        return .element tag (attrs.filter (·.1 != "id")) body }
+
+/-- Suppress page targets when an excerpt needs native rendering. -/
 def withExcerptRendering (impls : ExtensionImpls) : ExtensionImpls :=
+  let impls := impls.insertBlock ``Verso.Genre.Manual.Block.table excerptTable
   indexDirectives.foldl (fun out name => out.insertInline name {
     traverse := fun _ _ _ => pure none
     toTeX := none
     toHtml := some fun _ _ _ _ => pure .empty
   }) impls
 
-/-- The typed body of preview prose. Authored references, citations and resolved Verso
-section references are lowered with the native resolvers, and the other extensions in
-`typedInlineExtensions` are kept. Any other extension, or a reference that does not
-resolve, is an error naming it: that prose keeps its rendered fragment. -/
+/-- The native rendering of a resolved reference, the HTML `Inline.informal` renders. -/
+def resolvedReferenceDescr : InlineDescr where
+  traverse _ _ _ := pure none
+  toTeX := none
+  toHtml := some fun goI _id data content => do
+    let some (reference : ResolvedReference) ← ExtensionDecode.decode? data
+        (fun error => s!"Malformed resolved reference ({error}): {data}")
+      | pure .empty
+    let link := HoverRender.referenceLink reference.label reference.href (.seq (← content.mapM goI))
+    return .element "span" #[] (HoverRender.inlinePreviewTrigger reference.trigger link)
+
+/-- Manual extensions that Cast can render and native consumers can replay
+without the original traversal. The registry admits and renders the same set. -/
+private def excerptImpls : ExtensionImpls :=
+  .fromLists [
+    (resolvedReferenceExtension, resolvedReferenceDescr),
+    (mathExtension, Informal.Math.Inline.bpMath.descr)] [
+    (``Verso.Genre.Manual.Block.paragraph, Verso.Genre.Manual.Block.paragraph.descr),
+    (``Verso.Genre.Manual.Block.table, excerptTable)]
+
+/-- Lower references and citations with the native resolvers. Check every
+child of a supported container so a nested extension that needs page state
+keeps the entire excerpt on the native rendering path. -/
 def resolveBlocks (state : TraverseState) (available : PreviewKey → Bool)
     (blocks : Array PreviewSource.ManualBlock) : Except String (Array PreviewSource.ManualBlock) :=
   blocks.mapM <| Verso.Doc.Block.rewriteOtherM (genre1 := Genre.Manual) (genre2 := Genre.Manual)
@@ -112,10 +158,18 @@ def resolveBlocks (state : TraverseState) (available : PreviewKey → Bool)
         return cite state (← fromJson? ext.data) body
       if ext.name == ``Verso.Genre.Manual.Inline.ref then
         return ← sectionLink ext.data body
-      unless typedInlineExtensions.contains ext.name do
+      unless (excerptImpls.getInline? ext.name).isSome do
         throw s!"inline extension `{ext.name}` has no typed rendering"
       return .other ext body)
-    (fun _ _ ext _ => throw s!"block extension `{ext.name}` has no typed rendering")
+    (fun _ visit ext children => do
+      unless (excerptImpls.getBlock? ext.name).isSome do
+        throw s!"block extension `{ext.name}` has no typed rendering"
+      let data ← if ext.name == ``Verso.Genre.Manual.Block.table then
+          excerptTableData ext.data children
+        else do
+          unless ext.data == .null do throw "Expected a paragraph without data"
+          pure .null
+      return .other { ext with data } (← children.mapM visit))
 
 /-- Whether this prose has a typed body. Nested preview selection does not affect it. -/
 def isTyped (state : TraverseState) (blocks : Array PreviewSource.ManualBlock) : Bool :=
@@ -161,26 +215,12 @@ def loadBodies (locators : Array ChunkLocator) (load : String → IO String) :
     IO (Std.HashMap String (Array PreviewSource.ManualBlock)) :=
   VersoBlueprint.previewBodyStore.load (fun json => (readChunk json).map (·.records)) load locators
 
-/-- The native rendering of a resolved reference, the HTML `Inline.informal` renders. -/
-def resolvedReferenceDescr : InlineDescr where
-  traverse _ _ _ := pure none
-  toTeX := none
-  toHtml := some fun goI _id data content => do
-    let some (reference : ResolvedReference) ← ExtensionDecode.decode? data
-        (fun error => s!"Malformed resolved reference ({error}): {data}")
-      | pure .empty
-    let link := HoverRender.referenceLink reference.label reference.href (.seq (← content.mapM goI))
-    return .element "span" #[] (HoverRender.inlinePreviewTrigger reference.trigger link)
-
 /-- Render a typed body as its native HTML. `hasTexPrelude` says whether the site that
 generated it has a project TeX prelude, as math needs to know. -/
 def renderHtml (blocks : Array PreviewSource.ManualBlock) (hasTexPrelude : Bool) :
     IO Verso.Output.Html := do
-  let impls := ({} : ExtensionImpls)
-    |>.insertInline resolvedReferenceExtension resolvedReferenceDescr
-    |>.insertInline mathExtension Informal.Math.Inline.bpMath.descr
   let state := Informal.Math.withProjectPreludeFlag (TraverseState.initialize {}) hasTexPrelude
-  Informal.renderManualBlocksHtmlWithState blocks impls state
+  Informal.renderManualBlocksHtmlWithState blocks excerptImpls state
     (logError := fun error => throw (IO.userError s!"Typed body: {error}"))
 
 end Informal.PreviewBody

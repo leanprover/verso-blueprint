@@ -32,17 +32,33 @@ tag := "typed-basics"
 Read {ref "typed-basics"}[the basics].
 :::
 
-::::lemma_ "lem:typed.block"
+:::::lemma_ "lem:typed.block"
 Before a Verso block.
 
-:::paragraph
-A paragraph block.{index}[native index key]
+::::paragraph
+A paragraph block.{index}[table index key]
+
+:::table +header (align := center) (tag := "typed-table")
+*
+  * Chapter
+  * Cost
+*
+  * {ref "typed-basics"}[Basics]
+  * $`n`
 :::
 ::::
+:::::
 
-:::lemma_ "lem:typed.inline"
-A marginal note{margin}[Extra context.] stays in native HTML.
+:::::lemma_ "lem:typed.inline"
+::::paragraph
+A marginal note{margin}[Extra context.] stays in native HTML.{index}[native index key]
+
+:::table (tag := "native-table")
+*
+  * Native cell
 :::
+::::
+:::::
 
 :::lemma_ "lem:typed.index"
 An _indexed term_{index}[hidden index key]{see "hidden index key"}[alias for the key] stays in the excerpt.
@@ -150,20 +166,47 @@ private def openingTag (attrs : Array (String × String)) : String :=
 
 /-- info: ok -/
 #guard_msgs in
+#eval show IO Unit from do
+  let cells : Array PreviewSource.ManualBlock := #[.ul #[⟨#[.para #[.text "cell"]]⟩]]
+  let table := Verso.Genre.Manual.Block.table 1 false (some "original") (some .left)
+  let state := TraverseState.initialize {}
+  let blocks ← IO.ofExcept <| PreviewBody.resolveBlocks state (fun _ => false) #[.other table cells]
+  let #[.other ext _] := blocks | throw <| IO.userError "Expected one table"
+  unless ext.data == (Verso.Genre.Manual.Block.table 1 false none (some .left)).data do
+    throw <| IO.userError "Table should retain alignment but no page tag"
+  for block in (#[.other { Verso.Genre.Manual.Block.paragraph with data := .bool true } #[],
+      .other { table with data := .null } cells, .other table #[], .other table #[.ul #[]],
+      .other (Verso.Genre.Manual.Block.table 0 false none none) cells,
+      .other (Verso.Genre.Manual.Block.table 2 false none none) cells] : Array PreviewSource.ManualBlock) do
+    if PreviewBody.isTyped state #[block] then
+      throw <| IO.userError "Admitted a malformed Manual container"
+  IO.println "ok"
+
+/-- info: ok -/
+#guard_msgs in
 #eval withCapturedModel fun model => do
   let files ← buildSiteFiles model typedBodyDoc
   let source := statementKey "lem:typed.source"
   let target := statementKey "lem:typed.target"
   let typed := files.manifest.previews.filter (·.typedBody.isSome) |>.map (·.key)
-  unless typed == #[statementKey "lem:typed.index", statementKey "lem:typed.section", source, target] do
+  unless typed == #[statementKey "lem:typed.block", statementKey "lem:typed.index",
+      statementKey "lem:typed.section", source, target] do
     throw <| IO.userError s!"Only faithfully renderable prose has a typed body: {typed}"
-  -- Prose with another extension keeps its rendered fragment, and an empty statement
-  -- stays bodyless.
-  for label in ["lem:typed.block", "lem:typed.inline"] do
-    let some html ← previewBodyHtml? files (statementKey label)
-      | throw <| IO.userError s!"{label} lost its rendered fragment"
-    if hasSubstr html "--index-" || hasSubstr html "native index key" then
-      throw <| IO.userError "A native excerpt copied the source page's index target"
+  let some grouped ← previewBodyHtml? files (statementKey "lem:typed.block")
+    | throw <| IO.userError "Missing the paragraph and table"
+  for expected in ["class=\"paragraph\"", "<table", "tabular center-align", "<th>", "<td>",
+      "#typed-basics\">Basics</a>", "bp_math inline"] do
+    unless hasSubstr grouped expected do
+      throw <| IO.userError s!"Missing {expected} in typed rendering: {grouped}"
+  if hasSubstr grouped "id=\"typed-table\"" || hasSubstr grouped "--index-" || hasSubstr grouped "table index key" then
+    throw <| IO.userError "A typed excerpt copied the source page's table or index target"
+  -- A nested extension that needs page state keeps the entire group native.
+  let some html := files.htmlCache.findHtml? (statementKey "lem:typed.inline")
+    | throw <| IO.userError "A paragraph lost its native-only child"
+  unless hasSubstr html "Native cell" && !hasSubstr html "id=\"native-table\"" do
+    throw <| IO.userError s!"Unexpected native table: {html}"
+  unless hasSubstr html "Extra context." && !hasSubstr html "--index-" && !hasSubstr html "native index key" do
+    throw <| IO.userError s!"Unexpected native paragraph: {html}"
   let some indexed ← previewBodyHtml? files (statementKey "lem:typed.index")
     | throw <| IO.userError "Missing the typed excerpt"
   unless hasSubstr indexed "indexed term" && !hasSubstr indexed "--index-" &&

@@ -18,12 +18,6 @@ def resolvedReferenceExtension : Lean.Name := `Informal.Inline.resolvedReference
 /-- Blueprint inline math, `Informal.Math.Inline.bpMath`. -/
 def mathExtension : Lean.Name := `Informal.Math.Inline.bpMath
 
-/-- The only extensions a typed body may contain. The browser's Cast renderers render
-each as native HTML does. The generator lowers authored references, citations and
-resolved Verso section references first, and keeps any body with another extension,
-inline or block, on its rendered fragment. -/
-def typedInlineExtensions : Array Lean.Name := #[resolvedReferenceExtension, mathExtension]
-
 /-- An authored reference resolved against the generated site. `trigger` holds the
 preview trigger attributes native HTML emits for the selected preview, and is empty
 when the target has none. The inline content already holds the title when the author

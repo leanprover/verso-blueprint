@@ -253,6 +253,17 @@ def previewPanelCss : String := Informal.Stylesheet.mark Informal.Stylesheet.pan
   line-height: 1.5;
 }
 
+/* Cast emits Manual's alignment class names but styles only the short names. */
+.bp_preview_panel_body table[data-verso-table-alignment="left-align"] {
+  margin-left: 0;
+  margin-right: auto;
+}
+
+.bp_preview_panel_body table[data-verso-table-alignment="right-align"] {
+  margin-left: auto;
+  margin-right: 0;
+}
+
 /* Previewed content keeps its own spacing, except at the body's edges. */
 .bp_preview_panel_body > :first-child,
 .bp_preview_panel_body > :first-child > :first-child,
