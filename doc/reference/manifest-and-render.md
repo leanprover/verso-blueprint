@@ -626,10 +626,9 @@ Manifest entries serialize several label-like fields with distinct roles:
 
 Generation and native saved-site reads reject multiple defaults for a canonical
 label and defaults on non-node entries. The browser trusts those checks.
-The browser uses generated keys directly. For a label in a declaration
-docstring, [VIR](../VIR.md#preview-lookup) follows the generated default
-for its canonical name. An unresolved label remains readable
-without opening a popup. A failed manifest request is retryable, and a
+The browser uses generated keys directly. The generator resolves declaration
+[docstring links](../VIR.md#preview-lookup) independently of the optional
+popup, even when only a proof has preview content. A failed manifest request is retryable, and a
 missing key in a loaded manifest produces a distinct diagnostic.
 
 ## Reading dependencies and groups

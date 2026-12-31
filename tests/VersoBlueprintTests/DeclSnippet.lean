@@ -407,6 +407,9 @@ inductive UndocumentedAnnotatedChoice where
 -- 13. End-to-end `registerExternalRef` → `RenderModel` → `PreviewManifest` chunk emission
 tex_prelude "\\newcommand{\\DeclSnipMacro}{\\mathbb{N}}"
 
+open Informal in
+set_option doc.verso true in
+/-- See {bpref "decl_snippet_manifest_thm"}[the statement]. -/
 @[blueprint "decl_snippet_manifest_thm"]
 theorem declSnippetManifestThm : Fixtures.sampleDef = 0 := rfl
 
@@ -448,6 +451,10 @@ end ManifestDoc
     throw <| IO.userError "expected prose blocks to use HTML previews"
   let some emittedChunk := files.declSnippetChunks.find? (·.chunkName == loc.chunkName)
     | throw <| IO.userError s!"missing emitted chunk {loc.chunkName} in files.declSnippetChunks"
+  let some capture := Informal.TraversalIndex.ExternalDeclSnippets.lookupLocator? state ``declSnippetManifestThm
+    | throw <| IO.userError "missing traversal locator"
+  unless capture.revision != loc.revision && capture.recordKey == loc.recordKey do
+    throw <| IO.userError "resolving a docstring link should re-key its chunk, preserving record identity"
   unless emittedChunk.revision == loc.revision &&
       VersoBlueprint.contentRevisionHex emittedChunk.json == loc.revision do
     throw <| IO.userError "emitted chunk revision mismatch"

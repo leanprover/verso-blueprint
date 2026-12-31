@@ -72,7 +72,6 @@ import { failureMessage, previewDebug } from "./preview-runtime-base.mjs";
       fetchJson: fetchData,
       readManifestTexPrelude,
       loadManifest: async () => (await loadStore(manifestStore)).previews,
-      manifestEntries: () => manifestStore.decodedFile.entries,
       loadManifestEntry: key => loadEntry(manifestStore, key),
       loadHtmlCacheEntry: key => loadEntry(htmlStore, key)
     });
@@ -104,11 +103,11 @@ import { failureMessage, previewDebug } from "./preview-runtime-base.mjs";
       }
       map.set(key, entry);
     });
-    return {map, entries};
+    return map;
   }
 
   export function decodeBlueprintManifestFile(data) {
-    const {map: previews, entries} = decodeBlueprintKeyedEntries(data, {
+    const previews = decodeBlueprintKeyedEntries(data, {
       arrayField: "previews",
       objectMessage: "Blueprint manifest must be an object with a previews array",
       missingArrayMessage: "Blueprint manifest is missing previews array",
@@ -117,7 +116,6 @@ import { failureMessage, previewDebug } from "./preview-runtime-base.mjs";
     });
     return {
       previews,
-      entries,
       texPrelude:
         typeof data.texPrelude === "string"
           ? data.texPrelude
@@ -138,5 +136,5 @@ import { failureMessage, previewDebug } from "./preview-runtime-base.mjs";
           throw new Error(owner + " has empty html");
         }
       }
-    }).map;
+    });
   }

@@ -40,6 +40,12 @@ abbrev PackedChunk := NamedChunk String
 
 def PackedChunk.json (c : PackedChunk) : String := c.chunk
 
+/-- Name the exact bytes that the site will publish, including any resolved links. -/
+def ChunkStore.named {α : Type} (store : ChunkStore) (index : Nat) (encode : α → String)
+    (chunk : α) : NamedChunk α :=
+  let revision := contentRevisionHex (encode chunk)
+  { chunkName := store.chunkName index revision, revision, chunk }
+
 /-- Pack keyed records once, in wire-key order. Store-specific preparation can fail
 (e.g. when merging highlighted declaration signatures). Keep the original keys
 for the caller, including structured Lean names. Batches continue the numbering
@@ -55,12 +61,11 @@ def ChunkStore.packM {m : Type → Type} [Monad m] {κ α β : Type} (store : Ch
   let mut start := 0
   while start < sorted.size do
     let batch := sorted.extract start (start + limit)
-    let chunk ← prepare batch
-    let revision := contentRevisionHex (encode chunk)
-    let chunkName := store.chunkName chunks.size revision
-    chunks := chunks.push { chunkName, revision, chunk }
+    let emitted := store.named chunks.size encode (← prepare batch)
+    chunks := chunks.push emitted
     for (name, _) in batch do
-      locators := locators.push (name, { chunkName, revision, recordKey := key name })
+      locators := locators.push (name, {
+        chunkName := emitted.chunkName, revision := emitted.revision, recordKey := key name })
     start := start + limit
   return (chunks, locators)
 

@@ -12,7 +12,6 @@ public import VersoCast.Renderer
 public import Vir.React
 public import Vir.ProofWidgets.Jsx
 public import VersoBlueprintRuntime.PreviewBody
-public import VersoBlueprintRuntime.InlinePreview
 
 /-! Cast renderers shared by the Infoview and document consumers. -/
 
@@ -20,7 +19,6 @@ public section
 namespace VersoBlueprint.Vir.Manual
 
 open Lean.Vir Lean.Vir.React
-open Informal.HoverRender (InlinePreviewTarget)
 open VersoBlueprint.PreviewBody (ResolvedReference)
 open scoped Lean.Vir.Js Lean.Vir.ProofWidgets.Jsx
 
@@ -53,8 +51,7 @@ references), a shared `VersoCast.Highlighting.Highlighter`, and the project's Ka
 def createBlueprintManualRenderers
     (styles : VersoCast.Renderer.Styles)
     (highlighter : VersoCast.Highlighting.Highlighter)
-    (mathComponent? : Option (FunctionComponent Props))
-    (docstringTarget? : String → RuntimeM (Option InlinePreviewTarget) := fun _ => pure none) :
+    (mathComponent? : Option (FunctionComponent Props)) :
     ReactM (VersoCast.Renderer.Renderers Verso.Genre.Manual) := do
   let base ← VersoCast.Manual.createRenderers styles (highlighter := some highlighter)
   return { base with
@@ -75,18 +72,14 @@ def createBlueprintManualRenderers
         renderReference key reference (← children ())
       else if ext.name == `Informal.Inline.informal then
         let .ok name := ext.data.getObjValAs? String "label" | return none
-        let target? ← docstringTarget? name
-        let label := (target?.bind (·.headerLabel?)).getD (name.toName.toString (escape := false))
+        -- Standalone widgets have no site at which to resolve this reference.
+        let label := name.toName.toString (escape := false)
         let renderedChildren ← children ()
         let body ← if renderedChildren.isEmpty then
           pure #[← jsx%{<code key="lbl">{ProofWidgets.Html.text label}</code>}]
         else
           pure renderedChildren
-        renderReference key {
-          label
-          href := target?.bind (·.headerHref?)
-          trigger := (target?.map (·.attrs)).getD #[]
-        } body
+        renderReference key { label, href := none, trigger := #[] } body
       else
         base.renderInline? key ext children
   }
@@ -124,15 +117,14 @@ def CastRenderState.stylesheet (cast : CastRenderState) : ReactM Node := do
 /-- Each cache belongs to one fixed portal target. Rebuild only when the math component changes. -/
 def CastRenderState.getOrCreate
     (stateRef : RuntimeRef (Option CastRenderState))
-    (mathFn : @& Js.Any) (portalTarget? : Option Lean.Vir.Browser.Element)
-    (docstringTarget? : String → RuntimeM (Option InlinePreviewTarget)) : ReactM CastRenderState := do
+    (mathFn : @& Js.Any) (portalTarget? : Option Lean.Vir.Browser.Element) : ReactM CastRenderState := do
   if let some existing ← stateRef.get then
     if ← Js.strictEqual existing.mathFn mathFn then
       return existing
   let styles ← VersoCast.Renderer.Styles.create
   let highlighter ← VersoCast.Highlighting.Highlighter.create {} (portalTarget? := portalTarget?)
   let mathComponent? ← optionalMathComponent mathFn
-  let renderers ← createBlueprintManualRenderers styles highlighter mathComponent? docstringTarget?
+  let renderers ← createBlueprintManualRenderers styles highlighter mathComponent?
   let state : CastRenderState := { styles, highlighter, renderers, mathFn }
   stateRef.set (some state)
   return state

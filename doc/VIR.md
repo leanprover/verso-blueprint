@@ -244,20 +244,16 @@ failures to the console because the event dispatcher does not await them.
 
 ## Preview lookup
 
-The site generator selects a default preview for each available node. Page
-links and typed prose carry the selected key. Declaration docstrings are
-captured before the site has chosen its defaults. The first docstring
-reference therefore asks `VersoBlueprint.Vir.Manifest` to index the default
-rows of the already loaded manifest. The docstring and the manifest both
-carry the canonical Lean name, including any quotes. The authored spelling
-is used only for display.
+Page links, typed prose and declaration docstrings share the generator's
+reference resolver. The link destination and the selected preview can differ.
+For instance a statement can link to its own heading and show its proof on
+hover. A node without a preview keeps its link. An unresolved docstring
+reference keeps the authored text or the label in code style.
 
-Cast renders a matching reference with the same `InlinePreviewTarget`
-attributes as typed prose. A destination becomes a keyboard-accessible link.
-A missing target leaves readable text with no trigger. Neither case starts
-another program call or a manifest fetch.
-Direct key lookups skip the index. All the portals of one page share it
-until the page is disposed.
+Traversal captures declaration docstrings before the site selects previews.
+Generation resolves references in each shared snippet, including member
+docstrings, then names the chunk from the final bytes. Cast renders the
+result without a browser label index or a second manifest request.
 
 The browser indexes preview entries by key. It skips the node, group and
 source document catalogs. Lean builds source chips and their panel templates

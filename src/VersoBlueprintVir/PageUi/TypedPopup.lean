@@ -8,7 +8,7 @@ module
 public import VersoBlueprintVir.PageUi.Chunks
 public import VersoBlueprintVir.PageUi.Surface
 public import VersoBlueprintVir.DeclSnippet
-public import VersoBlueprintVir.Manifest
+public import VersoBlueprintRuntime.CodeGroup
 meta import Vir.Compiler.Interface.JsonSafeDecoder
 
 public section
@@ -41,6 +41,12 @@ open VersoBlueprint.Vir.DeclSnippet
 open VersoBlueprint.Vir.Manual (CastRenderState)
 
 abbrev ManualBlock := Verso.Doc.Block Verso.Genre.Manual
+
+deriving instance Lean.Vir.Js.FromJsonSafe for EntryKind
+
+private def readEntryKind? (entry : Js.Any) : RuntimeM (Option EntryKind) := do
+  let some raw ← jsFieldOpt entry "targetKind" | return none
+  return (← Js.decode? (α := EntryKind) raw).toOption
 
 -- Decode the closed manifest types directly from their JS values.
 run_elab do
@@ -80,7 +86,7 @@ private def groupPanels? (bridge : HostBridge) (entry : Js.Any) : DomM (Option (
   let keys ← liftM ((← keys.toLeanArray).mapM jsAsString)
   let member? (key : String) : DomM (Option (EntryKind × Js.Any)) := do
     let member ← bridge.manifestEntry.call (← jsStr key)
-    let some kind ← Manifest.readEntryKind? member | return none
+    let some kind ← readEntryKind? member | return none
     return some (kind, member)
   let panel (key : String) (kind : EntryKind) (member : Js.Any) : DomM (Except String Panel) := do
     if let some (_, row) := overrides.find? (·.1 == key) then return .ok (.inl row)
@@ -111,7 +117,6 @@ structure PreviewData where
   bridge : HostBridge
   private snippets : ChunkCache ManualDeclChunk
   private bodies : ChunkCache ManualBodyChunk
-  private docstringTarget? : String → RuntimeM (Option Informal.HoverRender.InlinePreviewTarget)
 
 /-- A Cast highlighter belongs to one fixed portal. Keep its target and state
 together so a panel cannot accidentally reuse another panel's renderer. -/
@@ -123,14 +128,13 @@ def PreviewData.forPortal (page : PreviewData) (target? : Option Element) : DomM
   let state ← RuntimeRef.new none
   page.bridge.scope.addDisposer (state.set none)
   return { toPreviewData := page
-           renderer := fun math => CastRenderState.getOrCreate state math target? page.docstringTarget? }
+           renderer := fun math => CastRenderState.getOrCreate state math target? }
 
 def TypedPreviews.create (bridge : HostBridge) : DomM TypedPreviews := do
   let page : PreviewData := {
     bridge
     snippets := ← ChunkCache.create bridge VersoBlueprint.declSnippetStore decodeDeclChunk
     bodies := ← ChunkCache.create bridge VersoBlueprint.previewBodyStore decodeBodyChunk
-    docstringTarget? := ← Manifest.docstringTargets bridge
   }
   page.forPortal none
 
@@ -272,7 +276,7 @@ def TypedPreviews.resolve
           if !(← isCurrent) then return ()
           let html ← jsStringFieldD result "html" ""
           if !html.isEmpty then return ← showHtml html title
-          if (← Manifest.readEntryKind? entry) == some .externalMarkup then
+          if (← readEntryKind? entry) == some .externalMarkup then
             if !showBodyless then return ()
             return ← showHtml (previewMessageHtml "info" "Preview body unavailable."
               s!"No preview body was generated for {lookupKey}.") title

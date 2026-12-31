@@ -125,7 +125,6 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
                 loadManifestEntry: () => stage === 'manifest' ? promise : Promise.resolve({title: 'Example'}),
                 loadFragment: () => promise,
                 manifestEntry() { throw Error('unexpected group lookup'); },
-                manifestEntries() { throw Error('unexpected docstring lookup'); },
                 ensureReactHost() { throw Error('unexpected React host load'); },
                 fetchChunk() { throw Error('unexpected chunk load'); },
                 reportChunkFailure() { throw Error('unexpected chunk failure'); },
@@ -932,6 +931,9 @@ def test_docstring_ref_inside_decl_popup_resolves_canonically_into_child_panel(
         targets = """refs => refs.map(ref => [
             ref.dataset.bpPreviewKey, ref.dataset.bpPreviewTitle, ref.querySelector("a")?.getAttribute("href")
         ])"""
+        ordinary_link = "a link without a preview"
+        destination = native.get_by_role("link", name=ordinary_link).get_attribute("href")
+        assert destination
         native_targets = native.locator(".bp_inline_preview_ref").evaluate_all(targets)
         page.goto(f"{base_url}/Blueprint-Summary/index.html", wait_until="networkidle")
         page.wait_for_selector("body[data-bp-inline-preview-bound='1']", timeout=10000)
@@ -949,7 +951,15 @@ def test_docstring_ref_inside_decl_popup_resolves_canonically_into_child_panel(
         expect(doc_ref.locator("strong")).to_have_text("rendered premise")
         expect(doc_ref.locator(".katex")).to_be_visible()
         expect(matches.last.locator("code")).to_have_text("panel_docstring_target")
-        assert len(native_targets) == 4 and refs.evaluate_all(targets) == native_targets
+        assert len(native_targets) == 5 and refs.evaluate_all(targets) == native_targets
+        expect(main_panel.get_by_role("link", name=ordinary_link)).to_have_attribute("href", destination)
+        expect(refs.filter(has_text=ordinary_link)).to_have_count(0)
+        proof = refs.filter(has_text="a statement with a proof preview")
+        expect(proof).to_have_attribute("data-bp-preview-key", "panel_proof_default--proof")
+        proof.hover()
+        expect(page.locator("#bp-inline-preview-child-panel")).to_contain_text(
+            "Only the proof has visible content.", timeout=15000
+        )
         neighbor = refs.filter(has_text="the related definition")
 
         doc_ref.hover()

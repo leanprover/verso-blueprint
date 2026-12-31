@@ -60,6 +60,27 @@ def reference (state : TraverseState) (available : PreviewKey → Bool) (label :
     | none => #[]
   return ({ label := label.toString (escape := false), href := target.href, trigger }, target.title)
 
+/-- Captured docstrings can contain arbitrary Manual extensions. Only lower
+Blueprint references, preserving rich children and the code-style default label.
+A declaration can also occur in a site without the referenced node. -/
+def resolveDocstrings (state : TraverseState) (available : PreviewKey → Bool)
+    (snippet : VersoBlueprint.DeclSnippet.ManualDeclSnippet) :
+    VersoBlueprint.DeclSnippet.ManualDeclSnippet :=
+  let resolve := Verso.Doc.Block.rewriteOther (genre1 := Genre.Manual) (genre2 := Genre.Manual)
+    (fun visit ext children => Id.run do
+      let body := children.map visit
+      unless ext.name == ``Informal.Inline.informal do return .other ext body
+      let .ok (data : InlineData) := fromJson? ext.data | return .concat body
+      let content := if body.isEmpty then #[.code (data.label.toString (escape := false))] else body
+      let .ok (target, _) := reference state available data.label | return .concat content
+      return .other { ext with name := resolvedReferenceExtension, data := toJson target } content)
+    (fun _ visit ext children => .other ext (children.map visit))
+  let docs := fun blocks => Array.map resolve blocks
+  { snippet with
+    docstring? := snippet.docstring?.map docs
+    sections := snippet.sections.map fun sec => { sec with
+      members := sec.members.map fun member => { member with docstring? := member.docstring?.map docs } } }
+
 /-- A citation as Manual inlines with ordinary bibliography links, in the shared layout. -/
 def cite (state : TraverseState) (cfg : Cite.CiteInlineData)
     (note : Array (Verso.Doc.Inline Genre.Manual)) : Verso.Doc.Inline Genre.Manual :=

@@ -157,5 +157,4 @@ test("a direct preview lookup skips defaults and unrelated catalogs", async () =
     }),
   });
   assert.equal(await dataApi.loadManifestEntry(entry.key), entry);
-  assert.equal(dataApi.manifestEntries()[0], entry);
 });

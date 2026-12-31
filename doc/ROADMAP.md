@@ -61,17 +61,16 @@ widgets (see [Shared rendering plan](./DESIGN_RATIONALE.md#shared-rendering-plan
 
 Open work:
 
-- [ ] **Navigation and Markdown in typed popups:** resolve docstring references
-  through the manifest in the current document (valid destination link,
-  keyboard-accessible preview-only control, or text), test Tab/Escape/focus
-  restoration, and align Markdown token hovers and links.
+- [ ] **Navigation and Markdown in typed popups.** Check Tab order and
+  focus restoration for preview-only controls, and align Markdown token
+  hovers and links.
 - [ ] **Move beyond the [multi-block SSR fixture](./DESIGN_RATIONALE.md#shared-rendering-plan):**
   choose a build-time insertion point and handle folded blocks, custom
   headers and selective hydration. Compare build
   time, bytes and interaction latency once the rendering architecture
   stabilizes, before moving full pages and Slides.
 - [ ] **Retire the remaining rendered-fragment HTML cache:** give remaining
-  Manual extensions (`tech`, remote refs, project blocks, citations, external
+  Manual extensions (`tech`, remote refs, project blocks, external
   markup) typed lowerings/renderers, then remove the HTML store, fetches, deck
   copies, and insertion paths together.
 - [ ] **Authored preview sources.** Selected directive previews identify their
@@ -90,35 +89,8 @@ Open work:
 - [ ] **VIR host and memory use.** Evaluate the upstream lazy React provider
   and measure handle and Wasm memory retention across repeated mounts and
   chunk evictions.
-- [ ] **Unified `DomScope` RAII lifetime owner and next VIR pin adoption**
-  (follow-up to `#714`, `#721`–`#726`, `#732`): adopt `lean-vir` `#406`, `#407`
-  (`UPC-0046`, usable with today's lifetime guard or inside `DomScope`),
-  `#408`, `#410`, and `#411` (`10de3ab0`); make `DomScope` own an `AbortSignal`
-  from creation with `on`, `onSettled`, `signal.delay?`, `child`, and
-  `addDisposer`, aborting **first** on `dispose` so teardown never runs with
-  open listeners (and separating inline/relation teardown so an inline error
-  cannot skip relation cleanup). Give each surface, relation panel opening,
-  and template root a child scope to remove the five hand-managed hide timers
-  (building on the immediate lifetime fixes landed in
-  [#732](https://github.com/leanprover/verso-blueprint/pull/732) for graph
-  hover timers, context-scoped hydration, and retired-graph remount).
-- [ ] **Public VIR dismiss stack**
-  (follow-up to `#724`–`#726`; self-describing store outcomes landed in
-  [#731](https://github.com/leanprover/verso-blueprint/pull/731)): now that
-  [`UPC-0047`](./roadmap/cards/UPC-0047-vir-public-dismiss-layer/README.md)
-  has landed in `lean-vir` (`#413`, `Vir.UI.addDismissLayer`), move Escape and
-  outside-press dismissal onto VIR's shared dismiss stack and remove
-  `isDismissEscape` and the four `document` `keydown` listeners when bumping
-  the `lean-vir` pin.
-- [ ] **Post-`#726` VIR page-UI hygiene:** extract a pure `Lru` value from
-  `PageUi/Chunks.lean` for native `#guard` tests; remove redundant
-  `ChunkLocator.revision` (already embedded in `chunkName`); split
-  `TypedPreviews` into page-wide caches vs per-portal refs (`castStateRef`,
-  `portalTarget?`); trim the redundant self-check in
-  `tests/ManifestResolverOracle.lean` and stale `preview_runtime_chunks.test.mjs`
-  naming / deleted-file tombstones; and trim or re-justify page pack gzip
-  headroom (`539,021 / 540,000` bytes after `#726`) before the next page
-  feature.
+- [ ] **Chunk identity.** Evaluate removing `ChunkLocator.revision`, which
+  is also embedded in `chunkName`, across all stores and native readers.
 - [ ] **Richer source provenance UI:** expand compact source chips into fuller
   PDF/text excerpt and crop-overlay viewers while keeping source selection in
   Lean.
