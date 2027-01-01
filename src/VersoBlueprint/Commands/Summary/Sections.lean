@@ -437,21 +437,13 @@ private def summaryBlockToHtml
       previewKeys
       renderPreview
     }
-    let summaryAttrs :=
-      #[("class", "bp_summary")] ++
-        Informal.HoverRender.templatePreviewDescriptorAttrs
-          "bp_summary_preview_panel"
-          "template.bp_summary_preview_tpl[data-bp-preview-label]"
-          ".bp_summary_preview_wrap_active[data-bp-preview-label]"
-          (allowHtmlCache := true)
-          (closeLabel := "Close summary preview")
     let rows ← SummaryRows.render ctx data
     let frontier : Frontier.Snapshot ←
       match TraversalIndex.RenderOverviews.required s `frontier with
       | .ok frontier => pure frontier
       | .error message => Verso.reportError message; pure default
     pure html%{
-      <div {...summaryAttrs}>
+      <div class="bp_summary">
         {summaryOverviewSection data rows}
         {summaryOpenWorkSection (OpenWork.withoutCard s frontier)}
         {summaryEntryIndexSection data rows}

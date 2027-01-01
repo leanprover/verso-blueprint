@@ -17,7 +17,7 @@ public section
 /-!
 Top-level Page UI controller for Blueprint pages (`VersoBlueprintVir.PageUi`).
 
-One page scope owns inline and relation panels, template descriptors
+One page scope owns inline and relation panels, a shared template panel
 and graph bindings. Inline bootstrap JS opens hash-target
 `<details>` synchronously so deep links require zero VIR requests.
 -/
@@ -41,11 +41,8 @@ def mountPageController (scope : DomScope) (bridgeObj : @& Js.Object) : DomM Pag
   scope.addDisposer (registry.set #[])
   mountInlinePreview typed registry
   mountRelationPanels typed registry
-  let _ ← bindTemplatePreviewDescriptors typed registry
+  mountTemplatePreviews typed.bridge registry
   return { typed, registry }
-
-def PageController.refreshTemplates (ctrl : PageController) (root? : Option Element) : DomM Nat :=
-  bindTemplatePreviewDescriptors ctrl.typed ctrl.registry root?
 
 /-- Delegate from the persistent canvas because Graphviz replaces the SVG on layout.
 The surface owns its behavior, active node and hide timer throughout the request. -/
@@ -100,9 +97,7 @@ private def bindPreviewNodes (s : PreviewSurface) (canvas : Element)
   scope.on canvas "focusout" leaveNode
   scope.on canvas "click" fun ev => do
     unless ← ev.getDefaultPrevented do enter true ev
-  scope.onKeydown canvas fun ev => do
-    if (← ev.getDefaultPrevented) || (← ev.getIsComposing) || (← ev.getRepeat) then return ()
-    let key ← JsValue.toString (← ev.getKey)
+  scope.onActivationKey canvas fun ev key => do
     if key == "Enter" || key == " " then enter true ev
   scope.on s.panel "mouseenter" fun _ => timer.cancel
   scope.on s.panel "focusin" fun _ => timer.cancel

@@ -38,6 +38,11 @@ structure PreviewPanel where
   defaultEyebrow : String
   reactRootPrefix : String
 
+def setPanelRole (panel : Element) (roleClass : String) : DomM Unit := do
+  let panelClass :=
+    if roleClass.isEmpty then "bp_preview_panel" else s!"bp_preview_panel {roleClass}"
+  setAttr panel "class" panelClass
+
 /-- All shells, including the two inline panels, belong to their page mount. -/
 def createPreviewPanel (scope : DomScope) (roleClass : String)
     (id : String := "") (eyebrowText : String := "") (closeLabel : String := "")
@@ -45,9 +50,7 @@ def createPreviewPanel (scope : DomScope) (roleClass : String)
   let doc ← Document.current
   let panel ← doc.createElement (← js#"aside")
   if !id.isEmpty then setAttr panel "id" id
-  let panelClass :=
-    if roleClass.isEmpty then "bp_preview_panel" else s!"bp_preview_panel {roleClass}"
-  setAttr panel "class" panelClass
+  setPanelRole panel roleClass
   setHidden panel true
 
   let header ← createEl doc "div" "bp_preview_panel_header"
@@ -330,7 +333,7 @@ def PreviewSurface.showHtml (s : PreviewSurface) (heading html : String)
   let _ ← s.supersede
   s.showResolved heading (.inr html) anchor?
 
-/-- The graph renderer draws the selected group directly into the body. -/
+/-- Render a local template or a graph group directly into the body. -/
 def PreviewSurface.showCustom (s : PreviewSurface) (heading : String) (anchor? : Option Element)
     (render : Element → DomM Unit) : DomM Unit := do
   let _ ← s.supersede

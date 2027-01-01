@@ -72,10 +72,14 @@ def DomScope.on (scope : DomScope) (target : EventTarget) (name : String)
     (handler : Event → DomM Unit) (capture : Bool := false) : DomM Unit := do
   target.addEventListener name handler capture (signal := scope.signal)
 
-/-- Narrow once at the native boundary using VIR's event map. -/
-def DomScope.onKeydown (scope : DomScope) (target : EventTarget)
-    (handler : KeyboardEvent → DomM Unit) : DomM Unit := do
-  target.addEventListener "keydown" handler (signal := scope.signal)
+/-- A document listener can also see a plain Event dispatched by another script.
+Only an unclaimed, non-repeating key outside an IME session can activate a preview. -/
+def DomScope.onActivationKey (scope : DomScope) (target : EventTarget)
+    (handler : KeyboardEvent → String → DomM Unit) : DomM Unit :=
+  scope.on target "keydown" fun event => do
+    let some ev ← event.as? KeyboardEvent | return ()
+    if (← ev.getDefaultPrevented) || (← ev.getIsComposing) || (← ev.getRepeat) then return ()
+    handler ev (← JsValue.toString (← ev.getKey))
 
 /-- A popup owns at most one pending hide. VIR cancels the native timer on
 abort. Clear it earlier when a new hover supersedes it and forget the handle

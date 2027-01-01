@@ -52,111 +52,41 @@ def withInlinePreviewRenderContext {m α}
       })
     act
 
-/--
-Attributes that let the runtime bind template previews under one root element.
-
-The runtime builds the root's preview panel from the shared shell: `panelClass`
-names its role for sizing and placement, and `eyebrow` says what kind of popup it is.
-`keyboardEntry` lets Down move into the panel. It is for a root with one trigger: with
-several, the panel can belong to the trigger under the pointer, not to the focused one.
--/
-def templatePreviewDescriptorAttrs
-    (panelClass templateSelector triggerSelector : String)
-    (keyAttr : String := "data-bp-preview-label")
-    (titleAttr? : Option String := none)
-    (triggerBoundAttr : String := "data-bp-bound")
-    (allowHtmlCache : Bool := false)
-    (mode : PreviewMode := .hover)
-    (placement : PreviewPlacement := .anchored)
-    (eyebrow : String := "")
-    (closeLabel : String := "Close preview")
-    (keyboardEntry : Bool := false) : Array (String × String) :=
-  let attrs := #[
-    ("data-bp-template-preview-root", "true"),
-    ("data-bp-template-preview-panel-class", panelClass),
-    ("data-bp-template-preview-template-selector", templateSelector),
-    ("data-bp-template-preview-trigger-selector", triggerSelector),
-    ("data-bp-template-preview-key-attr", keyAttr),
-    ("data-bp-template-preview-title-attr", titleAttr?.getD keyAttr),
-    ("data-bp-template-preview-trigger-bound-attr", triggerBoundAttr),
-    ("data-bp-template-preview-mode", mode.dataValue),
-    ("data-bp-template-preview-placement", placement.dataValue),
-    ("data-bp-template-preview-close-label", closeLabel)
-  ]
-  let attrs := if eyebrow.isEmpty then attrs else attrs.push ("data-bp-template-preview-eyebrow", eyebrow)
-  let attrs := if keyboardEntry then attrs.push ("data-bp-template-preview-keyboard", "true") else attrs
-  if allowHtmlCache then
-    attrs.push ("data-bp-template-preview-allow-html-cache", "true")
-  else
-    attrs
-
+/-- A local preview is one trigger with one sibling template containing a single
+element. The page clones it on demand, so a key, a selector and a separate store
+would all repeat the same association. -/
 def templatePreviewRoot
-    (rootClass triggerClass activeTriggerClass templateClass keyAttr key previewTitle : String)
-    (panelClass : String)
-    (titleAttr? : Option String := none)
+    (rootClass triggerClass activeTriggerClass previewTitle panelClass : String)
     (trigger body : Verso.Output.Html)
     (focusable : Bool := false)
     (ariaLabel? : Option String := none)
     (eyebrow : String := "")
     (closeLabel : String := "Close preview")
-    (extraTriggerAttrs : Array (String × String) := #[])
-    (keyboardEntry : Bool := false) :
-    Verso.Output.Html :=
-  let rootAttrs :=
-    #[("class", rootClass)] ++
-      templatePreviewDescriptorAttrs
-        panelClass
-        s!"template.{templateClass}[{keyAttr}]"
-        s!".{activeTriggerClass}[{keyAttr}]"
-        keyAttr
-        titleAttr?
-        (eyebrow := eyebrow)
-        (closeLabel := closeLabel)
-        (keyboardEntry := keyboardEntry)
+    (extraTriggerAttrs : Array (String × String) := #[]) : Verso.Output.Html :=
   let triggerAttrs := Id.run do
     let mut attrs := #[
       ("class", s!"{triggerClass} {activeTriggerClass}"),
-      (keyAttr, key),
+      ("data-bp-template-preview", panelClass),
+      ("data-bp-preview-close-label", closeLabel),
       ("data-bp-preview-title", previewTitle)
     ]
+    if !eyebrow.isEmpty then attrs := attrs.push ("data-bp-preview-eyebrow", eyebrow)
     if focusable then
       attrs := attrs.push ("tabindex", "0")
       attrs := attrs.push ("role", "button")
     if let some ariaLabel := ariaLabel? then
       attrs := attrs.push ("aria-label", ariaLabel)
     pure (attrs ++ extraTriggerAttrs)
-  let templateAttrs := #[("class", templateClass), (keyAttr, key)]
   html%{
-    <span {...rootAttrs}>
+    <span class={rootClass}>
       <span {...triggerAttrs}>
         {trigger}
       </span>
-      <template {...templateAttrs}>
+      <template>
         {body}
       </template>
     </span>
   }
-
-def summaryPreviewWrap
-    (labelNode : Verso.Output.Html)
-    (previewLabel? : Option Name)
-    (previewLookupKey? : Option String := none) : Verso.Output.Html :=
-  match previewLabel? with
-  | some label =>
-      let attrs := Id.run do
-        let mut attrs := #[
-          ("class", "bp_summary_preview_wrap bp_summary_preview_wrap_active"),
-          ("data-bp-preview-label", s!"{label}")
-        ]
-        if let some previewKey := previewLookupKey? then
-          attrs := attrs.push ("data-bp-preview-key", previewKey)
-        pure attrs
-      .element "span" attrs labelNode
-  | none => html%{
-      <span class="bp_summary_preview_wrap">
-        {labelNode}
-      </span>
-    }
 
 /-- Wrap `node` in an inline preview trigger with the attributes `trigger`, or leave it
 alone when `trigger` is empty. -/

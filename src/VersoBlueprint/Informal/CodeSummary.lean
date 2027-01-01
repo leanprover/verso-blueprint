@@ -281,8 +281,6 @@ private def renderCodeEntryNode (href : Option String) (title : String) (visual 
   | none =>
       html%{<span class={linkClass} title={title}>{body}</span>}
 
-private def codeSummaryPreviewId : String := "bp-code-summary"
-
 private def renderCodeSummaryPreview (previewTitle : String) (trigger : Output.Html)
     (body : Output.Html) (focusable : Bool := false) (ariaLabel? : Option String := none)
     (triggerAttrs : Array (String × String) := #[]) : Output.Html :=
@@ -290,15 +288,10 @@ private def renderCodeSummaryPreview (previewTitle : String) (trigger : Output.H
     "bp_code_summary_preview_root"
     "bp_code_summary_preview_wrap"
     "bp_code_summary_preview_wrap_active"
-    "bp_code_summary_preview_tpl"
-    "data-bp-preview-id"
-    codeSummaryPreviewId
     previewTitle
     "bp_code_summary_preview_panel"
-    (titleAttr? := some "data-bp-preview-title")
     trigger
     body
-    (keyboardEntry := true)
     (focusable := focusable)
     (ariaLabel? := ariaLabel?)
     (eyebrow := "Lean code")

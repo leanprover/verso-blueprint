@@ -21,20 +21,6 @@ def hasAllSubstr (s : String) (needles : List String) : Bool :=
 def lacksAllSubstr (s : String) (needles : List String) : Bool :=
   needles.all fun needle => !hasSubstr s needle
 
-def hasTemplatePreviewDescriptor
-    (html panelClass templateSelector triggerSelector : String)
-    (allowHtmlCache : Bool := false) : Bool :=
-  hasAllSubstr html ([
-    "data-bp-template-preview-root=\"true\"",
-    "data-bp-template-preview-panel-class=\"" ++ panelClass ++ "\"",
-    "data-bp-template-preview-template-selector=\"" ++ templateSelector ++ "\"",
-    "data-bp-template-preview-trigger-selector=\"" ++ triggerSelector ++ "\"",
-    "data-bp-template-preview-mode=\"hover\"",
-    "data-bp-template-preview-placement=\"anchored\""
-  ] ++ if allowHtmlCache then [
-    "data-bp-template-preview-allow-html-cache=\"true\""
-  ] else [])
-
 def findInlinePreviewJs? (st : TraverseState) : Option String :=
   findExtraJsContaining? st "const triggerSelector = \".bp_inline_preview_ref[data-bp-preview-id]\""
 
@@ -205,22 +191,17 @@ Statement without Lean code.
       ("axiom classification stays in source display", hasSubstr out "bp_code_decl_status_axiom"),
       ("preview root", hasSubstr out "bp_code_summary_preview_root"),
       ("preview trigger", hasSubstr out "bp_code_summary_preview_wrap_active"),
-      ("preview template", hasSubstr out "bp_code_summary_preview_tpl"),
-      ("preview panel class", hasSubstr out "data-bp-template-preview-panel-class=\"bp_code_summary_preview_panel\""),
-      ("preview eyebrow", hasSubstr out "data-bp-template-preview-eyebrow=\"Lean code\""),
+      ("preview template", hasSubstr out "<template>"),
+      ("preview panel class", hasSubstr out "data-bp-template-preview=\"bp_code_summary_preview_panel\""),
+      ("preview eyebrow", hasSubstr out "data-bp-preview-eyebrow=\"Lean code\""),
       ("no per-block panel markup", !hasSubstr out "<aside"),
-      ("preview id", hasSubstr out "data-bp-preview-id=\"bp-code-summary\""),
       ("keyboard trigger", hasSubstr out "tabindex=\"0\""),
       ("incomplete glyph", hasSubstr out ">⚠</span>"),
       ("completed native validation glyph", hasSubstr out ">✓</span>"),
       ("axiom classification glyph", hasSubstr out ">A</span>"),
       ("absent glyph", hasSubstr out ">○</span>"),
       ("preview CSS", hasExtraCss st ".bp_code_summary_preview_panel"),
-      ("preview descriptor", hasTemplatePreviewDescriptor out
-        "bp_code_summary_preview_panel"
-        "template.bp_code_summary_preview_tpl[data-bp-preview-id]"
-        ".bp_code_summary_preview_wrap_active[data-bp-preview-id]"),
-      ("preview title attribute", hasSubstr out "data-bp-template-preview-title-attr=\"data-bp-preview-title\""),
+      ("preview title attribute", hasSubstr out "data-bp-preview-title="),
       ("legacy preview binder absent", removedTemplateBinderJs?.isNone)]
     pure <| checks.filterMap fun (name, ok) => if ok then none else some name
 

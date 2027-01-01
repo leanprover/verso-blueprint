@@ -81,10 +81,7 @@ export function createPagePreview(options = {}) {
     if (!page.controller) throw new Error("Blueprint preview requires a mounted page");
     return page.controller;
   };
-  const { hydrate, registerPreviewHydrator } = createPreviewHydration(dataApi, root => {
-    // The controller scans the document on mount. Only later insertions need a refresh.
-    owner().controller?.refreshTemplates(root instanceof Element ? root : null);
-  });
+  const { hydrate, registerPreviewHydrator } = createPreviewHydration(dataApi);
   const preview = Object.freeze({
     dataApi,
     pageSignal: () => owner().lifetime.signal,
@@ -166,42 +163,24 @@ function installLazyBootstrap(page) {
   const onPointerOrFocus = (ev) => {
     const target = ev.target;
     if (!(target instanceof Element)) return;
-    const inlineTrigger = target.closest(".bp_inline_preview_ref[data-bp-preview-id]");
-    if (inlineTrigger) {
-      // Overlap manifest download with lazy VIR program boot on cold hover.
-      preview.dataApi.loadManifest().catch(() => {});
+    const trigger = target.closest(".bp_inline_preview_ref[data-bp-preview-key], [data-bp-template-preview]");
+    const focus = ev.type === "focusin";
+    if (trigger) {
+      // Only a manifest-backed trigger needs data during cold VIR startup.
+      if (trigger.hasAttribute("data-bp-preview-key")) preview.dataApi.loadManifest().catch(() => {});
       wakeAnd(() => {
-        if (inlineTrigger.isConnected && (inlineTrigger.matches(":hover") || inlineTrigger.matches(":focus"))) {
-          inlineTrigger.dispatchEvent(
-            ev.type === "focusin"
-              ? new FocusEvent("focusin", { bubbles: true })
-              : new MouseEvent("mouseover", { bubbles: true })
-          );
-        }
+        if (!trigger.isConnected || !trigger.matches(focus ? ":focus-within" : ":hover")) return;
+        trigger.dispatchEvent(focus
+          ? new FocusEvent("focusin", { bubbles: true })
+          : new MouseEvent("mouseover", { bubbles: true }));
       });
       return;
     }
     const hoverChip = target.closest('.bp_relation_wrap[data-bp-preview-mode="hover"] > button.bp_relation_chip');
-    if (hoverChip) {
+    if (!focus && hoverChip) {
       wakeAnd(() => {
         if (hoverChip.isConnected && hoverChip.matches(":hover")) {
           hoverChip.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-        }
-      });
-      return;
-    }
-    const tplRoot = target.closest("[data-bp-template-preview-root]");
-    if (tplRoot) {
-      wakeAnd(() => {
-        if (
-          target.isConnected &&
-          (target.matches(":hover") || target.matches(":focus") || target.matches(":focus-within"))
-        ) {
-          target.dispatchEvent(
-            ev.type === "focusin"
-              ? new FocusEvent("focusin", { bubbles: true })
-              : new MouseEvent("mouseover", { bubbles: true })
-          );
         }
       });
     }

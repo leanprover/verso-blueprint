@@ -1142,52 +1142,39 @@ def test_page_ui_claims_one_site_until_disposed(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async () => {
         const {createPagePreview, startPageUi, disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
-        const root = document.createElement('div');
-        root.dataset.bpTemplatePreviewRoot = '';
-        root.dataset.bpTemplatePreviewTriggerSelector = 'button';
-        root.dataset.bpTemplatePreviewAllowHtmlCache = 'true';
-        root.dataset.bpTemplatePreviewPanelClass = 'binding-probe';
-        root.appendChild(document.createElement('button'));
-        document.body.appendChild(root);
         const first = createPagePreview();
         const second = createPagePreview();
-        const bound = () => root.hasAttribute('data-bp-template-preview-bound');
+        const panels = () => document.querySelectorAll('#bp-inline-preview-panel').length;
         const refused = async action => {
             try { await action(); return false; }
             catch (error) { return error.message.includes('another preview context'); }
         };
-        // Only Lean can declare the descriptor bound. Startup installs the
-        // lazy event listeners without scanning or marking template roots.
-        const states = [bound()];
+        const counts = [panels()];
         startPageUi(first);
-        states.push(bound());
+        counts.push(panels());
         const lazy = await refused(second.mountPageUi);
         const mounting = first.mountPageUi();
         const pending = await refused(second.mountPageUi);
         const mountSignal = await mounting;
-        states.push(bound());
-        first.hydrate(root);
-        first.hydrate(root);
-        const panels = () => document.querySelectorAll('.binding-probe').length;
-        const counts = [panels()];
+        counts.push(panels());
+        first.hydrate(document);
+        first.hydrate(document);
+        counts.push(panels());
         const shared = mountSignal === await first.mountPageUi();
         const mounted = await refused(second.mountPageUi);
         const surface = await refused(() => second.createPreviewSurface({}));
         disposePageUi();
-        states.push(bound());
         counts.push(panels());
         const replacement = await second.mountPageUi();
-        states.push(bound());
         counts.push(panels());
         const stale = await refused(() => first.hidePreviewSurfaces());
         disposePageUi();
-        states.push(bound());
         counts.push(panels());
-        return {states, counts, lazy, pending, shared, mounted, surface, stale,
+        return {counts, lazy, pending, shared, mounted, surface, stale,
                 replaced: !!replacement && replacement !== mountSignal};
     }""")
     assert result == {
-        "states": [False, False, True, False, True, False], "counts": [1, 0, 1, 0],
+        "counts": [0, 0, 1, 1, 0, 1, 0],
         "lazy": True, "pending": True, "shared": True,
         "mounted": True, "surface": True, "stale": True, "replaced": True,
     }
@@ -1237,30 +1224,25 @@ def test_failed_mount_releases_earlier_bindings_before_retry(page, vir_client_si
     result = page.evaluate("""async () => {
         const {createPagePreview, disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
         const preview = createPagePreview();
-        const root = document.body.appendChild(document.createElement('div'));
-        root.dataset.bpTemplatePreviewRoot = '';
-        root.dataset.bpTemplatePreviewTriggerSelector = 'button';
-        root.dataset.bpTemplatePreviewAllowHtmlCache = 'true';
-        root.dataset.bpTemplatePreviewPanelClass = 'retry-probe';
-        root.appendChild(document.createElement('button'));
-        const broken = document.body.appendChild(root.cloneNode(true));
-        broken.dataset.bpTemplatePreviewTriggerSelector = '[';
-        const state = () => [
-            root.hasAttribute('data-bp-template-preview-bound'),
-            document.querySelectorAll('.retry-probe').length,
-            document.querySelectorAll('.bp_inline_preview_panel').length,
-        ];
+        // Throw after inserting both inline panels, before mount finishes.
+        const state = () => document.querySelectorAll('.bp_inline_preview_panel').length;
+        const append = document.body.appendChild;
+        document.body.appendChild = function(node) {
+            const added = append.call(this, node);
+            if (node.id === 'bp-inline-preview-child-panel') throw Error('failed insertion');
+            return added;
+        };
         let rejected = false;
         try { await preview.mountPageUi(); } catch { rejected = true; }
         const failed = state();
-        broken.remove();
+        delete document.body.appendChild;
         await preview.mountPageUi();
         const mounted = state();
         disposePageUi();
         return {rejected, failed, mounted, retired: state()};
     }""")
     assert result == {
-        "rejected": True, "failed": [False, 0, 0], "mounted": [True, 1, 2], "retired": [False, 0, 0],
+        "rejected": True, "failed": 0, "mounted": 2, "retired": 0,
     }
 
 

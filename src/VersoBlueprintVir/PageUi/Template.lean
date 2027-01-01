@@ -6,12 +6,12 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprintVir.PageUi.Surface
-public import VersoBlueprintVir.PageUi.TypedPopup
 
 public section
 
 /-!
-Declarative `[data-bp-template-preview-root]` binding in Lean `DomM`.
+A page has one local preview surface. A code or source trigger is followed
+by its own template. Read it on entry, including for newly inserted markup.
 -/
 
 namespace VersoBlueprint.Vir.PageUi
@@ -19,174 +19,80 @@ namespace VersoBlueprint.Vir.PageUi
 open Lean.Vir
 open scoped Lean.Vir.Js
 open Lean.Vir.Browser
-open VersoBlueprint.Runtime.PopupPlacement
-open VersoBlueprint.Runtime.PopupState
 
-private def readTemplateAttr (root : @& Element) (name fallback : String) : DomM String := do
-  let v ← getAttrTrimmed root ("data-bp-template-preview-" ++ name)
-  return if v.isEmpty then fallback else v
+/-- Both renderers put a single element in the template. Clone just that element,
+leaving the original available for later visits. -/
+private def templateBody? (trigger : Element) : DomM (Option Element) := do
+  let some root := Js.Nullable.toOption (← trigger.getParentElement) | return none
+  let some tpl ← querySel root ":scope > template" | return none
+  let some content ← jsFieldOpt (toAny tpl) "content" | return none
+  jsElementField? content "firstElementChild"
 
-private def collectTemplates (root : @& Element) (templateSelector keyAttr : String) :
-    DomM (Array (String × String)) := do
-  if templateSelector.isEmpty then return #[]
-  let nodes ← querySelAllArray root templateSelector
-  let mut out := Array.mkEmpty nodes.size
-  for node in nodes do
-    let key ← getAttr node keyAttr
-    let html ← JsValue.toString (← (← node.getInnerHTML).trim)
-    if !key.isEmpty && !html.isEmpty then
-      out := out.push (key, html)
-  return out
-
-private def lookupTemplate (templates : Array (String × String)) (key : String) : Option String :=
-  (templates.find? fun (k, _) => k == key).map (·.2)
-
-private structure TemplateCtx where
-  typed : TypedPreviews
-  surface : PreviewSurface
-  triggerSelector : String
-  keyAttr : String
-  titleAttr : String
-  allowHtmlCache : Bool
-  templates : Array (String × String)
-  activeTriggerRef : RuntimeRef (Option Element)
-  hideTimer : HideTimer
-
-private def TemplateCtx.showTrigger (ctx : TemplateCtx) (trigger : Element) : DomM Unit := do
-  let surface := ctx.surface
-  ctx.hideTimer.cancel
-  let key ← getAttrTrimmed trigger ctx.keyAttr
-  if key.isEmpty then
-    ctx.surface.close
-    return ()
-  let hasTitleAttr ← trigger.hasAttribute (← jsStr ctx.titleAttr)
-  let fallbackTitle ←
-    if !hasTitleAttr then pure key
-    else getAttrTrimmed trigger ctx.titleAttr
-  ctx.activeTriggerRef.set (some trigger)
-  if !ctx.allowHtmlCache then
-    match lookupTemplate ctx.templates key with
-    | some html =>
-      if html.isEmpty then return ← ctx.surface.close
-      surface.showHtml fallbackTitle html (some trigger)
-    | none => ctx.surface.close
-    return ()
-  let lookupKey ← getAttrTrimmed trigger "data-bp-preview-key"
-  surface.armDismissal
-  let isCurrent ← surface.beginRequest
-  ctx.typed.resolve lookupKey isCurrent (panelKey := "template") fun content target => do
-    surface.showResolved (target.titleOr fallbackTitle) content (some trigger)
-
-private def TemplateCtx.resolveTrigger (ctx : TemplateCtx) (ev : @& Event) :
-    DomM (Option Element) := do
+private def templateTrigger? (ev : @& Event) : DomM (Option Element) := do
   let some target ← eventTarget? ev | return none
-  if ← matchesSel target ctx.triggerSelector then return some target
-  closestEl target ctx.triggerSelector
+  closestEl target "[data-bp-template-preview]"
 
-private def TemplateCtx.handleTriggerLeave (ctx : TemplateCtx) (ev : Event) : DomM Unit := do
-  let surface := ctx.surface
-  let some trigger ← ctx.resolveTrigger ev | return ()
-  let cur ← surface.behaviorRef.get
-  if !cur.isHover then return ()
-  let related? ← eventRelatedTarget? ev
-  if ← shouldKeepOpen related? (some trigger) (some surface.panel) then return ()
-  ctx.hideTimer.schedule ctx.surface.close
-
-private def TemplateCtx.handlePanelLeave (ctx : TemplateCtx) (ev : Event) : DomM Unit := do
-  let surface := ctx.surface
-  let cur ← surface.behaviorRef.get
-  if !cur.isHover then return ()
-  let related? ← eventRelatedTarget? ev
-  if ← shouldKeepOpen related? (← ctx.activeTriggerRef.get) (some surface.panel) then return ()
-  ctx.hideTimer.schedule ctx.surface.close
-
-/-- Bind a single `[data-bp-template-preview-root]` element. -/
-def bindTemplatePreviewRoot
-    (typed : TypedPreviews) (registry : DismissRegistry)
-    (root : Element) : DomM Bool := do
-  let bridge := typed.bridge
-  if (← getAttr root "data-bp-template-preview-bound") == "1" then
-    return false
-  let templateSelector ← readTemplateAttr root "template-selector" ""
-  let triggerSelector ← readTemplateAttr root "trigger-selector" ""
-  if triggerSelector.isEmpty then return false
-  let keyAttr ← readTemplateAttr root "key-attr" "data-bp-preview-label"
-  let titleAttr ← readTemplateAttr root "title-attr" keyAttr
-  let mode ← readTemplateAttr root "mode" "hover"
-  let placement ← readTemplateAttr root "placement" "anchored"
-  let panelClass ← readTemplateAttr root "panel-class" ""
-  let eyebrow ← readTemplateAttr root "eyebrow" ""
-  let closeLabel ← readTemplateAttr root "close-label" "Close preview"
-  let allowHtmlCache := (← getAttr root "data-bp-template-preview-allow-html-cache") == "true"
-
-  let templates ← collectTemplates root templateSelector keyAttr
-  let triggers ← querySelAllArray root triggerSelector
-  if (!allowHtmlCache && templates.isEmpty) || triggers.isEmpty then
-    return false
-
+/-- Delegate to the document so replacing hydrated markup neither loses the binding
+nor leaves a panel or listeners behind for a retired trigger. -/
+def mountTemplatePreviews (bridge : HostBridge) (registry : DismissRegistry) : DomM Unit := do
   let scope := bridge.scope
-  let shell ← createPreviewPanel scope panelClass (eyebrowText := eyebrow) (closeLabel := closeLabel)
+  let doc ← Document.current
+  let shell ← createPreviewPanel scope ""
   let panel := shell.panel
-  let activeTriggerRef ← RuntimeRef.new (none : Option Element)
-  let hideTimer ← scope.hideTimer
-  let surface ← createPreviewSurface bridge registry shell (PanelBehavior.make mode placement)
-    (trigger := activeTriggerRef.get) (onHide := do
-      hideTimer.cancel
-      activeTriggerRef.set none)
-  let ctx : TemplateCtx := {
-    typed, surface, triggerSelector, keyAttr, titleAttr, allowHtmlCache, templates
-    activeTriggerRef, hideTimer
-  }
+  let active ← RuntimeRef.new (none : Option Element)
+  let timer ← scope.hideTimer
+  let surface ← createPreviewSurface bridge registry shell (trigger := active.get)
+    (onHide := do
+      timer.cancel
+      active.set none)
 
-  scope.on root "mouseover" fun ev => do
-    let some trigger ← ctx.resolveTrigger ev | return ()
-    unless ← isDismissalTransfer ev do ctx.showTrigger trigger
-  scope.on root "focusin" fun ev => do
-    let some trigger ← ctx.resolveTrigger ev | return ()
-    ctx.showTrigger trigger
-  -- The panel is at the end of the page, out of Tab's way. In a root with one trigger,
-  -- Arrow Down moves from the trigger to the popup's first link, as does Enter unless the
-  -- trigger is itself a link. Escape returns, and following a link closes the popup, which
-  -- would otherwise cover a target on this page.
-  if (← readTemplateAttr root "keyboard" "") == "true" then
-    scope.onKeydown root fun ev => do
-      let some trigger ← ctx.resolveTrigger ev | return ()
-      let key ← JsValue.toString (← ev.getKey)
-      unless key == "ArrowDown" || (key == "Enter" && (← getAttr trigger "role") == "button") do return ()
-      if ← isHidden panel then ctx.showTrigger trigger
-      let some link ← querySel surface.body "a[href]" | return ()
-      ev.preventDefault
-      focusElement link
-    scope.on panel "click" fun ev => do
+  let showTrigger (trigger : Element) : DomM Unit := do
+    timer.cancel
+    if let some previous ← active.get then
+      if ← Js.strictEqual previous trigger then return ()
+    let some content ← templateBody? trigger | return ← surface.close
+    active.set (some trigger)
+    setPanelRole panel (← getAttrTrimmed trigger "data-bp-template-preview")
+    setAttr shell.closeButton "aria-label" (← getAttrTrimmed trigger "data-bp-preview-close-label")
+    surface.showCustom (← getAttrTrimmed trigger "data-bp-preview-title") (some trigger) fun body => do
+      let clone ← content.cloneNode true
+      body.replaceChildren (← js#[clone])
+      bridge.hydrate.callVoid body (← JsValue.ofBool true)
+
+  let enter (ev : Event) : DomM Unit := do
+    let some trigger ← templateTrigger? ev | return ()
+    unless ← isDismissalTransfer ev do showTrigger trigger
+  let leave (ev : Event) : DomM Unit := do
+    let some trigger ← active.get | return ()
+    if ← shouldKeepOpen (← eventRelatedTarget? ev) (some trigger) (some panel) then return ()
+    timer.schedule surface.close
+  let leaveTrigger (ev : Event) : DomM Unit := do
+    let some trigger ← active.get | return ()
+    let some source ← templateTrigger? ev | return ()
+    if ← Js.strictEqual trigger source then leave ev
+  scope.on doc "mouseover" enter
+  scope.on doc "focusin" enter
+  scope.on doc "mouseout" leaveTrigger
+  scope.on doc "focusout" leaveTrigger
+  scope.on panel "mouseenter" fun _ => timer.cancel
+  scope.on panel "focusin" fun _ => timer.cancel
+  scope.on panel "mouseleave" leave
+  scope.on panel "focusout" leave
+
+  -- A different trigger may have been hovered since focus arrived. Re-select
+  -- the focused trigger before moving to its first link. Keep native link activation.
+  scope.onActivationKey doc fun ev key => do
+    unless key == "ArrowDown" || key == "Enter" || key == " " do return ()
+    let some trigger ← templateTrigger? ev | return ()
+    if key != "ArrowDown" then
       let some target ← eventTarget? ev | return ()
-      if ← matchesSel target "a[href], a[href] *" then ctx.surface.close
-  scope.on root "mouseout" ctx.handleTriggerLeave
-  scope.on root "focusout" ctx.handleTriggerLeave
-  scope.on panel "mouseenter" fun _ => ctx.hideTimer.cancel
-  scope.on panel "focusin" fun _ => ctx.hideTimer.cancel
-  scope.on panel "mouseleave" ctx.handlePanelLeave
-  scope.on panel "focusout" ctx.handlePanelLeave
-  scope.addDisposer (removeAttr root "data-bp-template-preview-bound")
-  setAttr root "data-bp-template-preview-bound" "1"
-  return true
-
-/-- Bind all `[data-bp-template-preview-root]` descriptors under `root?` (or `document`). -/
-def bindTemplatePreviewDescriptors
-    (typed : TypedPreviews) (registry : DismissRegistry)
-    (root? : Option Element := none) : DomM Nat := do
-  let roots ← match root? with
-    | some r => do
-      let mut arr : Array Element := #[]
-      if ← matchesSel r "[data-bp-template-preview-root]" then
-        arr := arr.push r
-      pure (arr ++ (← querySelAllArray r "[data-bp-template-preview-root]"))
-    | none => do
-      let doc ← Document.current
-      docQuerySelAllArray doc "[data-bp-template-preview-root]"
-  let mut count : Nat := 0
-  for r in roots do
-    if ← bindTemplatePreviewRoot typed registry r then
-      count := count + 1
-  return count
+      unless ← matchesSel target "button, [role=button]" do return ()
+    showTrigger trigger
+    let some link ← querySel surface.body "a[href]" | return ()
+    ev.preventDefault
+    focusElement link
+  scope.on panel "click" fun ev => do
+    let some target ← eventTarget? ev | return ()
+    if (← closestEl target "a[href]").isSome then surface.close
 
 end VersoBlueprint.Vir.PageUi
