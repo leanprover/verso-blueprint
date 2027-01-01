@@ -55,14 +55,6 @@ def withCanonicalDeclRenderContext (decl : Name) (k : MetaM α) : MetaM α := do
       (fun ctx => { ctx with currNamespace := declNs, openDecls := [] }) <|
       withDeterministicDeclNameGen decl k
 
-/-- A declaration row's status: its mark, as headings and the Lean code popup show it,
-and a tooltip saying what the mark means. Shared with the VIR browser renderer. -/
-abbrev ExternalDeclHeaderBadge := VersoBlueprint.DeclSnippet.DeclHeaderBadge
-
-/-- Where a declaration comes from: a short origin label, its source path and its link.
-Shared with the VIR browser renderer. -/
-abbrev ExternalDeclHeaderSource := VersoBlueprint.DeclSnippet.DeclHeaderOrigin
-
 deriving instance Lean.ToJson, Lean.FromJson for VersoBlueprint.DeclSnippet.DeclHeaderOrigin
 
 /-- `name` written relative to `parent` wherever a token spells it out in full. The token

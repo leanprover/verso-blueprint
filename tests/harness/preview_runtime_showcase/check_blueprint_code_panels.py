@@ -52,12 +52,10 @@ def check_external_decl_section_label(
     description: str,
 ) -> None:
     pattern = (
-        r'<div class="bp_external_decl_section" role="group" aria-labelledby="([^"]+)">\s*'
-        r'<p class="bp_external_decl_section_label" id="\1">\s*'
-        + re.escape(label)
-        + r"\s*</p>"
+        r'<div class="bp_external_decl_section" role="group" aria-label="([^"]+)">\s*'
+        r'<p class="bp_external_decl_section_label">\s*\1\s*</p>'
     )
-    if not re.search(pattern, html, re.S):
+    if label not in re.findall(pattern, html):
         fail(f"Missing named external declaration subsection group for {description}: {label}")
 
 

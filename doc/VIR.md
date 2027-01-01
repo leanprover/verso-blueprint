@@ -131,6 +131,12 @@ retain Manual’s internal traversal ID for native rendering, but omit the
 authored and assigned tags. Native fragments omit the table’s DOM ID even
 when rendered with the page state.
 
+[Declaration markup](./DESIGN_RATIONALE.md#shared-rendering-plan) is shared
+between the static page and Cast. Keep layout changes in `DeclSnippet.Renderer`.
+Supply the destination's highlighting, hover state and Manual block rendering
+at the call site. A second signature is present only for a distinct narrow
+layout.
+
 A page mount owns two Lean caches, one for declarations and one for typed
 bodies. The inline, child, relation and graph surfaces share them.
 The main and child inline panels each bind a Cast renderer to a separate

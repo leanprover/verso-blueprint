@@ -40,22 +40,22 @@ private unsafe def withPrivateProvider (importAll : Bool) (action : CoreM Bool) 
   let complete ← analyzeDeclaration `PrivateSorryBoundary.exposedCompleteConsumer
   return !hole.isProved && hole.hasKnownSorry && complete.isProved
 
-private def hasLeadingSignatureKeyword (html variantClass keyword : String) : Bool :=
-  match html.splitOn s!"<div class=\"{variantClass}\">" with
-  | [_, rest] =>
-    let variantBody := (rest.splitOn "</div>").headD ""
-    match variantBody.splitOn "<pre class=\"bp_external_decl_signature signature hl lean block\">" with
-    | [_, afterPre] =>
-      afterPre.trimAsciiStart.startsWith s!"<span class=\"keyword token\">{keyword}</span>"
-    | _ => false
-  | _ => false
-
-private def hasRenderedDeclKind (html kind : String) : Bool :=
-  html.contains s!"class=\"declaration decl {kind}\"" &&
-  html.contains s!"data-kind=\"{kind}\"" &&
-  hasLeadingSignatureKeyword html "wide-only" kind &&
-  hasLeadingSignatureKeyword html "narrow-only" kind &&
-  (kind == "axiom" || !html.contains "data-kind=\"axiom\"")
+/-- Every captured variant must open with the recovered kind. Equal wide
+and narrow signatures have a single root, so expect a single rendering. -/
+private def rendersKind (ref : ExternalRef) (kind : String) : CoreM Bool := do
+  if ref.renderError?.isSome then return false
+  let some info := (← getEnv).find? ref.canonical | return false
+  let .ok payload ← (Informal.DeclSnippet.captureDeclPayload ref.canonical info).run' | return false
+  let html := (Informal.DeclSnippet.renderDeclSnippetSelfContained payload.exports payload.snippet).render
+  let signatures := (html.splitOn "<pre class=\"bp_external_decl_signature signature hl lean block\">").drop 1
+  let hasNarrow := payload.snippet.signatureNarrow?.isSome
+  return html.contains s!"class=\"declaration decl {kind}\"" &&
+    html.contains s!"data-kind=\"{kind}\"" &&
+    signatures.length == (if hasNarrow then 2 else 1) &&
+    html.contains "class=\"wide-only\"" == hasNarrow &&
+    html.contains "class=\"narrow-only\"" == hasNarrow &&
+    signatures.all (fun s => s.trimAsciiStart.startsWith s!"<span class=\"keyword token\">{kind}</span>") &&
+    (kind == "axiom" || !html.contains "data-kind=\"axiom\"")
 
 /-- info: true -/
 #guard_msgs in
@@ -69,21 +69,10 @@ private def hasRenderedDeclKind (html kind : String) : Bool :=
     | _ => false
   let register (name : Name) :=
     Informal.registerExternalRef { written := name, canonical := name }
-  let htmlOf (ref : ExternalRef) : CoreM String := do
-    if ref.renderError?.isSome then return ""
-    let some cinfo := (← getEnv).find? ref.canonical | return ""
-    match ← (Informal.DeclSnippet.captureDeclPayload ref.canonical cinfo).run' with
-    | .ok payload =>
-      return (Informal.DeclSnippet.renderDeclSnippetSelfContained payload.exports payload.snippet).render
-    | .error _ => return ""
   let thmRef ← register `PrivateSorryBoundary.completeBridge
   let defRef ← register `PrivateSorryBoundary.hiddenDef
   let opaqueRef ← register `PrivateSorryBoundary.hiddenOpaque
   let axRef ← register `PrivateSorryBoundary.genuineAxiom
-  let thmHtml ← htmlOf thmRef
-  let defHtml ← htmlOf defRef
-  let opaqueHtml ← htmlOf opaqueRef
-  let axHtml ← htmlOf axRef
   let some thmInfo := env.find? `PrivateSorryBoundary.completeBridge | return false
   let some defInfo := env.find? `PrivateSorryBoundary.hiddenDef | return false
   let some opaqueInfo := env.find? `PrivateSorryBoundary.hiddenOpaque | return false
@@ -120,13 +109,13 @@ private def hasRenderedDeclKind (html kind : String) : Bool :=
         VersoBlueprint.DeclSnippet.DeclSnippet Unit }).presentation ==
       { kindClass := "axiom", kindMarker := "axiom", keywordText := "axiom" } &&
     thmRef.present && thmRef.kind == .thm &&
-    hasRenderedDeclKind thmHtml "theorem" &&
+    (← rendersKind thmRef "theorem") &&
     defRef.present && defRef.kind == .defn &&
-    hasRenderedDeclKind defHtml "def" &&
+    (← rendersKind defRef "def") &&
     opaqueRef.present && opaqueRef.kind == .opaque &&
-    hasRenderedDeclKind opaqueHtml "opaque" &&
+    (← rendersKind opaqueRef "opaque") &&
     axRef.present && axRef.kind == .axiom &&
-    hasRenderedDeclKind axHtml "axiom"
+    (← rendersKind axRef "axiom")
 
 /-- info: true -/
 #guard_msgs in
@@ -141,17 +130,10 @@ private def hasRenderedDeclKind (html kind : String) : Bool :=
     written := `PrivateSorryBoundary.hiddenOpaque
     canonical := `PrivateSorryBoundary.hiddenOpaque
   }
-  let opaqueHtml ← do
-    if opaqueRef.renderError?.isSome then pure ""
-    else
-      match ← (Informal.DeclSnippet.captureDeclPayload opaqueRef.canonical opaqueInfo).run' with
-      | .ok payload =>
-        pure (Informal.DeclSnippet.renderDeclSnippetSelfContained payload.exports payload.snippet).render
-      | .error _ => pure ""
   return isOpaque &&
     ConstantInfo.originalKind env opaqueInfo == some .opaque &&
     (match ConstantInfo.blueprintBodyAccess env opaqueInfo with | .available _ => true | _ => false) &&
     opaqueRef.present && opaqueRef.kind == .opaque &&
-    hasRenderedDeclKind opaqueHtml "opaque"
+    (← rendersKind opaqueRef "opaque")
 
 end Verso.VersoBlueprintTests.SorryImport.PrivateBoundary

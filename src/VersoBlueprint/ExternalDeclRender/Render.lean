@@ -9,7 +9,7 @@ module
 public import Lean
 public import Verso
 public import VersoBlueprint.ExternalDeclRender
-public import VersoBlueprint.Lib.HtmlId
+public import VersoBlueprintRuntime.DeclLayout
 
 public section
 
@@ -42,22 +42,10 @@ def muteSignatureNamespace (name : Name) (html : ExternalDeclHtml) : ExternalDec
       else .element "span" attrs (.text t)
     | other => pure other
 
-/-- Stable HTML element id for an external declaration subsection heading (`aria-labelledby`). -/
-def externalDeclSectionLabelId (decl : Name) (title : String) : String :=
-  Informal.HtmlId.prefixed "bp-external-decl-section" s!"{decl.toString}:{title}"
-
-def ExternalDeclHeaderBadge.renderHtml (badge : ExternalDeclHeaderBadge) : ExternalDeclHtml :=
-  .element "span" #[
-    ("class", badge.classes),
-    ("title", badge.title)
-  ] (.element "span" #[("class", "bp_code_status_symbol")] (.text badge.mark.symbol))
-
-/-- Where a piece of Lean code comes from, for the end of its first line: "source", a package
-name or "Lean core", linked to the pinned lines when there is a link, with the path in the
-tooltip. Shared by environment declarations and code written in the blueprint. -/
-def codeOriginHtml (origin path : String) (href? : Option String) : ExternalDeclHtml :=
-  match href? with
-  | some href => .element "a" #[("class", "bp_code_origin"), ("href", href), ("title", path)] (.text origin)
-  | none => .element "span" #[("class", "bp_code_origin"), ("title", path)] (.text origin)
+/-- Build static nodes in the current rendering monad, including when a
+declaration is registering highlighted leaves in a page's hover table. -/
+def htmlMarkup {m : Type → Type} [Monad m] : VersoBlueprint.Markup m ExternalDeclHtml where
+  text value := pure (.text value)
+  element _ tag attrs children := pure (.element tag attrs (.seq children))
 
 end Informal

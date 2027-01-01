@@ -170,7 +170,7 @@ private def InlineCtx.showFromTrigger (ctx : InlineCtx) (trigger : Element) (chi
         -- must no longer absorb fresh demand for that same element.
         selected.pending.set none
         return false)
-  selected.previews.resolve lookupKey isCurrent (panelKey := if child then "child" else "main") fun content target => do
+  selected.previews.resolve lookupKey isCurrent fun content target => do
     let some demand ← selected.pending.get | return ()
     selected.pending.set none
     unless ← trigger.isConnected do return ()

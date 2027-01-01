@@ -95,20 +95,14 @@ theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
         out.contains "class=\"hover-info\"" && !out.contains "data-verso-hover="
       | none => false
     let externalWrapperHtmlOk :=
-      match natAdd?, sameDef?, sameAbbrev?, sameUnsafeDef?, sameUnsafeAbbrev?, sameThm? with
-      | some natAdd, some sameDef, some sameAbbrev, some sameUnsafeDef, some sameUnsafeAbbrev, some sameThm =>
-        let badWide := "<pre class=\"bp_external_decl_signature signature hl lean block\"><span class=\"keyword token\">def</span> <div class=\"wide-only\">"
-        let badAbbrev := "<pre class=\"bp_external_decl_signature signature hl lean block\"><span class=\"keyword token\">abbrev</span> <div class=\"wide-only\">"
-        let badUnsafeDef := "<pre class=\"bp_external_decl_signature signature hl lean block\"><span class=\"keyword token\">unsafe def</span> <div class=\"wide-only\">"
-        let badUnsafeAbbrev := "<pre class=\"bp_external_decl_signature signature hl lean block\"><span class=\"keyword token\">unsafe abbrev</span> <div class=\"wide-only\">"
-        let badTheorem := "<pre class=\"bp_external_decl_signature signature hl lean block\"><span class=\"keyword token\">theorem</span> <div class=\"wide-only\">"
-        !natAdd.render.contains badWide &&
-        !sameDef.render.contains badWide &&
-        !sameAbbrev.render.contains badAbbrev &&
-        !sameUnsafeDef.render.contains badUnsafeDef &&
-        !sameUnsafeAbbrev.render.contains badUnsafeAbbrev &&
-        !sameThm.render.contains badTheorem
-      | _, _, _, _, _, _ => false
+      -- A layout variant contains the complete signature. Nesting its div
+      -- in the pre would put the keyword outside that variant.
+      [natAdd?, sameDef?, sameAbbrev?, sameUnsafeDef?, sameUnsafeAbbrev?, sameThm?].all fun node? =>
+        node?.any fun html =>
+          let lines := (html.render.splitOn "<pre class=\"bp_external_decl_signature signature hl lean block\">").drop 1
+          !lines.isEmpty && lines.all fun line =>
+            let pre := (line.splitOn "</pre>").headD ""
+            !pre.contains "<div class=\"wide-only\">" && !pre.contains "<div class=\"narrow-only\">"
     let abbrevUsesAbbrevRendering :=
       match sameAbbrev? with
       | some sameAbbrev =>

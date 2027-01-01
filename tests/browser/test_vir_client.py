@@ -590,6 +590,68 @@ def summary_declaration_link(page, full_name):
     return reveal_summary_trigger(trigger)
 
 
+def test_cast_declarations_match_the_page_without_javascript(browser, page, external_markup_manifest):
+    # Compare what the two renderers show, including links and badges. The
+    # native hover payloads and Cast's token wrappers belong to their hosts.
+    layout = r"""root => {
+        const copy = root.cloneNode(true);
+        copy.querySelectorAll(".hover-info, style").forEach(el => el.remove());
+        // The text of a typeset formula also contains its visual glyphs.
+        for (const math of copy.querySelectorAll(".katex")) {
+            const tex = math.querySelector('annotation[encoding="application/x-tex"]');
+            if (tex) math.replaceWith(tex.textContent);
+        }
+        for (const block of copy.querySelectorAll("br, p, li")) block.after(" ");
+        const describe = el => {
+            const attrs = ["class", "role", "aria-label", "href", "title", "data-kind"]
+                .map(name => el.getAttribute(name));
+            const leaf = el.matches("pre, .docstring, .extends, .inheritance");
+            const content = leaf || !el.children.length
+                ? el.textContent.replace(/\s+/g, " ").trim()
+                : Array.from(el.children, describe);
+            return [el.localName, attrs, content];
+        };
+        // Manual and Cast supply different wrappers. Compare the semantic
+        // elements within each docstring as well as its visible text.
+        const docstrings = Array.from(copy.querySelectorAll(".docstring"), doc =>
+            Array.from(doc.querySelectorAll(
+                "p, ul, ol, li, dl, dt, dd, blockquote, em, strong, pre, code, img, [data-verso-math-mode]"
+            ), el => {
+                if (el.matches(".bp_math, [data-verso-math-mode]"))
+                    return ["math", el.classList.contains("display") ? "display" : "inline"];
+                return [el.localName, el.getAttribute("start"), el.getAttribute("src")];
+            }));
+        const navigation = Array.from(copy.querySelectorAll(".docstring a, .docstring button, .docstring [data-bp-preview-key]"),
+            el => [el.localName, el.getAttribute("href"), el.getAttribute("data-bp-preview-key")]);
+        return [describe(copy), docstrings, navigation];
+    }"""
+    with serve_site(external_markup_manifest.parent.parent) as base_url:
+        context = browser.new_context(java_script_enabled=False)
+        try:
+            native = context.new_page()
+            native.goto(f"{base_url}/Code-Panels/")
+            page.goto(f"{base_url}/Blueprint-Summary/", wait_until="networkidle")
+            for name in (
+                "previewExternalUnsafeDefinition", "PreviewStage", "PreviewFold",
+                "PreviewFreyPackage", "docstringReferenceSource",
+                "previewVersoDocstringedDefinition", "PreviewVersoDocstringedStructure",
+            ):
+                decl = f"PreviewRuntimeShowcase.CodePanelDecls.{name}"
+                selector = f'.declaration.decl[data-decl="{decl}"]'
+                expected = native.locator(selector).first.evaluate(layout)
+                trigger = summary_declaration_link(page, decl)
+                trigger.evaluate("el => el.scrollIntoView({block: 'center'})")
+                trigger.hover()
+                popup = page.locator("#bp-inline-preview-panel").locator(selector)
+                popup.wait_for(state="visible", timeout=15000)
+                assert popup.evaluate(layout) == expected, decl
+                page.keyboard.press("Escape")
+                expect(popup).to_be_hidden()
+                page.mouse.move(2, 2)
+        finally:
+            context.close()
+
+
 def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page, external_markup_manifest):
     site_root = external_markup_manifest.parent.parent
     requests = []
@@ -678,7 +740,7 @@ def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page,
         expect(stage_root).to_be_visible(timeout=10000)
         expect(stage_root.locator(".bp_external_decl_header_status")).to_have_count(1)
         expect(stage_root.locator(".bp_external_decl_header_status").first).to_have_attribute("title", re.compile(r"^complete: "))
-        expect(stage_root.locator(".bp_external_decl_section[role='group'][aria-labelledby]").first).to_be_visible()
+        expect(stage_root.get_by_role("group", name="Constructors", exact=True)).to_be_visible()
         expect(stage_root.locator(".constructor").first).to_be_visible()
         expect(stage_root.locator(".docs .vir-verso-bare").first).to_be_visible()
         # Reusing the panel keeps the same portal layer DOM node and leaves no stale tooltips.
