@@ -10,20 +10,12 @@ public section
 
 namespace Informal.HoverRender
 
-/--
-All attributes needed to bind one inline preview trigger to its runtime panel.
-
-`triggerId` is the page-local UI id used for hover state. `lookupKey?` is the
-shared preview-data key used to load the preview body; the two are often but
-not always the same value. The rest fill the shared panel header: `eyebrow?`
-names the kind of popup, `status?` is the target's status mark (its symbol, status
-class suffix and meaning), and `headerLabel?`/`headerHref?` are the title's tooltip
-and link.
--/
+/-- Many triggers can name the same manifest entry. The element owns focus
+and placement. The key selects the body. The remaining fields describe
+the heading for this use of the entry. -/
 structure InlinePreviewTarget where
-  triggerId : String
+  lookupKey : String
   title : String
-  lookupKey? : Option String := none
   headerLabel? : Option String := none
   headerHref? : Option String := none
   eyebrow? : Option String := none
@@ -33,21 +25,16 @@ structure InlinePreviewTarget where
 def InlinePreviewTarget.titleOr (target : InlinePreviewTarget) (fallback : String) : String :=
   if target.title.isEmpty then fallback else target.title
 
-/-- Build a target whose trigger id and manifest lookup key are the same. -/
-def InlinePreviewTarget.manifestBacked (lookupKey title : String) : InlinePreviewTarget :=
-  { triggerId := lookupKey, title, lookupKey? := some lookupKey }
-
-/-- Build a target with a distinct trigger id and manifest lookup key. -/
-def InlinePreviewTarget.withLookupKey (triggerId title lookupKey : String) : InlinePreviewTarget :=
-  { triggerId, title, lookupKey? := some lookupKey }
+/-- A summary link has just a key. Other references may supply header details. -/
+def inlinePreviewAttrs (lookupKey : String) (extraClass := "") : Array (String × String) :=
+  let cls := if extraClass.isEmpty then "bp_inline_preview_ref" else s!"{extraClass} bp_inline_preview_ref"
+  #[("class", cls), ("data-bp-preview-key", lookupKey)]
 
 /-- The trigger attributes, shared by native HTML and typed preview bodies. -/
 def InlinePreviewTarget.attrs (target : InlinePreviewTarget) : Array (String × String) :=
   let optional (name : String) (value? : Option String) := (value?.map ((name, ·))).toArray
-  #[("class", "bp_inline_preview_ref"),
-    ("data-bp-preview-id", target.triggerId),
-    ("data-bp-preview-title", target.title)] ++
-    optional "data-bp-preview-key" target.lookupKey? ++
+  inlinePreviewAttrs target.lookupKey ++
+    #[("data-bp-preview-title", target.title)] ++
     optional "data-bp-preview-header-label" target.headerLabel? ++
     optional "data-bp-preview-header-href" target.headerHref? ++
     optional "data-bp-preview-eyebrow" target.eyebrow? ++

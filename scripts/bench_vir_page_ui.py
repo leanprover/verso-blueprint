@@ -241,9 +241,8 @@ def measure_warm_and_soak(
 
 
 DEFAULT_HOVER_SELECTORS = [
-    '.bp_inline_preview_ref[data-bp-preview-key^="decl:"]',
     '.bp_summary_decl_list .bp_inline_preview_ref[data-bp-preview-key^="Informal.LeanCodePreview"]',
-    '.bp_inline_preview_ref[data-bp-preview-id]',
+    '.bp_inline_preview_ref[data-bp-preview-key]',
 ]
 
 # Matches the declaration snippet store's bounded LRU (`maxEntries: 8`) so warm cycles stay cached.
@@ -452,7 +451,7 @@ def discover_decl_snippet_plan(
                         domIndex: idx,
                         previewKey: (el.getAttribute('data-bp-preview-key') || '').trim(),
                         visible: rect.width > 0 && rect.height > 0,
-                        isInlineTrigger: Boolean(el.closest('.bp_inline_preview_ref[data-bp-preview-id]')),
+                        isInlineTrigger: Boolean(el.closest('.bp_inline_preview_ref[data-bp-preview-key]')),
                     };
                 })""",
                 sel,

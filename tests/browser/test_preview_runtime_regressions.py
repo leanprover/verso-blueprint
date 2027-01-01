@@ -1386,7 +1386,7 @@ class TestPreviewRuntimeRegressions:
         main_body = page.locator("#bp-inline-preview-panel .bp_preview_panel_body")
         expect(main_body).to_contain_text("Outer theorem refers to")
         nested = main_body.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_inner--statement"]').first
-        expect(nested).to_have_attribute("data-bp-preview-id", re.compile(r"^bp-uses-"))
+        assert nested.get_attribute("data-bp-preview-id") is None
         expect(nested.locator("a")).to_have_attribute("href", re.compile(r"nested_inner"))
 
         nested.hover()

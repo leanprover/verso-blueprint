@@ -229,7 +229,7 @@ def TypedPreviews.resolve
     (onCommitted : DomM Unit := pure ()) : DomM Unit := do
   let page := previews.toPreviewData
   let bridge := page.bridge
-  let missing := InlinePreviewTarget.manifestBacked lookupKey ""
+  let missing : InlinePreviewTarget := { lookupKey, title := "" }
   let showHtml (target : InlinePreviewTarget) (html : String) : DomM Unit := do
     if ← isCurrent then
       display (.inr (if html.isEmpty then unavailablePreviewHtml lookupKey else html)) target

@@ -20,27 +20,6 @@ namespace Informal.LeanCodeLink
 open Lean
 open Verso.Output.Html
 
-/--
-`LeanCodeLink` is the narrow HTML helper for links that target Lean
-declarations/definitions and should carry an HTML-cache-backed hover preview.
-
-It intentionally does not compute blueprint/code-status summaries; that remains
-the responsibility of `Informal.CodeSummary`.
--/
-private def previewLookupKey (decl : Name) : String :=
-  Informal.LeanCodePreviewKey.lookupKey decl
-
-private def previewTarget
-    (decl : Name) (previewTitle : String) (lookupKey? : Option String := none) :
-    Informal.HoverRender.InlinePreviewTarget :=
-  let lookupKey := lookupKey?.getD (previewLookupKey decl)
-  {
-    triggerId := s!"bp-lean-code-{Informal.HoverRender.previewKey lookupKey}"
-    title := previewTitle
-    lookupKey? := some lookupKey
-    eyebrow? := some "Lean declaration"
-  }
-
 private def renderLinkNode
     (node : Verso.Output.Html) (href? : Option String)
     (className : String) (title? : Option String) : Verso.Output.Html :=
@@ -57,6 +36,8 @@ private def renderLinkNode
   | some href => .element "a" (attrs.push ("href", href)) node
   | none => .element "span" attrs node
 
+/-- A declaration link and its preview. Inline code may supply a block key.
+Otherwise use the declaration's canonical preview key. -/
 def renderResolved
     (decl : Name)
     (node : Verso.Output.Html)
@@ -66,8 +47,10 @@ def renderResolved
     (previewTitle : String := s!"{decl}")
     (previewLookupKey? : Option String := none) : Verso.Output.Html :=
   let linkNode := renderLinkNode node href? className linkTitle?
-  Informal.HoverRender.inlinePreviewTargetNode
-    linkNode
-    (previewTarget decl previewTitle previewLookupKey?)
+  Informal.HoverRender.inlinePreviewTargetNode linkNode {
+    lookupKey := previewLookupKey?.getD (Informal.LeanCodePreviewKey.lookupKey decl)
+    title := previewTitle
+    eyebrow? := some "Lean declaration"
+  }
 
 end Informal.LeanCodeLink

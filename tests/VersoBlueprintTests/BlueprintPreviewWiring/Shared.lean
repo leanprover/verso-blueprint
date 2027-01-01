@@ -21,9 +21,6 @@ def hasAllSubstr (s : String) (needles : List String) : Bool :=
 def lacksAllSubstr (s : String) (needles : List String) : Bool :=
   needles.all fun needle => !hasSubstr s needle
 
-def findInlinePreviewJs? (st : TraverseState) : Option String :=
-  findExtraJsContaining? st "const triggerSelector = \".bp_inline_preview_ref[data-bp-preview-id]\""
-
 def findMathPreludeJs? (st : TraverseState) : Option String :=
   findExtraJsContaining? st "window.bpTexPreludeTable"
 
