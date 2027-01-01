@@ -181,7 +181,10 @@ public def bodyHtml? (ctx : RenderContext) (entry : Informal.PreviewManifest.Ent
   if entry.isLeanCodePreview then return ← ctx.panelHtml? entry entry
   if entry.typedBody.isNone then return ctx.htmlCacheIndex.findHtml? entry.key
   let some blocks := ctx.typedBodies[entry.key]? | return none
-  return some (← Informal.PreviewBody.renderHtml blocks ctx.hasTexPrelude).render
+  let some hovers := ctx.hovers? | return none
+  let rendered ← Informal.PreviewBody.renderHtml blocks ctx.hasTexPrelude (← hovers.get)
+  hovers.set rendered.hoverState
+  return some rendered.html.render
 
 private structure ContentDiagnostic where
   title : String

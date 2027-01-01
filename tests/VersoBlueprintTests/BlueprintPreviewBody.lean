@@ -90,6 +90,37 @@ def typedCode : Nat := 0
 ```
 :::::::
 
+#docs (Genre.Manual) leanAndTermsDoc "Lean and terms in prose" :=
+:::::::
+:::definition "page_example"
+An example.
+:::
+
+```lean "page_example"
+def pageExample : Nat := 0
+```
+
+:::lemma_ "code"
+Use {InlineLean.name}`Nat.succ` and {InlineLean.name}`Nat.add`.
+:::
+
+:::lemma_ "linked_code"
+See {InlineLean.name}`pageExample`.
+:::
+
+:::lemma_ "term_definition"
+A {deftech}[widget] is small.
+:::
+
+:::lemma_ "term_use"
+Each {tech}[widget] counts.
+:::
+
+::::lemma_ "native_term"
+A {deftech}[gadget] has a note.{margin}[Extra context.]
+::::
+:::::::
+
 #docs (Genre.Manual) metadataOnlyDoc "Page metadata" :=
 :::::::
 :::lemma_ "index_only"
@@ -305,6 +336,81 @@ private def openingTag (attrs : Array (String × String)) : String :=
     throw <| IO.userError s!"Typed link {url} differs from native {native}"
   if hasSubstr chunk.json "\"str\":\"ref\"" then
     throw <| IO.userError "A Verso section reference reached the browser unlowered"
+  IO.println "ok"
+
+/-- info: ok -/
+#guard_msgs in
+#eval withCapturedModel fun model => do
+  let files ← buildSiteFiles model leanAndTermsDoc
+  let context ← Graft.RenderContext.ofFiles files
+  let body (label : String) (isTyped : Bool) : IO String := do
+    let key := statementKey label
+    let some entry := files.manifest.findEntry? key | throw <| IO.userError s!"Missing {label}"
+    unless entry.typedBody.isSome == isTyped && (files.htmlCache.findHtml? key).isNone == isTyped do
+      throw <| IO.userError s!"{label} uses the wrong rendering path"
+    let some html ← context.bodyHtml? entry | throw <| IO.userError s!"Missing body of {label}"
+    return html
+  let code ← body "code" true
+  unless (code.splitOn "class=\"hl lean inline\"").length == 3 && !hasSubstr code "<a " do
+    throw <| IO.userError s!"Unexpected inline Lean: {code}"
+  -- A replayed token must find its hover in the table that the consumer publishes.
+  let some hovers := context.hovers? | throw <| IO.userError "Missing the hover table"
+  let docs := (← hovers.get).dedup.docJson
+  let ids := (code.splitOn "data-verso-hover=\"").drop 1 |>.map fun part => (part.splitOn "\"")[0]!
+  unless !ids.isEmpty && ids.all (fun id => (docs.getObjVal? id).isOk) do
+    throw <| IO.userError s!"Inline Lean names unpublished hovers {ids}"
+  -- The link to an example needs the site, so this excerpt keeps its native form.
+  unless hasSubstr (← body "linked_code" false) "title=\"Definition of example\"" do
+    throw <| IO.userError "Inline Lean lost the link to its example"
+  let definition ← body "term_definition" true
+  unless hasSubstr definition "A widget is small." && !hasSubstr definition "--tech-term-" do
+    throw <| IO.userError s!"Unexpected term definition: {definition}"
+  let use ← body "term_use" true
+  unless hasSubstr use "#--tech-term-widget\">widget</a>" do
+    throw <| IO.userError s!"A term lost its definition: {use}"
+  let native ← body "native_term" false
+  unless hasSubstr native "gadget" && !hasSubstr native "--tech-term-" do
+    throw <| IO.userError s!"A native excerpt copied the term's anchor: {native}"
+  IO.println "ok"
+
+-- The page and the replayed body must agree on every admitted Lean extension.
+/-- info: ok -/
+#guard_msgs in
+#eval show IO Unit from do
+  let code : SubVerso.Highlighting.Highlighted := .seq #[
+    .token ⟨.const `Nat.succ "Nat.succ (n : Nat) : Nat" (some "The successor.") false none, "Nat.succ"⟩,
+    .text " ", .token ⟨.keyword none none (some "A keyword."), "by"⟩]
+  let data := toJson code
+  let inlines : Array Genre.Manual.Inline := #[
+    InlineLean.Inline.lean code, { InlineLean.Inline.name with data },
+    Inline.leanFromMarkdown code, { Inline.tactic with data }]
+  -- Manual requires the ID that traversal would assign.
+  let (id, state) := (freshId : StateM TraverseState Verso.Multi.InternalId).run (TraverseState.initialize {})
+  let source : Array PreviewSource.ManualBlock :=
+    inlines.map (fun ext => .para #[.other { ext with id := some id } #[.code "raw"]]) ++
+    #[.other { InlineLean.Block.lean code with id := some id } #[.code "raw"]]
+  for block in source do
+    let fail (error : String) := throw <| IO.userError error
+    let native ← Informal.renderManualBlocksHtmlWithStateAndHovers #[block] extension_impls% state
+      (logError := fail)
+    let prepared ← IO.ofExcept <| PreviewBody.prepare state #[block]
+    let chunk := PreviewBody.encodeChunk { records := #[("code", prepared.finish fun _ => false)] }
+    let decoded ← IO.ofExcept (Json.parse chunk >>= PreviewBody.readChunk)
+    let some blocks := decoded.find? "code" | fail "Missing the record"
+    let replayed ← PreviewBody.renderHtml blocks false {}
+    unless replayed.html.render == native.html.render &&
+        replayed.hoverState.dedup.docJson == native.hoverState.dedup.docJson do
+      fail s!"Replayed Lean differs: {replayed.html.render} {native.html.render}"
+    if hasSubstr chunk "raw" then fail "A typed body repeats the raw source"
+  -- Invalid payloads and terms without a target stay native, where Verso reports them.
+  for ext in (#[{ InlineLean.Inline.name with data := .null }, { InlineLean.Inline.lean code with data := data },
+      { Inline.tech with data := .arr #[.str "missing", .null, .null] },
+      { Inline.tech with data := .arr #[.str "widget", .null, .str "other-site"] }] : Array Genre.Manual.Inline) do
+    if (PreviewBody.prepare state #[.para #[.other ext #[]]]).isOk then
+      throw <| IO.userError s!"Admitted an unusable {ext.name}"
+  -- Cast does not decode the payload Verso writes for code from an external module.
+  if (PreviewBody.prepare state #[.other (Verso.Genre.Manual.Block.lean code {}) #[]]).isOk then
+    throw <| IO.userError "Admitted an external Lean block"
   IO.println "ok"
 
 -- Verso may store the raw source under the highlighter, but arbitrary children need native rendering.

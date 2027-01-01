@@ -1454,6 +1454,28 @@ class TestPreviewRuntimeRegressions:
         assert not any("blueprint-html-cache.json" in u for u in requests), requests
         assert_no_runtime_errors(errors)
 
+    def test_typed_prose_popup_renders_lean_and_terms(self, server: str, page: Page):
+        """Inline Lean keeps its hover and terms link to one definition, without cached HTML."""
+        errors = record_runtime_errors(page)
+        page.route("**/blueprint-html-cache.json", lambda route: route.fulfill(status=404, body="unused"))
+        page.goto(f"{server}/Inline-Hover-Previews/")
+        page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+        body = page.locator("#bp-inline-preview-panel .bp_preview_panel_body")
+
+        page.locator('.bp_inline_preview_ref[data-bp-preview-key="typed_lean_terms--statement"]').first.hover()
+        expect(body).to_contain_text("A typed widget extends Nat.succ.")
+        expect(body).not_to_contain_text("extension:")
+        expect(page.locator('[id="--tech-term-typed-widget"]')).to_have_count(1)
+        body.get_by_text("Nat.succ", exact=True).hover()
+        expect(page.get_by_text("The successor of a natural number").first).to_be_visible()
+        page.keyboard.press("Escape")
+        page.keyboard.press("Escape")
+
+        page.locator('.bp_inline_preview_ref[data-bp-preview-key="typed_term_use--statement"]').first.hover()
+        link = body.locator("a", has_text="typed widget")
+        expect(link).to_have_attribute("href", re.compile(r"#--tech-term-typed-widget$"))
+        assert_no_runtime_errors(errors)
+
     def test_typed_prose_popup_keeps_verso_section_links(self, server: str, page: Page):
         """An ordinary Verso section reference stays a working link in a typed body."""
         errors = record_runtime_errors(page)

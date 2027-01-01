@@ -77,8 +77,9 @@ Open work:
   time, bytes and interaction latency once the rendering architecture
   stabilizes, before moving full pages and Slides.
 - [ ] **Retire the remaining rendered-fragment HTML cache:** give remaining
-  Manual extensions (`tech`, remote refs, project blocks, external
-  markup) typed lowerings/renderers, then remove the HTML store, fetches, deck
+  Manual extensions (remote refs and terms, margin notes, Lean code with site
+  links or from external modules, project blocks, external markup) typed
+  lowerings/renderers, then remove the HTML store, fetches, deck
   copies, and insertion paths together.
 - [ ] **Authored preview sources.** Selected directive previews identify their
   authored sources. Check which selections the site renders and which readers

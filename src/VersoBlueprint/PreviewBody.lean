@@ -17,6 +17,8 @@ public import VersoBlueprint.Math.Render
 public import VersoBlueprint.PreviewRender
 public import VersoBlueprint.RenderingResolution
 public import VersoBlueprintRuntime.PreviewBody
+public import VersoManual.Glossary
+public import VersoManual.InlineLean
 meta import Vir.Compiler.Interface.JsonSafeWriter
 meta import Vir.Compiler.Interface.JsonSafeReader
 meta import VersoBlueprintRuntime.PreviewBody
@@ -107,6 +109,29 @@ private def sectionLink {g : Verso.Doc.Genre} (data : Json) (content : Array (Ve
   let destination ← data.getObjValAs? Verso.Multi.Link "resolvedDestination"
   return .link content destination.link
 
+/-- A glossary term used on this site, as a link to its definition. A failed
+lookup keeps the excerpt native, where Verso reports it with its location. -/
+private def termLink {g : Verso.Doc.Genre} (state : TraverseState) (data : Json)
+    (content : Array (Verso.Doc.Inline g)) : Except String (Verso.Doc.Inline g) := do
+  let .arr #[.str key, _, .null] := data
+    | throw "a term from another Verso site has no typed rendering"
+  return .link content (← state.resolveDomainObject technicalTermDomain key).relativeLink
+
+private partial def hasLink : Verso.Output.Html → Bool
+  | .text .. | .raw .. => false
+  | .seq children => children.any hasLink
+  | .element tag _ content => tag == "a" || hasLink content
+
+/-- Cast and native replay draw a token and its hover from the highlighted code
+alone. Links from tokens to this site's documentation or examples need the
+traversal state, so code that has any keeps the excerpt native. -/
+private def requireUnlinkedCode (state : TraverseState)
+    (code : SubVerso.Highlighting.Highlighted) : Except String Unit := do
+  let context : Verso.Code.HighlightHtmlM.Context Genre.Manual :=
+    { linkTargets := state.localTargets, traverseContext := {}, definitionIds := {}, options := {} }
+  let (html, _) := ((code.inlineHtml (g := Genre.Manual) none).run context).run {}
+  if hasLink html then throw "code that links into this site has no typed rendering"
+
 /-- The page owns its index targets. Verso's index directives contribute
 no visible content to an excerpt, including their arguments. -/
 private def indexDirectives : Array Name :=
@@ -142,6 +167,11 @@ private def excerptTable : BlockDescr :=
 /-- Suppress page targets when an excerpt needs native rendering. -/
 def withExcerptRendering (impls : ExtensionImpls) : ExtensionImpls :=
   let impls := impls.insertBlock ``Verso.Genre.Manual.Block.table excerptTable
+    |>.insertInline ``Verso.Genre.Manual.deftech {
+      traverse := fun _ _ _ => pure none
+      toTeX := none
+      toHtml := some fun go _ _ content => return .seq (← content.mapM go)
+    }
   indexDirectives.foldl (fun out name => out.insertInline name {
     traverse := fun _ _ _ => pure none
     toTeX := none
@@ -158,14 +188,29 @@ def resolvedReferenceDescr : InlineDescr where
       | pure (.seq children)
     return HoverRender.referenceHtml reference children
 
+/-- Inline Lean whose whole presentation is its highlighted payload. -/
+private def inlineCodeImpls : List (Name × InlineDescr) := [
+  (``Verso.Genre.Manual.InlineLean.Inline.lean, Verso.Genre.Manual.InlineLean.Inline.lean.descr),
+  (``Verso.Genre.Manual.InlineLean.Inline.name, Verso.Genre.Manual.InlineLean.Inline.name.descr),
+  (``Verso.Genre.Manual.leanFromMarkdown, Verso.Genre.Manual.leanFromMarkdown.inlinedescr),
+  (``Verso.Genre.Manual.tacticInline, Verso.Genre.Manual.tacticInline.descr)]
+
+private def inlineCode (ext : Genre.Manual.Inline) :
+    Except String SubVerso.Highlighting.Highlighted := do
+  if ext.name == ``Verso.Genre.Manual.InlineLean.Inline.lean then
+    let .arr #[code, _] := ext.data | throw "Malformed inline Lean"
+    fromJson? code
+  else fromJson? ext.data
+
 /-- Manual extensions that Cast can render and native consumers can replay
 without the original traversal. The registry admits and renders the same set. -/
 private def excerptImpls : ExtensionImpls :=
-  .fromLists [
+  .fromLists (inlineCodeImpls ++ [
     (resolvedReferenceExtension, resolvedReferenceDescr),
-    (mathExtension, Informal.Math.Inline.bpMath.descr)] [
+    (mathExtension, Informal.Math.Inline.bpMath.descr)]) [
     (``Verso.Genre.Manual.Block.paragraph, Verso.Genre.Manual.Block.paragraph.descr),
-    (``Verso.Genre.Manual.Block.table, excerptTable)]
+    (``Verso.Genre.Manual.Block.table, excerptTable),
+    (``Verso.Genre.Manual.InlineLean.Block.lean, Verso.Genre.Manual.InlineLean.Block.lean.descr)]
 
 /-- Lower references and citations with the native resolvers. Check every
 child of a supported container so a nested extension that needs page state
@@ -185,12 +230,24 @@ def prepare (state : TraverseState) (blocks : Array PreviewSource.ManualBlock) :
         return cite state (← fromJson? ext.data) body
       if ext.name == ``Verso.Genre.Manual.Inline.ref then
         return ← sectionLink ext.data body
+      if ext.name == ``Verso.Genre.Manual.tech then
+        return ← termLink state ext.data body
+      -- The page owns the term's anchor. Only a link target styles the term.
+      if ext.name == ``Verso.Genre.Manual.deftech then return .concat body
+      if inlineCodeImpls.any (·.1 == ext.name) then
+        requireUnlinkedCode state (← inlineCode ext)
+        -- Both renderers ignore the raw source that Verso stores as a child.
+        return .other (.inl ext) #[]
       unless (excerptImpls.getInline? ext.name).isSome do
         throw s!"inline extension `{ext.name}` has no typed rendering"
       return .other (.inl ext) body)
     (fun _ visit ext children => do
       unless (excerptImpls.getBlock? ext.name).isSome do
         throw s!"block extension `{ext.name}` has no typed rendering"
+      if ext.name == ``Verso.Genre.Manual.InlineLean.Block.lean then
+        let .arr #[code, _, _, _] := ext.data | throw "Malformed Lean block"
+        requireUnlinkedCode state (← fromJson? code)
+        return .other ext #[]
       let data ← if ext.name == ``Verso.Genre.Manual.Block.table then
           excerptTableData ext.data children
         else do
@@ -249,12 +306,13 @@ def loadBodies (locators : Array ChunkLocator) (load : String → IO String) :
     IO (Std.HashMap String (Array PreviewSource.ManualBlock)) :=
   VersoBlueprint.previewBodyStore.load (fun json => (readChunk json).map (·.records)) load locators
 
-/-- Render a typed body as its native HTML. `hasTexPrelude` says whether the site that
-generated it has a project TeX prelude, as math needs to know. -/
-def renderHtml (blocks : Array PreviewSource.ManualBlock) (hasTexPrelude : Bool) :
-    IO Verso.Output.Html := do
+/-- Render a typed body as its native HTML, adding its code hovers to `hovers`.
+`hasTexPrelude` says whether the site that generated it has a project TeX prelude,
+as math needs to know. -/
+def renderHtml (blocks : Array PreviewSource.ManualBlock) (hasTexPrelude : Bool)
+    (hovers : Verso.Code.Hover.State Verso.Output.Html) : IO Informal.RenderedManualHtml := do
   let state := Informal.Math.withProjectPreludeFlag (TraverseState.initialize {}) hasTexPrelude
-  Informal.renderManualBlocksHtmlWithState blocks excerptImpls state
-    (logError := fun error => throw (IO.userError s!"Typed body: {error}"))
+  Informal.renderManualBlocksHtmlWithStateAndHovers blocks excerptImpls state
+    (logError := fun error => throw (IO.userError s!"Typed body: {error}")) (hoverState := hovers)
 
 end Informal.PreviewBody

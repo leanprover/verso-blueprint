@@ -94,8 +94,17 @@ Read the {ref "issue-130-external-decl-heading-repro"}[nested heading example].{
 ::::
 :::::
 
+:::lemma_ "typed_lean_terms"
+A {deftech}[typed widget] extends {InlineLean.name}`Nat.succ`.
+:::
+
+:::lemma_ "typed_term_use"
+Every {tech}[typed widget] counts.
+:::
+
 :::lemma_ "typed_body_user"
 Hover {uses "typed_section_link"}[] and {uses "typed_native_only"}[].
+Compare {bpref "typed_lean_terms"}[Lean in prose] and {bpref "typed_term_use"}[a term].
 :::
 
 {blueprint_bibliography}
