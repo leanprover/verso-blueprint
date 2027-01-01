@@ -5,8 +5,9 @@ Author: Emilio J. Gallego Arias
 -/
 module
 
-/-! Init-only typed prose bodies shared by the native generator and the browser.
-Each consumer derives the JSON instances it needs for resolved references. -/
+public import Lean.Data.Json.FromToJson
+
+/-! Typed prose bodies and resolved references shared by the native generator and the browser. -/
 
 public section
 namespace VersoBlueprint.PreviewBody
@@ -20,13 +21,13 @@ def mathExtension : Lean.Name := `Informal.Math.Inline.bpMath
 
 /-- An authored reference resolved against the generated site. `trigger` holds the
 preview trigger attributes native HTML emits for the selected preview, and is empty
-when the target has none. The inline content already holds the title when the author
-gave no text. -/
+when the target has none. The inline content already includes the default text
+for an empty reference in prose or a declaration docstring. -/
 structure ResolvedReference where
   label : String
   href : Option String := none
   trigger : Array (String × String) := #[]
-deriving Repr, DecidableEq, Inhabited, BEq
+deriving Repr, DecidableEq, Inhabited, BEq, Lean.ToJson, Lean.FromJson
 
 /-- The same reference on a static page and in Cast. A destination keeps its
 native link behavior. A selected preview without a destination gets a keyboard

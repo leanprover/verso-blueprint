@@ -11,6 +11,7 @@ public import Verso
 public import VersoManual
 public import VersoBlueprint.DeclSnippet.Data
 public import VersoBlueprint.ExternalDeclRender.Render
+public import VersoBlueprint.Lib.HoverRender
 
 public section
 
@@ -65,6 +66,11 @@ private partial def renderManualDocstringInline :
       match ext.data.getObjValAs? String "url", ext.data.getObjValAs? String "alt" with
       | .ok url, .ok alt => .element "img" #[("src", url), ("alt", alt)] .empty
       | _, _ => .seq (xs.map renderManualDocstringInline)
+    else if ext.name == VersoBlueprint.PreviewBody.resolvedReferenceExtension then
+      let children := xs.map renderManualDocstringInline
+      match fromJson? ext.data with
+      | .ok reference => HoverRender.referenceHtml reference children
+      | .error _ => .seq children
     else if ext.name == `Informal.Inline.informal then
       if xs.isEmpty then
         match ext.data.getObjValAs? Lean.Name "label" with

@@ -122,6 +122,27 @@ def buildManualPreviewDataFiles
   Informal.PreviewManifest.buildPreviewDataFiles none impls logError
     (Informal.PreviewManifest.PreparedPreviewState.prepare st)
 
+open Informal in
+/-- Vary one declaration occurrence before export. Leave the canonical panel
+and other occurrences untouched, and produce matching stores for native replay. -/
+def exportExternalStatement (impls : ExtensionImpls) (state : TraverseState)
+    (node : RenderNode) (decl : Data.ExternalRef) (adoptedKey? : Option String := none) :
+    IO PreviewManifest.Files := do
+  let key := PreviewCache.statementKey node.label
+  let .ok (some facet) := RenderingResolution.facetByKey? state key
+    | throw <| IO.userError s!"Missing statement {key}"
+  let node := { node with
+    externalRefs := #[decl]
+    statementExternalChecks := #[]
+    adoptedStatement := adoptedKey?.map fun key => { decl := decl.canonical, key } }
+  let preview := { facet.preview with
+    blocks := if adoptedKey?.isSome then facet.preview.blocks else #[]
+    occurrenceRole := some (if adoptedKey?.isSome then .adoptedStatement else .authoredStatement) }
+  let updated := TraversalIndex.Nodes.saveNode state node
+  let updated := TraversalIndex.TraversalPreviews.saveData updated key (Lean.toJson preview)
+  PreviewManifest.buildPreviewDataFiles none impls (fun msg => throw <| IO.userError msg)
+    (PreviewManifest.PreparedPreviewState.prepare updated)
+
 def findExtraJsContaining? (st : TraverseState) (needle : String) : Option String :=
   st.toHtmlAssets.extraJs.toArray.findSome? fun js =>
     if hasSubstr js.js needle then some js.js else none

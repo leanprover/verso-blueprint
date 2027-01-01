@@ -22,8 +22,6 @@ open Lean.Vir Lean.Vir.React
 open VersoBlueprint.PreviewBody (ResolvedReference)
 open scoped Lean.Vir.Js Lean.Vir.ProofWidgets.Jsx
 
-deriving instance Lean.FromJson for VersoBlueprint.PreviewBody.ResolvedReference
-
 private def mathModeOfJson? (j : Lean.Json) : Option Lean.Doc.MathMode :=
   match j.getStr? with
   | .ok "inline" => some .inline

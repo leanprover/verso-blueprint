@@ -305,8 +305,9 @@ active element, so leaving an earlier link cannot close the later one.
 
 Traversal captures declaration docstrings before the site selects previews.
 Generation resolves references in each shared snippet, including member
-docstrings, then names the chunk from the final bytes. Cast renders the
-result without a browser label index or a second manifest request.
+docstrings, then names the chunk from the final bytes. Cast, grafts and
+Slides render the stored references directly. Standalone widgets read the
+original capture and keep the text alone.
 
 `ResolvedReference.render` selects the same element for native HTML and
 Cast. A destination gives a link. A preview with no destination gives a
