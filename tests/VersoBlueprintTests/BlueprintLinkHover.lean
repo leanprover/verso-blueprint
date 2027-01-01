@@ -260,9 +260,13 @@ pub fn unrendered_attachment() {}
     | none =>
         unless !hasSubstr html "bp_inline_preview_ref" do
           throw <| IO.userError s!"Reference offered a bodyless hover for {label}"
+    let previewOnly := !linked && key.isSome
+    unless countSubstr html "<button type=\"button\"" == (if previewOnly then 4 else 0) do
+      throw <| IO.userError s!"Only a preview without a destination should get a button for {label}"
     if !linked then
-      unless countSubstr html s!">{label}</span>" == 2 && countSubstr tex label == 2 do
-        throw <| IO.userError "An unrendered reference lost its authored label"
+      let tag := if previewOnly then "button" else "span"
+      unless countSubstr html s!">{label}</{tag}>" == 2 && countSubstr tex label == 2 do
+        throw <| IO.userError s!"An unlinked reference lost its authored label for {label}"
   unless (← errors.get).isEmpty do
     throw <| IO.userError s!"Reference rendering errors: {← errors.get}"
 

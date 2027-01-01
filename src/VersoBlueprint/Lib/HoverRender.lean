@@ -12,6 +12,7 @@ public import VersoManual
 public import VersoBlueprint.Lib.HtmlId
 public import VersoBlueprint.Lib.PreviewMode
 public import VersoBlueprintRuntime.InlinePreview
+public import VersoBlueprintRuntime.PreviewBody
 public import VersoBlueprint.TraversalIndex
 
 public section
@@ -81,26 +82,16 @@ def templatePreviewRoot
     </span>
   }
 
-/-- Wrap `node` in an inline preview trigger with the attributes `trigger`, or leave it
-alone when `trigger` is empty. -/
-def inlinePreviewTrigger (trigger : Array (String × String)) (node : Verso.Output.Html) :
-    Verso.Output.Html :=
-  if trigger.isEmpty then node else .element "span" trigger node
-
 /-- Render one inline preview trigger. Set `focusable` when the content has
 no keyboard stop of its own. The runtime loads the body by `lookupKey`. -/
 def inlinePreviewTargetNode
     (node : Verso.Output.Html) (target : InlinePreviewTarget) (focusable := false) : Verso.Output.Html :=
   let attrs := if focusable then target.attrs.push ("tabindex", "0") else target.attrs
-  inlinePreviewTrigger attrs node
+  .element "span" attrs node
 
-/-- A reference to `label`: a link to `href?` titled with the label, or a titled span when
-the target has no destination. Native HTML and typed preview bodies share it, and the
-browser's Cast renderer builds the same structure. -/
-def referenceLink (label : String) (href? : Option String) (content : Verso.Output.Html) :
-    Verso.Output.Html :=
-  match href? with
-  | some href => .element "a" #[("href", href), ("title", label)] content
-  | none => .element "span" #[("title", label)] content
+/-- Render a resolved reference in native Manual HTML and in generated fragments. -/
+def referenceHtml (reference : VersoBlueprint.PreviewBody.ResolvedReference)
+    (children : Array Verso.Output.Html) : Verso.Output.Html :=
+  reference.render (m := Id) (fun tag attrs nodes => .element tag attrs (.seq nodes)) children
 
 end Informal.HoverRender

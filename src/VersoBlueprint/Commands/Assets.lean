@@ -302,6 +302,17 @@ def inlinePreviewCss : String := Informal.Stylesheet.mark Informal.Stylesheet.in
   cursor: help;
 }
 
+button.bp_preview_only {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: .15em;
+}
+
 .bp_preview_panel.bp_inline_preview_panel {
   position: fixed;
   z-index: 70;

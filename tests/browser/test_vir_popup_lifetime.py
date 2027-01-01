@@ -544,6 +544,23 @@ def test_source_activation_survives_cold_boot_and_pointer_crossover(page, server
     expect(link).to_be_focused()
 
 
+def test_late_preview_activation_leaves_focus_where_the_reader_moved_it(page, server):
+    page.goto(f"{server}/Code-Panels/")
+    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+    control = page.get_by_role("button", name="the Markdown source").first
+    control.evaluate("""button => {
+        const input = document.createElement('input');
+        input.id = 'next-field';
+        button.closest('.bp_inline_preview_ref').after(input);
+    }""")
+    with hold_preview_response(page, "/blueprint-html-cache.json", control.focus):
+        page.keyboard.press("Enter")
+        page.keyboard.press("Tab")
+        expect(page.locator("#next-field")).to_be_focused()
+    expect(page.locator("#next-field")).to_be_focused()
+    expect(page.locator("#bp-inline-preview-panel")).to_be_hidden()
+
+
 def test_summary_whitespace_does_not_mount_the_preview_controller(page, server):
     page.goto(f"{server}/Blueprint-Summary/")
     page.locator("body[data-bp-inline-preview-bound='1']").wait_for()

@@ -61,9 +61,8 @@ widgets (see [Shared rendering plan](./DESIGN_RATIONALE.md#shared-rendering-plan
 
 Open work:
 
-- [ ] **Navigation and Markdown in typed popups.** Check Tab order and
-  focus restoration for preview-only controls, and align Markdown token
-  hovers and links.
+- [ ] **Markdown in typed popups.** Align Markdown token hovers and links
+  with the [reference behavior in native HTML and Cast](./guides/rendering-and-reuse.md).
 - [ ] **Move beyond the [multi-block SSR fixture](./DESIGN_RATIONALE.md#shared-rendering-plan):**
   choose a build-time insertion point and handle folded blocks, custom
   headers and selective hydration. Compare build
@@ -116,7 +115,7 @@ Update or remove each row when the second implementation disappears (see
 
 | Remaining overlap | Where it lives | Removal criterion |
 | --- | --- | --- |
-| Declaration and reference markup | Native `DeclSnippet.renderDeclSnippetHtmlWithHovers` / `PreviewBody.resolvedReferenceDescr` vs VIR `DeclSnippet.renderDeclSnippet` / `Manual.renderReference` | Pilot the [shared renderer](DESIGN_RATIONALE.md#shared-rendering-plan) on one complete block with readable static HTML, matching links/labels, keyboard nav, and destination-local hovers before deleting native markup. |
+| Declaration markup | Native `DeclSnippet.renderDeclSnippetHtmlWithHovers` and VIR `DeclSnippet.renderDeclSnippet` | Pilot the [shared renderer](DESIGN_RATIONALE.md#shared-rendering-plan) on one complete block with readable static HTML, matching links/labels, keyboard nav, and destination-local hovers before deleting native markup. |
 | Rich extensions separate delivery path | `PreviewManifest` fragments, `PreviewSurface.renderContent`, `DeclSnippet.renderDeclList`, `Graft.RenderContext` | Add typed renderers for remaining kinds; remove the HTML store and insertion paths together. |
 
 ### Data Model and Authoring Gaps
@@ -125,8 +124,10 @@ Update or remove each row when the second implementation disappears (see
   - dependency graph page JSON repeating preview fields from the manifest.
     The preview uses only the key. Audit the remaining layout, legend and
     export readers before dropping fields from graph data.
-  - server-rendered pages repeating per-link preview attributes and
-    code-summary templates repeating manifest declaration data
+  - native pages and typed prose repeating the preview header on each
+    reference. `ResolvedReference.render` now owns the markup. Keep the
+    visible link and authored text when reducing the stored attributes.
+  - code-summary templates repeating manifest declaration data
   - `authoredLabel` duplicating `label`, and graft-only folding flags
     (`foldCodeBlock`, `foldProofBlock`, `relationPanelsOpenOnHover`) on entries
   - restore imported hover docstrings inside `module` chapters once the

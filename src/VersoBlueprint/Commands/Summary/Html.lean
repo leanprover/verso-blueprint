@@ -107,14 +107,16 @@ private def SummaryHtmlContext.declLink (ctx : SummaryHtmlContext) (label target
   | Option.none => node
 
 private def SummaryHtmlContext.entryRef (ctx : SummaryHtmlContext) (label : Name) : Output.Html :=
-  let labelNode : Output.Html :=
-    match ctx.entryHref? label with
-    | Option.some href => html%{<a href={href}><code>{s!"{label}"}</code></a>}
-    | Option.none => html%{<code>{s!"{label}"}</code>}
+  let ref : VersoBlueprint.PreviewBody.ResolvedReference := {
+    label := label.toString (escape := false)
+    href := ctx.entryHref? label
+  }
+  let text := #[html%{<code>{s!"{label}"}</code>}]
   PreviewResources.select ctx.renderPreview (ctx.previewKeys label)
-    (fun key => HoverRender.inlinePreviewTrigger
-      (HoverRender.inlinePreviewAttrs key.value "bp_summary_preview_wrap") labelNode)
-    (fun _ => html%{<span class="bp_summary_preview_wrap">{labelNode}</span>})
+    (fun key =>
+      let trigger := HoverRender.inlinePreviewAttrs key.value "bp_summary_preview_wrap"
+      HoverRender.referenceHtml { ref with trigger } text)
+    (fun _ => html%{<span class="bp_summary_preview_wrap">{HoverRender.referenceHtml ref text}</span>})
     (defaultOnly := true)
 
 private def SummaryHtmlContext.declItems (ctx : SummaryHtmlContext) (label : Name)

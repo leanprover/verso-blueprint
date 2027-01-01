@@ -297,6 +297,13 @@ Generation resolves references in each shared snippet, including member
 docstrings, then names the chunk from the final bytes. Cast renders the
 result without a browser label index or a second manifest request.
 
+`ResolvedReference.render` selects the same element for native HTML and
+Cast. A destination gives a link. A preview with no destination gives a
+button. A missing target leaves the authored text with no trigger.
+Focus opens a preview. Activating its button moves focus to the panel
+only if the reader is still on the same trigger when the body arrives.
+Escape restores the control that opened it.
+
 The generator orders preview and fragment rows by Lean string order and
 rejects duplicate or blank keys. VIR searches these arrays directly, comparing
 keys in the same order even for Unicode characters outside the basic
