@@ -551,6 +551,7 @@ python3 -m scripts.blueprint_harness release-tag --check-mathlib-pins --create
 | Workflow | Purpose |
 | --- | --- |
 | `.github/workflows/ci.yml` | Main PR and `v*` push verification |
+| `.github/workflows/incremental-rebuilds.yml` | Scheduled and manual verification of split-library incremental rebuild isolation via `tests/integration/check_incremental_rebuilds.py` |
 | `.github/workflows/backport-discipline.yml` | Enforces paired backport / bootstrap / retirement PR contracts via `scripts/check_backport_pr.py` |
 | `.github/workflows/blueprint-pages.yml` | Reusable GitHub Pages build/deploy workflow (copied verbatim into `project_template/.github/workflows/blueprint-pages.yml`) |
 | `.github/workflows/reference-blueprints.yml` | Builds `publish_reference: true` reference projects (with PDFs) and test blueprints per release; stages `_site/` when `deploy_pages: true` |

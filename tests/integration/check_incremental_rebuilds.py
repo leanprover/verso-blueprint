@@ -98,6 +98,24 @@ def probe_edit(rel_path: str, append_text: str) -> tuple[list[str], float]:
         os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
 
 
+def probe_replace(rel_path: str, old_text: str, new_text: str) -> tuple[list[str], float]:
+    path = PACKAGE_ROOT / rel_path
+    original = path.read_bytes()
+    stat = path.stat()
+    decoded = original.decode("utf-8")
+    if old_text not in decoded:
+        raise SystemExit(
+            f"[incremental-rebuilds] FAIL: marker {old_text!r} not found in {rel_path}"
+        )
+    updated = decoded.replace(old_text, new_text, 1).encode("utf-8")
+    try:
+        path.write_bytes(updated)
+        return run_build()
+    finally:
+        path.write_bytes(original)
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+
 def main() -> int:
     # Ensure warm baseline first.
     _, warm_s = run_build()
@@ -165,10 +183,13 @@ def main() -> int:
 
     run_build()
 
-    # 3. Inline `PageBehavior.lean` JS edit: isolated to VersoBlueprintSite consumers only.
-    inline_built, inline_s = probe_edit(
+    # 3. Inline `PageBehavior.lean` JS edit: mutate the emitted JS string literal
+    # (not just a Lean comment) so compiled IR/C/dynlib change, while verifying
+    # rebuilds stay strictly inside VersoBlueprintSite.
+    inline_built, inline_s = probe_replace(
         "src/VersoBlueprint/PageBehavior.lean",
-        f"\n-- incremental-rebuild-probe {nonce}\n",
+        'const targetClass = "bp_decl_target";',
+        f'const targetClass = "bp_decl_target"; /* incremental-rebuild-probe {nonce} */',
     )
     inline_roots = {strip_facet(t) for t in inline_built}
     inline_lean_mods = sorted(
