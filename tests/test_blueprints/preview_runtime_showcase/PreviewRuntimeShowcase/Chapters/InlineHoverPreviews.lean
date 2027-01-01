@@ -95,7 +95,7 @@ Read the {ref "issue-130-external-decl-heading-repro"}[nested heading example].{
 :::::
 
 :::lemma_ "typed_lean_terms"
-A {deftech}[typed widget] extends {InlineLean.name}`Nat.succ`.
+A {deftech}[typed widget] extends {InlineLean.name}`Nat.succ` by {tactic}`rfl`.
 :::
 
 :::lemma_ "typed_term_use"

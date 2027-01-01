@@ -1463,11 +1463,13 @@ class TestPreviewRuntimeRegressions:
         body = page.locator("#bp-inline-preview-panel .bp_preview_panel_body")
 
         page.locator('.bp_inline_preview_ref[data-bp-preview-key="typed_lean_terms--statement"]').first.hover()
-        expect(body).to_contain_text("A typed widget extends Nat.succ.")
+        expect(body).to_contain_text("A typed widget extends Nat.succ by rfl.")
         expect(body).not_to_contain_text("extension:")
         expect(page.locator('[id="--tech-term-typed-widget"]')).to_have_count(1)
         body.get_by_text("Nat.succ", exact=True).hover()
         expect(page.get_by_text("The successor of a natural number").first).to_be_visible()
+        body.get_by_text("rfl", exact=True).hover()
+        expect(page.get_by_text("This tactic applies to a goal whose target has the form").first).to_be_visible()
         page.keyboard.press("Escape")
         page.keyboard.press("Escape")
 

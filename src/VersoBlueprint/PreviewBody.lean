@@ -289,7 +289,7 @@ def isBlank (blocks : Array PreviewSource.ManualBlock) : Bool :=
   blocks.all blankBlock
 
 /-- Pack bodies into `previewBodyStore` and return this batch's locators. The batch
-continues `previous` in fresh chunks, so prose never loads highlighted code. -/
+continues `previous` in fresh chunks, so reading prose never loads the code panels. -/
 def pack (bodies : Array (String × Array PreviewSource.ManualBlock)) (perChunk : Nat := 32)
     (previous : Array VersoBlueprint.PackedChunk := #[]) :
     Array VersoBlueprint.PackedChunk × Std.HashMap String ChunkLocator :=

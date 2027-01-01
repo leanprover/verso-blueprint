@@ -53,12 +53,10 @@ namespace RenderContext
 public def ofPreviewIndices?
     (manifestIndex? : Option Informal.PreviewManifest.Index)
     (htmlCacheIndex : Informal.PreviewManifest.HtmlCache.Index := {})
-    (typedBodies : Std.HashMap String (Array Informal.PreviewSource.ManualBlock) := {})
     (logError : String → IO Unit := fun _ => pure ()) : RenderContext :=
   {
     manifestIndex?
     htmlCacheIndex
-    typedBodies
     hasTexPrelude := manifestIndex?.any (fun idx => !idx.file.texPrelude.trimAscii.isEmpty)
     logError
   }
@@ -66,9 +64,8 @@ public def ofPreviewIndices?
 public def ofPreviewData?
     (manifest? : Option Informal.PreviewManifest.File)
     (htmlCache? : Option Informal.PreviewManifest.HtmlCache.File := none)
-    (typedBodies : Std.HashMap String (Array Informal.PreviewSource.ManualBlock) := {})
     (logError : String → IO Unit := fun _ => pure ()) : RenderContext :=
-  ofPreviewIndices? (manifest?.map (·.index)) ((htmlCache?.getD {}).index) typedBodies logError
+  ofPreviewIndices? (manifest?.map (·.index)) ((htmlCache?.getD {}).index) logError
 
 open Informal.PreviewManifest
 
@@ -93,7 +90,8 @@ private def loadTypedIndices (manifestIndex : Index) (cacheIndex : HtmlCache.Ind
   let typedBodies ← PreviewBody.loadBodies bodies loadBody
   let snippets := DeclSnippet.Lookup.ofChunks locators.find? chunks
   let hovers ← IO.mkRef cache.hoverState
-  return { ofPreviewIndices? (some manifestIndex) cacheIndex typedBodies logError with snippets, hovers? := some hovers }
+  return { ofPreviewIndices? (some manifestIndex) cacheIndex logError with
+    typedBodies, snippets, hovers? := some hovers }
 
 private def loadTyped (manifest : File) (cache : HtmlCache.File)
     (loadBody : String → IO String)
