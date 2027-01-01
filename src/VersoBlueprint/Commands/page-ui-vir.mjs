@@ -181,7 +181,6 @@ function installLazyBootstrap(page) {
       // Only a manifest-backed trigger needs data during cold VIR startup.
       if (trigger.hasAttribute("data-bp-preview-key")) preview.dataApi.loadManifest().catch(() => {});
       wakeAnd(() => {
-        if (pendingActivation && trigger.contains(pendingActivation.target)) return;
         if (!trigger.isConnected || !trigger.matches(focus ? ":focus-within" : ":hover")) return;
         trigger.dispatchEvent(focus
           ? new FocusEvent("focusin", { bubbles: true })

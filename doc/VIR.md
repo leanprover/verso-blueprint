@@ -154,7 +154,10 @@ the inline panel, including for a first focus on a link inside the trigger.
 A reference in that panel can open a child. At this depth, hovering or
 focusing another reference preserves the child so its links remain usable.
 Only activating a button without a destination replaces the child. Escape
-still returns to the original trigger in the parent.
+still returns to the original trigger in the parent. Hover, focus and
+activation on one trigger share a pending or visible selection. Passive
+entry and delayed hides preserve focus in either affected panel. Moving
+focus outside both panels allows both to close.
 
 Code status badges and source chips already have local content. On entry
 `PageUi.Template` clones the element in the adjacent `<template>` into one

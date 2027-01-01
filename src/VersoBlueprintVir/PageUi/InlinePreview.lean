@@ -41,10 +41,16 @@ private def isPanelHoverOrFocus (panel : @& Element) : DomM Bool := do
   if ← matchesSel panel ":hover" then return true
   matchesSel panel ":focus-within"
 
+private structure InlineDemand where
+  trigger : Element
+  activate : Bool
+
 private structure InlinePanel where
   surface : PreviewSurface
   previews : TypedPreviews
+  -- Keep the visible Escape anchor until a pending selection actually wins.
   trigger : RuntimeRef (Option Element)
+  pending : RuntimeRef (Option InlineDemand)
   timer : HideTimer
 
 /-- Each inline surface owns one Cast portal outside its scrolling body. -/
@@ -59,17 +65,30 @@ private def mountInlinePanel (page : PreviewData) (registry : DismissRegistry)
   let layer ← createEl (← Document.current) "div" "bp_preview_panel_portal"
   let _ ← shell.panel.appendChild layer
   let trigger ← RuntimeRef.new (none : Option Element)
+  let pending ← RuntimeRef.new (none : Option InlineDemand)
   let timer ← page.bridge.scope.hideTimer
   let surface ← createPreviewSurface page.bridge registry shell (trigger := trigger.get)
     (onHide := do
       timer.cancel
+      pending.set none
       trigger.set none
       onHide)
-  return { surface, previews := ← page.forPortal (some layer), trigger, timer }
+  return { surface, previews := ← page.forPortal (some layer), trigger, pending, timer }
 
 private structure InlineCtx where
   main : InlinePanel
   child : InlinePanel
+
+/-- Replacing the main panel also removes its child. Neither passive entry
+nor a delayed response or timer may remove the reader's keyboard focus. -/
+private def InlineCtx.protectsFocus (ctx : InlineCtx) (child : Bool) : DomM Bool := do
+  return (← matchesSel ctx.child.surface.panel ":focus-within") ||
+    (!child && (← matchesSel ctx.main.surface.panel ":focus-within"))
+
+private def InlineCtx.scheduleClose (ctx : InlineCtx) (child : Bool) : DomM Unit := do
+  let selected := if child then ctx.child else ctx.main
+  selected.timer.schedule do
+    unless ← ctx.protectsFocus child do selected.surface.close
 
 private def InlineCtx.triggerInsidePanels (ctx : InlineCtx) (trigger : @& Element) : DomM Bool := do
   return (← elContains ctx.main.surface.panel trigger) || (← elContains ctx.child.surface.panel trigger)
@@ -110,7 +129,18 @@ private def InlineCtx.showFromTrigger (ctx : InlineCtx) (trigger : Element) (chi
     return ()
   -- Replacement keeps the panel's position and the original Escape target.
   let replacing ← elContains surface.body trigger
-  unless replacing do selected.trigger.set (some trigger)
+  -- Hover, focus and activation can be three events for one selection.
+  -- Upgrade a pending request, or enter the already rendered panel.
+  if let some demand ← selected.pending.get then
+    if ← Js.strictEqual demand.trigger trigger then
+      if activate then selected.pending.set (some { demand with activate := true })
+      return ()
+  else if let some shown ← selected.trigger.get then
+    if (← Js.strictEqual shown trigger) &&
+        (← querySel surface.body "[data-bp-preview-message=error]").isNone then
+      if activate && (← matchesSel trigger ":focus-within") then focusElement surface.panel
+      return ()
+  selected.pending.set (some { trigger, activate })
   -- A link in another panel (for example the code summary) keeps Escape
   -- with that panel until its preview is visible. Closing or replacing the
   -- containing panel detaches the link and invalidates the pending request.
@@ -125,7 +155,11 @@ private def InlineCtx.showFromTrigger (ctx : InlineCtx) (trigger : Element) (chi
     else
       pure (do return (← current) && (← trigger.isConnected))
   selected.previews.resolve lookupKey isCurrent (panelKey := if child then "child" else "main") fun content target => do
+    let some demand ← selected.pending.get | return ()
+    selected.pending.set none
     unless ← trigger.isConnected do return ()
+    if !demand.activate && (← ctx.protectsFocus child) then return ()
+    unless replacing do selected.trigger.set (some trigger)
     unless child do
       ctx.child.surface.close
       setInlinePreviewHost surface.panel trigger
@@ -139,7 +173,7 @@ private def InlineCtx.showFromTrigger (ctx : InlineCtx) (trigger : Element) (chi
       return ()
     surface.showResolved heading content (some trigger)
     -- Do not reclaim focus if the reader tabbed away during a cold load.
-    if activate && (← isCurrent) && (← matchesSel trigger ":focus-within") then
+    if demand.activate && (← isCurrent) && (← matchesSel trigger ":focus-within") then
       focusElement surface.panel
 
 private def InlineCtx.handleTriggerEnter (ctx : InlineCtx) (activate : Bool) (ev : Event) : DomM Unit := do
@@ -147,8 +181,9 @@ private def InlineCtx.handleTriggerEnter (ctx : InlineCtx) (activate : Bool) (ev
   if ← isDismissalTransfer ev then return ()
   -- Only entry cancels a pending hide. A later response must respect any
   -- departure that happened while the content was loading.
-  ctx.main.timer.cancel
   let child ← ctx.triggerInsidePanels trigger
+  if !activate && (← ctx.protectsFocus child) then return ()
+  ctx.main.timer.cancel
   if child then ctx.child.timer.cancel
   -- There is no third surface. Passive entry must leave the child's
   -- links available for Tab and navigation. Only a button can replace it.
@@ -159,20 +194,23 @@ private def InlineCtx.handleTriggerLeave (ctx : InlineCtx) (ev : Event) : DomM U
   let some trigger ← resolveInlineTrigger ev | return ()
   if !(← trigger.isConnected) then return ()
   let child ← ctx.triggerInsidePanels trigger
-  let activeRef := if child then ctx.child.trigger else ctx.main.trigger
+  let selected := if child then ctx.child else ctx.main
   -- Two different triggers can show the same key. Only the selected element
   -- can dismiss the request, including while its first load is still pending.
-  let some active ← activeRef.get | return ()
+  let active? ← match ← selected.pending.get with
+    | some demand => pure (some demand.trigger)
+    | none => selected.trigger.get
+  let some active := active? | return ()
   unless ← Js.strictEqual active trigger do return ()
   let related? ← eventRelatedTarget? ev
   if ← isPanelHoverOrFocus ctx.child.surface.panel then return ()
   if ← shouldKeepOpen related? (some trigger) (some ctx.child.surface.panel)
       (some ctx.main.surface.panel) then return ()
   if child then
-    ctx.child.timer.schedule ctx.child.surface.close
+    ctx.scheduleClose true
   else
     if ← isPanelHoverOrFocus ctx.main.surface.panel then return ()
-    ctx.main.timer.schedule ctx.main.surface.close
+    ctx.scheduleClose false
 
 private def InlineCtx.handleMainPanelLeave (ctx : InlineCtx) (ev : Event) : DomM Unit := do
   let related? ← eventRelatedTarget? ev
@@ -184,14 +222,14 @@ private def InlineCtx.handleMainPanelLeave (ctx : InlineCtx) (ev : Event) : DomM
   let panelActive ← isPanelHoverOrFocus ctx.main.surface.panel
   if childActive || ptrWithin || panelActive then return ()
   if ← shouldKeepOpen related? (← ctx.main.trigger.get) (some ctx.main.surface.panel) then return ()
-  ctx.main.timer.schedule ctx.main.surface.close
+  ctx.scheduleClose false
 
 private def InlineCtx.handleChildPanelLeave (ctx : InlineCtx) (ev : Event) : DomM Unit := do
   if ← pointerWithinPanel ctx.child.surface.panel ev then return ()
   let related? ← eventRelatedTarget? ev
   if ← shouldKeepOpen related? (← ctx.child.trigger.get) (some ctx.child.surface.panel)
       (some ctx.main.surface.panel) then return ()
-  ctx.child.timer.schedule ctx.child.surface.close
+  ctx.scheduleClose true
 
 def mountInlinePreview
     (typed : TypedPreviews) (registry : DismissRegistry) :
@@ -233,7 +271,9 @@ def mountInlinePreview
   scope.on childPanel.panel "mouseenter" enterChild
   scope.on childPanel.panel "focusin" enterChild
   scope.on childPanel.panel "mouseleave" ctx.handleChildPanelLeave
-  scope.on childPanel.panel "focusout" ctx.handleChildPanelLeave
+  scope.on childPanel.panel "focusout" fun ev => do
+    ctx.handleChildPanelLeave ev
+    ctx.handleMainPanelLeave ev
   bindPanelTokenHover scope mainPanel.panel
   bindPanelTokenHover scope childPanel.panel
   return some mainPanel.panel
