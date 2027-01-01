@@ -309,11 +309,18 @@ against the external declaration renderer.
 
 * The field `left` is shown as inline code.
 * **Bold text** checks richer Markdown.
+* [Lean reference](https://lean-lang.org/) with $n + 1$.
 -/
 structure PanelInlineDocstringedStructure where
   /-- The left inline field. -/
   left : Nat
-  /-- The right inline field. -/
+  /--
+  The right inline field.
+
+  ---
+
+  A horizontal rule ends the example.
+  -/
   right : Nat
   /--
   A proof-like field that keeps dependent-looking field

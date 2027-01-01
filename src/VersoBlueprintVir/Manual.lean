@@ -8,6 +8,7 @@ module
 public import VersoCast.Manual
 public import VersoCast.Manual.Codec
 public import VersoCast.Highlighting
+import VersoCast.Highlighting.Markdown
 public import VersoCast.Renderer
 public import Vir.React
 public import Vir.ProofWidgets.Jsx
@@ -122,8 +123,12 @@ def CastRenderState.getOrCreate
     if ← Js.strictEqual existing.mathFn mathFn then
       return existing
   let styles ← VersoCast.Renderer.Styles.create
-  let highlighter ← VersoCast.Highlighting.Highlighter.create {} (portalTarget? := portalTarget?)
   let mathComponent? ← optionalMathComponent mathFn
+  -- Markdown blocks belong in a portal. An inline tooltip can only contain phrasing content.
+  let hooks : VersoCast.Highlighting.TokenHooks ← match portalTarget? with
+    | none => pure {}
+    | some _ => pure { hover := ← VersoCast.Highlighting.createMarkdownHover styles mathComponent? }
+  let highlighter ← VersoCast.Highlighting.Highlighter.create hooks (portalTarget? := portalTarget?)
   let renderers ← createBlueprintManualRenderers styles highlighter mathComponent?
   let state : CastRenderState := { styles, highlighter, renderers, mathFn }
   stateRef.set (some state)
