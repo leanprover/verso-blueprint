@@ -64,6 +64,7 @@ def createBlueprintManualRenderers
         return some (← jsx%{<img key={← JsValue.ofString key}
           src={← JsValue.ofString url} alt={← JsValue.ofString alt}/>})
       else if ext.name == VersoBlueprint.PreviewBody.resolvedReferenceExtension then
+        -- Cast's unsupported-inline fallback preserves the authored children.
         let .ok reference := ResolvedReference.decode ext.data | return none
         renderReference key reference (← children ())
       else if ext.name == `Informal.Inline.informal then

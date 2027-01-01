@@ -153,9 +153,10 @@ def resolvedReferenceDescr : InlineDescr where
   traverse _ _ _ := pure none
   toTeX := none
   toHtml := some fun goI _id data content => do
+    let children ← content.mapM goI
     let some reference ← ExtensionDecode.report? (ResolvedReference.decode data)
-      | pure .empty
-    return HoverRender.referenceHtml reference (← content.mapM goI)
+      | pure (.seq children)
+    return HoverRender.referenceHtml reference children
 
 /-- Manual extensions that Cast can render and native consumers can replay
 without the original traversal. The registry admits and renders the same set. -/

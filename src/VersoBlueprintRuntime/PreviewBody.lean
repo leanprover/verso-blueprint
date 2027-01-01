@@ -26,7 +26,8 @@ deriving instance Lean.ToJson, Lean.FromJson for Informal.StatusKeyEntry
 own heading. In either case the header follows the reference destination. -/
 structure ReferenceHeading where
   title : String
-  label : String
+  /-- Only compound names that need Lean escaping differ from the display label. -/
+  labelOverride? : Option String := none
   status : Informal.StatusKeyEntry
 deriving Repr, DecidableEq, Inhabited, BEq, Lean.ToJson, Lean.FromJson
 
@@ -51,7 +52,7 @@ def ResolvedReference.triggerAttrs (reference : ResolvedReference) (extraClass :
     | return Informal.HoverRender.inlinePreviewAttrs preview.lookupKey extraClass
   let target : Informal.HoverRender.InlinePreviewTarget := {
     lookupKey := preview.lookupKey, title := heading.title
-    headerLabel? := some heading.label, headerHref? := reference.href
+    headerLabel? := some (heading.labelOverride?.getD reference.label), headerHref? := reference.href
     status? := some heading.status }
   return target.attrs extraClass
 

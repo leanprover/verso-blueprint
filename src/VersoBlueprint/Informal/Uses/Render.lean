@@ -45,15 +45,16 @@ def RenderingResolution.referencePresentation (state : TraverseState) (label : D
 the same link on a page, in a prose excerpt and in a declaration docstring. -/
 def RenderingResolution.ReferencePresentation.resolve
     (ref : RenderingResolution.ReferencePresentation) (key? : Option PreviewKey) :
-    VersoBlueprint.PreviewBody.ResolvedReference where
-  label := ref.label.toString (escape := false)
-  href := ref.href
-  preview := key?.map fun key => {
-    lookupKey := key.value
-    heading := some {
-      title := ref.title
-      label := Data.Label.publicString ref.label
-      status := ref.status } }
+    VersoBlueprint.PreviewBody.ResolvedReference :=
+  let label := Data.Label.displayTitle ref.label
+  { label, href := ref.href
+    preview := key?.map fun key =>
+      let publicLabel := Data.Label.publicString ref.label
+      { lookupKey := key.value
+        heading := some {
+          title := ref.title
+          labelOverride? := if publicLabel == label then none else some publicLabel
+          status := ref.status } } }
 
 open Verso.Doc.Html in
 /-- Render authored references with checked semantics and the selected output's

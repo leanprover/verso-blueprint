@@ -125,9 +125,10 @@ Update or remove each row when the second implementation disappears (see
     The preview uses only the key. Audit the remaining layout, legend and
     export readers before dropping fields from graph data.
   - native pages and typed prose repeating the preview header on each
-    reference. Typed excerpts now carry the heading as data. Check which
-    titles, labels and statuses can come from the selected entry while
-    preserving occurrence-specific text and self-contained grafts.
+    reference. Typed excerpts reuse the link and label unless the public
+    spelling differs. Check whether more heading data can come from the
+    selected entry. Preserve statement titles and links on proof previews
+    and replay in grafts without access to the original traversal.
   - code-summary templates repeating manifest declaration data
   - `authoredLabel` duplicating `label`, and graft-only folding flags
     (`foldCodeBlock`, `foldProofBlock`, `relationPanelsOpenOnHover`) on entries
