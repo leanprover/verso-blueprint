@@ -140,12 +140,26 @@ def sourceLocationToUri? (srcLoc : Informal.Data.SourceLocation)
         return (← SourceResolution.resolveOwnedModuleSourceFile? mod path).map System.Uri.pathToUri
   return some (← sourceLocationToUri srcLoc)
 
-def moduleFromSourceLocation? (srcLoc : Informal.Data.SourceLocation) : IO (Option Name) := do
-  let uri ← sourceLocationToUri srcLoc
-  let moduleName ← Lean.Server.moduleFromDocumentUri uri
-  if (toString moduleName).startsWith "external:" then
+/-- Resolve a recorded source location to its Lean module name using
+`Lean.searchModuleNameOfFileName` against `srcPath` (requiring an existing `.lean`
+file inside `srcPath`, avoiding `external:` URI fallbacks or accepting stale/foreign
+paths outside `srcPath`). -/
+def moduleFromSourceLocationWith? (srcPath : Lean.SearchPath) (cwd : System.FilePath)
+    (srcLoc : Informal.Data.SourceLocation) : IO (Option Name) := do
+  if srcLoc.path.trimAscii.isEmpty then
     return none
-  return some moduleName
+  let path : System.FilePath := srcLoc.path
+  let candidate := if path.isAbsolute then path else cwd / path
+  if !(← candidate.pathExists) || (← candidate.isDir) then
+    return none
+  let realCandidate ← IO.FS.realPath candidate
+  if realCandidate.extension != some "lean" then
+    return none
+  let absSrcPath := srcPath.map fun root => if root.isAbsolute then root else cwd / root
+  Lean.searchModuleNameOfFileName realCandidate absSrcPath
+
+def moduleFromSourceLocation? (srcLoc : Informal.Data.SourceLocation) : IO (Option Name) := do
+  moduleFromSourceLocationWith? (← Lean.getSrcSearchPath) (← IO.currentDir) srcLoc
 
 private def factSourceLocationsWithModule (state : Environment.State) :
     NameMap (Informal.Data.SourceLocation × Option Name) :=
@@ -734,8 +748,18 @@ private def declTarget? (env : Lean.Environment) (uri : Lsp.DocumentUri) (name :
     | none => pure (if env.contains name then some uri else none)
   return target?.map (·, ranges.selectionRange.toLspRange)
 
-private def statementTarget? (env : Lean.Environment) (disk? : Option DiskGraphSnapshot)
-    (label : Name) : IO (Option Target) := do
+/-- Resolve the statement navigation target for a declaration's Blueprint node.
+Prefers the live curated statement source in `env`; falls back to a generated
+`disk?` manifest location only when no local prose/docstring candidate exists,
+the recorded path maps to a real module in the workspace search path (rejecting
+stale host-absolute or unowned paths), and that module is not already loaded in
+`env` (preventing stale disk data from overriding a live loaded module). -/
+def statementTargetWith? (env : Lean.Environment) (disk? : Option DiskGraphSnapshot)
+    (label : Name)
+    (resolveModule? : Informal.Data.SourceLocation → IO (Option Name) := moduleFromSourceLocation?)
+    (resolveUri? : Informal.Data.SourceLocation → Option Name → IO (Option Lsp.DocumentUri) :=
+      fun loc mod? => sourceLocationToUri? loc mod?) :
+    IO (Option Target) := do
   let state := informalExt.getState env
   let some node := state.inventory.get? label | return none
   let source? := node.defaultCuratedSource? `statement
@@ -744,16 +768,20 @@ private def statementTarget? (env : Lean.Environment) (disk? : Option DiskGraphS
     if let some loc := source.source.location then
       let mod? := (modulesByDocumentPath state).get? source.document.path
       if !System.FilePath.isAbsolute loc.path && mod?.isNone then return none
-      let uri? ← sourceLocationToUri? loc mod?
+      let uri? ← resolveUri? loc mod?
       return uri?.map (·, loc.range)
   -- A generated location cannot resolve a local ambiguity or override a local source.
   if !(node.defaultProseCandidates `statement).isEmpty ||
       !node.attachedDocstringCandidates.isEmpty || !node.ownDocstringCandidates.isEmpty then
     return none
   let some loc := disk?.bind (·.locationsByKey.get? (PreviewCache.statementKey label)) | return none
-  let mod? ← moduleFromSourceLocation? loc
-  if !System.FilePath.isAbsolute loc.path && mod?.isNone then return none
-  return (← sourceLocationToUri? loc mod?).map (·, loc.range)
+  let some mod ← resolveModule? loc | return none
+  if (currentAndImportedModules env).contains mod then return none
+  return (← resolveUri? loc (some mod)).map (·, loc.range)
+
+private def statementTarget? (env : Lean.Environment) (disk? : Option DiskGraphSnapshot)
+    (label : Name) : IO (Option Target) :=
+  statementTargetWith? env disk? label
 
 private def declarationLinks (env : Lean.Environment) (uri : Lsp.DocumentUri)
     (refs : Array Data.ExternalRef) (checks : ExternalDeclarationChecks) (hasErrors : Bool) :

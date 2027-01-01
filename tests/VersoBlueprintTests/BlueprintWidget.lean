@@ -1670,4 +1670,105 @@ A graph block selects project labels; it cannot add nodes or change dependencies
     ensure (failure.any fun msg => msg.contains "project graph does not show" && msg.contains missing.toString)
       s!"Expected a selection error for {missing}, got {failure}"
 
+/-! ## Statement-target fallback hardening (#631)
+
+`Widget.moduleFromSourceLocation?` uses `Lean.searchModuleNameOfFileName` and
+`Widget.statementTarget?` rejects stale host-absolute paths, paths outside the
+active `LEAN_SRC_PATH`, and `disk?` entries belonging to already-loaded modules. -/
+
+-- A bare `@[blueprint]` declaration with no docstring and no live statement prose
+-- exercises `statementTargetWith?`'s `disk?` fallback path.
+@[blueprint "widget.target.bare_decl"]
+theorem widgetTargetBareDecl : True := trivial
+
+#eval show Lean.Elab.Term.TermElabM Unit from do
+  let env ← getEnv
+  let label := Name.mkSimple "widget.target.bare_decl"
+  let stmtKey := PreviewCache.statementKey label
+  let sampleRange : Lsp.Range := ⟨⟨4, 0⟩, ⟨6, 0⟩⟩
+  let mkDisk (path : String) : Widget.DiskGraphSnapshot :=
+    { locationsByKey := ({} : Std.HashMap String Informal.Data.SourceLocation).insert stmtKey
+        { path, range := sampleRange } }
+  IO.FS.withTempDir fun dir => do
+    let srcRoot := dir / "src"
+    let outsideRoot := dir / "outside"
+    let modFile := srcRoot / "SiblingPkg" / "Chapter.lean"
+    let readmeFile := srcRoot / "README.md"
+    let texFile := srcRoot / "SiblingPkg" / "Chapter.tex"
+    let outsideFile := outsideRoot / "Foreign.lean"
+    let escapeLink := srcRoot / "SiblingPkg" / "Escape.lean"
+    IO.FS.createDirAll (srcRoot / "SiblingPkg")
+    IO.FS.createDirAll outsideRoot
+    IO.FS.writeFile modFile "def chapter : Nat := 0\n"
+    IO.FS.writeFile readmeFile "# readme\n"
+    IO.FS.writeFile texFile "\\section{Chapter}\n"
+    IO.FS.writeFile outsideFile "def foreign : Nat := 0\n"
+    let lnOut ← IO.Process.output { cmd := "ln", args := #["-s", outsideFile.toString, escapeLink.toString] }
+    ensure (lnOut.exitCode == 0) s!"Failed to create escaping symlink fixture: {lnOut.stderr}"
+    let srcPath : Lean.SearchPath := [srcRoot]
+    let relSrcPath : Lean.SearchPath := [System.FilePath.mk "src"]
+    let resolveMod := Widget.moduleFromSourceLocationWith? srcPath dir
+    let resolveModRelSrcPath := Widget.moduleFromSourceLocationWith? relSrcPath dir
+    let resolveUri (loc : Informal.Data.SourceLocation) (_ : Option Name) : IO (Option Lsp.DocumentUri) := do
+      let p : System.FilePath := loc.path
+      let resolved := if p.isAbsolute then p else dir / p
+      return some (System.Uri.pathToUri (← IO.FS.realPath resolved))
+
+    -- 1. `moduleFromSourceLocationWith?` uses `Lean.searchModuleNameOfFileName`:
+    -- accepts existing `.lean` relative & absolute files inside `srcPath` (including relative `srcPath`
+    -- entries resolved against `cwd` rather than process `IO.currentDir`), and rejects stale, outside,
+    -- non-`.lean`, escaping-symlink, empty, and directory paths.
+    let relMod? ← resolveMod { path := "src/SiblingPkg/Chapter.lean", range := sampleRange }
+    let relSrcRootMod? ← resolveModRelSrcPath { path := "src/SiblingPkg/Chapter.lean", range := sampleRange }
+    let absMod? ← resolveMod { path := modFile.toString, range := sampleRange }
+    let staleAbsMod? ← resolveMod { path := "/nonexistent-ci-host/repo/src/SiblingPkg/Chapter.lean", range := sampleRange }
+    let outsideAbsMod? ← resolveMod { path := outsideFile.toString, range := sampleRange }
+    let readmeMod? ← resolveMod { path := "src/README.md", range := sampleRange }
+    let texMod? ← resolveMod { path := texFile.toString, range := sampleRange }
+    let escapeMod? ← resolveMod { path := "src/SiblingPkg/Escape.lean", range := sampleRange }
+    let emptyMod? ← resolveMod { path := "   ", range := sampleRange }
+    let dirMod? ← resolveMod { path := srcRoot.toString, range := sampleRange }
+    ensure (relMod? == some `SiblingPkg.Chapter && relSrcRootMod? == some `SiblingPkg.Chapter &&
+        absMod? == some `SiblingPkg.Chapter)
+      s!"Expected SiblingPkg.Chapter for relative, relative-srcPath, and absolute in-search-path files, got rel={repr relMod?} relSrcPath={repr relSrcRootMod?} abs={repr absMod?}"
+    ensure (staleAbsMod?.isNone && outsideAbsMod?.isNone && readmeMod?.isNone && texMod?.isNone &&
+        escapeMod?.isNone && emptyMod?.isNone && dirMod?.isNone)
+      s!"Expected none for stale/outside/non-.lean/escaping-symlink/empty/dir paths, got stale={repr staleAbsMod?} outside={repr outsideAbsMod?} readme={repr readmeMod?} tex={repr texMod?} escape={repr escapeMod?} empty={repr emptyMod?} dir={repr dirMod?}"
+
+    -- 2. Valid unimported sibling chapter in `disk?` resolves via `statementTargetWith?`.
+    let siblingTarget? ← Widget.statementTargetWith? env (some (mkDisk "src/SiblingPkg/Chapter.lean"))
+      label resolveMod resolveUri
+    let expectedUri := System.Uri.pathToUri (← IO.FS.realPath modFile)
+    ensure (siblingTarget? == some (expectedUri, sampleRange))
+      s!"Expected unimported sibling disk fallback to resolve to {expectedUri}, got {repr siblingTarget?}"
+
+    -- 3. Stale nonexistent host-absolute, out-of-search-path, non-`.lean`, and escaping-symlink `disk?` paths are rejected.
+    let staleTarget? ← Widget.statementTargetWith? env
+      (some (mkDisk "/nonexistent-ci-host/repo/src/SiblingPkg/Chapter.lean"))
+      label resolveMod resolveUri
+    let outsideTarget? ← Widget.statementTargetWith? env
+      (some (mkDisk outsideFile.toString))
+      label resolveMod resolveUri
+    let unownedRelTarget? ← Widget.statementTargetWith? env
+      (some (mkDisk "outside/Foreign.lean"))
+      label resolveMod resolveUri
+    let nonLeanTarget? ← Widget.statementTargetWith? env
+      (some (mkDisk "src/SiblingPkg/Chapter.tex"))
+      label resolveMod resolveUri
+    let escapeTarget? ← Widget.statementTargetWith? env
+      (some (mkDisk "src/SiblingPkg/Escape.lean"))
+      label resolveMod resolveUri
+    ensure (staleTarget?.isNone && outsideTarget?.isNone && unownedRelTarget?.isNone &&
+        nonLeanTarget?.isNone && escapeTarget?.isNone)
+      s!"Stale/outside/unowned/non-.lean/escaping-symlink disk fallback must be rejected, got stale={repr staleTarget?} outside={repr outsideTarget?} rel={repr unownedRelTarget?} nonLean={repr nonLeanTarget?} escape={repr escapeTarget?}"
+
+    -- 4. Already-loaded modules (both `env.mainModule` and imported modules) must NOT fall back to `disk?`.
+    let importedMod := env.header.moduleNames[0]!
+    let mainTarget? ← Widget.statementTargetWith? env (some (mkDisk "src/SiblingPkg/Chapter.lean"))
+      label (fun _ => pure (some env.mainModule)) resolveUri
+    let importedTarget? ← Widget.statementTargetWith? env (some (mkDisk "src/SiblingPkg/Chapter.lean"))
+      label (fun _ => pure (some importedMod)) resolveUri
+    ensure (mainTarget?.isNone && importedTarget?.isNone)
+      s!"Already-loaded module disk fallback must be rejected, got main={repr mainTarget?} imported={repr importedTarget?}"
+
 end Verso.VersoBlueprintTests.BlueprintWidget
