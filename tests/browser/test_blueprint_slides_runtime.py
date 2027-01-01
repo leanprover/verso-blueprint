@@ -638,10 +638,11 @@ def test_slide_restart_uses_current_preview_context(slides_server, page: Page):
     ))
     page.goto(f"{slides_server}/empty.html")
     errors = record_runtime_errors(page)
+    vir_requests = []
+    page.on("request", lambda request: vir_requests.append(request.url) if "/vir/" in request.url else None)
     result = page.evaluate("""async () => {
         const {start} = await import('./-verso-data/Slides/blueprint-slides.mjs');
-        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
-        const {startPageUi, disposePageUi, currentPageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const {createPagePreview, startPageUi, disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
         const listeners = {ready: new Set(), slidechanged: new Set()};
         window.Reveal = {
             on(name, fn) { listeners[name].add(fn); },
@@ -667,7 +668,7 @@ def test_slide_restart_uses_current_preview_context(slides_server, page: Page):
             const callbacks = [...listeners.ready, ...listeners.slidechanged];
             for (const callback of callbacks) callback(event);
             results.push([node.firstChild.pathname, popup.firstChild.pathname, calls,
-                          listeners.ready.size, listeners.slidechanged.size, currentPageUi() === null]);
+                          listeners.ready.size, listeners.slidechanged.size]);
             disposePageUi();
             for (const callback of callbacks) callback(event);
             if (listeners.ready.size || listeners.slidechanged.size) throw new Error('Reveal listeners leaked');
@@ -675,11 +676,12 @@ def test_slide_restart_uses_current_preview_context(slides_server, page: Page):
         }
         return results;
     }""")
-    # Startup, the popup, ready and slidechanged each hydrate once, even before VIR loads.
+    # Startup, the popup, ready and slidechanged each hydrate once without loading VIR.
+    assert vir_requests == []
     assert result == [
-        ["/first/chapter/", "/first/other/", 4, 1, 1, True],
-        ["/chapter/", "/other/", 4, 1, 1, True],
-        ["/again/chapter/", "/again/other/", 4, 1, 1, True],
+        ["/first/chapter/", "/first/other/", 4, 1, 1],
+        ["/chapter/", "/other/", 4, 1, 1],
+        ["/again/chapter/", "/again/other/", 4, 1, 1],
     ]
     assert_no_runtime_errors(errors)
 
@@ -691,8 +693,7 @@ def test_slide_links_do_not_depend_on_graft_order(slides_server, page: Page):
     page.goto(f"{slides_server}/empty.html")
     links = page.evaluate("""async () => {
         const {start} = await import('./-verso-data/Slides/blueprint-slides.mjs');
-        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
-        const {startPageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const {createPagePreview, startPageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
         document.body.innerHTML = `
             <div class="bp_slide_node" data-bp-site-base="/a"><a href="x">A</a></div>
             <div class="bp_slide_node"><a href="x">Default</a></div>

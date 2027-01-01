@@ -1617,7 +1617,7 @@ class TestPreviewRuntimeRegressions:
             page.remove_listener("request", track_vir)
         assert_no_runtime_errors(errors)
 
-    def test_page_ui_pagehide_runs_before_dispose_in_lifo_order_before_program_dispose(self, server: str, page: Page):
+    def test_pagehide_keeps_persisted_previews_and_releases_retired_ones(self, server: str, page: Page):
         errors = record_runtime_errors(page)
         page.goto(f"{server}/Preview-Relationships/")
         page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
@@ -1629,55 +1629,30 @@ class TestPreviewRuntimeRegressions:
         expect(panel).to_be_visible()
         expect(chip).to_have_attribute("aria-expanded", "true")
 
-        # Register a React-portal-like hook after PageUi mounted; it must run BEFORE
-        # PageUi's controller dispose and BEFORE program.dispose() on non-persisted pagehide.
         result = page.evaluate("""async () => {
-            const client = await import('/-verso-data/Commands/blueprint-vir-client.mjs');
-            const pageUi = await import('/-verso-data/Commands/page-ui-vir.mjs');
+            const {blueprintPageRuntime: preview} = await import('/-verso-data/blueprint-page-runtime.mjs');
+            const {getBlueprintProgram} = await import('/-verso-data/Commands/blueprint-vir-client.mjs');
+            const controller = await preview.mountPageUi();
+            const page = preview.pageSignal();
             const events = [];
-            const unregisterIgnored = client.registerBeforeProgramDispose(() => {
-                events.push('should-not-run');
-            });
-            unregisterIgnored();
-            client.registerBeforeProgramDispose(() => {
-                // While this LIFO hook runs, PageUi and the VIR program are still alive.
-                const cur = pageUi.currentPageUi();
-                const stillAlive = Boolean(cur && cur.controller && cur.program);
-                let canCallVir = false;
-                if (stillAlive) {
-                    const panel = pageUi.createPreviewPanelViaVir({append: false});
-                    canCallVir = panel.matches('.bp_preview_panel') && !panel.isConnected;
-                }
-                events.push({ step: 'inner-hook', stillAlive, canCallVir });
-            });
+            page.addEventListener('abort', () => events.push('document'));
+            controller.signal.addEventListener('abort', () => events.push('controller'));
 
-            // Persisted pagehide (bfcache) must NOT tear down PageUi or the VIR program.
-            window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
-            const aliveAfterPersisted = Boolean(pageUi.currentPageUi());
+            window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}));
+            const preserved = !page.aborted && !controller.signal.aborted &&
+                controller === await preview.mountPageUi();
 
-            // Non-persisted pagehide triggers single-owner LIFO teardown.
-            window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
-            const aliveAfterDispose = Boolean(pageUi.currentPageUi());
-
-            let postDisposeRejected = false;
-            try {
-                await client.getBlueprintProgram();
-            } catch (_err) {
-                postDisposeRejected = true;
-            }
-            let panelRejected = false;
-            try {
-                pageUi.createPreviewPanelViaVir({append: false});
-            } catch (err) {
-                panelRejected = err.message.includes('requires VersoBlueprint PageUi');
-            }
-            return { events, aliveAfterPersisted, aliveAfterDispose, postDisposeRejected, panelRejected };
+            window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: false}));
+            window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: false}));
+            const rejected = async fn => {
+                try { await fn(); return false; } catch { return true; }
+            };
+            return {preserved, events, stopped: await rejected(getBlueprintProgram),
+                    released: await rejected(preview.pageSignal)};
         }""")
-        assert result["aliveAfterPersisted"] is True
-        assert result["aliveAfterDispose"] is False
-        assert result["postDisposeRejected"] is True
-        assert result["panelRejected"] is True
-        assert result["events"] == [{"step": "inner-hook", "stillAlive": True, "canCallVir": True}]
+        assert result == {
+            "preserved": True, "events": ["document", "controller"], "stopped": True, "released": True,
+        }
         expect(page.locator(".bp_preview_panel.bp_relation_panel")).to_have_count(0)
         expect(chip).to_have_attribute("aria-expanded", "false")
         assert_no_runtime_errors(errors)

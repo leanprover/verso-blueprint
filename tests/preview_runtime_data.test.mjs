@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createPagePreview } from "../src/VersoBlueprint/Commands/preview-runtime-api.mjs";
+import { createPagePreview } from "../src/VersoBlueprint/Commands/page-ui-vir.mjs";
 import { decodeBlueprintHtmlCache, decodeBlueprintManifestFile } from "../src/VersoBlueprint/Commands/preview-runtime-data.mjs";
 
 test("page preview shares one private data context for custom dataBaseUrl, fetchJson, and texPrelude", async () => {

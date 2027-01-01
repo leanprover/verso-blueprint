@@ -54,7 +54,6 @@ private def previewRuntimeDataModuleFilename : String := "preview-runtime-data.m
 
 private def previewRuntimeHydrationModuleFilename : String := "preview-runtime-hydration.mjs"
 
-private def previewRuntimeApiModuleFilename : String := "preview-runtime-api.mjs"
 
 private def previewRuntimeBaseModuleMjs : String := include_str "../Commands/preview-runtime-base.mjs"
 
@@ -62,7 +61,6 @@ private def previewRuntimeDataModuleMjs : String := include_str "../Commands/pre
 
 private def previewRuntimeHydrationModuleMjs : String := include_str "../Commands/preview-runtime-hydration.mjs"
 
-private def previewRuntimeApiModuleMjs : String := include_str "../Commands/preview-runtime-api.mjs"
 
 private def virClientModuleMjs : String := include_str "../Commands/blueprint-vir-client.mjs"
 
@@ -72,7 +70,6 @@ private def previewRuntimeModules : Array (String × String) := #[
   (previewRuntimeBaseModuleFilename, previewRuntimeBaseModuleMjs),
   (previewRuntimeDataModuleFilename, previewRuntimeDataModuleMjs),
   (previewRuntimeHydrationModuleFilename, previewRuntimeHydrationModuleMjs),
-  (previewRuntimeApiModuleFilename, previewRuntimeApiModuleMjs),
   ("page-ui-vir.mjs", pageUiVirModuleMjs),
   ("blueprint-vir-client.mjs", virClientModuleMjs),
   ("blueprint-react-host.mjs", reactHostModuleMjs)

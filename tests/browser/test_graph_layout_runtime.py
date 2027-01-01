@@ -1078,7 +1078,7 @@ class TestGraphLayoutRuntime:
         wait_for_rendered_variant(page, "full")
         block = page.locator(".bp_graph_fullwidth").first
         rejection = block.evaluate("""async root => {
-            const {createPagePreview} = await import('/-verso-data/Commands/preview-runtime-api.mjs');
+            const {createPagePreview} = await import('/-verso-data/Commands/page-ui-vir.mjs');
             const {renderGraphs} = await import('/-verso-data/Commands/graph.mjs');
             try { await renderGraphs(createPagePreview(), {root}); }
             catch (error) { return error.message; }
@@ -1173,8 +1173,7 @@ class TestGraphLayoutRuntime:
         # mount of that context on the same document.
         mounts = block.evaluate_handle("""async block => {
             const {blueprintPageRuntime} = await import('/-verso-data/blueprint-page-runtime.mjs');
-            const {createPagePreview} = await import('/-verso-data/Commands/preview-runtime-api.mjs');
-            const {disposePageUi} = await import('/-verso-data/Commands/page-ui-vir.mjs');
+            const {createPagePreview, disposePageUi} = await import('/-verso-data/Commands/page-ui-vir.mjs');
             const {renderGraphs} = await import('/-verso-data/Commands/graph.mjs');
             const mount = async preview => {
                 await renderGraphs(preview, {root: block});
