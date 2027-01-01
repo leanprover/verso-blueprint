@@ -156,8 +156,11 @@ focusing another reference preserves the child so its links remain usable.
 Only activating a button without a destination replaces the child. Escape
 still returns to the original trigger in the parent. Hover, focus and
 activation on one trigger share a pending or visible selection. Passive
-entry and delayed hides preserve focus in either affected panel. Moving
-focus outside both panels allows both to close.
+entry and delayed hides preserve focus in either affected panel. During
+an explicit activation the focused trigger has the same protection until
+the response arrives. Clicking text focuses the panel so moving the pointer
+does not interrupt reading or text selection. Escape or an outside press
+dismisses it. Moving focus outside both panels allows both to close.
 
 Code status badges and source chips already have local content. On entry
 `PageUi.Template` clones the element in the adjacent `<template>` into one

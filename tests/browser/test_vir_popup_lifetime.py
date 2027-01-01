@@ -727,6 +727,53 @@ def test_child_focus_leaving_both_panels_retires_parent(page, nested_panels, chi
     expect(main).to_be_hidden()
 
 
+@pytest.mark.parametrize("move", ["hover", "mouseover", "leave", "escape"])
+def test_mixed_pending_activation_owns_focus(page, server, move):
+    page.goto(f"{server}/Code-Panels/")
+    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+    control = page.get_by_role("button", name="the Markdown source").first
+    panel = page.locator("#bp-inline-preview-panel")
+    other = page.locator(
+        '.bp_inline_preview_ref[data-bp-preview-key="panel_docstring_target--statement"]:visible'
+    ).filter(has=page.locator("a")).first
+    with hold_preview_response(page, "/blueprint-html-cache.json", control.hover):
+        control.focus()
+        page.keyboard.press("Enter")
+        if move == "hover":
+            other.hover()
+        elif move == "mouseover":
+            other.dispatch_event("mouseover")
+        elif move == "escape":
+            page.keyboard.press("Escape")
+        else:
+            page.mouse.move(2, 2)
+        page.wait_for_timeout(450)  # Let a pointer-only hide timer expire.
+        expect(control).to_be_focused()
+        expect(panel).to_be_hidden()
+    if move == "escape":
+        expect(panel).to_be_hidden()
+    else:
+        expect(panel).to_be_focused()
+        expect(panel.locator(".bp_preview_panel_title")).to_have_text("custom_client_external_markdown")
+        page.keyboard.press("Escape")
+    expect(control).to_be_focused()
+
+
+def test_mixed_clicking_panel_text_protects_selection(page, nested_panels):
+    main, _ = nested_panels
+    first = page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_inner--statement"] a').first
+    other = page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_outer--statement"] a').first
+    first.hover()
+    text = main.get_by_text("Nested inner preview definition.", exact=True).first
+    text.click()
+    expect(main).to_be_focused()
+    other.hover()
+    page.wait_for_timeout(450)
+    expect(text).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(first).to_be_focused()
+
+
 def test_mixed_reinserted_trigger_retries_an_abandoned_load(page, server):
     page.goto(f"{server}/Code-Panels/")
     page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))

@@ -234,7 +234,7 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
   let initialHtml :=
     if row.previewKey.isSome then ctx.loadingHtml
     else previewMessageHtml "error" "Preview unavailable" "This block has no rendered preview."
-  v.surface.replace row.title (.inr initialHtml) (some row.element)
+  v.surface.replace row.title (.html initialHtml) (some row.element)
     (hydrateHtml := false)
   if let some previewLabel := v.surface.headerLabel? then
     if let some rowLink ← querySel row.element ":scope > a.bp_relation_target" then

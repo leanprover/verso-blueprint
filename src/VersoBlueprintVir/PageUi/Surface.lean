@@ -189,9 +189,12 @@ abbrev DismissRegistry := RuntimeRef (Array (DomM Unit))
 def hidePreviewSurfaces (registry : DismissRegistry) : DomM Unit := do
   runCleanups (← registry.get)
 
-/-- What a preview panel shows: a React node (`.inl`), or a rendered HTML fragment
-(`.inr`). -/
-abbrev PreviewContent := Lean.Vir.React.Node ⊕ String
+/-- Diagnostics render like fragments, but a new demand can retry them
+without consulting the DOM or parsing the message HTML. -/
+inductive PreviewContent where
+  | react (node : Lean.Vir.React.Node)
+  | html (fragment : String)
+  | failure (message : String)
 
 /-- Unmount the React root in `rootRef`, if there is one. -/
 def unmountReactRoot (rootRef : RuntimeRef (Option Lean.Vir.React.Root)) : DomM Unit := do
@@ -290,7 +293,7 @@ a generated fragment. A transient relation status needs no hydration. -/
 private def PreviewSurface.renderContent (s : PreviewSurface) (content : PreviewContent)
     (hydrateHtml : Bool := true) : DomM Unit := do
   match content with
-  | .inl node =>
+  | .react node =>
     let root ← match ← s.reactRootRef.get with
       | some existing => pure existing
       | none =>
@@ -299,7 +302,7 @@ private def PreviewSurface.renderContent (s : PreviewSurface) (content : Preview
         s.reactRootRef.set (some created)
         pure created
     Lean.Vir.React.Root.render root node
-  | .inr html =>
+  | .html html | .failure html =>
     unmountReactRoot s.reactRootRef
     if html.isEmpty then return ← clearChildren s.body
     s.body.setInnerHTML (← jsStr html)
@@ -333,7 +336,7 @@ def PreviewSurface.showResolved (s : PreviewSurface) (heading : String)
 def PreviewSurface.showHtml (s : PreviewSurface) (heading html : String)
     (anchor? : Option Element) : DomM Unit := do
   let _ ← s.supersede
-  s.showResolved heading (.inr html) anchor?
+  s.showResolved heading (.html html) anchor?
 
 /-- Render a local template or a graph group directly into the body. -/
 def PreviewSurface.showCustom (s : PreviewSurface) (heading : String) (anchor? : Option Element)

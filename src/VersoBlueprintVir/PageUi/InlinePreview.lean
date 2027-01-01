@@ -45,11 +45,15 @@ private structure InlineDemand where
   trigger : Element
   activate : Bool
 
+private structure InlineAnchor where
+  trigger : Element
+  retryable : Bool
+
 private structure InlinePanel where
   surface : PreviewSurface
   previews : TypedPreviews
   -- Keep the visible Escape anchor until a pending selection actually wins.
-  trigger : RuntimeRef (Option Element)
+  shown : RuntimeRef (Option InlineAnchor)
   pending : RuntimeRef (Option InlineDemand)
   timer : HideTimer
 
@@ -64,26 +68,33 @@ private def mountInlinePanel (page : PreviewData) (registry : DismissRegistry)
   setAttr shell.panel "tabindex" "-1"
   let layer ← createEl (← Document.current) "div" "bp_preview_panel_portal"
   let _ ← shell.panel.appendChild layer
-  let trigger ← RuntimeRef.new (none : Option Element)
+  let shown ← RuntimeRef.new (none : Option InlineAnchor)
   let pending ← RuntimeRef.new (none : Option InlineDemand)
   let timer ← page.bridge.scope.hideTimer
-  let surface ← createPreviewSurface page.bridge registry shell (trigger := trigger.get)
+  let surface ← createPreviewSurface page.bridge registry shell (trigger := do
+      if let some visible ← shown.get then return some visible.trigger
+      return (← pending.get).map (·.trigger))
     (onHide := do
       timer.cancel
       pending.set none
-      trigger.set none
+      shown.set none
       onHide)
-  return { surface, previews := ← page.forPortal (some layer), trigger, pending, timer }
+  return { surface, previews := ← page.forPortal (some layer), shown, pending, timer }
 
 private structure InlineCtx where
   main : InlinePanel
   child : InlinePanel
 
-/-- Replacing the main panel also removes its child. Neither passive entry
-nor a delayed response or timer may remove the reader's keyboard focus. -/
+private def InlinePanel.trigger (p : InlinePanel) : DomM (Option Element) := do
+  return (← p.shown.get).map (·.trigger)
+
+private def InlinePanel.ownsFocus (p : InlinePanel) : DomM Bool := do
+  let panelFocused ← matchesSel p.surface.panel ":focus-within"
+  let some pending ← p.pending.get | return panelFocused
+  return ownsInlineFocus panelFocused pending.activate (← matchesSel pending.trigger ":focus-within")
+
 private def InlineCtx.protectsFocus (ctx : InlineCtx) (child : Bool) : DomM Bool := do
-  return (← matchesSel ctx.child.surface.panel ":focus-within") ||
-    (!child && (← matchesSel ctx.main.surface.panel ":focus-within"))
+  return protectsInlineSelection child (← ctx.main.ownsFocus) (← ctx.child.ownsFocus)
 
 private def InlineCtx.scheduleClose (ctx : InlineCtx) (child : Bool) : DomM Unit := do
   let selected := if child then ctx.child else ctx.main
@@ -135,9 +146,8 @@ private def InlineCtx.showFromTrigger (ctx : InlineCtx) (trigger : Element) (chi
     if ← Js.strictEqual demand.trigger trigger then
       if activate then selected.pending.set (some { demand with activate := true })
       return ()
-  else if let some shown ← selected.trigger.get then
-    if (← Js.strictEqual shown trigger) &&
-        (← querySel surface.body "[data-bp-preview-message=error]").isNone then
+  else if let some shown ← selected.shown.get then
+    if !shown.retryable && (← Js.strictEqual shown.trigger trigger) then
       if activate && (← matchesSel trigger ":focus-within") then focusElement surface.panel
       return ()
   selected.pending.set (some { trigger, activate })
@@ -165,7 +175,8 @@ private def InlineCtx.showFromTrigger (ctx : InlineCtx) (trigger : Element) (chi
     selected.pending.set none
     unless ← trigger.isConnected do return ()
     if !demand.activate && (← ctx.protectsFocus child) then return ()
-    unless replacing do selected.trigger.set (some trigger)
+    unless replacing do
+      selected.shown.set (some { trigger, retryable := content matches .failure _ })
     unless child do
       ctx.child.surface.close
       setInlinePreviewHost surface.panel trigger
@@ -205,7 +216,7 @@ private def InlineCtx.handleTriggerLeave (ctx : InlineCtx) (ev : Event) : DomM U
   -- can dismiss the request, including while its first load is still pending.
   let active? ← match ← selected.pending.get with
     | some demand => pure (some demand.trigger)
-    | none => selected.trigger.get
+    | none => selected.trigger
   let some active := active? | return ()
   unless ← Js.strictEqual active trigger do return ()
   let related? ← eventRelatedTarget? ev
@@ -227,13 +238,13 @@ private def InlineCtx.handleMainPanelLeave (ctx : InlineCtx) (ev : Event) : DomM
   let ptrWithin ← pointerWithinPanel ctx.main.surface.panel ev
   let panelActive ← isPanelHoverOrFocus ctx.main.surface.panel
   if childActive || ptrWithin || panelActive then return ()
-  if ← shouldKeepOpen related? (← ctx.main.trigger.get) (some ctx.main.surface.panel) then return ()
+  if ← shouldKeepOpen related? (← ctx.main.trigger) (some ctx.main.surface.panel) then return ()
   ctx.scheduleClose false
 
 private def InlineCtx.handleChildPanelLeave (ctx : InlineCtx) (ev : Event) : DomM Unit := do
   if ← pointerWithinPanel ctx.child.surface.panel ev then return ()
   let related? ← eventRelatedTarget? ev
-  if ← shouldKeepOpen related? (← ctx.child.trigger.get) (some ctx.child.surface.panel)
+  if ← shouldKeepOpen related? (← ctx.child.trigger) (some ctx.child.surface.panel)
       (some ctx.main.surface.panel) then return ()
   ctx.scheduleClose true
 

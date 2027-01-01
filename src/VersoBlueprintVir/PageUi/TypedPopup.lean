@@ -230,51 +230,51 @@ def TypedPreviews.resolve
   let page := previews.toPreviewData
   let bridge := page.bridge
   let missing : InlinePreviewTarget := { lookupKey, title := "" }
-  let showHtml (target : InlinePreviewTarget) (html : String) : DomM Unit := do
+  let showHtml (target : InlinePreviewTarget) (content : PreviewContent) : DomM Unit := do
     if ← isCurrent then
-      display (.inr (if html.isEmpty then unavailablePreviewHtml lookupKey else html)) target
+      display content target
       if ← isCurrent then onCommitted
   let loadFailed (store : String) (target : InlinePreviewTarget) (error : Lean.Vir.Error) : DomM Unit := do
     if !(← isCurrent) then return ()
     let message ← error.message
     let detail := s!"Could not load {lookupKey}. Retry or rebuild the site."
-    showHtml target (previewMessageHtml "error" s!"Preview {store} unavailable."
+    showHtml target (.failure <| previewMessageHtml "error" s!"Preview {store} unavailable."
       (if message.isEmpty then detail else s!"{detail} {message}"))
   discard <| bridge.scope.onSettled (← bridge.loadManifest.call)
     (onFulfilled := fun entries => do
       if !(← isCurrent) then return ()
       let some entry ← Manifest.entry? entries lookupKey |
-        return ← showHtml missing (missingEntryHtml "manifest" lookupKey)
+        return ← showHtml missing (.failure <| missingEntryHtml "manifest" lookupKey)
       let target ← Manifest.entryTarget lookupKey entry
-      let showBody := showHtml target
+      let unavailable := showHtml target (.failure (unavailablePreviewHtml lookupKey))
       let render (view : CastRenderState → Lean.Vir.React.ReactM Lean.Vir.React.Node) : DomM Unit := do
         if !(← isCurrent) then return ()
         let mathFn ← resolveMathComponent bridge
         let node := do
           view (← previews.renderer mathFn)
-        display (.inl (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge isCurrent node onCommitted))) target
+        display (.react (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge isCurrent node onCommitted))) target
       let group ← jsBoolField entry "codeOnlyPreview"
       let some items ← (if group then groupPanels? entries entry else readRows entry)
-        | return ← showBody ""
+        | return ← unavailable
       if !items.isEmpty then
-        return ← whenReactHostReady bridge isCurrent (onFail := showBody "") do
+        return ← whenReactHostReady bridge isCurrent (onFail := unavailable) do
           withRequests bridge isCurrent (← items.mapM (requestRow page)) fun
             | some rows => render fun cast => renderDeclList cast rows panelKey
-            | none => showBody ""
+            | none => unavailable
       if let some loc ← decodeTypedBody? entry then
-        return ← whenReactHostReady bridge isCurrent (onFail := showBody "") do
+        return ← whenReactHostReady bridge isCurrent (onFail := unavailable) do
           withRequests bridge isCurrent #[← requestBody page loc] fun
             | some #[blocks] => render fun cast => cast.renderBlocks blocks
-            | _ => showBody ""
+            | _ => unavailable
       discard <| bridge.scope.onSettled (← bridge.loadFragments.call)
         (onFulfilled := fun result => do
           if !(← isCurrent) then return ()
-          if let some html ← Manifest.fragment? result lookupKey then return ← showBody html
+          if let some html ← Manifest.fragment? result lookupKey then return ← showHtml target (.html html)
           if (← Manifest.readEntryKind? entry) == some .externalMarkup then
             if let some skip := onBodyless? then return ← skip
-            return ← showBody (previewMessageHtml "info" "Preview body unavailable."
+            return ← showHtml target (.html <| previewMessageHtml "info" "Preview body unavailable."
               s!"No preview body was generated for {lookupKey}.")
-          showBody (missingEntryHtml "HTML cache" lookupKey))
+          showHtml target (.failure <| missingEntryHtml "HTML cache" lookupKey))
         (onRejected := loadFailed "HTML cache" target))
     (onRejected := loadFailed "manifest" missing)
 
