@@ -28,6 +28,22 @@ structure ResolvedReference where
   trigger : Array (String × String) := #[]
 deriving Repr, DecidableEq, Inhabited, BEq
 
+/-- The same reference on a static page and in Cast. A destination keeps its
+native link behavior. A selected preview without a destination gets a keyboard
+action. With neither, leave the authored text out of the tab order. -/
+def ResolvedReference.render {α : Type} {m : Type → Type} [Monad m]
+    (reference : ResolvedReference)
+    (element : String → Array (String × String) → Array α → m α)
+    (children : Array α) : m α := do
+  let title := ("title", reference.label)
+  let body ← match reference.href with
+    | some href => element "a" #[("href", href), title] children
+    | none =>
+      if reference.trigger.isEmpty then element "span" #[title] children
+      else element "button" #[("type", "button"), ("class", "bp_preview_only"), title] children
+  if reference.trigger.isEmpty then return body
+  element "span" reference.trigger #[body]
+
 /-- One store chunk: typed prose bodies keyed by preview key, sorted, unique and nonempty. -/
 structure BodyChunk (Block : Type) where
   records : Array (String × Array Block) := #[]

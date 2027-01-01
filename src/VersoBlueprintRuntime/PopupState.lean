@@ -48,6 +48,17 @@ def PanelBehavior.isPinned (b : PanelBehavior) : Bool :=
 def PanelBehavior.isAnchored (b : PanelBehavior) : Bool :=
   b.placement == "anchored"
 
+/-- Focus in a panel protects its contents, including during text selection.
+An explicit activation has the same priority while its trigger retains focus.
+Merely passing through a trigger on Tab does not pin it. -/
+def ownsInlineFocus (panelFocused activating triggerFocused : Bool) : Bool :=
+  panelFocused || (activating && triggerFocused)
+
+/-- Closing or replacing the main panel also removes its child. A focused
+parent may still open a child. Explicit activation bypasses this passive rule. -/
+def protectsInlineSelection (child mainOwned childOwned : Bool) : Bool :=
+  childOwned || (!child && mainOwned)
+
 /-- Pure state for a single relation popup (`uses`, `used by`, or `group`). -/
 structure RelationPopupState where
   isOpen : Bool := false

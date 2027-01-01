@@ -134,7 +134,10 @@ without a card, under "Open work without a card". `vbp query work-queue` and
 `why-not-complete` cover the project with or without a summary.
 
 Blueprint pages support shared previews in generated HTML, including math
-rendering through KaTeX.
+rendering through KaTeX. Tab to a reference to see its preview. Enter follows
+a link. A reference with a preview and no destination is a button. Press
+Enter or Space to move into its preview, then Escape to return. When a
+preview opens inside another, Escape closes the inner one first.
 
 ## Dependency graph
 

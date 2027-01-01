@@ -151,6 +151,17 @@ value.
 
 A summary link carries the same lookup key as an inline reference. Both use
 the inline panel, including for a first focus on a link inside the trigger.
+A reference in that panel can open a child. At this depth, hovering or
+focusing another reference preserves the child so its links remain usable.
+Only activating a button without a destination replaces the child. Escape
+still returns to the original trigger in the parent. Hover, focus and
+activation on one trigger share a pending or visible selection. Passive
+entry and delayed hides preserve focus in either affected panel. During
+an explicit activation the focused trigger has the same protection until
+the response arrives. Clicking text focuses the panel so moving the pointer
+does not interrupt reading or text selection. Escape or an outside press
+dismisses it. Moving focus outside both panels allows both to close.
+
 Code status badges and source chips already have local content. On entry
 `PageUi.Template` clones the element in the adjacent `<template>` into one
 shared panel. Document listeners also cover content inserted after mount.
@@ -296,6 +307,13 @@ Traversal captures declaration docstrings before the site selects previews.
 Generation resolves references in each shared snippet, including member
 docstrings, then names the chunk from the final bytes. Cast renders the
 result without a browser label index or a second manifest request.
+
+`ResolvedReference.render` selects the same element for native HTML and
+Cast. A destination gives a link. A preview with no destination gives a
+button. A missing target leaves the authored text with no trigger.
+Focus opens a preview. Activating its button moves focus to the panel
+only if the reader is still on the same trigger when the body arrives.
+Escape restores the control that opened it.
 
 The generator orders preview and fragment rows by Lean string order and
 rejects duplicate or blank keys. VIR searches these arrays directly, comparing

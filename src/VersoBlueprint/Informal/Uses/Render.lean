@@ -44,6 +44,12 @@ def RenderingResolution.Reference.previewTarget
     headerHref? := reference.href
     status? }
 
+/-- The ordinary link is independent of preview availability. -/
+def RenderingResolution.Reference.link (reference : RenderingResolution.Reference)
+    (label : Data.Label) : VersoBlueprint.PreviewBody.ResolvedReference where
+  label := label.toString (escape := false)
+  href := reference.href
+
 open Verso.Doc.Html in
 /-- Render authored references with checked semantics and the selected output's
 preview availability. Direct rendering retains traversal candidates by default. -/
@@ -57,12 +63,11 @@ private def informalReferenceToHtml (renderPreview : PreviewResources.Render := 
       let some reference ← ExtensionDecode.report? (RenderingResolution.reference state label)
         | pure .empty
       let content ← if inlines.isEmpty then pure #[.text reference.title] else inlines.mapM goI
-      let node := HoverRender.referenceLink (label.toString (escape := false)) reference.href (.seq content)
-      let content := PreviewResources.select renderPreview reference.previewKeys
-        (fun key => HoverRender.inlinePreviewTargetNode node (reference.previewTarget state label key))
-        (fun _ => node)
-        (defaultOnly := true)
-      return html%{<span>{content}</span>}
+      let link := reference.link label
+      return PreviewResources.select renderPreview reference.previewKeys
+        (fun key => HoverRender.referenceHtml
+          { link with trigger := (reference.previewTarget state label key).attrs } content)
+        (fun _ => HoverRender.referenceHtml link content) (defaultOnly := true)
 
 @[inline_extension Inline.informal]
 public def Inline.informal.descr : InlineDescr where

@@ -544,6 +544,26 @@ def test_source_activation_survives_cold_boot_and_pointer_crossover(page, server
     expect(link).to_be_focused()
 
 
+@pytest.mark.parametrize("resource", [".wasm", "/blueprint-html-cache.json"])
+def test_late_preview_activation_leaves_focus_where_the_reader_moved_it(page, server, resource):
+    page.goto(f"{server}/Code-Panels/")
+    if resource != ".wasm":
+        page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+    control = page.get_by_role("button", name="the Markdown source").first
+    control.evaluate("""button => {
+        const input = document.createElement('input');
+        input.id = 'next-field';
+        button.closest('.bp_inline_preview_ref').after(input);
+    }""")
+    with hold_preview_response(page, resource, control.focus):
+        page.keyboard.press("Enter")
+        page.keyboard.press("Tab")
+        expect(page.locator("#next-field")).to_be_focused()
+    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+    expect(page.locator("#next-field")).to_be_focused()
+    expect(page.locator("#bp-inline-preview-panel")).to_be_hidden()
+
+
 def test_summary_whitespace_does_not_mount_the_preview_controller(page, server):
     page.goto(f"{server}/Blueprint-Summary/")
     page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
@@ -642,16 +662,233 @@ def nested_panels(page, server):
     return page.locator("#bp-inline-preview-panel"), page.locator("#bp-inline-preview-child-panel")
 
 
-@pytest.mark.parametrize("event", ["mouseover", "focusin"])
-def test_child_replacement_hydrates_after_removing_its_trigger(page, nested_panels, event):
-    """The child owns the new commit even though its initiating link is gone."""
+@pytest.fixture
+def child_reference(page, nested_panels):
     main, child = nested_panels
-    page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_user--statement"]').first.dispatch_event("mouseover")
-    main.locator('[data-bp-preview-key="nested_outer--statement"]').dispatch_event("mouseover")
+    first = page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_user--statement"] a').first
+    second = main.locator('[data-bp-preview-key="nested_outer--statement"] a')
+    first.focus()
+    second.focus()
     expect(child).to_have_attribute("data-hydrations", "1")
-    child.locator('[data-bp-preview-key="nested_inner--statement"] a').dispatch_event(event)
+    return first, second, child.locator('[data-bp-preview-key="nested_inner--statement"] a')
+
+
+def test_late_passive_result_keeps_focused_panel_and_escape_anchor(page, nested_panels):
+    main, _ = nested_panels
+    first = page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_user--statement"] a').first
+    first.focus()
+    nested = main.locator('[data-bp-preview-key="nested_outer--statement"] a')
+    expect(nested).to_be_visible()
+
+    def start_replacement():
+        first.evaluate("""a => {
+            const trigger = a.closest('[data-bp-preview-key]');
+            const other = trigger.cloneNode(true);
+            other.dataset.bpPreviewKey = 'typed_native_only--statement';
+            trigger.after(other);
+            other.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+        }""")
+
+    with hold_preview_response(page, "/blueprint-html-cache.json", start_replacement):
+        main.focus()
+    expect(main).to_be_focused()
+    expect(nested).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(main).to_be_hidden()
+    expect(first).to_be_focused()
+
+
+def test_child_keeps_keyboard_ownership_on_pointer_exit_and_crossover(page, nested_panels, child_reference):
+    main, child = nested_panels
+    first, second, link = child_reference
+    link.focus()
+    link.hover()
+    page.mouse.move(2, 2)
+    page.wait_for_timeout(450)  # Past the hide timer.
+    expect(link).to_be_focused()
+    outer = page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_inner--statement"] a').first
+    outer.dispatch_event("mouseover")
+    page.wait_for_timeout(450)
+    expect(link).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(child).to_be_hidden()
+    expect(second).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(main).to_be_hidden()
+    expect(first).to_be_focused()
+
+
+def test_child_focus_leaving_both_panels_retires_parent(page, nested_panels, child_reference):
+    main, child = nested_panels
+    _, _, link = child_reference
+    link.focus()
+    page.evaluate("document.body.appendChild(document.createElement('input')).focus()")
+    expect(child).to_be_hidden()
+    expect(main).to_be_hidden()
+
+
+@pytest.mark.parametrize("move", ["hover", "mouseover", "leave", "escape"])
+def test_mixed_pending_activation_owns_focus(page, server, move):
+    page.goto(f"{server}/Code-Panels/")
+    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+    control = page.get_by_role("button", name="the Markdown source").first
+    panel = page.locator("#bp-inline-preview-panel")
+    other = page.locator(
+        '.bp_inline_preview_ref[data-bp-preview-key="panel_docstring_target--statement"]:visible'
+    ).filter(has=page.locator("a")).first
+    with hold_preview_response(page, "/blueprint-html-cache.json", control.hover):
+        control.focus()
+        page.keyboard.press("Enter")
+        if move == "hover":
+            other.hover()
+        elif move == "mouseover":
+            other.dispatch_event("mouseover")
+        elif move == "escape":
+            page.keyboard.press("Escape")
+        else:
+            page.mouse.move(2, 2)
+        page.wait_for_timeout(450)  # Let a pointer-only hide timer expire.
+        expect(control).to_be_focused()
+        expect(panel).to_be_hidden()
+    if move == "escape":
+        expect(panel).to_be_hidden()
+    else:
+        expect(panel).to_be_focused()
+        expect(panel.locator(".bp_preview_panel_title")).to_have_text("custom_client_external_markdown")
+        page.keyboard.press("Escape")
+    expect(control).to_be_focused()
+
+
+def test_mixed_clicking_panel_text_protects_selection(page, nested_panels):
+    main, _ = nested_panels
+    first = page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_inner--statement"] a').first
+    other = page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_outer--statement"] a').first
+    first.hover()
+    text = main.get_by_text("Nested inner preview definition.", exact=True).first
+    text.click()
+    expect(main).to_be_focused()
+    other.hover()
+    page.wait_for_timeout(450)
+    expect(text).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(first).to_be_focused()
+
+
+def test_mixed_reinserted_trigger_retries_an_abandoned_load(page, server):
+    page.goto(f"{server}/Code-Panels/")
+    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+    control = page.get_by_role("button", name="the Markdown source").first
+    with hold_preview_response(page, "/blueprint-html-cache.json", lambda: control.dispatch_event("mouseover")):
+        restore = control.evaluate_handle("""button => {
+            const trigger = button.closest(".bp_inline_preview_ref");
+            const marker = document.createComment("placeholder");
+            trigger.replaceWith(marker);
+            return () => marker.replaceWith(trigger);
+        }""")
+    panel = page.locator("#bp-inline-preview-panel")
+    expect(panel).to_be_hidden()
+    restore.evaluate("restore => restore()")
+    control.focus()
+    page.keyboard.press("Enter")
+    expect(panel).to_be_focused()
+
+
+def test_mixed_click_without_focus_opens_without_moving_focus(page, server):
+    page.goto(f"{server}/Code-Panels/")
+    control = page.get_by_role("button", name="the Markdown source").first
+    control.evaluate("button => button.click()")
+    expect(page.locator("#bp-inline-preview-panel")).to_be_visible(timeout=15000)
+    expect(page.locator("body")).to_be_focused()
+
+
+def test_mixed_preview_activation_during_boot_can_be_cancelled(page, server):
+    page.goto(f"{server}/Code-Panels/")
+    control = page.get_by_role("button", name="the Markdown source").first
+    with hold_preview_response(page, ".wasm", control.focus):
+        page.keyboard.press("Enter")
+        page.keyboard.press("Escape")
+    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+    expect(page.locator("#bp-inline-preview-panel")).to_be_hidden()
+    expect(control).to_be_focused()
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_mixed_inline_activation_enters_one_rendered_panel(page, server, pending):
+    page.goto(f"{server}/Code-Panels/")
+    page.evaluate(blueprint_render_api_script("""
+        await api.mountPageUi();
+        api.registerPreviewHydrator("count", root => {
+            const panel = root.closest("#bp-inline-preview-panel");
+            if (panel) panel.dataset.hydrations = String(Number(panel.dataset.hydrations || 0) + 1);
+        });
+    """))
+    control = page.get_by_role("button", name="the Markdown source").first
+    panel = page.locator("#bp-inline-preview-panel")
+    if pending:
+        with hold_preview_response(page, "/blueprint-html-cache.json", control.hover):
+            control.focus()
+            page.keyboard.press("Enter")
+    else:
+        control.hover()
+        expect(panel).to_be_visible()
+        control.focus()
+        page.keyboard.press("Enter")
+    expect(panel).to_be_focused()
+    page.locator('.bp_inline_preview_ref[data-bp-preview-key]:visible').filter(has=page.locator('a')).first.dispatch_event("mouseover")
+    page.wait_for_timeout(450)
+    expect(panel).to_have_attribute("data-hydrations", "1")
+    page.keyboard.press("Escape")
+    expect(control).to_be_focused()
+
+
+@pytest.mark.parametrize("keyboard", [False, True])
+def test_child_links_remain_navigable(page, nested_panels, child_reference, keyboard):
+    _, child = nested_panels
+    _, _, link = child_reference
+    destination = link.evaluate("a => a.href")
+    if keyboard:
+        link.evaluate("a => a.parentElement.after(a.cloneNode(true))")
+        link.focus()
+        page.keyboard.press("Tab")
+        expect(child.locator("a:focus")).to_have_attribute("href", re.compile("nested_inner"))
+        expect(link).not_to_be_focused()
+        page.keyboard.press("Shift+Tab")
+        expect(link).to_be_focused()
+        page.keyboard.press("Enter")
+    else:
+        link.hover()
+        link.click()
+    expect(page).to_have_url(destination)
+
+
+@pytest.mark.parametrize("keyboard", [False, True])
+def test_child_replacement_requires_explicit_activation(page, nested_panels, child_reference, keyboard):
+    main, child = nested_panels
+    first, second, link = child_reference
+    link.evaluate("""a => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'bp_preview_only';
+        button.textContent = a.textContent;
+        a.replaceWith(button);
+    }""")
+    button = child.locator("button.bp_preview_only")
+    if keyboard:
+        button.focus()
+        page.keyboard.press("Enter")
+    else:
+        button.hover()
+        button.click()
     expect(child).to_contain_text("Nested inner preview definition.")
     expect(child).to_have_attribute("data-hydrations", "2")
+    if keyboard:
+        expect(child).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(child).to_be_hidden()
+        expect(second).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(main).to_be_hidden()
+        expect(first).to_be_focused()
 
 
 def test_dismissing_parent_cancels_pending_child(page, nested_panels):

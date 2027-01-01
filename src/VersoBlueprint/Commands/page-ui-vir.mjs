@@ -226,7 +226,9 @@ function installLazyBootstrap(page) {
     if (!(target instanceof Element)) return;
     if (ev.defaultPrevented) return;
     const button = target.closest("button");
-    if (button?.closest("[data-bp-template-preview]")) return activate(ev, button);
+    if (button?.closest("[data-bp-template-preview]") || button?.matches(".bp_preview_only")) {
+      return activate(ev, button);
+    }
     const chip = target.closest(".bp_relation_wrap > button.bp_relation_chip");
     if (!chip) return;
     ev.preventDefault();

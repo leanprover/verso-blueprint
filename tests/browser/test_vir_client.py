@@ -897,6 +897,69 @@ def test_non_decl_vir_calls_do_not_load_react_host(page, external_markup_manifes
         assert not page_errors, page_errors
 
 
+def test_summary_preview_without_destination_accepts_a_cold_button_press(page, external_markup_manifest):
+    with serve_site(external_markup_manifest.parent.parent) as base_url:
+        page.goto(f"{base_url}/Blueprint-Summary/")
+        page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+        trigger = reveal_summary_trigger(page.locator(
+            '.bp_summary_preview_wrap[data-bp-preview-key="externalMarkup:custom_client_external_markdown"]'
+        ).first)
+        button = trigger.get_by_role("button")
+        # No preceding hover or focus event, as with assistive technology activation.
+        button.dispatch_event("click")
+        main = page.locator("#bp-inline-preview-panel")
+        expect(main.locator(".bp_external_markup_node")).to_be_visible(timeout=15000)
+        expect(main).to_have_attribute("data-bp-inline-host", "summary")
+        page.keyboard.press("Escape")
+        expect(main).to_be_hidden()
+
+
+@pytest.mark.parametrize("where", ["native", "cast"])
+def test_docstring_ref_without_destination_is_keyboard_accessible(page, external_markup_manifest, where):
+    """The Markdown source has a preview and no destination on the generated site."""
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    with serve_site(external_markup_manifest.parent.parent) as base_url:
+        main = page.locator("#bp-inline-preview-panel")
+        if where == "native":
+            page.goto(f"{base_url}/Code-Panels/")
+            page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+            container = page.locator("p").filter(has_text="An automatic title follows:").filter(
+                has=page.locator(".bp_inline_preview_ref")
+            ).first
+            panel = main
+        else:
+            page.goto(f"{base_url}/Blueprint-Summary/")
+            source = summary_declaration_link(
+                page, "PreviewRuntimeShowcase.CodePanelDecls.docstringReferenceSource"
+            ).locator("a").first
+            source.focus()
+            expect(main).to_be_visible(timeout=15000)
+            container = main
+            panel = page.locator("#bp-inline-preview-child-panel")
+
+        link = container.get_by_role("link", name="the related definition")
+        button = container.get_by_role("button", name="the Markdown source")
+        expect(button).to_have_attribute("type", "button")
+        link.focus()
+        page.keyboard.press("Tab")
+        expect(button).to_be_focused()
+        expect(panel.locator(".bp_external_markup_node")).to_be_visible(timeout=15000)
+        for key in ["Enter", "Space"]:
+            page.keyboard.press(key)
+            expect(panel).to_be_focused()
+            expect(panel.locator(".bp_external_markup_node")).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(panel).to_be_hidden()
+            expect(button).to_be_focused()
+        if where == "cast":
+            expect(main).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(main).to_be_hidden()
+            expect(source).to_be_focused()
+        assert not errors
+
+
 def test_docstring_ref_inside_decl_popup_resolves_canonically_into_child_panel(
     page, external_markup_manifest
 ):

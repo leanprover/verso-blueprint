@@ -53,19 +53,18 @@ run_elab do
 attributes the native renderer would use if that preview were selected. -/
 structure Prepared.Reference where private mk ::
   id : Option Verso.Multi.InternalId
-  label : String
-  href : Option String
+  link : ResolvedReference
   candidates : Array (PreviewKey × Array (String × String))
 
 private def reference (state : TraverseState) (ext : Genre.Manual.Inline) (label : Data.Label)
     (target : RenderingResolution.Reference) : Prepared.Reference :=
-  { id := ext.id, label := label.toString (escape := false), href := target.href
+  { id := ext.id, link := target.link label
     candidates := target.previewKeys.map fun key => (key, (target.previewTarget state label key).attrs) }
 
 private def Prepared.Reference.finish (ref : Prepared.Reference) (available : PreviewKey → Bool) :
     Genre.Manual.Inline :=
   let trigger := (ref.candidates.find? fun (key, _) => available key).map (·.2) |>.getD #[]
-  let resolved : ResolvedReference := { ref with trigger }
+  let resolved := { ref.link with trigger }
   { name := resolvedReferenceExtension, id := ref.id, data := toJson resolved }
 
 /-- Only references need to wait for site selection. -/
@@ -166,8 +165,7 @@ def resolvedReferenceDescr : InlineDescr where
     let some (reference : ResolvedReference) ← ExtensionDecode.decode? data
         (fun error => s!"Malformed resolved reference ({error}): {data}")
       | pure .empty
-    let link := HoverRender.referenceLink reference.label reference.href (.seq (← content.mapM goI))
-    return .element "span" #[] (HoverRender.inlinePreviewTrigger reference.trigger link)
+    return HoverRender.referenceHtml reference (← content.mapM goI)
 
 /-- Manual extensions that Cast can render and native consumers can replay
 without the original traversal. The registry admits and renders the same set. -/

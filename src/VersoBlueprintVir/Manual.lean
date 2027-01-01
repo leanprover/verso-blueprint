@@ -35,15 +35,13 @@ private def mathModeOfJson? (j : Lean.Json) : Option Lean.Doc.MathMode :=
 React spells `class` as `className`. -/
 private def renderReference (key : String) (reference : ResolvedReference) (content : Array Node) :
     ReactM (Option Node) := do
-  let title ← JsValue.ofString reference.label
-  let body ← match reference.href with
-    | some href => jsx%{<a key="link" href={← JsValue.ofString href} title={title}>{Js.Array.ofArray content}</a>}
-    | none => jsx%{<span key="label" title={title}>{Js.Array.ofArray content}</span>}
-  let props ← js%{ "key" := (← JsValue.ofString key) }
-  for (name, value) in reference.trigger do
-    let name := if name == "class" then "className" else name
-    Js.Object.set props (← JsValue.ofString name) (← JsValue.ofString value)
-  return some (← jsx%{<span @props={props}>{pure body}</span>})
+  let element (tag : String) (attrs : Array (String × String)) (nodes : Array Node) := do
+    let props ← js%{ "key" := (← JsValue.ofString key) }
+    for (name, value) in attrs do
+      let name := if name == "class" then "className" else name
+      Js.Object.set props (← JsValue.ofString name) (← JsValue.ofString value)
+    Node.createElement (← ElementType.tag (← JsValue.ofString tag)) props (← Js.Array.ofArray nodes)
+  return some (← reference.render element content)
 
 /-- Extend `VersoCast.Manual.createRenderers` with Blueprint inline
 extensions (`bpMath`, `bpExternalImage`, `Informal.Inline.informal`, and generator-resolved

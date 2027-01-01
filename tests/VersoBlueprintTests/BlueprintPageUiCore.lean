@@ -266,6 +266,15 @@ private def hasToken (cls : Option String) (tok : String) : Bool :=
 
 -- 3. Pure popup state machines (`PopupState`)
 
+#guard ownsInlineFocus true false false
+#guard ownsInlineFocus false true true
+#guard !ownsInlineFocus false false true
+#guard !ownsInlineFocus false true false
+#guard protectsInlineSelection false true false
+#guard !protectsInlineSelection true true false
+#guard protectsInlineSelection false false true
+#guard protectsInlineSelection true false true
+
 /-- info: true -/
 #guard_msgs in
 #eval
