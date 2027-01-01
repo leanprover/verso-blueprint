@@ -40,9 +40,8 @@ function buildHostBridge(preview, pageSignal) {
       pageSignal.throwIfAborted();
       createMathComponent = host.createMathComponent;
     },
-    loadManifestEntry: dataApi.loadManifestEntry,
-    manifestEntry: dataApi.manifestEntry,
-    loadFragment: dataApi.loadHtmlCacheEntry,
+    loadManifest: dataApi.loadManifest,
+    loadFragments: dataApi.loadFragments,
     reportChunkFailure,
     async fetchChunk(path, signal) {
       const url = dataApi.dataUrl(path);

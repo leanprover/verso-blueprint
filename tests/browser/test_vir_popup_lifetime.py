@@ -728,10 +728,7 @@ def test_surface_ignores_only_bodyless_external_markup(page, external_surface):
     shown = page.evaluate(blueprint_render_api_script("""
         const key = 'externalMarkup:custom_client_external_markdown';
         // Both stores are warm, so both promise callbacks run before the next frame.
-        const [entry] = await Promise.all([
-            api.dataApi.loadManifestEntry(key), api.dataApi.loadHtmlCacheEntry(key)
-        ]);
-        if (entry?.targetKind !== 'externalMarkup') throw Error('Missing external entry');
+        await Promise.all([api.dataApi.loadManifest(), api.dataApi.loadFragments()]);
         surface.show({heading: 'Existing', content: '<p>Keep this panel</p>'});
         let shown = false;
         surface.showPreview({previewKey: key, onShown: () => shown = true});

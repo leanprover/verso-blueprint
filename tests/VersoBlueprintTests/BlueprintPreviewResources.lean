@@ -17,6 +17,13 @@ open Verso.VersoBlueprintTests.Blueprint.Support
 #guard ExternalMarkupRender.Mode.parse? "none" = some .none
 #guard ExternalMarkupRender.Mode.parse? " MD " = some .markdown
 
+-- Both manifest and fragment lookup use Lean key order, including beyond the BMP.
+#guard (PreviewManifest.sortPreviewRows id #["𝄞", "constructor", "\uE000", "__proto__"]).toOption ==
+  some #["__proto__", "constructor", "\uE000", "𝄞"]
+#guard (PreviewManifest.sortPreviewRows id #["alpha", "beta", "alpha"]).toOption.isNone
+#guard (PreviewManifest.sortPreviewRows id #["\u00a0"]).toOption.isNone
+#guard (PreviewManifest.sortPreviewRows id #[" alpha "]).toOption.isNone
+
 -- Choices carry their own branches: fragments from independent producers can
 -- be composed, copied, and resolved repeatedly without a shared mutable session.
 #eval show IO Unit from do

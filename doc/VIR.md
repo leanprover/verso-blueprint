@@ -273,8 +273,12 @@ Generation resolves references in each shared snippet, including member
 docstrings, then names the chunk from the final bytes. Cast renders the
 result without a browser label index or a second manifest request.
 
-The browser indexes preview entries by key. It skips the node, group and
-source document catalogs. Lean builds source chips and their panel templates
+The generator orders preview and fragment rows by Lean string order and
+rejects duplicate or blank keys. VIR searches these arrays directly, comparing
+keys in the same order even for Unicode characters outside the basic
+multilingual plane. It skips the node, group and source document catalogs.
+
+Lean builds source chips and their panel templates
 during generation. The page controller displays the template directly, so
 opening a source chip needs no manifest or fragment request. Native consumers
 can still follow an entry's `sources` through `PreviewManifest.File.sourceDocument?`.
@@ -285,11 +289,11 @@ sparse occurrence changes and requests the required chunks concurrently.
 A rich inline member can request its own fragment. The group fails as a unit
 if a required member is unavailable.
 
-A direct manifest or fragment lookup fulfills with the original entry or
-`null` for an absent key. A failed fetch or decode rejects the shared promise
-with a readable error. Lean uses that same attempt to choose the panel message,
-so a retry cannot change what an earlier caller sees. For external markup,
-only an absent fragment means that no preview body was generated.
+Each site shares one promise per file. A successful load keeps the original
+array. A failed fetch or missing array rejects that attempt for all callers.
+The next demand can retry. Lean chooses the panel message from the attempt
+that served the request. An external markup preview without a rendered
+fragment can leave an existing panel in place.
 
 Run the private data transport checks and exercise the real page, including
 declaration links and their nested previews, with the following commands.

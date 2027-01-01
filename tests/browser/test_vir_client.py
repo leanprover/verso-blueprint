@@ -114,14 +114,14 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
             let reads = 0, renders = 0;
             const promise = new Promise((resolve, reject) => {
                 settle = () => outcome === 'reject' ? reject({get message() { reads++; return 'load failed'; }}) :
-                    resolve(stage === 'manifest' ? null : {get html() { reads++; return 'ok'; }});
+                    resolve(stage === 'manifest' ? [] : [{key: 'example', get html() { reads++; return 'ok'; }}]);
             });
             // Observe the actual chain returned by the native Promise binding.
             promise.then = (...args) => chain = Promise.prototype.then.call(promise, ...args);
             const controller = program.call('VersoBlueprint.PageUi.mountPage', {
-                loadManifestEntry: () => stage === 'manifest' ? promise : Promise.resolve({title: 'Example'}),
-                loadFragment: () => promise,
-                manifestEntry() { throw Error('unexpected group lookup'); },
+                loadManifest: () => stage === 'manifest' ? promise :
+                    Promise.resolve([{key: 'example', title: 'Example'}]),
+                loadFragments: () => promise,
                 ensureReactHost() { throw Error('unexpected React host load'); },
                 fetchChunk() { throw Error('unexpected chunk load'); },
                 reportChunkFailure() { throw Error('unexpected chunk failure'); },
@@ -162,19 +162,8 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
 def test_vir_selector_is_lazy_shared_and_disposed(page, vir_client_site):
     requests = []
     page.on("request", lambda request: requests.append(request.url))
-    # No example script: exercise the normal renderer without eager startup.
     page.goto(f"{vir_client_site}/client.json")
-    native = page.evaluate("""async () => {
-        const { createBlueprintDataApi } = await import('./-verso-data/Commands/preview-runtime-data.mjs');
-        const key = 'native--statement';
-        const api = createBlueprintDataApi({fetchJson(url) {
-            if (!url.endsWith('blueprint-html-cache.json')) throw Error('unexpected manifest lookup');
-            return {entries: [{key, html: '<p>Native body</p>'}]};
-        }});
-        window.renderNative = () => api.loadHtmlCacheEntry(key);
-        return (await window.renderNative()).html;
-    }""")
-    assert native == "<p>Native body</p>"
+    page.evaluate("import('./selector.mjs')")
     assert not [url for url in requests if "/vir/" in url]
     result = page.evaluate("""async () => {
         const selector = await import('./selector.mjs');
@@ -198,11 +187,9 @@ def test_vir_selector_is_lazy_shared_and_disposed(page, vir_client_site):
         let disposed = false;
         try { await selector.selectExternalMarkup(entry, [preference]); }
         catch (error) { disposed = error.message.includes('disposed'); }
-        return {identities, retained, disposed, shared: Boolean(shared && shared.ok),
-            nativeAfterDisposal: (await window.renderNative()).html};
+        return {identities, retained, disposed, shared: Boolean(shared && shared.ok)};
     }""")
     assert result["identities"] and result["retained"] and result["disposed"] and result["shared"]
-    assert result["nativeAfterDisposal"] == native
     # Concurrent first requests open one program and one runtime, not eight.
     manifests = [url for url in requests if "/vir/" in url and url.endswith("/bundle.json")]
     packs = [url for url in requests if "/vir/" in url and url.endswith(".virres")]
@@ -897,13 +884,13 @@ def test_non_decl_vir_calls_do_not_load_react_host(page, external_markup_manifes
         page.goto(f"{base_url}/Code-Panels/index.html", wait_until="networkidle")
         page.wait_for_selector("body[data-bp-inline-preview-bound='1']", timeout=10000)
 
-        # Starting the controller and looking up an entry do not render a typed body.
-        key = page.evaluate("""async () => {
+        # Neither the controller nor manifest transport renders a typed body.
+        loaded = page.evaluate("""async () => {
             const { blueprintPageRuntime } = await import('../-verso-data/blueprint-page-runtime.mjs');
             await blueprintPageRuntime.mountPageUi();
-            return (await blueprintPageRuntime.dataApi.loadManifestEntry("preview_facets--statement")).key;
+            return (await blueprintPageRuntime.dataApi.loadManifest()).length;
         }""")
-        assert key == "preview_facets--statement"
+        assert loaded > 0
         assert any("/vir/" in u for u in requests), requests
         assert not any("blueprint-react-host.mjs" in u for u in requests), requests
         assert not any("/snippets/" in u for u in requests), requests
@@ -1014,6 +1001,43 @@ def test_page_startup_is_private_and_lazy(page, vir_client_site, vir_client_outp
                 url.endswith(("blueprint-preview-api.mjs", "blueprint-manifest.json"))]
 
 
+def test_vir_looks_up_sorted_preview_keys_in_place(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    # Lean compares Unicode scalar values. JavaScript would put 𝄞 before U+E000.
+    keys = ["__proto__", "constructor", *(f"n{i:04}" for i in range(1025)), "\ue000", "𝄞"]
+    targets = [keys[0], keys[1], keys[511], keys[-2], keys[-1], "absent", "🪕"]
+    result = page.evaluate("""async ([keys, targets]) => {
+        const {createPagePreview} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const reads = [0, 0];
+        const rows = kind => keys.map(key => ({
+            get key() { ++reads[kind]; return key; },
+            get defaultPreview() { throw Error('unexpected default lookup'); },
+            get sourceLocation() { throw Error('unexpected source metadata read'); },
+            title: key, html: '<p>Body of ' + key + '</p>'
+        }));
+        const preview = createPagePreview({fetchJson: url => url.endsWith('manifest.json') ?
+            {previews: rows(0)} : {entries: rows(1)}});
+        await preview.mountPageUi();
+        const surface = preview.createPreviewSurface({});
+        const {panel} = surface;
+        const results = [];
+        for (const previewKey of targets) {
+            reads.fill(0);
+            await new Promise(onShown => surface.showPreview({previewKey, onShown}));
+            results.push([panel.querySelector('.bp_preview_panel_body').textContent, ...reads]);
+        }
+        return results;
+    }""", [keys, targets])
+    for key, (text, manifest, fragments) in zip(targets, result, strict=True):
+        assert 0 < manifest <= len(keys).bit_length()
+        if key in keys:
+            assert text == "Body of " + key
+            assert 0 < fragments <= len(keys).bit_length()
+        else:
+            assert "Preview entry missing from manifest" in text
+            assert fragments == 0
+
+
 def test_surface_retries_manifest_only_on_new_demand(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async () => {
@@ -1076,14 +1100,14 @@ def test_shared_preview_failure_survives_a_retry_in_another_panel(page, vir_clie
             return {entries: [{key: 'a', html: '<p>Recovered</p>'}]};
         }});
         await api.mountPageUi();
-        const retry = stage === 'manifest' ? api.dataApi.loadManifestEntry : api.dataApi.loadHtmlCacheEntry;
+        const retry = stage === 'manifest' ? api.dataApi.loadManifest : api.dataApi.loadFragments;
         const show = previewKey => new Promise(resolve => {
             const surface = api.createPreviewSurface({});
             const {panel} = surface;
             surface.showPreview({previewKey, onShown() {
                 events.push(previewKey);
                 // Retry before the second surface handles the shared failure.
-                if (previewKey === 'a') resolve(retry('a').then(entry => entry.key));
+                if (previewKey === 'a') resolve(retry().then(rows => rows[0].key));
                 else resolve(panel.querySelector('.bp_preview_panel_body').textContent);
             }});
         });
@@ -1358,8 +1382,9 @@ def test_typed_chunk_cache_lifetime(page, vir_client_site, external_markup_manif
             held = null;
             return {completed, release: payload.resolve};
         }
+        const key = i => String(i).padStart(2, '0');
         const previews = Array.from({length: 12}, (_, i) => ({
-            ...entry, key: String(i),
+            ...entry, key: key(i),
             typedBody: {...entry.typedBody, chunkName: 'bodies-' + i + '-' + entry.typedBody.revision + '.json'}
         }));
         const preview = createPagePreview({
@@ -1382,7 +1407,7 @@ def test_typed_chunk_cache_lifetime(page, vir_client_site, external_markup_manif
             const view = preview.createPreviewSurface({});
             const {panel} = view;
             return async i => {
-                await new Promise(onShown => view.showPreview({previewKey: String(i), onShown}));
+                await new Promise(onShown => view.showPreview({previewKey: key(i), onShown}));
                 return Boolean(panel.querySelector('[data-bp-preview-message="error"]'));
             };
         }

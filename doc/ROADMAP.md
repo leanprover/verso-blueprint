@@ -116,7 +116,6 @@ Update or remove each row when the second implementation disappears (see
 
 | Remaining overlap | Where it lives | Removal criterion |
 | --- | --- | --- |
-| Manifest transport | `preview-runtime-data.mjs` still indexes the manifest and fragments by key. Lean selects defaults at generation and reads them in VIR. | Consolidate access to loaded entries as the remaining fragment readers retire. Preserve demand loading and shared retry behavior. |
 | Declaration and reference markup | Native `DeclSnippet.renderDeclSnippetHtmlWithHovers` / `PreviewBody.resolvedReferenceDescr` vs VIR `DeclSnippet.renderDeclSnippet` / `Manual.renderReference` | Pilot the [shared renderer](DESIGN_RATIONALE.md#shared-rendering-plan) on one complete block with readable static HTML, matching links/labels, keyboard nav, and destination-local hovers before deleting native markup. |
 | Rich extensions separate delivery path | `PreviewManifest` fragments, `PreviewSurface.renderContent`, `DeclSnippet.renderDeclList`, `Graft.RenderContext` | Add typed renderers for remaining kinds; remove the HTML store and insertion paths together. |
 

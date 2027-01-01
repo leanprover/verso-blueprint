@@ -27,8 +27,8 @@ def Request.filterMap (request : Request α) (f : α → Option β) : Request β
 
 /-- Register both continuations through the page lifetime guard. Settling a
 failed request unblocks readers with no value, allowing a later demand to retry. -/
-def Request.start (bridge : HostBridge) (promise : Js.Promise Js.Any)
-    (decode : Js.Any → DomM (Option α))
+def Request.start {raw : Type} [JsHandleView raw] (bridge : HostBridge) (promise : Js.Promise raw)
+    (decode : raw → DomM (Option α))
     (finish : Option α → DomM Unit := fun _ => pure ()) : DomM (Request α) := do
   let result ← RuntimeRef.new (none : Option α)
   let complete (value : Option α) : DomM Unit := do
