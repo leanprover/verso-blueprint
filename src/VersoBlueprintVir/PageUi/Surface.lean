@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 module
 
+public import VersoBlueprintRuntime.InlinePreview
 public import VersoBlueprintRuntime.PopupState
 public import VersoBlueprintVir.PageUi.Placement
 public import Vir.React
@@ -389,18 +390,19 @@ def PreviewSurface.replace (s : PreviewSurface) (heading : String) (content : Pr
   setHidden s.panel false
 
 /-- Show a preview key's content, as `TypedPreviews.resolve` does:
-`(key, isCurrent, display content title)`. -/
+`(key, isCurrent, display content target)`. -/
 abbrev PreviewResolver :=
-  String → DomM Bool → (PreviewContent → String → DomM Unit) → DomM Unit
+  String → DomM Bool → (PreviewContent → Informal.HoverRender.InlinePreviewTarget → DomM Unit) → DomM Unit
 
 /-- Open the panel on the preview of `key` once `resolve` has it, unless the content is
 replaced or dismissed first, then run `onShown`. -/
 def PreviewSurface.showPreview (s : PreviewSurface) (resolve : PreviewResolver) (key : String)
-    (heading : String) (anchor? : Option Element)
-    (headingHref headingTitle : String := "") (onShown : DomM Unit := pure ()) : DomM Unit := do
+    (anchor? : Option Element) (onShown : DomM Unit) : DomM Unit := do
   let isCurrent ← s.beginRequest
-  resolve key isCurrent fun content _ => do
-    s.showResolved heading content anchor? headingHref headingTitle
+  resolve key isCurrent fun content target => do
+    let label := target.headerLabel?.getD ""
+    let title := target.titleOr (if label.isEmpty then key else label)
+    s.showResolved title content anchor? (target.headerHref?.getD "") (if label == title then "" else label)
     if ← isCurrent then onShown
 
 /-- Wrap the `.bp_preview_panel` shell `panel` in a surface. Closing it runs `onClose?`, or
@@ -472,8 +474,8 @@ private def behaviorToJsObject (b : PanelBehavior) : RuntimeM Js.Object :=
 hides on teardown. `options.defaults` gives its `{mode, placement}`, `side`, `margin`,
 `offset` and `boundary` its placement, and `onHide(surface)` runs after it is closed.
 `show(heading, content, anchor)` passes `content` to `options.renderBody(body, content,
-surface)` when given and otherwise renders it as HTML; `showPreview({previewKey, heading,
-headingHref, headingTitle, anchor, onShown})` shows a preview key through `resolvePreview`. -/
+surface)` when given and otherwise renders it as HTML; `showPreview({previewKey, anchor, onShown})`
+resolves the heading, link and body together through `resolvePreview`. -/
 def createExternalSurface
     (bridge : HostBridge) (registry : DismissRegistry)
     (resolvePreview : PreviewResolver) (opts : Js.Any) : DomM Js.Any := do
@@ -525,10 +527,7 @@ def createExternalSurface
     let key ← jsStringField content "previewKey"
     if key.isEmpty then return ()
     let onShown? : Option (Js.Function0 Unit) ← jsFnField? content "onShown"
-    s.showPreview resolvePreview key (← jsStringField content "heading")
-      (← jsElementField? content "anchor")
-      (headingHref := ← jsStringField content "headingHref")
-      (headingTitle := ← jsStringField content "headingTitle")
+    s.showPreview resolvePreview key (← jsElementField? content "anchor")
       (onShown := if let some fn := onShown? then fn.callVoid else pure ())
 
   let getBehaviorFn ← domFn0 do toAny <$> behaviorToJsObject (← s.behaviorRef.get)
