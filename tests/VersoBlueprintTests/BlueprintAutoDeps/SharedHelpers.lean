@@ -14,6 +14,9 @@ namespace Verso.VersoBlueprintTests.BlueprintAutoDeps.SharedHelpers
 set_option verso.blueprint.project "blueprintFixtures"
 
 def provider : Nat := 3
+def providerType := Nat
+def typedHelper : providerType := provider
+def throughTypedHelper : Nat := typedHelper
 def sharedCarrier := provider
 def leftArm := sharedCarrier
 def rightArm := sharedCarrier
@@ -100,6 +103,21 @@ run_cmd Lean.Elab.Command.liftCoreM do
   expect resolve ``onlyRight true pair
   expect resolve ``noLinks true #[]
   expect resolve ``noLinks true #[]
+  -- A helper contributes both axes to its caller. The same declaration as
+  -- a root must still separate the statement from the implementation.
+  let typed ← DependencyAnalysis.makeResolver (← getEnv) fun name =>
+    if name == ``providerType then #[base `signature]
+    else if name == ``provider then #[base `value]
+    else #[]
+  expect typed ``throughTypedHelper true #[base `signature, base `value]
+  let split ← typed #[{
+    base := base `consumer
+    decls := #[{ name := ``typedHelper, bodyRole := `implementation }] }]
+  let hit (role target reached : Name) : SourceData.InferredUse :=
+    { source := (base `consumer).keyFor role, owner := ``typedHelper, target := base target, reached }
+  unless split.inferred == canonical #[hit `statement `signature ``providerType,
+      hit `implementation `value ``provider] do
+    throwError "Helper references leaked across root axes: {repr split.inferred}"
   let core ← DependencyAnalysis.makeResolver (← getEnv) fun name =>
     if name == ``Nat.succ then #[base `succ] else #[]
   expect core ``useCore true #[base `succ]
