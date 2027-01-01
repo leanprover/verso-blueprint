@@ -73,27 +73,26 @@ class TestPreviewRuntimeRegressions:
         assert urls[0] == urls[1]
 
     def test_html_cache_rejects_blank_bodies(self, server: str, page: Page):
+        spaces = [*range(9, 14), 32, 160, 5760, *range(8192, 8203), 8232, 8233, 8239, 8287, 12288, 65279]
+        blank = [None, "", " \t\r\n", *(chr(code) for code in spaces)]
+        bodies = blank + ["<span></span>", " body ", "\u200b"]
+        entries = [{"key": f"probe-{i:02}", "html": html} for i, html in enumerate(bodies)]
+        previews = [{"key": row["key"]} for row in entries]
+        page.route("**/blueprint-manifest.json", lambda route: route.fulfill(json={"previews": previews}))
+        page.route("**/blueprint-html-cache.json", lambda route: route.fulfill(json={"entries": entries}))
         page.goto(server)
-        result = page.evaluate(r"""async () => {
-          const {decodeBlueprintHtmlCache} = await import(
-            '/-verso-data/Commands/preview-runtime-data.mjs');
-          const whitespace = [9, 10, 11, 12, 13, 32, 160, 5760,
-            8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202,
-            8232, 8233, 8239, 8287, 12288, 65279];
-          const decode = html => {
-            try {
-              decodeBlueprintHtmlCache({entries: [{key: 'target', html}]});
-              return 'accepted';
-            } catch (error) { return error.message; }
-          };
-          return {
-            blank: ['', ' \t\r\n', ...whitespace.map(c => String.fromCodePoint(c))].map(decode),
-            nonblank: ['<span></span>', ' body ', String.fromCodePoint(0x200B)].map(decode)
-          };
-        }""")
-        assert all(message == "Blueprint HTML cache entry 0 (target) has empty html"
-                   for message in result["blank"])
-        assert result["nonblank"] == ["accepted"] * 3
+        errors = page.evaluate(blueprint_render_api_script("""
+            await api.mountPageUi();
+            const surface = api.createPreviewSurface({});
+            const {panel} = surface;
+            const errors = [];
+            for (const {key} of await api.dataApi.loadManifest()) {
+                await new Promise(onShown => surface.showPreview({previewKey: key, onShown}));
+                errors.push(Boolean(panel.querySelector('[data-bp-preview-message="error"]')));
+            }
+            return errors;
+        """))
+        assert errors == [True] * len(blank) + [False] * 3
 
     def test_prepared_resources_preserve_relations_without_preview_bodies(self, server: str, page: Page):
         errors = record_runtime_errors(page)
@@ -467,12 +466,12 @@ class TestPreviewRuntimeRegressions:
         message = page.evaluate(
             blueprint_render_api_script(
                 """
-                return api.dataApi.loadHtmlCacheEntry("used_source--statement")
+                return api.dataApi.loadFragments()
                     .then(() => null, error => error.message);
                 """
             )
         )
-        assert "object with an entries array" in message
+        assert "missing entries array" in message
 
     def test_code_summary_preview_opens_from_keyboard_focus_for_nonlink_trigger(
         self, server: str, page: Page
@@ -737,57 +736,27 @@ class TestPreviewRuntimeRegressions:
         assert "Statement facet marker" in statement_text
         assert "Proof facet marker" in proof_text
         assert "Proof facet marker" not in statement_text
-        previews = page.evaluate(
-            blueprint_render_api_script(
-                """
-                const entry = async key => {
-                    const found = await api.dataApi.loadManifestEntry(key);
-                    return { label: found.label, facet: found.facet, href: found.href };
-                };
-                return {
-                    statement: await entry("preview_facets--statement"),
-                    proof: await entry("preview_facets--proof")
-                };
-                """
-            )
-        )
-        assert previews["statement"]["label"] == "preview_facets"
-        assert previews["statement"]["facet"] == "statement"
-        assert previews["proof"]["label"] == "preview_facets"
-        assert previews["proof"]["facet"] == "proof"
-        assert previews["statement"]["href"].startswith("Preview-Relationships/")
-        assert "#--informal-preview-" in previews["statement"]["href"]
-        assert previews["proof"]["href"].startswith("Preview-Relationships/")
-        assert previews["proof"]["href"] != previews["statement"]["href"]
-        assert previews["statement"]["href"].endswith("preview_facets--statement")
-        assert previews["proof"]["href"].endswith("preview_facets--proof")
+        _, previews = manifest_entries(server)
+        for facet in ("statement", "proof"):
+            entry = previews[f"preview_facets--{facet}"]
+            assert entry["label"] == "preview_facets"
+            assert entry["facet"] == facet
+            assert entry["href"].startswith("Preview-Relationships/")
+            assert "#--informal-preview-" in entry["href"]
+            assert entry["href"].endswith("preview_facets--" + facet)
+            assert_source_location_path(entry, "PreviewRelationships.lean")
         assert "bp_label_preview_tpl" not in page.content()
 
         assert_no_runtime_errors(errors)
 
-    def test_generated_manifest_keeps_the_source_of_each_preview(self, server: str, page: Page):
-        errors = record_runtime_errors(page)
-        page.goto(f"{server}/Preview-Relationships/")
-        previews = page.evaluate(blueprint_render_api_script("""
-            return {
-                statement: await api.dataApi.loadManifestEntry("preview_facets--statement"),
-                proof: await api.dataApi.loadManifestEntry("preview_facets--proof"),
-                declaration: await api.dataApi.loadManifestEntry("Informal.LeanCodePreview.Nat.add"),
-                missingDeclaration: await api.dataApi.loadManifestEntry("Informal.LeanCodePreview.Missing"),
-            };
-        """))
-        for facet in ("statement", "proof"):
-            entry = previews[facet]
-            assert entry["href"].endswith("preview_facets--" + facet)
-            assert_source_location_path(entry, "PreviewRelationships.lean")
-        declaration = previews["declaration"]
+    def test_generated_manifest_keeps_the_source_of_declarations(self, server: str):
+        _, previews = manifest_entries(server)
+        declaration = previews["Informal.LeanCodePreview.Nat.add"]
         assert declaration["targetKind"] == "leanDecl"
         assert declaration["href"].startswith("Core-Previews/")
         assert "#--informal-preview-" in declaration["href"]
         assert_source_location_path(declaration, "Init/Prelude.lean")
-        assert previews["missingDeclaration"] is None
-
-        assert_no_runtime_errors(errors)
+        assert "Informal.LeanCodePreview.Missing" not in previews
 
     def test_generated_manifest_carries_source_metadata_for_external_markup(self, server: str):
         manifest, previews = manifest_entries(server)

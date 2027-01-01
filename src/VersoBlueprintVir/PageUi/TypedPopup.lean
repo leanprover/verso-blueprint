@@ -67,7 +67,7 @@ private def readRows (entry : Js.Any) : DomM (Option (Array Panel)) := do
 
 /-- Read group members from the same ready manifest, applying only the occurrence
 differences. A malformed member fails the whole preview. -/
-private def groupPanels? (bridge : HostBridge) (entry : Js.Any) : DomM (Option (Array Panel)) := do
+private def groupPanels? (entries : Js.Array Js.Any) (entry : Js.Any) : DomM (Option (Array Panel)) := do
   let some rawKeys ← jsFieldOpt entry "leanCodePreviewKeys" | return none
   let some keys ← jsAsArray? rawKeys | return none
   let mut overrides := #[]
@@ -80,7 +80,7 @@ private def groupPanels? (bridge : HostBridge) (entry : Js.Any) : DomM (Option (
       overrides := overrides.push (← jsAsString key, row)
   let keys ← liftM ((← keys.toLeanArray).mapM jsAsString)
   let member? (key : String) : DomM (Option (EntryKind × Js.Any)) := do
-    let member ← bridge.manifestEntry.call (← jsStr key)
+    let some member ← Manifest.entry? entries key | return none
     let some kind ← Manifest.readEntryKind? member | return none
     return some (kind, member)
   let panel (key : String) (kind : EntryKind) (member : Js.Any) : DomM (Except String Panel) := do
@@ -149,9 +149,8 @@ private def requestRow (page : PreviewData) (item : Panel) :
       let snippet ← chunk.record? loc.recordKey
       return .snippet (chunk.exports, snippet) badge origin
   | .inr key =>
-    Request.start page.bridge (← page.bridge.loadFragment.call (← jsStr key)) fun raw => do
-      let html ← jsStringFieldD raw "html" ""
-      return if html.isEmpty then none else some (.inlineCode (.inr html))
+    Request.start page.bridge (← page.bridge.loadFragments.call) fun rows => do
+      return (← Manifest.fragment? rows key).map fun html => .inlineCode (.inr html)
 
 /-- Start all requests together, then read typed results in panel order.
 A missing member fails the group instead of displaying a partial list. -/
@@ -241,11 +240,10 @@ def TypedPreviews.resolve
     let detail := s!"Could not load {lookupKey}. Retry or rebuild the site."
     showHtml target (previewMessageHtml "error" s!"Preview {store} unavailable."
       (if message.isEmpty then detail else s!"{detail} {message}"))
-  let key ← jsStr lookupKey
-  discard <| bridge.scope.onSettled (← bridge.loadManifestEntry.call key)
-    (onFulfilled := fun entry => do
+  discard <| bridge.scope.onSettled (← bridge.loadManifest.call)
+    (onFulfilled := fun entries => do
       if !(← isCurrent) then return ()
-      if !(← jsIsPresent entry) then
+      let some entry ← Manifest.entry? entries lookupKey |
         return ← showHtml missing (missingEntryHtml "manifest" lookupKey)
       let target ← Manifest.entryTarget lookupKey entry
       let showBody := showHtml target
@@ -256,7 +254,7 @@ def TypedPreviews.resolve
           view (← previews.renderer mathFn)
         display (.inl (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge isCurrent node onCommitted))) target
       let group ← jsBoolField entry "codeOnlyPreview"
-      let some items ← (if group then groupPanels? bridge entry else readRows entry)
+      let some items ← (if group then groupPanels? entries entry else readRows entry)
         | return ← showBody ""
       if !items.isEmpty then
         return ← whenReactHostReady bridge isCurrent (onFail := showBody "") do
@@ -268,11 +266,10 @@ def TypedPreviews.resolve
           withRequests bridge isCurrent #[← requestBody page loc] fun
             | some #[blocks] => render fun cast => cast.renderBlocks blocks
             | _ => showBody ""
-      discard <| bridge.scope.onSettled (← bridge.loadFragment.call key)
+      discard <| bridge.scope.onSettled (← bridge.loadFragments.call)
         (onFulfilled := fun result => do
           if !(← isCurrent) then return ()
-          let html ← jsStringFieldD result "html" ""
-          if !html.isEmpty then return ← showBody html
+          if let some html ← Manifest.fragment? result lookupKey then return ← showBody html
           if (← Manifest.readEntryKind? entry) == some .externalMarkup then
             if let some skip := onBodyless? then return ← skip
             return ← showBody (previewMessageHtml "info" "Preview body unavailable."

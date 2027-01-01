@@ -292,7 +292,8 @@ structure Contents where
   vbpInternalSchemaVersion : Nat := manifestInternalSchemaVersion
   /--
   Semantic manifest entries keyed by `PreviewCache`, `PreviewKey.externalMarkup`,
-  Lean preview key, or citation key.
+  Lean preview key, or citation key. Strictly increasing in Lean string order
+  for direct lookup by the page runtime.
   -/
   previews : Array Entry := #[]
   /-- Groups referenced by node parent links, in first appearance order. -/
@@ -414,13 +415,12 @@ structure Entry where
   html : String
 deriving Inhabited, Repr, ToJson, FromJson
 
-/-- Whether this record has a nonblank rendered body, as the browser decoder requires of
-every present `html`. -/
+/-- Whether this record supplies a rendered body to the page runtime. -/
 def Entry.hasBody (entry : Entry) : Bool :=
   !BrowserString.isBlank entry.html
 
 structure File where
-  /-- Opaque rendered fragments keyed by preview/cache entry key. -/
+  /-- Opaque rendered fragments in the same strict key order as the manifest. -/
   entries : Array Entry := #[]
   /-- Verso hover payloads referenced by the rendered fragments. -/
   hoverDocs : Array HoverDoc := #[]

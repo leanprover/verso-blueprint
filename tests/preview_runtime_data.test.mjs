@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createPagePreview } from "../src/VersoBlueprint/Commands/page-ui-vir.mjs";
-import { decodeBlueprintHtmlCache, decodeBlueprintManifestFile } from "../src/VersoBlueprint/Commands/preview-runtime-data.mjs";
 
 test("page preview shares one private data context for custom dataBaseUrl, fetchJson, and texPrelude", async () => {
   const seenUrls = [];
@@ -27,7 +26,7 @@ test("page preview shares one private data context for custom dataBaseUrl, fetch
     dataApi.dataUrl("snippets/decls-0-r1.json"),
     "/site/-verso-data/snippets/decls-0-r1.json",
   );
-  assert.equal(dataApi.manifestEntry("cold"), undefined);
+  assert.equal(dataApi.readManifestTexPrelude(), null);
   await dataApi.loadManifest();
   assert.equal(dataApi.readManifestTexPrelude(), "\\newcommand{\\R}{\\mathbb{R}}");
   assert.equal(seenUrls[0], "/site/-verso-data/blueprint-manifest.json");
@@ -81,22 +80,22 @@ test("an in-flight preview keeps its site's manifest and body together", async (
   };
   const page = createPagePreview(options);
   await page.dataApi.loadManifest();
-  const pending = page.dataApi.loadHtmlCacheEntry(key);
+  const pending = page.dataApi.loadFragments();
   options.fetchJson = url => url.endsWith("manifest.json") ? second.manifest : second.cache;
   const other = createPagePreview(options);
-  const sameRequest = page.dataApi.loadHtmlCacheEntry(key);
-  assert.equal((await other.dataApi.loadHtmlCacheEntry(key)).html, "<p>second</p>");
+  const sameRequest = page.dataApi.loadFragments();
+  assert.equal(pending, sameRequest);
+  assert.equal(await other.dataApi.loadFragments(), second.cache.entries);
   finishBody(first.cache);
-  assert.equal((await pending).html, "<p>first</p>");
-  assert.equal((await sameRequest).html, "<p>first</p>");
-  assert.equal((await page.dataApi.loadManifestEntry(key)).title, "first");
-  assert.equal((await other.dataApi.loadManifestEntry(key)).title, "second");
+  assert.equal(await pending, first.cache.entries);
+  assert.equal(await page.dataApi.loadManifest(), first.manifest.previews);
+  assert.equal(await other.dataApi.loadManifest(), second.manifest.previews);
   assert.equal(calls.length, 2);
 });
 
 for (const [method, data] of [
-  ["loadManifestEntry", {previews: []}],
-  ["loadHtmlCacheEntry", {entries: []}],
+  ["loadManifest", {previews: []}],
+  ["loadFragments", {entries: []}],
 ]) {
   test(method + " preserves a shared failure across a successful retry", async () => {
     let attempts = 0;
@@ -105,56 +104,43 @@ for (const [method, data] of [
       if (++attempts === 1) throw cause;
       return data;
     } });
-    const first = dataApi[method]("alpha");
-    const delayed = dataApi[method]("beta").catch(error => error);
+    const first = dataApi[method]();
+    const delayed = dataApi[method]().catch(error => error);
     const failure = await first.catch(error => error);
     assert.equal(failure.message, "offline");
     assert.equal(failure.cause, cause);
     assert.equal(attempts, 1);
-    assert.equal(await dataApi[method]("alpha"), null);
+    assert.deepEqual(await dataApi[method](), []);
     assert.equal(await delayed, failure);
-    assert.equal(await dataApi[method]("beta"), null);
+    assert.deepEqual(await dataApi[method](), []);
     assert.equal(attempts, 2);
+  });
+  test(method + " retries after an invalid envelope", async () => {
+    let payload = {texPrelude: "unusable"};
+    const { dataApi } = createPagePreview({ fetchJson: () => payload });
+    await assert.rejects(dataApi[method](), /is missing .* array/);
+    assert.equal(dataApi.readManifestTexPrelude(), null);
+    payload = data;
+    assert.deepEqual(await dataApi[method](), []);
   });
 }
 
-test("every cache record requires a nonempty rendered fragment", () => {
-  const decode = entry => {
-    try {
-      decodeBlueprintHtmlCache({ entries: [entry] });
-      return "accepted";
-    } catch (error) {
-      return error.message;
-    }
-  };
-  assert.equal(decode({ key: "rich", html: "<pre>code</pre>" }), "accepted");
-  assert.equal(decode({ key: "typed" }),
-    "Blueprint HTML cache entry 0 (typed) has empty html");
-  assert.equal(decode({ key: "typed", html: null }),
-    "Blueprint HTML cache entry 0 (typed) has empty html");
-});
-
-test("manifest keys identify exactly one row", () => {
-  const decode = (...previews) => decodeBlueprintManifestFile({previews});
-  const entry = {key: "alpha"};
-  assert.throws(() => decode(entry, {key: " alpha "}), /duplicate key alpha/);
-  assert.throws(() => decode({key: "\u00a0"}), /missing key/);
-  assert.equal(decode(entry).previews.get("alpha"), entry);
-});
-
-test("a direct preview lookup skips defaults and unrelated catalogs", async () => {
+test("transport keeps both arrays intact and skips unrelated catalogs", async () => {
   const entry = {
-    key: "alpha--statement",
+    get key() { assert.fail("unexpected key read"); },
+    get html() { assert.fail("unexpected fragment read"); },
     get sourceLocation() { assert.fail("unexpected source metadata read"); },
     get defaultPreview() { assert.fail("unexpected default validation"); },
   };
+  const previews = [entry], entries = [entry];
   const { dataApi } = createPagePreview({
     fetchJson: async () => ({
-      previews: [entry],
+      previews, entries,
       get groups() { assert.fail("unexpected group catalog read"); },
       get nodes() { assert.fail("unexpected node catalog read"); },
       get sourceDocuments() { assert.fail("unexpected source document catalog read"); },
     }),
   });
-  assert.equal(await dataApi.loadManifestEntry(entry.key), entry);
+  assert.equal(await dataApi.loadManifest(), previews);
+  assert.equal(await dataApi.loadFragments(), entries);
 });

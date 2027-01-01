@@ -1871,6 +1871,18 @@ private def finalizeSnippets (state : TraverseState) (available : PreviewKey →
     declPopupItems := entry.declPopupItems.map relocate
     panelOverrides? := entry.panelOverrides?.map fun rows => rows.map fun (k, row) => (k, relocate row) }
   return ({ manifest with previews }, chunks)
+/-- Put generated preview rows in the lookup order used by VIR. Check identities
+once at generation so a browser can search either array without indexing it. -/
+def sortPreviewRows (key : α → String) (rows : Array α) : Except String (Array α) := do
+  let rows := rows.qsort fun a b => key a < key b
+  let mut previous := ""
+  for row in rows do
+    let current := key row
+    if current.isEmpty || BrowserString.trim current != current then
+      throw s!"Invalid Blueprint preview key '{current}'"
+    if previous == current then throw s!"Duplicate Blueprint preview key '{current}'"
+    previous := current
+  return rows
 
 /--
 Build the semantic Blueprint manifest and rendered-fragment cache from a
@@ -1918,8 +1930,8 @@ def buildPreviewDataFiles
     index.insert entry.key entry
   let (siteNodes, hoverState) ← withTimedBuildProgress verbose "building node previews" <|
     buildSiteNodes impls logError workspaceRoot state snippets inputs codeEntries externalMarkupConfig hoverState
-  let siteEntries := (siteNodes.flatMap SiteNode.entries ++ leanCodePreviews ++ citationPreviews).qsort
-    (fun a b => a.1.key < b.1.key)
+  let siteEntries ← IO.ofExcept <| sortPreviewRows (·.1.key)
+    (siteNodes.flatMap SiteNode.entries ++ leanCodePreviews ++ citationPreviews)
   let previews := siteEntries.map Prod.fst
   let overview {α : Type} [FromJson α] (name : Name) (fallback : α) : IO α := do
     if (state.getDomainObject? TraversalIndex.RenderOverviews.spec.name name.toString).isNone then

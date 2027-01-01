@@ -97,16 +97,13 @@ def HideTimer.schedule (timer : HideTimer) (hide : DomM Unit) (delay : Float := 
 structure HostBridge where
   /-- Page lifetime, independent of individual surface requests. -/
   scope : DomScope
-  /-- Entry lookups fulfill with an entry or null and reject with a normalized load error. -/
-  loadFragment : Js.Function1 Js.String (Js.Promise Js.Any)
+  /-- The generator writes both arrays in ascending Lean key order. -/
+  loadManifest : Js.Function0 (Js.Promise (Js.Array Js.Any))
+  loadFragments : Js.Function0 (Js.Promise (Js.Array Js.Any))
   /-- `hydrate(root, renderMath)`. The relation shell only needs its links bound. -/
   hydrate : Js.Function2 Element (Js Bool) Unit
   /-- `ensureReactHost()` -> `Promise`, settled once the React host can render typed popups -/
   ensureReactHost : Js.Function0 (Js.Promise Js.Any)
-  /-- `loadManifestEntry(key)` -> `Promise<ManifestEntry | null>` -/
-  loadManifestEntry : Js.Function1 Js.String (Js.Promise Js.Any)
-  /-- Synchronous member lookup in the already loaded manifest. -/
-  manifestEntry : Js.Function1 Js.String Js.Any
   /-- Transport a generated data path using the page's configured provider. -/
   fetchChunk : Js.Function2 Js.String AbortSignal (Js.Promise Js.Any)
   reportChunkFailure : Js.Function2 Js.String Js.String Unit
@@ -218,11 +215,10 @@ def parseHostBridge (scope : DomScope) (obj : @& Js.Object) : DomM HostBridge :=
       return none
   return {
     scope
-    loadFragment := ← getFn "loadFragment"
+    loadManifest := ← getFn "loadManifest"
+    loadFragments := ← getFn "loadFragments"
     hydrate := ← getFn "hydrate"
     ensureReactHost := ← getFn "ensureReactHost"
-    loadManifestEntry := ← getFn "loadManifestEntry"
-    manifestEntry := ← getFn "manifestEntry"
     fetchChunk := ← getFn "fetchChunk"
     reportChunkFailure := ← getFn "reportChunkFailure"
     resolveMathComponent? := ← getFnOpt "resolveMathComponent"

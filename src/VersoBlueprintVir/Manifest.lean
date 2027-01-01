@@ -26,6 +26,26 @@ def readEntryKind? (entry : Js.Any) : RuntimeM (Option EntryKind) := do
   let some raw ← jsFieldOpt entry "targetKind" | return none
   return (← Js.decode? (α := EntryKind) raw).toOption
 
+/-- Search the generated arrays in place. Compare Lean strings as at generation:
+JavaScript's UTF-16 order differs for supplementary characters. -/
+def entry? (rows : Js.Array Js.Any) (key : String) : RuntimeM (Option Js.Any) := do
+  let mut lo := 0
+  let mut hi := (← rows.length).toUInt64.toNat
+  for _ in [:hi] do
+    if lo ≥ hi then break
+    let mid := (lo + hi) / 2
+    let row ← rows.get mid.toFloat
+    match compare (← jsStringField row "key") key with
+    | .eq => return some row
+    | .lt => lo := mid + 1
+    | .gt => hi := mid
+  return none
+
+def fragment? (rows : Js.Array Js.Any) (key : String) : RuntimeM (Option String) := do
+  let some row ← entry? rows key | return none
+  let html ← jsStringField row "html"
+  return if Informal.BrowserString.isBlank html then none else some html
+
 /-- The selected entry owns both the preview body and its navigation target.
 Visible captions need not be unique. -/
 def entryTarget (key : String) (entry : Js.Any) : RuntimeM InlinePreviewTarget := do

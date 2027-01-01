@@ -31,14 +31,10 @@ def pageRuntimeModuleFilename : String := "blueprint-page-runtime.mjs"
 
 def graphCoreModuleFilename : String := "blueprint-graph-core.mjs"
 
-def previewCoreModuleFilename : String := "blueprint-preview-core.mjs"
-
 def previewRuntimeModuleDirname : String := "Commands"
 
 -- Keep this leaf rebuilt when the bundled browser modules change.
 private def graphCoreModuleMjs : String := include_str "../blueprint-graph-core.mjs"
-
-private def previewCoreModuleMjs : String := include_str "../blueprint-preview-core.mjs"
 
 private def pageRuntimeModuleMjs : String := include_str "../blueprint-page-runtime.mjs"
 
@@ -102,7 +98,6 @@ private def writePreviewRuntimeModules (dataDir : System.FilePath) : IO Unit := 
 public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit := do
   IO.FS.createDirAll dataDir
   IO.FS.writeFile (dataDir / graphCoreModuleFilename) graphCoreModuleMjs
-  IO.FS.writeFile (dataDir / previewCoreModuleFilename) previewCoreModuleMjs
   writePageRuntimeModules dataDir
   writePreviewRuntimeModules dataDir
   let site ← IO.ofExcept <|
