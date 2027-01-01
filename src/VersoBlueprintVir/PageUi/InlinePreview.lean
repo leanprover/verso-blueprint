@@ -108,7 +108,9 @@ private def InlineCtx.showFromTrigger (ctx : InlineCtx) (trigger : Element) (chi
   if lookupKey.isEmpty then
     selected.surface.close
     return ()
-  selected.trigger.set (some trigger)
+  -- Replacement keeps the panel's position and the original Escape target.
+  let replacing ← elContains surface.body trigger
+  unless replacing do selected.trigger.set (some trigger)
   -- A link in another panel (for example the code summary) keeps Escape
   -- with that panel until its preview is visible. Closing or replacing the
   -- containing panel detaches the link and invalidates the pending request.
@@ -118,7 +120,7 @@ private def InlineCtx.showFromTrigger (ctx : InlineCtx) (trigger : Element) (chi
   -- A link in the child can replace its own panel. Check the link before
   -- showing the result, but let the surface token guard the ensuing React
   -- commit, which removes that link. External anchors must stay connected.
-  let isCurrent : DomM Bool ← if ← elContains surface.body trigger then
+  let isCurrent : DomM Bool ← if replacing then
       pure current
     else
       pure (do return (← current) && (← trigger.isConnected))
@@ -129,6 +131,12 @@ private def InlineCtx.showFromTrigger (ctx : InlineCtx) (trigger : Element) (chi
       setInlinePreviewHost surface.panel trigger
     let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
     let heading := if !rawTitle.isEmpty then rawTitle else target.titleOr lookupKey
+    if replacing then
+      -- Transfer focus before either native insertion or a React commit
+      -- can remove the focused link. Focus handlers may dismiss the panel.
+      if ← matchesSel trigger ":focus-within" then focusElement surface.panel
+      if ← current then surface.replace heading content (some trigger)
+      return ()
     surface.showResolved heading content (some trigger)
     -- Do not reclaim focus if the reader tabbed away during a cold load.
     if activate && (← isCurrent) && (← matchesSel trigger ":focus-within") then

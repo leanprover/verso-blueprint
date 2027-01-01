@@ -659,16 +659,33 @@ def nested_panels(page, server):
     return page.locator("#bp-inline-preview-panel"), page.locator("#bp-inline-preview-child-panel")
 
 
-@pytest.mark.parametrize("event", ["mouseover", "focusin"])
-def test_child_replacement_hydrates_after_removing_its_trigger(page, nested_panels, event):
+@pytest.mark.parametrize("keyboard", [False, True])
+def test_child_replacement_hydrates_after_removing_its_trigger(page, nested_panels, keyboard):
     """The child owns the new commit even though its initiating link is gone."""
     main, child = nested_panels
-    page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_user--statement"]').first.dispatch_event("mouseover")
-    main.locator('[data-bp-preview-key="nested_outer--statement"]').dispatch_event("mouseover")
+
+    def enter(link):
+        if keyboard:
+            link.focus()
+        else:
+            link.dispatch_event("mouseover")
+
+    first = page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_user--statement"] a').first
+    second = main.locator('[data-bp-preview-key="nested_outer--statement"] a')
+    enter(first)
+    enter(second)
     expect(child).to_have_attribute("data-hydrations", "1")
-    child.locator('[data-bp-preview-key="nested_inner--statement"] a').dispatch_event(event)
+    enter(child.locator('[data-bp-preview-key="nested_inner--statement"] a'))
     expect(child).to_contain_text("Nested inner preview definition.")
     expect(child).to_have_attribute("data-hydrations", "2")
+    if keyboard:
+        expect(child).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(child).to_be_hidden()
+        expect(second).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(main).to_be_hidden()
+        expect(first).to_be_focused()
 
 
 def test_dismissing_parent_cancels_pending_child(page, nested_panels):
