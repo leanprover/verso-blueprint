@@ -294,10 +294,15 @@ prefixes with document-order block counts.
 - `verso.blueprint.externalCode.strictResolve` (`Bool`, default `false`)
   - upgrades unresolved or ambiguous external Lean names from warnings to errors
 - `verso.blueprint.externalCode.sourceLinkTemplate` (`String`, default `""`,
-  automatic GitHub links when the source file belongs to a Git checkout with a
-  GitHub `origin` remote)
-  - builds source links for external declarations using `{path}`, `{relpath}`,
-    `{repoRelpath}`, `{module}`, `{line}`, `{column}`, `{endLine}`, and `{endColumn}`
+  automatic links for checkouts with a GitHub `origin` remote)
+  - Automatic file links for external declarations and inline Lean code require
+    the local file to match the committed bytes at `HEAD`. New, modified or
+    unreadable files keep their local source locations without a GitHub link.
+    Edits to other files have no effect. This local check cannot tell whether
+    the commit has been pushed.
+  - An explicit template overrides this check for external declarations.
+    It accepts `{path}`, `{relpath}`, `{repoRelpath}`, `{module}`, `{line}`, `{column}`,
+    `{endLine}`, and `{endColumn}`.
   - Lines in links are one-based. Columns are zero-based UTF-16 offsets, as
     in the editor. The end position is exclusive.
   - `vbp build` uses the file selected by Lake for each project import and

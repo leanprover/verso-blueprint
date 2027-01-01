@@ -24,6 +24,7 @@ structure LakeLayout where
 structure State where
   gitRootsBySourceDir : Std.HashMap System.FilePath (Option System.FilePath) := {}
   gitRepoInfoByRoot : Std.HashMap System.FilePath (Option Git.RepositoryInfo) := {}
+  gitSourceMatches : Std.HashMap System.FilePath (IO.FS.SystemTime × UInt64 × Bool) := {}
   lakeLayouts : Std.HashMap System.FilePath LakeLayout := {}
   activeToolchain? : Option (Option (System.FilePath × System.FilePath)) := none
 deriving Inhabited
@@ -71,11 +72,25 @@ def cachedGitRepoInfo?
     { state with gitRepoInfoByRoot := state.gitRepoInfoByRoot.insert gitRoot resolved }
   pure resolved
 
-/-- The pinned GitHub URL of a file or directory: `{repository}/blob/{commit}/{path}`, or `none`
-when `path` is not inside a GitHub checkout. Callers add a line fragment or a trailing `/`. -/
+/-- Share the check across references to one source file, including negative
+answers. The repository and commit are fixed for the lifetime of the cache. -/
+private def matchesPinnedSource (repo : Git.RepositoryInfo) (relative : String) : IO Bool := do
+  let file := repo.root / relative
+  let .ok info ← file.metadata.toBaseIO | return false
+  unless info.type matches .file do return false
+  if let some (modified, size, result) := (← stateRef.get).gitSourceMatches[file]? then
+    if modified == info.modified && size == info.byteSize then return result
+  let result ← repo.matchesSource relative
+  stateRef.modify fun s =>
+    { s with gitSourceMatches := s.gitSourceMatches.insert file (info.modified, info.byteSize, result) }
+  return result
+
+/-- Pin a GitHub file link only when the working source matches the commit.
+Directory links have no source range to verify. -/
 def pinnedUrl? (path : System.FilePath) : IO (Option String) := do
   let path ← try IO.FS.realPath path catch _ => pure path
-  let dir := if ← path.isDir then path else path.parent.getD path
+  let isDir ← path.isDir
+  let dir := if isDir then path else path.parent.getD path
   let some gitRoot ← cachedGitRoot? dir (Git.toplevelAt? dir) | return none
   let some repo ← cachedGitRepoInfo? gitRoot (Git.repositoryInfoAtRoot? gitRoot)
     | return none
@@ -85,6 +100,7 @@ def pinnedUrl? (path : System.FilePath) : IO (Option String) := do
     if pathText == gitRoot then pure ""
     else if pathText.startsWith (gitRoot ++ "/") then pure (pathText.drop (gitRoot.length + 1)).toString
     else return none
+  unless isDir || (← matchesPinnedSource repo relative) do return none
   return some s!"{repo.githubUrl}/blob/{repo.commit}/{relative}"
 
 /-- Retain only the most recent layout for each workspace. -/
