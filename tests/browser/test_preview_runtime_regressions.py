@@ -1252,7 +1252,7 @@ class TestPreviewRuntimeRegressions:
             page.wait_for_timeout(100)
         assert held, "the popup must be waiting on the preview cache"
 
-        page.evaluate(blueprint_render_api_script("api.hidePreviewSurfaces(document); return true;"))
+        page.evaluate(blueprint_render_api_script("api.hidePreviewSurfaces(); return true;"))
         for route in held:
             route.continue_()
         page.wait_for_timeout(800)

@@ -119,7 +119,7 @@ export function start(previewUtils, options = {}) {
   const ready = event => hydrateRoot(event.currentSlide);
   const changed = event => {
     if (signal.aborted) return;
-    preview.hidePreviewSurfaces(document);
+    preview.hidePreviewSurfaces();
     ready(event);
   };
   const reveal = window.Reveal;

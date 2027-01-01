@@ -187,6 +187,12 @@ after the pointer leaves preserves the scheduled hide. A failed mount releases i
 bindings before a retry. Disposal aborts callbacks first, then releases
 resources in reverse order, even when a cleanup throws.
 
+The mount builds each panel once and holds its title, body, status and
+close button directly. A relation uses its inner preview title and body so
+changing the selected row preserves the list. Both inline panels own a Cast
+portal outside the scrolling body. The mount removes its panels and portals
+on failure or disposal.
+
 Treat the returned entries as immutable.
 Publish the manifest, HTML cache and program resources from the same build.
 
@@ -204,8 +210,10 @@ reader moves the pointer back or focuses the trigger.
 A top-level preview can be cancelled during its first request. A preview
 opened from inside another panel joins the stack when it becomes visible.
 Closing the containing panel first cancels the pending selection. Updating
-an open panel preserves its position under any nested tooltip. Explicit bulk
-dismissal still reaches pending surfaces through `hidePreviewSurfaces`.
+an open panel preserves its position under any nested tooltip.
+`hidePreviewSurfaces()` closes every surface registered by this mount,
+including panels waiting on data or temporarily detached during a slide change.
+Other elements with the same CSS classes are left alone.
 
 ### Placement
 

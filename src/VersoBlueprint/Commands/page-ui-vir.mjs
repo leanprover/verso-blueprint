@@ -99,7 +99,7 @@ export function createPagePreview(options = {}) {
     },
     createPreviewSurface: options => mounted().createSurface(options),
     bindAnchoredPopover: options => mounted().bindAnchoredPopover(options),
-    hidePreviewSurfaces: root => owner().controller?.hideAll(root instanceof Element ? root : null)
+    hidePreviewSurfaces: () => owner().controller?.hideAll()
   });
   return preview;
 }
