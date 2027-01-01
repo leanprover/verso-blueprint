@@ -75,7 +75,7 @@ def createBlueprintManualRenderers
           pure #[← jsx%{<code key="lbl">{ProofWidgets.Html.text label}</code>}]
         else
           pure renderedChildren
-        renderReference key { label, href := none, trigger := #[] } body
+        renderReference key { label } body
       else
         base.renderInline? key ext children
   }

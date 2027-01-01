@@ -523,8 +523,10 @@ Every preview entry has `typedBody`: a locator into `-verso-data/bodies/`, or
 null. It is set when the entry's prose renders faithfully in the browser. The
 record holds that prose as Manual blocks in VIR `json-safe-v1`. Authored
 references are `Informal.Inline.resolvedReference` extensions, whose data
-carries the label, the link and the preview trigger attributes of the native
-HTML. Citations and resolved Verso section references are ordinary links.
+carries a label, an optional destination and an independently selected
+preview. The preview has a lookup key and can supply a heading with a
+title, public label and Lean status. Native HTML and Cast derive the same
+trigger attributes from this data. Citations and resolved Verso section references are ordinary links.
 Manual index entries and cross-references in the index belong to the
 original page. Excerpts omit them. A paragraph containing only these directives
 and whitespace supplies no preview body. Its ordinary destination remains a

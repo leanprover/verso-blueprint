@@ -125,8 +125,9 @@ Update or remove each row when the second implementation disappears (see
     The preview uses only the key. Audit the remaining layout, legend and
     export readers before dropping fields from graph data.
   - native pages and typed prose repeating the preview header on each
-    reference. `ResolvedReference.render` now owns the markup. Keep the
-    visible link and authored text when reducing the stored attributes.
+    reference. Typed excerpts now carry the heading as data. Check which
+    titles, labels and statuses can come from the selected entry while
+    preserving occurrence-specific text and self-contained grafts.
   - code-summary templates repeating manifest declaration data
   - `authoredLabel` duplicating `label`, and graft-only folding flags
     (`foldCodeBlock`, `foldProofBlock`, `relationPanelsOpenOnHover`) on entries

@@ -114,8 +114,8 @@ private def SummaryHtmlContext.entryRef (ctx : SummaryHtmlContext) (label : Name
   let text := #[html%{<code>{s!"{label}"}</code>}]
   PreviewResources.select ctx.renderPreview (ctx.previewKeys label)
     (fun key =>
-      let trigger := HoverRender.inlinePreviewAttrs key.value "bp_summary_preview_wrap"
-      HoverRender.referenceHtml { ref with trigger } text)
+      HoverRender.referenceHtml { ref with preview := some { lookupKey := key.value } }
+        text "bp_summary_preview_wrap")
     (fun _ => html%{<span class="bp_summary_preview_wrap">{HoverRender.referenceHtml ref text}</span>})
     (defaultOnly := true)
 

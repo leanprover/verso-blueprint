@@ -315,8 +315,11 @@ docstrings, then names the chunk from the final bytes. Cast, grafts and
 Slides render the stored references directly. Standalone widgets read the
 original capture and keep the text alone.
 
-`ResolvedReference.render` selects the same element for native HTML and
-Cast. A destination gives a link. A preview with no destination gives a
+The private reference record stores the selected key and a typed heading.
+The ordinary destination also supplies the header URL. A single status
+determines the symbol, class and accessible description. Summary links can
+use the entry's own heading. `ResolvedReference.render` derives the trigger
+attributes and selects the same element for native HTML and Cast. A destination gives a link. A preview with no destination gives a
 button. A missing target leaves the authored text with no trigger.
 Focus opens a preview. Activating its button moves focus to the panel
 only if the reader is still on the same trigger when the body arrives.

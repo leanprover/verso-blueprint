@@ -307,7 +307,7 @@ reviews under `vbp-binding-sha256-v6`. Realization keys are 4-tuples
 | `ExternalDeclRenderedHtml` / `EmittedDeclChunk.locate?` | `Informal.DeclSnippet.renderDeclSnippetHtmlWithHovers` / `DeclSnippet.Lookup.ofChunks` + `lookup.resolve?` |
 | `snapshot.frontier` (for completion) / `snapshot.policyOwners.contains` | `snapshot.completionWithFrontier` / `(snapshot.policyFor? key).isSome` |
 | `PreviewManifest.Entry.blockData` `realizations` arg | Dropped (`BlockData` carries only heading assessment & completion counts) |
-| `toJson manifest` and direct JSON reads of requirement references | Use `PreviewManifest.File.encode` and rebuild for schema 46. The [manifest reader](reference/manifest-and-render.md) resolves prerequisite and selected-use indices against the complete requirement table. Lean queries and CLI clients keep using full keys. |
+| `toJson manifest` and direct JSON reads of requirement references | Use `PreviewManifest.File.encode` and rebuild for the current schema. The [manifest reader](reference/manifest-and-render.md) resolves prerequisite and selected-use indices against the complete requirement table. Lean queries and CLI clients keep using full keys. |
 | Review bindings only computable in Lean (`Registry.bindingFor`) | Manifest schema 45 adds `Frontier.RequirementRow.binding?` (for `.review` contracts with available content only). `vbp query outstanding` and `why-not-complete` expose `reviewBindings` (including local `codes`) on open `correspondence`, `translation`, and `realization` items, and `vbp query frontier` exposes `binding` on `review-correspondence` actions so reviewers can paste literal bindings into `ReviewJudgment` + `ReviewSelection`. |
 
 See [API.md](API.md#reference-guide-map) for current signatures and detailed

@@ -159,7 +159,7 @@ private partial def resolvedReferences : Json → Array Json
   | .arr items => items.flatMap resolvedReferences
   | .obj fields =>
     let here := match fields.get? "data" with
-      | some data@(.obj inner) => if inner.contains "trigger" then #[data] else #[]
+      | some data@(.obj inner) => if inner.contains "preview" && inner.contains "label" then #[data] else #[]
       | _ => #[]
     here ++ fields.toArray.flatMap (resolvedReferences ·.2)
   | _ => #[]
@@ -235,10 +235,12 @@ private def openingTag (attrs : Array (String × String)) : String :=
   let references ← IO.ofExcept <| (resolvedReferences json).mapM VersoBlueprint.PreviewBody.ResolvedReference.decode
   let #[automatic, authored, empty] := references
     | throw <| IO.userError "Expected three reference occurrences"
-  unless automatic == authored && automatic.trigger.contains ("data-bp-preview-key", target) &&
-      automatic.href.isSome && empty.href.isSome && empty.trigger.isEmpty do
+  unless automatic == authored && automatic.preview.any (fun p => p.lookupKey == target && p.heading.isSome) &&
+      automatic.href.isSome && empty.href.isSome && empty.preview.isNone do
     throw <| IO.userError "Authored text must not change the target, and a bodyless link keeps its destination"
-  let triggers := references.map (·.trigger)
+  if hasSubstr chunk.json "data-bp-preview-" || hasSubstr chunk.json "bp_inline_preview_ref" then
+    throw <| IO.userError "A typed reference contains rendered attributes"
+  let triggers := references.map (·.triggerAttrs)
   let some native := (← previewBodyHtml? files source) | throw <| IO.userError "Missing native body"
   for trigger in triggers.filter (!·.isEmpty) do
     unless hasSubstr native (openingTag trigger) do
