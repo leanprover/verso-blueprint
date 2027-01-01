@@ -673,6 +673,31 @@ def child_reference(page, nested_panels):
     return first, second, child.locator('[data-bp-preview-key="nested_inner--statement"] a')
 
 
+def test_late_passive_result_keeps_focused_panel_and_escape_anchor(page, nested_panels):
+    main, _ = nested_panels
+    first = page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_user--statement"] a').first
+    first.focus()
+    nested = main.locator('[data-bp-preview-key="nested_outer--statement"] a')
+    expect(nested).to_be_visible()
+
+    def start_replacement():
+        first.evaluate("""a => {
+            const trigger = a.closest('[data-bp-preview-key]');
+            const other = trigger.cloneNode(true);
+            other.dataset.bpPreviewKey = 'typed_native_only--statement';
+            trigger.after(other);
+            other.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+        }""")
+
+    with hold_preview_response(page, "/blueprint-html-cache.json", start_replacement):
+        main.focus()
+    expect(main).to_be_focused()
+    expect(nested).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(main).to_be_hidden()
+    expect(first).to_be_focused()
+
+
 def test_child_keeps_keyboard_ownership_on_pointer_exit_and_crossover(page, nested_panels, child_reference):
     main, child = nested_panels
     first, second, link = child_reference
@@ -700,6 +725,14 @@ def test_child_focus_leaving_both_panels_retires_parent(page, nested_panels, chi
     page.evaluate("document.body.appendChild(document.createElement('input')).focus()")
     expect(child).to_be_hidden()
     expect(main).to_be_hidden()
+
+
+def test_mixed_click_without_focus_opens_without_moving_focus(page, server):
+    page.goto(f"{server}/Code-Panels/")
+    control = page.get_by_role("button", name="the Markdown source").first
+    control.evaluate("button => button.click()")
+    expect(page.locator("#bp-inline-preview-panel")).to_be_visible(timeout=15000)
+    expect(page.locator("body")).to_be_focused()
 
 
 def test_mixed_preview_activation_during_boot_can_be_cancelled(page, server):
