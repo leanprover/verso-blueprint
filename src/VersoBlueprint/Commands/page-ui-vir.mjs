@@ -150,12 +150,21 @@ function installLazyBootstrap(page) {
   page.bootstrap = new AbortController();
   const signal = AbortSignal.any([page.lifetime.signal, page.bootstrap.signal]);
 
-  let pendingActivation = null;
+  // Escape cancels every replay from that interaction, including the
+  // passive focus or hover that may have started loading before a click.
+  let generation = 0;
+  let activating = false;
+  const cancel = () => {
+    generation++;
+    activating = false;
+  };
   const wakeAnd = (fn) => {
+    const current = generation;
     preview.mountPageUi().then(mountSignal => {
-      if (mountSignal && !mountSignal.aborted) fn();
+      if (current === generation && mountSignal && !mountSignal.aborted) fn();
     }).catch((error) => {
-      pendingActivation = null;
+      if (current !== generation) return;
+      cancel();
       previewDebug("pageUi.bootstrapFailed", {
         error: failureMessage(error)
       });
@@ -163,6 +172,7 @@ function installLazyBootstrap(page) {
   };
 
   const onPointerOrFocus = (ev) => {
+    if (activating) return;
     const target = ev.target;
     if (!(target instanceof Element)) return;
     const trigger = target.closest(".bp_inline_preview_ref[data-bp-preview-key], [data-bp-template-preview]");
@@ -192,17 +202,21 @@ function installLazyBootstrap(page) {
   // move cancels it, but a click need not have been preceded by focus.
   const activate = (ev, target) => {
     ev.preventDefault();
-    const action = { target };
-    pendingActivation = action;
+    generation++;
+    activating = true;
     wakeAnd(() => {
-      if (pendingActivation !== action) return;
-      pendingActivation = null;
+      activating = false;
       if (target.isConnected) target.dispatchEvent(new Event("bp-activate-preview", { bubbles: true }));
     });
   };
-  document.addEventListener("focusout", () => { pendingActivation = null; }, { signal });
+  document.addEventListener("focusout", (ev) => {
+    // Switching windows can blur a button without selecting another control.
+    if (activating && (ev.relatedTarget || document.hasFocus())) cancel();
+  }, { signal });
   document.addEventListener("keydown", (ev) => {
-    if (ev.key !== "ArrowDown" || ev.defaultPrevented || ev.repeat || ev.isComposing) return;
+    if (ev.defaultPrevented || ev.repeat || ev.isComposing) return;
+    if (ev.key === "Escape") return cancel(); // No layer yet. Leave Escape to the host.
+    if (ev.key !== "ArrowDown") return;
     const target = ev.target;
     if (target instanceof Element && target.closest("[data-bp-template-preview]")) activate(ev, target);
   }, { signal });

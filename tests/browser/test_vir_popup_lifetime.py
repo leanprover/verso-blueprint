@@ -473,6 +473,49 @@ def test_source_button_opens_its_link_and_gets_focus_back(page, server):
         expect(panel).to_be_hidden()
 
 
+def test_escape_cancels_source_activation_during_boot(page, server):
+    page.goto(f"{server}/Source-Metadata/")
+    chip = page.locator(
+        '.bp_wrapper[title="custom_client_external_markdown_metadata"] .bp_source_ref_chip'
+    ).first
+    with hold_preview_response(page, ".wasm", chip.focus):
+        page.keyboard.press("Enter")
+        assert chip.evaluate("""el => el.dispatchEvent(new KeyboardEvent("keydown", {
+            key: "Escape", bubbles: true, cancelable: true
+        }))""")
+    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+    expect(page.locator(".bp_source_ref_panel")).to_be_hidden()
+    expect(chip).to_be_focused()
+    page.keyboard.press("Space")
+    expect(page.locator(".bp_source_ref_panel a").first).to_be_focused()
+
+
+def test_failed_cold_activation_allows_passive_retry(page, server):
+    page.goto(f"{server}/Source-Metadata/")
+    chip = page.locator(
+        '.bp_wrapper[title="custom_client_external_markdown_metadata"] .bp_source_ref_chip'
+    ).first
+    with hold_preview_response(page, ".wasm", chip.focus):
+        page.evaluate("""() => {
+            const append = document.body.appendChild;
+            document.body.appendChild = function(node) {
+                if (node.id === "bp-inline-preview-child-panel") {
+                    delete document.body.appendChild;
+                    throw Error("failed insertion");
+                }
+                return append.call(this, node);
+            };
+        }""")
+        page.keyboard.press("Enter")
+        page.evaluate(blueprint_render_api_script("""
+            window.attempt = api.mountPageUi().then(() => false, () => true);
+        """))
+    assert page.evaluate("window.attempt")
+    chip.dispatch_event("focusin")
+    expect(page.locator(".bp_source_ref_panel")).to_be_visible()
+    expect(chip).to_be_focused()
+
+
 def test_source_activation_survives_cold_boot_and_pointer_crossover(page, server):
     page.goto(f"{server}/Source-Metadata/")
     chip = page.locator(
