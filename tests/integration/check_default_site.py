@@ -121,6 +121,7 @@ def check_parity_and_extensions(proj: Path) -> None:
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "LibOverride"\n'
         'weak.verso.blueprint.standardPolicy = true\n'
+        'weak.trace.blueprint.capture = true\n'
         'weak.verso.blueprint.externalCode.sourceLinkTemplate = "https://example.org/{relpath}#L{line}"\n'
         '[[lean_lib]]\nname = "Main"\nsrcDir = "src"\n'
         '[[lean_lib]]\nname = "Unrelated"\nsrcDir = "other"\n',
@@ -200,6 +201,11 @@ def check_parity_and_extensions(proj: Path) -> None:
     r_default = run_vbp(proj, "build", "--output", "out-default")
     if r_default.returncode != 0:
         raise SystemExit(f"Case 1 default build failed: {r_default!r}")
+
+    for build in (r_custom, r_default):
+        stages = re.findall(r"\[blueprint\.capture\] (\w+):", build.stdout + build.stderr)
+        if stages != ["resolveInventory", "configuredPolicies", "collect", "elaborate"]:
+            raise SystemExit(f"Unexpected capture stages for {build.args!r}: {stages!r}")
 
     custom_files = snapshot_tree(proj / "out-custom")
     default_files = snapshot_tree(proj / "out-default")
