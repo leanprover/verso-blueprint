@@ -127,11 +127,7 @@ private def ensureNestedPreviewRender (capture : Except (Array Realizations.Diag
   let rendered ← renderManualSelectionHtml extension_impls% (some selection) model
   -- Native declaration panels can independently display compiled docstrings.
   -- Check the adopted statement and authored proof in their prose bodies.
-  let collectProse := rendered.visitM (m := StateM (Array String)) (tag := fun _ attrs contents => do
-    if attrs.any (fun (name, value) => name == "class" && (value.splitOn " ").contains "bp_content") then
-      modify (·.push contents.render)
-    pure none)
-  let prose := (collectProse.run #[]).2
+  let prose := collectProseBodies rendered
   let containsProse (marker : String) := prose.any (fun body => hasSubstr body marker)
   ensure (containsProse markdownMarker == adopted && containsProse versoMarker == adopted &&
     containsProse proofMarker)

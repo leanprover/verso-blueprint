@@ -8,6 +8,7 @@ module
 public import VersoBlueprint.Attribute.Placement
 public import VersoBlueprint.Lib.ExtensionDecode
 public import VersoBlueprint.PreviewRender
+public import VersoBlueprint.TraversalIndex
 
 public section
 

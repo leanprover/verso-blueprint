@@ -21,16 +21,23 @@ def hasSubstr (s needle : String) : Bool :=
 def countSubstr (s needle : String) : Nat :=
   (s.splitOn needle).length.pred
 
-/-- Collect rendered prose bodies separately from heading and code-panel HTML. -/
-partial def collectProseBodies : Output.Html → Array String
-  | .element _ attrs contents =>
-    let here :=
-      if attrs.any (fun (k, v) => k == "class" && (v.splitOn " ").contains "bp_content") then
-        #[contents.render]
-      else #[]
-    here ++ collectProseBodies contents
-  | .seq items => items.foldl (init := #[]) fun acc item => acc ++ collectProseBodies item
+/-- Inspect matching elements in document order without depending on attribute order. -/
+partial def collectHtmlElements (select : Array (String × String) → Bool) : Output.Html → Array Output.Html
+  | node@(.element _ attrs contents) =>
+    let here := if select attrs then #[node] else #[]
+    here ++ collectHtmlElements select contents
+  | .seq items => items.flatMap (collectHtmlElements select)
   | .text .. | .raw .. => #[]
+
+def collectHtmlBodies (select : Array (String × String) → Bool) (html : Output.Html) : Array String :=
+  (collectHtmlElements select html).filterMap fun
+    | .element _ _ body => some body.render
+    | _ => none
+
+/-- Collect rendered prose separately from heading and code-panel HTML. -/
+def collectProseBodies : Output.Html → Array String :=
+  collectHtmlBodies fun attrs =>
+    attrs.any fun (k, v) => k == "class" && (v.splitOn " ").contains "bp_content"
 
 def appearsBefore (s lhs rhs : String) : Bool :=
   match s.splitOn lhs with
@@ -121,6 +128,27 @@ def buildManualPreviewDataFiles
   let (_html, st) ← renderManualDocHtmlStringAndState impls doc (model := model)
   Informal.PreviewManifest.buildPreviewDataFiles none impls logError
     (Informal.PreviewManifest.PreparedPreviewState.prepare st)
+
+open Informal in
+/-- Vary one declaration occurrence before export. Leave the canonical panel
+and other occurrences untouched, and produce matching stores for native replay. -/
+def exportExternalStatement (impls : ExtensionImpls) (state : TraverseState)
+    (node : RenderNode) (decl : Data.ExternalRef) (adoptedKey? : Option String := none) :
+    IO PreviewManifest.Files := do
+  let key := PreviewCache.statementKey node.label
+  let .ok (some facet) := RenderingResolution.facetByKey? state key
+    | throw <| IO.userError s!"Missing statement {key}"
+  let node := { node with
+    externalRefs := #[decl]
+    statementExternalChecks := #[]
+    adoptedStatement := adoptedKey?.map fun key => { decl := decl.canonical, key } }
+  let preview := { facet.preview with
+    blocks := if adoptedKey?.isSome then facet.preview.blocks else #[]
+    occurrenceRole := some (if adoptedKey?.isSome then .adoptedStatement else .authoredStatement) }
+  let updated := TraversalIndex.Nodes.saveNode state node
+  let updated := TraversalIndex.TraversalPreviews.saveData updated key (Lean.toJson preview)
+  PreviewManifest.buildPreviewDataFiles none impls (fun msg => throw <| IO.userError msg)
+    (PreviewManifest.PreparedPreviewState.prepare updated)
 
 def findExtraJsContaining? (st : TraverseState) (needle : String) : Option String :=
   st.toHtmlAssets.extraJs.toArray.findSome? fun js =>

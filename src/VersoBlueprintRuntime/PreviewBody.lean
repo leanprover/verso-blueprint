@@ -5,8 +5,10 @@ Author: Emilio J. Gallego Arias
 -/
 module
 
-/-! Init-only typed prose bodies shared by the native generator and the browser.
-Each consumer derives the JSON instances it needs for resolved references. -/
+public import Lean.Data.Json.FromToJson
+public import VersoBlueprintRuntime.InlinePreview
+
+/-! Typed prose bodies and resolved references shared by the native generator and the browser. -/
 
 public section
 namespace VersoBlueprint.PreviewBody
@@ -20,13 +22,18 @@ def mathExtension : Lean.Name := `Informal.Math.Inline.bpMath
 
 /-- An authored reference resolved against the generated site. `trigger` holds the
 preview trigger attributes native HTML emits for the selected preview, and is empty
-when the target has none. The inline content already holds the title when the author
-gave no text. -/
+when the target has none. The inline content already includes the default text
+for an empty reference in prose or a declaration docstring. -/
 structure ResolvedReference where
   label : String
   href : Option String := none
   trigger : Array (String × String) := #[]
-deriving Repr, DecidableEq, Inhabited, BEq
+deriving Repr, DecidableEq, Inhabited, BEq, Lean.ToJson, Lean.FromJson
+
+/-- All hosts read the same private extension. The build log can report a
+failure, while a standalone excerpt can still show the authored children. -/
+def ResolvedReference.decode (data : Lean.Json) : Except String ResolvedReference :=
+  (Lean.fromJson? data).mapError fun error => s!"Malformed resolved reference ({error}): {data}"
 
 /-- The same reference on a static page and in Cast. A destination keeps its
 native link behavior. A selected preview without a destination gets a keyboard
@@ -37,7 +44,8 @@ def ResolvedReference.render {α : Type} {m : Type → Type} [Monad m]
     (children : Array α) : m α := do
   let title := ("title", reference.label)
   let body ← match reference.href with
-    | some href => element "a" #[("href", href), title] children
+    | some href =>
+      element "a" (Informal.HoverRender.siteLinkAttrs href #[title]) children
     | none =>
       if reference.trigger.isEmpty then element "span" #[title] children
       else element "button" #[("type", "button"), ("class", "bp_preview_only"), title] children

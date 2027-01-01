@@ -37,8 +37,6 @@ open VersoBlueprint.PreviewBody
 
 namespace Informal.PreviewBody
 
-deriving instance Lean.ToJson, Lean.FromJson for ResolvedReference
-
 -- The shared name must be the extension's own.
 #guard mathExtension == ``Informal.Math.Inline.bpMath
 
@@ -162,8 +160,7 @@ def resolvedReferenceDescr : InlineDescr where
   traverse _ _ _ := pure none
   toTeX := none
   toHtml := some fun goI _id data content => do
-    let some (reference : ResolvedReference) ← ExtensionDecode.decode? data
-        (fun error => s!"Malformed resolved reference ({error}): {data}")
+    let some reference ← ExtensionDecode.report? (ResolvedReference.decode data)
       | pure .empty
     return HoverRender.referenceHtml reference (← content.mapM goI)
 

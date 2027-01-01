@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprintTests.Blueprint.RelationRows
 import VersoBlueprintTests.Blueprint.Support
 import VersoBlueprint.Vbp
+import VersoBlueprint.Slides
 
 namespace Verso.VersoBlueprintTests.BlueprintPreviewResources
 
@@ -290,8 +291,14 @@ private def readFiles (root : System.FilePath) : IO EmittedFiles := do
       let .ok reference := RenderingResolution.reference prepared.state `resource_missing
         | throw <| IO.userError "Unavailable preview lost its semantic reference"
       let some href := reference.href | throw <| IO.userError "Unavailable preview lost its link"
-      unless hasSubstr page s!"<a href=\"{href}\" title=\"resource_missing\">Unavailable target</a>" &&
-          hasSubstr page s!"<a href=\"{href}\" title=\"resource_missing\">{reference.title}</a>" &&
+      -- A link can also carry site ownership for Slides. Check the destination,
+      -- title and text of the same anchor independently of other attributes.
+      let hasLink (html text : String) := ((html.splitOn "<a ").drop 1).any fun link =>
+        let attrs := (link.takeWhile (· != '>')).toString
+        hasSubstr attrs s!"href=\"{href}\"" && hasSubstr attrs "title=\"resource_missing\"" &&
+          (hasSubstr attrs " data-bp-site-fragment") == href.startsWith "#" &&
+          link.startsWith s!"{attrs}>{text}</a>"
+      unless hasLink page "Unavailable target" && hasLink page reference.title &&
           hasSubstr page "resource_omitted" do
         throw <| IO.userError "Unavailable previews changed link text, titles, or omitted-node fallback"
       let some cached := (← previewBodyHtml? files availableKey)
@@ -299,8 +306,15 @@ private def readFiles (root : System.FilePath) : IO EmittedFiles := do
       unless !(hasSubstr cached s!"data-bp-preview-key=\"{missingKey}\"") &&
           !(hasSubstr cached s!"data-bp-preview-key=\"{markupKey}\"") &&
           hasSubstr cached s!"data-bp-preview-key=\"{availableKey}\"" &&
-          hasSubstr cached s!"<a href=\"{href}\" title=\"resource_missing\">Nested unavailable target</a>" do
+          hasLink cached "Nested unavailable target" do
         throw <| IO.userError "Cached references changed links or retained unavailable previews"
+      let ctx ← Informal.Graft.RenderContext.ofSite (path / "-verso-data")
+        emitted.manifest emitted.htmlCache (fun err => throw <| IO.userError err)
+      let slide ← Informal.Slides.renderBlueprintSlideNode ctx
+        ({ label := "resource_statement", siteBase := some "blueprint" } :
+          Informal.Graft.BlueprintNodeConfig).toNode
+      unless hasLink slide.render "Nested unavailable target" do
+        throw <| IO.userError s!"Slide lost the {modeName} site's resolved reference"
       for entry in files.htmlCache.entries do
         if hasSubstr entry.html "verso-blueprint-preview-choice" then
           throw <| IO.userError "Deferred render marker leaked into a serialized resource"

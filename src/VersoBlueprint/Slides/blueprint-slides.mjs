@@ -53,9 +53,9 @@ export function readBlueprintBaseUrl(root) {
   return bases.size === 1 ? bases.values().next().value : "";
 }
 
-export function resolveBlueprintHref(href, baseUrl) {
+export function resolveBlueprintHref(href, baseUrl, siteFragment = false) {
   const raw = String(href || "").trim();
-  if (!raw || raw.startsWith("#")) return raw;
+  if (!raw || (raw.startsWith("#") && !siteFragment)) return raw;
   if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith("//")) return raw;
   const base = String(baseUrl || "").trim();
   if (!base) return raw;
@@ -71,9 +71,21 @@ export function prepareBlueprintLinks(root, baseUrl) {
       link.getAttribute("href") ||
       ""
     ).trim();
-    if (!raw || raw.startsWith("#")) return;
+    // A literal deck hash remains local. Resolved references from a
+    // single-page Blueprint use its base just like multi-page links.
+    const siteFragment = link.hasAttribute("data-bp-site-fragment");
+    if (!raw || (raw.startsWith("#") && !siteFragment)) return;
+    if (siteFragment && !String(baseUrl || "").trim()) {
+      if (link.hasAttribute("data-bp-slide-href")) {
+        link.setAttribute("href", raw);
+        for (const attr of ["target", "rel", "data-bp-slide-link", "data-bp-slide-href"]) {
+          link.removeAttribute(attr);
+        }
+      }
+      return;
+    }
     link.setAttribute("data-bp-slide-href", raw);
-    link.href = resolveBlueprintHref(raw, baseUrl);
+    link.href = resolveBlueprintHref(raw, baseUrl, siteFragment);
     link.target = "bp-slide-blueprint";
     link.rel = "noopener";
     link.setAttribute("data-bp-slide-link", "blueprint");

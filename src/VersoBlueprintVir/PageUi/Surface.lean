@@ -147,12 +147,30 @@ private def setPreviewStatus (status : Element)
   else removeAttr status "title"
   setHidden status symbol.isEmpty
 
+private def previewHeader (source? : Option Element) : DomM (String × String) := do
+  let some src := source? | return ("", "")
+  let label ← getAttrTrimmed src "data-bp-preview-header-label"
+  let href ← getAttrTrimmed src "data-bp-preview-header-href"
+  return (label, href)
+
+private def setHeaderDestination (link : Element) (source? : Option Element) (href : String) :
+    DomM Unit := do
+  -- Slides needs the original URL and fragment ownership on a second
+  -- hydration. Only copy navigation, never the source's presentation.
+  let navigation := ["target", "rel", "data-bp-slide-link", "data-bp-slide-href", "data-bp-site-fragment"]
+  for attr in navigation do removeAttr link attr
+  if href.isEmpty then return ← removeAttr link "href"
+  setAttr link "href" href
+  let some src := source? | return ()
+  let some anchor ← querySel src ":scope > a[data-bp-slide-href]" | return ()
+  unless (← getAttrTrimmed anchor "data-bp-slide-href") == href do return ()
+  for attr in "href" :: navigation do
+    let name ← JsValue.ofString attr
+    if let some value := Js.Nullable.toOption (← anchor.getAttribute name) then
+      link.setAttribute name value
+
 private def setPreviewTitleLabel (titleEl : @& Element) (source? : Option Element) : DomM Unit := do
-  let (label, href) ← match source? with
-    | some src =>
-      pure (← getAttrTrimmed src "data-bp-preview-header-label",
-            ← getAttrTrimmed src "data-bp-preview-header-href")
-    | none => pure ("", "")
+  let (label, href) ← previewHeader source?
   if !label.isEmpty then setAttr titleEl "title" label
   else removeAttr titleEl "title"
   let text ← JsValue.toString (← titleEl.getTextContent)
@@ -160,28 +178,16 @@ private def setPreviewTitleLabel (titleEl : @& Element) (source? : Option Elemen
   if (← querySel titleEl "a").isSome then return ()
   let doc ← Document.current
   let link ← doc.createElement (← js#"a")
-  setAttr link "href" href
+  setHeaderDestination link source? href
   setText link text
   titleEl.replaceChildren (← js#[link])
 
 private def setPreviewHeaderLink (label : Element)
     (source? : Option Element) : DomM Unit := do
-  let (text, href) ← match source? with
-    | some src =>
-      pure (← getAttrTrimmed src "data-bp-preview-header-label",
-            ← getAttrTrimmed src "data-bp-preview-header-href")
-    | none => pure ("", "")
-  if !text.isEmpty then
-    setText label text
-    if !href.isEmpty then
-      setAttr label "href" href
-    else
-      removeAttr label "href"
-    setHidden label false
-  else
-    setText label ""
-    removeAttr label "href"
-    setHidden label true
+  let (text, href) ← previewHeader source?
+  setText label text
+  setHeaderDestination label source? (if text.isEmpty then "" else href)
+  setHidden label text.isEmpty
 
 /-- All mounted surfaces participate, even during a DOM move or a pending load. -/
 abbrev DismissRegistry := RuntimeRef (Array (DomM Unit))

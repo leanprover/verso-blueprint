@@ -81,8 +81,7 @@ theorem sampleRichTheorem (x y : Nat) (h : x ≤ y) : x + 0 = x ∧ x ≤ y := b
 
 end Fixtures
 
-private def hasSubstr (haystack needle : String) : Bool :=
-  (haystack.splitOn needle).length > 1
+open Verso.VersoBlueprintTests.Blueprint.Support (hasSubstr exportExternalStatement collectHtmlElements)
 
 private def checkPayloadRoundTrip (label : String) (payload : ManualDeclPayload) : MetaM Unit := do
   -- Chapter payloads are persisted with Lean's native instances.
@@ -464,8 +463,36 @@ end ManifestDoc
     (fun name => if name == declEntry.label then some loc else none) files.declSnippetChunks
   let some (exports, linked) := snippets.snippet? declEntry.label
     | throw <| IO.userError "Native lookup lost the re-keyed declaration"
-  unless hasSubstr (Informal.DeclSnippet.renderDeclSnippetSelfContained exports linked).render "the statement" do
-    throw <| IO.userError "Native replay lost the authored link text"
+  let label := Name.mkSimple "decl_snippet_manifest_thm"
+  let key := Informal.PreviewCache.statementKey label
+  let .ok { href := some href, .. } := Informal.RenderingResolution.reference state label
+    | throw <| IO.userError "Missing fixture destination"
+  let html := Informal.DeclSnippet.renderDeclSnippetSelfContained exports linked
+  let #[trigger] := collectHtmlElements (·.contains ("data-bp-preview-key", key)) html
+    | throw <| IO.userError "Expected one preview of the declaration statement"
+  let #[.element "a" attrs text] := collectHtmlElements (·.contains ("href", href)) trigger
+    | throw <| IO.userError "The statement preview must wrap its own link"
+  unless text.render == "the statement" do
+    throw <| IO.userError "Native replay lost the authored text or destination"
+  unless attrs.any (·.1 == "data-bp-site-fragment") == href.startsWith "#" do
+    throw <| IO.userError "Incorrect site ownership of a fragment"
+  -- The occurrence supplies a different source link, but both rows must
+  -- follow the declaration into its final chunk after reference selection.
+  let .ok node := Informal.TraversalIndex.Nodes.required state label
+    | throw <| IO.userError "Missing fixture node"
+  let #[decl] := node.externalRefs | throw <| IO.userError "Expected one declaration"
+  let changed ← exportExternalStatement impls state node { decl with sourceHref? := some "#occurrence" }
+  let some entry := changed.manifest.findEntry? key | throw <| IO.userError "Missing code-only statement"
+  let some #[(panelKey, .snippet actual ..)] := entry.panelOverrides?
+    | throw <| IO.userError "Missing occurrence override"
+  let some panel := changed.manifest.findEntry? panelKey | throw <| IO.userError "Missing canonical panel"
+  let #[.snippet expected ..] := panel.declPopupItems | throw <| IO.userError "Missing canonical locator"
+  unless actual == expected && actual.revision != capture.revision && actual.recordKey == capture.recordKey do
+    throw <| IO.userError "The override did not follow the canonical declaration into its final chunk"
+  let context ← Informal.Graft.RenderContext.ofFiles changed
+  let .ok #[(_, body)] ← context.codeHtmlEntries entry | throw <| IO.userError "No native code panel"
+  unless hasSubstr body trigger.render && hasSubstr body "#occurrence" do
+    throw <| IO.userError "Native code panel lost the docstring reference or occurrence source"
   -- Reuse the same captured reference in a field. Its owner must not change
   -- link selection. Replaying the capture outside this site keeps only the text.
   let some (_, raw) := Informal.TraversalIndex.ExternalDeclSnippets.lookupSnippet? state declEntry.label
@@ -479,8 +506,12 @@ end ManifestDoc
     throw <| IO.userError "Field references should resolve exactly as declaration references"
   let absent := Informal.PreviewBody.resolveDocstrings (Verso.Genre.Manual.TraverseState.initialize {}) (fun _ => false) field
   let docs := absent.sections[0]!.members[0]!.docstring?
-  unless docs != raw.docstring? && hasSubstr (Informal.DeclSnippet.renderDocstringBlocksHtml docs).render "the statement" do
-    throw <| IO.userError "A missing site target should leave plain authored text"
+  unless docs != raw.docstring? do
+    throw <| IO.userError "A missing site target should remove the unresolved reference"
+  for unlinked in [raw.docstring?, docs] do
+    let html := (Informal.DeclSnippet.renderDocstringBlocksHtml unlinked).render
+    unless hasSubstr html "the statement" && !hasSubstr html "<a " && !hasSubstr html "data-bp-preview-key" do
+      throw <| IO.userError "Outside the selected site the reference should remain plain text"
   -- A traversal lookup can return a chunk whose embedded name differs from its key.
   let misnamed := { snippets with chunk? := fun _ => some { emittedChunk with chunkName := "other" } }
   unless (misnamed.resolve? loc).isNone &&

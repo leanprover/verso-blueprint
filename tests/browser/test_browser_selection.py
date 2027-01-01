@@ -3,7 +3,7 @@ import urllib.request
 from pathlib import Path
 
 import conftest
-from conftest import MULTI_SITE_REQUIRED_FILES, build_test_blueprint_site, prebuilt_site_is_current, selected_browser_types, serve_site
+from conftest import SITE_REQUIRED_FILES, build_test_blueprint_site, prebuilt_site_is_current, selected_browser_types, serve_site
 
 
 def test_empty_playwright_browser_option_uses_default_browser():
@@ -29,19 +29,19 @@ def test_static_web_asset_edit_invalidates_prebuilt_site_freshness(tmp_path, mon
 
     site = tmp_path / "site"
     (site / "-verso-data").mkdir(parents=True)
-    for rel in MULTI_SITE_REQUIRED_FILES:
+    for rel in SITE_REQUIRED_FILES:
         target = site / rel
         target.write_text("ok\n", encoding="utf-8")
         os.utime(target, (1500.0, 1500.0))
 
     monkeypatch.setattr(conftest, "PACKAGE_ROOT", pkg)
     monkeypatch.setattr(conftest, "_newest_site_source_mtime", None)
-    assert prebuilt_site_is_current(site, MULTI_SITE_REQUIRED_FILES) is True
+    assert prebuilt_site_is_current(site, SITE_REQUIRED_FILES) is True
 
     math_js.write_text("// v2\n", encoding="utf-8")
     os.utime(math_js, (2000.0, 2000.0))
     monkeypatch.setattr(conftest, "_newest_site_source_mtime", None)
-    assert prebuilt_site_is_current(site, MULTI_SITE_REQUIRED_FILES) is False
+    assert prebuilt_site_is_current(site, SITE_REQUIRED_FILES) is False
 
 
 def test_lake_manifest_edit_invalidates_prebuilt_site_freshness(tmp_path, monkeypatch):
@@ -53,19 +53,19 @@ def test_lake_manifest_edit_invalidates_prebuilt_site_freshness(tmp_path, monkey
 
     site = tmp_path / "site"
     (site / "-verso-data").mkdir(parents=True)
-    for rel in MULTI_SITE_REQUIRED_FILES:
+    for rel in SITE_REQUIRED_FILES:
         target = site / rel
         target.write_text("ok\n", encoding="utf-8")
         os.utime(target, (1500.0, 1500.0))
 
     monkeypatch.setattr(conftest, "PACKAGE_ROOT", pkg)
     monkeypatch.setattr(conftest, "_newest_site_source_mtime", None)
-    assert prebuilt_site_is_current(site, MULTI_SITE_REQUIRED_FILES) is True
+    assert prebuilt_site_is_current(site, SITE_REQUIRED_FILES) is True
 
     manifest.write_text('{"version": "1.2.0"}\n', encoding="utf-8")
     os.utime(manifest, (2000.0, 2000.0))
     monkeypatch.setattr(conftest, "_newest_site_source_mtime", None)
-    assert prebuilt_site_is_current(site, MULTI_SITE_REQUIRED_FILES) is False
+    assert prebuilt_site_is_current(site, SITE_REQUIRED_FILES) is False
 
 
 def test_fallback_generation_leaves_existing_served_directory_untouched(tmp_path, monkeypatch):
@@ -82,7 +82,7 @@ def test_fallback_generation_leaves_existing_served_directory_untouched(tmp_path
         slug = cmd[-1]
         multi = output_root / slug / "html-multi"
         (multi / "-verso-data").mkdir(parents=True)
-        for rel in MULTI_SITE_REQUIRED_FILES:
+        for rel in SITE_REQUIRED_FILES:
             (multi / rel).write_text("new-content", encoding="utf-8")
 
     monkeypatch.setattr(conftest.subprocess, "run", fake_run)
@@ -101,7 +101,6 @@ def test_default_single_page_fixture_ignores_canonical_dir_and_propagates_failur
     import subprocess
     import pytest
     import support
-    import test_graph_layout_runtime as graph_mod
     from scripts.blueprint_harness_paths import canonical_test_blueprint_output_dir
 
     # Create a synthetic package root and populate its exact canonical single-page output dir
@@ -115,18 +114,16 @@ def test_default_single_page_fixture_ignores_canonical_dir_and_propagates_failur
 
     canonical_single = canonical_test_blueprint_output_dir("preview_runtime_showcase", pkg) / "html-single"
     (canonical_single / "-verso-data").mkdir(parents=True)
-    for rel in graph_mod.SHOWCASE_SINGLE_REQUIRED_FILES:
+    for rel in SITE_REQUIRED_FILES:
         target = canonical_single / rel
         target.write_text("stale-canonical", encoding="utf-8")
         os.utime(target, (2000.0, 2000.0))
 
     monkeypatch.setattr(conftest, "PACKAGE_ROOT", pkg)
     monkeypatch.setattr(support, "PACKAGE_ROOT", pkg)
-    monkeypatch.setattr(graph_mod, "PACKAGE_ROOT", pkg)
-    monkeypatch.setattr(graph_mod, "__file__", str(pkg / "tests" / "browser" / "test_graph_layout_runtime.py"))
     monkeypatch.setattr(conftest, "_newest_site_source_mtime", None)
     monkeypatch.chdir(pkg)
-    assert prebuilt_site_is_current(canonical_single, graph_mod.SHOWCASE_SINGLE_REQUIRED_FILES) is True
+    assert prebuilt_site_is_current(canonical_single, SITE_REQUIRED_FILES) is True
 
     session_root = tmp_path / "session"
     session_root.mkdir()
@@ -136,8 +133,8 @@ def test_default_single_page_fixture_ignores_canonical_dir_and_propagates_failur
         calls.append(cmd)
         raise subprocess.CalledProcessError(returncode=1, cmd=cmd)
 
-    monkeypatch.setattr(graph_mod.subprocess, "run", failing_run)
+    monkeypatch.setattr(conftest.subprocess, "run", failing_run)
     with pytest.raises(subprocess.CalledProcessError):
-        graph_mod.resolve_or_build_showcase_single_output(None, session_root)
+        conftest.resolve_or_build_showcase_single_output(None, session_root)
     assert len(calls) == 1
     assert not (session_root / "session-single-preview_runtime_showcase").exists()

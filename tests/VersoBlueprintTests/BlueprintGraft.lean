@@ -581,11 +581,8 @@ private def exportInBothModes (state : TraverseState) :
   let headingStatus := "Native Lean requirements: complete"
 
   let rendered ← renderManualBlocksHtmlWithState blocks manualImpls state
-  let collectGrafts := rendered.visitM (m := StateM (Array String)) (tag := fun _ attrs contents => do
-    if (Informal.Graft.BlueprintNode.fromAttrs? attrs).any (·.key == node.key) then
-      modify (·.push contents.render)
-    pure none)
-  let #[manual] := (collectGrafts.run #[]).2
+  let matchesNode := fun attrs => (Informal.Graft.BlueprintNode.fromAttrs? attrs).any (·.key == node.key)
+  let #[manual] := collectHtmlBodies matchesNode rendered
     | throw <| IO.userError "Expected exactly one same-document graft for the selected definition"
   unless hasSubstr manual headingStatus && hasSubstr manual panelStatus do
     throw <| IO.userError "Same-document graft lost the captured heading or external panel check"
@@ -779,30 +776,16 @@ Qualified `List.map` reference.
   -- manifest and cache. The qualified occurrence stays unchanged throughout.
   let .ok shortNode := TraversalIndex.Nodes.required state shortEntry.label
     | throw <| IO.userError "Missing short node"
-  let .ok (some facet) := RenderingResolution.facetByKey? state shortKey
-    | throw <| IO.userError "Missing short facet"
   let #[shortDecl] := shortNode.externalRefs
     | throw <| IO.userError "Expected one short declaration"
-  let exportFacet := fun (decl : Data.ExternalRef) (adopt : Bool) => do
-    let node := { shortNode with
-      externalRefs := #[decl]
-      statementExternalChecks := #[]
-      adoptedStatement := if adopt then some { decl := decl.canonical, key := "map" } else none }
-    let preview := { facet.preview with
-      blocks := if adopt then facet.preview.blocks else #[]
-      occurrenceRole := some (if adopt then .adoptedStatement else .authoredStatement) }
-    let updated := state.saveDomainObjectData TraversalIndex.Nodes.domainName node.label.toString
-      (Lean.toJson node)
-    let updated := TraversalIndex.TraversalPreviews.saveData updated shortKey (Lean.toJson preview)
-    PreviewManifest.buildPreviewDataFiles none manualImpls (fun msg => throw <| IO.userError msg)
-      (PreviewManifest.PreparedPreviewState.prepare updated)
+  let exportFacet := fun decl => exportExternalStatement manualImpls state shortNode decl
   let renderGraft := fun (files : PreviewManifest.Files) (label : String) => do
     let .ok cache := Lean.fromJson? (α := PreviewManifest.HtmlCache.File) (Lean.toJson files.htmlCache)
       | throw <| IO.userError "Cache round trip failed"
     let context ← Informal.Graft.RenderContext.ofFiles files (htmlCache := cache)
     return (← Informal.Graft.renderNodeFromManifestCache {} context (graftNode label)).render
   let failed ← exportFacet { shortDecl with
-    renderError? := some (.exception `List.map "facet-only render error"), sourceHref? := some "#failed" } false
+    renderError? := some (.exception `List.map "facet-only render error"), sourceHref? := some "#failed" }
   let errGraftStr ← renderGraft failed "def:graft.list_map.short"
   unless hasSubstr errGraftStr "facet-only render error" &&
       hasSubstr errGraftStr "#failed" && hasSubstr errGraftStr "bp_external_decl_render_error" &&
@@ -819,7 +802,7 @@ Qualified `List.map` reference.
       LeanCodePreview.shouldUpgradeExternalDecl (some errDecl) okDecl &&
       !LeanCodePreview.shouldUpgradeExternalDecl (some okDecl) errDecl do
     throw <| IO.userError "Errored occurrence poisoned or prevented upgrading the canonical external preview"
-  let unchecked ← exportFacet { shortDecl with provedStatus := none, sourceHref? := some "#short" } false
+  let unchecked ← exportFacet { shortDecl with provedStatus := none, sourceHref? := some "#short" }
   let checkedGraftStr ← renderGraft unchecked "def:graft.list_map.qualified"
   let uncheckedGraftStr ← renderGraft unchecked "def:graft.list_map.short"
   unless hasSubstr checkedGraftStr "bp_external_decl_header_status bp_external_decl_ok bp_code_link_status_proved" &&
@@ -834,7 +817,7 @@ Qualified `List.map` reference.
   unless !ids.isEmpty && ids.all (fun suffix =>
       docs.toArray.any fun (id, _) => suffix.startsWith (toString id ++ "\"")) do
     throw <| IO.userError "Declaration panel referenced a hover outside its render pass"
-  let adopted ← exportFacet shortDecl true
+  let adopted ← exportExternalStatement manualImpls state shortNode shortDecl (adoptedKey? := some "map")
   let adoptedHtml ← renderGraft adopted "def:graft.list_map.short"
   unless hasSubstr adoptedHtml "bp_external_decl_adopted_note" &&
       !(hasSubstr (← renderGraft adopted "def:graft.list_map.qualified") "bp_external_decl_adopted_note") do
@@ -850,8 +833,8 @@ Qualified `List.map` reference.
     throw <| IO.userError "Same-document graft lost missing-fragment warning in folded panel title"
   -- Check emitted occurrence overrides against native cache lookup. The live
   -- VIR client exercises composition and failure cases in test_vir_client.py.
-  let missing ← exportFacet { shortDecl with present := false } false
-  let unavailable ← exportFacet { shortDecl with renderError? := some (.moduleUnavailable `List.map) } false
+  let missing ← exportFacet { shortDecl with present := false }
+  let unavailable ← exportFacet { shortDecl with renderError? := some (.moduleUnavailable `List.map) }
   for (output, expected) in #[
       (unchecked, "bp_code_link_status_awaiting"), (missing, "declaration not found"),
       (unavailable, "module unavailable for List.map"), (failed, "facet-only render error")] do

@@ -10,7 +10,7 @@ public import VersoManual
 public import VersoBlueprint.Informal.Block.Model
 public import VersoBlueprint.Informal.Block.Store
 public import VersoBlueprint.Informal.CodeSummary
-public import VersoBlueprint.Lib.HoverRender
+public import VersoBlueprint.Lib.PreviewMode
 public import VersoBlueprint.Lib.PreviewResources
 public import VersoBlueprint.RenderingResolution
 public import VersoBlueprint.TraversalIndex

@@ -9,20 +9,14 @@ module
 public import Lean
 public import Verso
 public import VersoManual
-public import VersoBlueprint.Lib.HtmlId
-public import VersoBlueprint.Lib.PreviewMode
 public import VersoBlueprintRuntime.InlinePreview
 public import VersoBlueprintRuntime.PreviewBody
-public import VersoBlueprint.TraversalIndex
 
 public section
 
 namespace Informal.HoverRender
 
 open Lean
-
-def previewKey (s : String) : String :=
-  Informal.HtmlId.key s
 
 def inlinePreviewRenderProperty : Name := Name.mkSimple "Informal.inlinePreview.rendering"
 
