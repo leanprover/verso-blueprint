@@ -149,7 +149,7 @@ private def observeBoundary (boundary : Element) (update : DomM Unit) (signal : 
     throw e
 
 def PanelGeometry.place (geometry : PanelGeometry) (panel : Element) (anchor? : Option Element)
-    (opts : PlacementOptions) (boundary? : Option Element) : DomM Unit := do
+    (opts : PlacementOptions) (boundary? : Option Element) (onDetach : DomM Unit) : DomM Unit := do
   -- A retained controller must not clear the placement of a later mount.
   if ← geometry.page.aborted then return ()
   let some anchor := anchor? | return ← geometry.clear panel
@@ -158,11 +158,14 @@ def PanelGeometry.place (geometry : PanelGeometry) (panel : Element) (anchor? : 
   let signal ← AbortSignal.any (← js#[geometry.page, ← controller.getSignal])
   let side ← RuntimeRef.new ""
   let update : DomM Unit := do
-    if (← anchor.isConnected) && (← panel.isConnected) then
+    if ← signal.aborted then return ()
+    unless ← anchor.isConnected do return ← onDetach
+    if ← panel.isConnected then
       positionPreview panel anchor opts boundary? side
   geometry.current.set (some controller)
   try
     update
+    if ← signal.aborted then return ()
     UI.observeGeometry anchor panel update signal
     if let some boundary := boundary? then observeBoundary boundary update signal
   catch e =>
@@ -200,15 +203,14 @@ def isDismissalTransfer (ev : @& Event) : DomM Bool := do
   return (← closestEl previous ".bp_preview_panel[hidden]").isSome
 
 def shouldKeepOpen (nextTarget? : Option Element)
-    (trigger? panel? : Option Element) : DomM Bool := do
+    (trigger? panel? : Option Element) (inlinePanel? : Option Element := none) : DomM Bool := do
   let some target := nextTarget?
     | return false
   if let some trigger := trigger? then
     if ← elContains trigger target then return true
   if let some panel := panel? then
     if ← elContains panel target then return true
-  let doc ← Document.current
-  if let some inlinePanel := Js.Nullable.toOption (← doc.getElementById (← js#"bp-inline-preview-panel")) then
+  if let some inlinePanel := inlinePanel? then
     if ← elContains inlinePanel target then return true
   return false
 

@@ -363,7 +363,7 @@ private def checkSpanValidation (name : String) (span : Informal.Source.Span)
   let some linked := Informal.renderSourceHeaderExtra? #[{ document := "notes", spans := #[span] }] #[notes]
     | throw <| IO.userError "source chip missing"
   let linked := linked.html.render
-  unless hasSubstr linked "data-bp-template-preview-eyebrow=\"Source\"" &&
+  unless hasSubstr linked "data-bp-preview-eyebrow=\"Source\"" &&
       hasSubstr linked "data-bp-preview-title=\"Lecture Notes\"" &&
       !hasSubstr linked "bp_source_ref_panel_document" && !hasSubstr linked "<code>notes</code>" &&
       hasSubstr linked "title=\"Source document notes\"" &&
@@ -380,8 +380,8 @@ private def checkSpanValidation (name : String) (span : Informal.Source.Span)
       #[{ document := "notes", spans := #[span] }, { document := "untitled", spans := #[span] }] #[notes, untitled]
     | throw <| IO.userError "source chip missing"
   let both := both.html.render
-  unless hasSubstr both "data-bp-template-preview-eyebrow=\"Sources · 2\"" &&
-      hasSubstr both "data-bp-preview-title>" &&
+  unless hasSubstr both "data-bp-preview-eyebrow=\"Sources · 2\"" &&
+      !hasSubstr both "data-bp-preview-title=" &&
       hasSubstr both "<div class=\"bp_source_ref_panel_document\">Lecture Notes</div>" &&
       hasSubstr both "<code>untitled</code>" do
     throw <| IO.userError s!"two documents rendered wrongly: {both}"

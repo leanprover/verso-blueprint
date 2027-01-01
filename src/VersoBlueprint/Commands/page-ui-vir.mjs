@@ -81,10 +81,7 @@ export function createPagePreview(options = {}) {
     if (!page.controller) throw new Error("Blueprint preview requires a mounted page");
     return page.controller;
   };
-  const { hydrate, registerPreviewHydrator } = createPreviewHydration(dataApi, root => {
-    // The controller scans the document on mount. Only later insertions need a refresh.
-    owner().controller?.refreshTemplates(root instanceof Element ? root : null);
-  });
+  const { hydrate, registerPreviewHydrator } = createPreviewHydration(dataApi);
   const preview = Object.freeze({
     dataApi,
     pageSignal: () => owner().lifetime.signal,
@@ -153,10 +150,21 @@ function installLazyBootstrap(page) {
   page.bootstrap = new AbortController();
   const signal = AbortSignal.any([page.lifetime.signal, page.bootstrap.signal]);
 
+  // Escape cancels every replay from that interaction, including the
+  // passive focus or hover that may have started loading before a click.
+  let generation = 0;
+  let activating = false;
+  const cancel = () => {
+    generation++;
+    activating = false;
+  };
   const wakeAnd = (fn) => {
+    const current = generation;
     preview.mountPageUi().then(mountSignal => {
-      if (mountSignal && !mountSignal.aborted) fn();
+      if (current === generation && mountSignal && !mountSignal.aborted) fn();
     }).catch((error) => {
+      if (current !== generation) return;
+      cancel();
       previewDebug("pageUi.bootstrapFailed", {
         error: failureMessage(error)
       });
@@ -164,52 +172,61 @@ function installLazyBootstrap(page) {
   };
 
   const onPointerOrFocus = (ev) => {
+    if (activating) return;
     const target = ev.target;
     if (!(target instanceof Element)) return;
-    const inlineTrigger = target.closest(".bp_inline_preview_ref[data-bp-preview-id]");
-    if (inlineTrigger) {
-      // Overlap manifest download with lazy VIR program boot on cold hover.
-      preview.dataApi.loadManifest().catch(() => {});
+    const trigger = target.closest(".bp_inline_preview_ref[data-bp-preview-key], [data-bp-template-preview]");
+    const focus = ev.type === "focusin";
+    if (trigger) {
+      // Only a manifest-backed trigger needs data during cold VIR startup.
+      if (trigger.hasAttribute("data-bp-preview-key")) preview.dataApi.loadManifest().catch(() => {});
       wakeAnd(() => {
-        if (inlineTrigger.isConnected && (inlineTrigger.matches(":hover") || inlineTrigger.matches(":focus"))) {
-          inlineTrigger.dispatchEvent(
-            ev.type === "focusin"
-              ? new FocusEvent("focusin", { bubbles: true })
-              : new MouseEvent("mouseover", { bubbles: true })
-          );
-        }
+        if (!trigger.isConnected || !trigger.matches(focus ? ":focus-within" : ":hover")) return;
+        trigger.dispatchEvent(focus
+          ? new FocusEvent("focusin", { bubbles: true })
+          : new MouseEvent("mouseover", { bubbles: true }));
       });
       return;
     }
     const hoverChip = target.closest('.bp_relation_wrap[data-bp-preview-mode="hover"] > button.bp_relation_chip');
-    if (hoverChip) {
+    if (!focus && hoverChip) {
       wakeAnd(() => {
         if (hoverChip.isConnected && hoverChip.matches(":hover")) {
           hoverChip.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
         }
       });
-      return;
-    }
-    const tplRoot = target.closest("[data-bp-template-preview-root]");
-    if (tplRoot) {
-      wakeAnd(() => {
-        if (
-          target.isConnected &&
-          (target.matches(":hover") || target.matches(":focus") || target.matches(":focus-within"))
-        ) {
-          target.dispatchEvent(
-            ev.type === "focusin"
-              ? new FocusEvent("focusin", { bubbles: true })
-              : new MouseEvent("mouseover", { bubbles: true })
-          );
-        }
-      });
     }
   };
+
+  // Deliver one outstanding action to the mounted controller. A real focus
+  // move cancels it, but a click need not have been preceded by focus.
+  const activate = (ev, target) => {
+    ev.preventDefault();
+    generation++;
+    activating = true;
+    wakeAnd(() => {
+      activating = false;
+      if (target.isConnected) target.dispatchEvent(new Event("bp-activate-preview", { bubbles: true }));
+    });
+  };
+  document.addEventListener("focusout", (ev) => {
+    // Switching windows can blur a button without selecting another control.
+    if (activating && (ev.relatedTarget || document.hasFocus())) cancel();
+  }, { signal });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.defaultPrevented || ev.repeat || ev.isComposing) return;
+    if (ev.key === "Escape") return cancel(); // No layer yet. Leave Escape to the host.
+    if (ev.key !== "ArrowDown") return;
+    const target = ev.target;
+    if (target instanceof Element && target.closest("[data-bp-template-preview]")) activate(ev, target);
+  }, { signal });
 
   const onClick = (ev) => {
     const target = ev.target;
     if (!(target instanceof Element)) return;
+    if (ev.defaultPrevented) return;
+    const button = target.closest("button");
+    if (button?.closest("[data-bp-template-preview]")) return activate(ev, button);
     const chip = target.closest(".bp_relation_wrap > button.bp_relation_chip");
     if (!chip) return;
     ev.preventDefault();

@@ -531,7 +531,7 @@ and whitespace supplies no preview body. Its ordinary destination remains a
 link, and an associated code panel can still supply a preview. If an extension needs a
 native renderer, the excerpt keeps its HTML fragment and has no typed body.
 
-Inline popups, child popups, relation panels, template previews and callers
+Inline popups, child popups, relation panels, summary labels and callers
 of `surface.showPreview({previewKey, ...})` share one selection rule. They use
 ordered code rows first, then typed prose, then rendered fragments. If a
 selected row or typed body fails to load, the surface shows a diagnostic.

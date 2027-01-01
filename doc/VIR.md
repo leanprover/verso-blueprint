@@ -132,7 +132,7 @@ authored and assigned tags. Native fragments omit the table’s DOM ID even
 when rendered with the page state.
 
 A page mount owns two Lean caches, one for declarations and one for typed
-bodies. The inline, child, relation, template and graph surfaces share them.
+bodies. The inline, child, relation and graph surfaces share them.
 The main and child inline panels each bind a Cast renderer to a separate
 portal so opening the same declaration twice keeps each hover in its panel.
 A pending request serves all readers of that chunk. Each cache keeps eight
@@ -148,6 +148,18 @@ row positions for a retry. Each chip supplies its own current position when
 it opens. A row carries an optional `Informal.StatusKeyEntry`. The heading,
 legend and browser project its symbol, CSS class and tooltip from that same
 value.
+
+A summary link carries the same lookup key as an inline reference. Both use
+the inline panel, including for a first focus on a link inside the trigger.
+Code status badges and source chips already have local content. On entry
+`PageUi.Template` clones the element in the adjacent `<template>` into one
+shared panel. Document listeners also cover content inserted after mount.
+Native buttons use click for pointer, keyboard and assistive activation.
+ArrowDown enters the first link even from a linked trigger. During lazy
+startup, moving focus to another control cancels pending activation.
+Escape cancels queued focus, hover and activation without consuming the
+host's Escape. Keyboard focus inside the panel takes precedence over hover.
+Hydration runs math and registered callbacks without scanning for triggers.
 
 ## Resource ownership
 

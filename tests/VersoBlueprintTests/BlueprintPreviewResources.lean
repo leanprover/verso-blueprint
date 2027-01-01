@@ -534,7 +534,7 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
     throw <| IO.userError "Deferred references did not distinguish the default from the exact resource"
   let page ← Informal.renderManualBlocksHtmlWithState blocks (files.withPageExtensions impls) state
   let keyAttr := s!"data-bp-preview-key=\"{proofKey}\""
-  let summaryAttrs := s!"data-bp-preview-label=\"{label}\" {keyAttr}"
+  let summaryAttrs := s!"class=\"bp_summary_preview_wrap bp_inline_preview_ref\" {keyAttr}"
   unless countSubstr page.render keyAttr > countSubstr page.render summaryAttrs &&
       hasSubstr page.render summaryAttrs &&
       !hasSubstr page.render s!"data-bp-preview-key=\"{statementKey}\"" do

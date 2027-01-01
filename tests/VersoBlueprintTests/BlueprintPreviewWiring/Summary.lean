@@ -32,20 +32,14 @@ private def sourceLocationOkWithPath
       !hasSubstr out "class=\"bp_summary_preview_store\"" &&
       !hasSubstr out "class=\"bp_summary_preview_tpl\"" &&
       !hasSubstr out "class=\"bp_label_preview_tpl\"" &&
-      hasSubstr out "data-bp-template-preview-panel-class=\"bp_summary_preview_panel\"" &&
-      hasSubstr out "bp_summary_preview_wrap_active" &&
+      hasSubstr out "bp_summary_preview_wrap bp_inline_preview_ref" &&
       hasSubstr out "data-bp-preview-key=\"«def:preview.base»--statement\"" &&
       hasExtraCss st ".bp_preview_panel[hidden]" &&
       hasExtraCss st ".bp_preview_panel_heading" &&
-      hasExtraCss st ".bp_preview_panel.bp_summary_preview_panel" &&
+      hasExtraCss st ".bp_inline_preview_panel[data-bp-inline-host=\"summary\"]" &&
       !hasSubstr out "data-bp-tex-prelude=\"" &&
       !hasSubstr out "bp_preview_tex_prelude" &&
       !hasSubstr out "verso-tex-prelude" &&
-      hasTemplatePreviewDescriptor out
-        "bp_summary_preview_panel"
-        "template.bp_summary_preview_tpl[data-bp-preview-label]"
-        ".bp_summary_preview_wrap_active[data-bp-preview-label]"
-        (allowHtmlCache := true) &&
       removedTemplateBinderJs?.isNone &&
       inlineJs?.isNone &&
       !hasExtraJs st "window.VersoBlueprint.onRenderReady" &&
@@ -160,7 +154,7 @@ private def sourceLocationOkWithPath
     let proofKey := PreviewCache.proofKey label
     let statementKey := PreviewCache.statementKey label
     pure (
-      hasSubstr out "bp_summary_preview_wrap_active" &&
+      hasSubstr out "bp_summary_preview_wrap bp_inline_preview_ref" &&
       hasSubstr out s!"data-bp-preview-key=\"{proofKey}\"" &&
       !hasSubstr out s!"data-bp-preview-key=\"{statementKey}\""
     )

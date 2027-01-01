@@ -167,21 +167,15 @@
   align-items: center;
 }
 
-.bp_summary_preview_wrap_active {
+.bp_summary_preview_wrap.bp_inline_preview_ref {
   cursor: pointer;
 }
 
-.bp_preview_panel.bp_summary_preview_panel {
-  position: fixed;
-  z-index: 35;
+.bp_preview_panel.bp_inline_preview_panel[data-bp-inline-host="summary"] {
   width: min(36rem, calc(100vw - 1.4rem));
+  min-width: 0;
+  max-width: none;
   max-height: min(68vh, 36rem);
-}
-
-.bp_preview_panel.bp_summary_preview_panel[data-bp-preview-placement="docked"] {
-  top: 0.9rem;
-  right: 0.9rem;
-  left: auto;
 }
 
 .bp_summary_item_body {

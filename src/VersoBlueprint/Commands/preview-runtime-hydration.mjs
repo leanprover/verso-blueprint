@@ -12,7 +12,7 @@ import { failureMessage, previewDebug } from "./preview-runtime-base.mjs";
 
   // Slides may register before VIR mounts. Each site keeps its own extensions
   // when it gives up the document and another site takes over.
-  export function createPreviewHydration(dataApi, bindTemplates) {
+  export function createPreviewHydration(dataApi) {
     const registered = new Map();
 
     function registerPreviewHydrator(name, fn) {
@@ -23,7 +23,6 @@ import { failureMessage, previewDebug } from "./preview-runtime-base.mjs";
 
     function hydrate(root, renderMath = true) {
       if (!isHydratableRoot(root)) return false;
-      bindTemplates(root);
       for (const [name, run] of registered) {
         try {
           run(root);

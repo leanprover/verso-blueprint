@@ -15,28 +15,20 @@ open Verso.VersoBlueprintTests.Blueprint.Support
 
 #guard previewKey "alpha.beta" == Informal.HtmlId.key "alpha.beta"
 
--- Template preview roots describe their panel; the runtime builds it from the shared shell.
+-- A trigger and a single local template share their enclosing element.
 /-- info: true -/
 #guard_msgs in
 #eval
-  let attrs := templatePreviewDescriptorAttrs "bp_code_summary_preview_panel"
-    "template.tpl[data-k]" ".trigger[data-k]" (eyebrow := "Lean code") (closeLabel := "Close it")
-  let span : Verso.Output.Html := .element "span" attrs .empty
-  let html := span.render
-  hasSubstr html "data-bp-template-preview-panel-class=\"bp_code_summary_preview_panel\"" &&
-    hasSubstr html "data-bp-template-preview-eyebrow=\"Lean code\"" &&
-    hasSubstr html "data-bp-template-preview-close-label=\"Close it\"" &&
-    hasSubstr html "data-bp-template-preview-mode=\"hover\"" &&
-    hasSubstr html "data-bp-template-preview-placement=\"anchored\"" &&
+  let body : Verso.Output.Html := .element "p" #[] (.text "Local")
+  let html := (templatePreviewRoot "root" "wrap" "Title"
+    "bp_code_summary_preview_panel" .empty body (focusable := true)
+    (eyebrow := "Lean code")).render
+  hasSubstr html "data-bp-template-preview=\"bp_code_summary_preview_panel\"" &&
+    hasSubstr html "data-bp-preview-eyebrow=\"Lean code\"" &&
+    hasSubstr html "data-bp-preview-title=\"Title\"" &&
+    hasSubstr html "<button " && hasSubstr html "type=\"button\"" &&
+    hasSubstr html "<template><p>Local</p></template>" &&
+    !hasSubstr html "data-bp-preview-key" &&
     !hasSubstr html "<aside"
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  let html := (templatePreviewRoot "root" "wrap" "wrap_active" "tpl" "data-k" "key" "Title"
-    "bp_summary_preview_panel" (trigger := .empty) (body := .empty)).render
-  hasSubstr html "data-bp-template-preview-panel-class=\"bp_summary_preview_panel\"" &&
-    !hasSubstr html "data-bp-template-preview-eyebrow" &&
-    !hasSubstr html "bp_preview_panel"
 
 end Verso.VersoBlueprintTests.BlueprintPreviewPanels

@@ -7,7 +7,7 @@ import pytest
 from playwright.sync_api import expect
 
 from conftest import serve_site
-from support import blueprint_render_api_script, hold_preview_response, route_rich_code_group
+from support import blueprint_render_api_script, hold_preview_response, reveal_summary_trigger, route_rich_code_group
 from test_vir_client import external_markup_manifest, summary_declaration_link
 
 
@@ -398,16 +398,188 @@ def test_portal_tooltip_escapes_body_scroller_and_ignores_stationary_child_dismi
     expect(portal_tooltip).to_have_count(0)
 
 
+def test_template_previews_follow_inserted_content_without_retaining_roots(page, server):
+    page.goto(f"{server}/Code-Panels/")
+    # Replacing a hydrated subtree must not leave one panel and its listeners per old root.
+    sizes = page.evaluate(blueprint_render_api_script("""
+        const source = document.querySelector('.bp_code_summary_preview_root');
+        const fresh = source.cloneNode(true);
+        const panels = () => document.querySelectorAll('.bp_preview_panel').length;
+        await api.mountPageUi();
+        const mounted = panels();
+        const host = document.body.appendChild(document.createElement('div'));
+        host.id = 'inserted';
+        for (let i = 0; i < 4; ++i) {
+            host.replaceChildren(fresh.cloneNode(true));
+            api.hydrate(host);
+        }
+        // Insert a clone of a mounted root without a second hydration pass.
+        host.replaceChildren(source.cloneNode(true));
+        const link = document.createElement('a');
+        link.href = '#latest';
+        link.textContent = 'Current source';
+        host.querySelector('template').content.replaceChildren(link);
+        const trigger = host.querySelector('.bp_code_summary_preview_wrap');
+        trigger.tabIndex = 0;
+        trigger.focus();
+        return [mounted, panels()];
+    """))
+    assert sizes[0] == sizes[1]
+    panel = page.locator(".bp_code_summary_preview_panel")
+    expect(panel).to_have_count(1)
+    expect(panel).to_be_visible()
+    link = panel.get_by_role("link", name="Current source")
+    expect(link).to_be_visible()
+    trigger = page.locator("#inserted .bp_code_summary_preview_wrap")
+    assert trigger.evaluate("""node => {
+        for (const flags of [{repeat: true}, {isComposing: true}, {canceled: true}]) {
+            const ev = new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true, ...flags});
+            if (flags.canceled) ev.preventDefault();
+            node.dispatchEvent(ev);
+            if (document.activeElement !== node || ev.defaultPrevented !== !!flags.canceled) return false;
+        }
+        return true;
+    }""")
+    # A pointer passing over another control must not redirect keyboard activation.
+    page.locator(".bp_code_summary_preview_wrap").first.dispatch_event("mouseover")
+    expect(link).to_have_count(0)
+    expect(trigger).to_be_focused()
+    page.keyboard.press("ArrowDown")
+    expect(link).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    expect(trigger).to_be_focused()
+    expect(page.locator("#inserted template")).to_have_count(1)
+    trigger.dispatch_event("mouseover")
+    expect(link).to_be_visible()
+    trigger.evaluate("node => node.parentElement.remove()")
+    expect(panel).to_be_hidden()
+
+
+def test_source_button_opens_its_link_and_gets_focus_back(page, server):
+    page.goto(f"{server}/Source-Metadata/")
+    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+    chip = page.locator(
+        '.bp_wrapper[title="custom_client_external_markdown_metadata"] .bp_source_ref_chip'
+    ).first
+    chip.focus()
+    panel = page.locator(".bp_source_ref_panel")
+    expect(panel).to_be_visible()
+    for key in ["Enter", "Space", "ArrowDown"]:
+        page.keyboard.press(key)
+        expect(panel.locator("a[href]").first).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(chip).to_be_focused()
+        expect(panel).to_be_hidden()
+
+
+def test_escape_cancels_source_activation_during_boot(page, server):
+    page.goto(f"{server}/Source-Metadata/")
+    chip = page.locator(
+        '.bp_wrapper[title="custom_client_external_markdown_metadata"] .bp_source_ref_chip'
+    ).first
+    with hold_preview_response(page, ".wasm", chip.focus):
+        page.keyboard.press("Enter")
+        assert chip.evaluate("""el => el.dispatchEvent(new KeyboardEvent("keydown", {
+            key: "Escape", bubbles: true, cancelable: true
+        }))""")
+    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+    expect(page.locator(".bp_source_ref_panel")).to_be_hidden()
+    expect(chip).to_be_focused()
+    page.keyboard.press("Space")
+    expect(page.locator(".bp_source_ref_panel a").first).to_be_focused()
+
+
+def test_failed_cold_activation_allows_passive_retry(page, server):
+    page.goto(f"{server}/Source-Metadata/")
+    chip = page.locator(
+        '.bp_wrapper[title="custom_client_external_markdown_metadata"] .bp_source_ref_chip'
+    ).first
+    with hold_preview_response(page, ".wasm", chip.focus):
+        page.evaluate("""() => {
+            const append = document.body.appendChild;
+            document.body.appendChild = function(node) {
+                if (node.id === "bp-inline-preview-child-panel") {
+                    delete document.body.appendChild;
+                    throw Error("failed insertion");
+                }
+                return append.call(this, node);
+            };
+        }""")
+        page.keyboard.press("Enter")
+        page.evaluate(blueprint_render_api_script("""
+            window.attempt = api.mountPageUi().then(() => false, () => true);
+        """))
+    assert page.evaluate("window.attempt")
+    chip.dispatch_event("focusin")
+    expect(page.locator(".bp_source_ref_panel")).to_be_visible()
+    expect(chip).to_be_focused()
+
+
+def test_source_activation_survives_cold_boot_and_pointer_crossover(page, server):
+    page.goto(f"{server}/Source-Metadata/")
+    chip = page.locator(
+        '.bp_wrapper[title="custom_client_external_markdown_metadata"] .bp_source_ref_chip'
+    ).first
+    panel = page.locator(".bp_source_ref_panel")
+    with hold_preview_response(page, ".wasm", chip.focus):
+        page.keyboard.press("Enter")
+    link = panel.locator("a[href]").first
+    expect(link).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    chip.hover()
+    chip.evaluate("button => button.click()")
+    expect(link).to_be_focused()
+    page.mouse.move(4, 4)
+    page.locator(".bp_source_ref_chip").evaluate_all("""nodes => {
+        const other = nodes.find(node => !node.closest('[title="custom_client_external_markdown_metadata"]'));
+        other.dispatchEvent(new MouseEvent("mouseover", {bubbles: true}));
+    }""")
+    page.wait_for_timeout(400)  # outlast the hide timer
+    expect(link).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(chip).to_be_focused()
+    chip.evaluate("button => button.click()")
+    expect(link).to_be_focused()
+
+
+def test_summary_whitespace_does_not_mount_the_preview_controller(page, server):
+    page.goto(f"{server}/Blueprint-Summary/")
+    page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+    page.locator(".bp_summary").first.dispatch_event("mouseover")
+    # Join any in-flight boot without asking for the controller. A mount triggered
+    # by the whitespace would have completed by the time the same program is ready.
+    mounted = page.evaluate("""async () => {
+        const {getBlueprintProgram} = await import('/-verso-data/Commands/blueprint-vir-client.mjs');
+        await getBlueprintProgram();
+        return !!document.querySelector('#bp-inline-preview-panel');
+    }""")
+    assert not mounted
+
+
+def test_summary_uses_inline_preview_on_cold_focus(page, server):
+    page.goto(f"{server}/Blueprint-Summary/")
+    page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+    summary = page.locator(".bp_summary").first
+    trigger = summary.locator('[data-bp-preview-key="nested_inner--statement"]').first
+    reveal_summary_trigger(trigger).locator("a").focus()
+    panel = page.locator("#bp-inline-preview-panel")
+    expect(panel).to_contain_text("Nested inner preview definition.", timeout=15000)
+    expect(panel).to_have_attribute("data-bp-inline-host", "summary")
+    expect(panel).to_be_visible()
+
+
 def preview_panel(page, server, kind):
     path = {
-        "template": "Blueprint-Summary",
+        "summary": "Blueprint-Summary",
         "relation": "Preview-Relationships",
         "inline": "Inline-Hover-Previews",
     }[kind]
     page.goto(f"{server}/{path}/")
-    if kind == "template":
-        trigger = page.locator('.bp_summary_preview_wrap_active[data-bp-preview-key="nested_inner--statement"]').first
-        panels = page.locator(".bp_summary_preview_panel")
+    if kind == "summary":
+        trigger = page.locator('.bp_summary_preview_wrap[data-bp-preview-key="nested_inner--statement"]').first
+        panels = page.locator("#bp-inline-preview-panel")
         expected = "Nested inner preview definition."
     elif kind == "relation":
         trigger = page.locator(
@@ -426,7 +598,7 @@ def preview_panel(page, server, kind):
     return panels, select, expected
 
 
-@pytest.mark.parametrize("kind", ["inline", "template", "relation"])
+@pytest.mark.parametrize("kind", ["inline", "summary", "relation"])
 def test_dismiss_pending_panel(page, server, kind):
     """Dismiss a panel while its first selection is loading, even if still hidden."""
     panels, select, expected = preview_panel(page, server, kind)
@@ -444,7 +616,7 @@ def test_dismiss_pending_panel(page, server, kind):
     expect(panels.filter(visible=True).first).to_contain_text(expected)
 
 
-@pytest.mark.parametrize("kind", ["template", "relation"])
+@pytest.mark.parametrize("kind", ["summary", "relation"])
 def test_preview_rebinds_after_page_disposal(page, server, kind):
     panels, select, expected = preview_panel(page, server, kind)
     for _ in range(2):
@@ -845,7 +1017,7 @@ def test_only_the_top_open_surface_claims_escape(page, external_surface):
 def test_uncovering_a_summary_after_dismissal_is_not_pointer_entry(page, server):
     page.goto(f"{server}/Preview-Relationships/")
     page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
-    control = page.locator('.bp_code_summary_preview_wrap_active[role="button"]:visible').first
+    control = page.locator('button.bp_code_summary_preview_wrap:visible').first
     panel = page.locator(".bp_code_summary_preview_panel:visible")
     control.evaluate("""trigger => {
         const previous = document.querySelector('#bp-inline-preview-panel[hidden] .bp_preview_panel_body');
@@ -862,7 +1034,7 @@ def test_template_escape_restores_the_control_without_reopening(page, server, pe
     """The first link in the code summary opens a nested declaration preview."""
     page.goto(f"{server}/Preview-Relationships/")
     page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
-    control = page.locator('.bp_code_summary_preview_wrap_active[role="button"]:visible').first
+    control = page.locator('button.bp_code_summary_preview_wrap:visible').first
     control.focus()
     panel = page.locator(".bp_code_summary_preview_panel:visible")
     expect(panel).to_have_count(1)

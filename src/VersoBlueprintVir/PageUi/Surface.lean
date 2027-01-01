@@ -38,6 +38,11 @@ structure PreviewPanel where
   defaultEyebrow : String
   reactRootPrefix : String
 
+def setPanelRole (panel : Element) (roleClass : String) : DomM Unit := do
+  let panelClass :=
+    if roleClass.isEmpty then "bp_preview_panel" else s!"bp_preview_panel {roleClass}"
+  setAttr panel "class" panelClass
+
 /-- All shells, including the two inline panels, belong to their page mount. -/
 def createPreviewPanel (scope : DomScope) (roleClass : String)
     (id : String := "") (eyebrowText : String := "") (closeLabel : String := "")
@@ -45,9 +50,7 @@ def createPreviewPanel (scope : DomScope) (roleClass : String)
   let doc ← Document.current
   let panel ← doc.createElement (← js#"aside")
   if !id.isEmpty then setAttr panel "id" id
-  let panelClass :=
-    if roleClass.isEmpty then "bp_preview_panel" else s!"bp_preview_panel {roleClass}"
-  setAttr panel "class" panelClass
+  setPanelRole panel roleClass
   setHidden panel true
 
   let header ← createEl doc "div" "bp_preview_panel_header"
@@ -208,6 +211,7 @@ structure PreviewSurface extends PreviewPanel where
   requestRef : RuntimeRef Nat
   dismissal : PanelDismissal
   onClose? : Option (DomM Unit)
+  closeOnDetach : Bool
   onHide : DomM Unit
 
 def PreviewSurface.setBehavior (s : PreviewSurface) (next : PanelBehavior) : DomM Unit := do
@@ -279,6 +283,7 @@ def PreviewSurface.armDismissal (s : PreviewSurface) : DomM Unit :=
 def PreviewSurface.position (s : PreviewSurface) (anchor? : Option Element) : DomM Unit := do
   let anchored := (← s.behaviorRef.get).isAnchored && !(← isHidden s.panel)
   s.geometry.place s.panel (if anchored then anchor? else none) s.placementOpts s.boundary?
+    (if s.closeOnDetach then s.close else pure ())
 
 /-- Reuse the surface's React root for typed content and unmount it before inserting
 a generated fragment. A transient relation status needs no hydration. -/
@@ -330,7 +335,7 @@ def PreviewSurface.showHtml (s : PreviewSurface) (heading html : String)
   let _ ← s.supersede
   s.showResolved heading (.inr html) anchor?
 
-/-- The graph renderer draws the selected group directly into the body. -/
+/-- Render a local template or a graph group directly into the body. -/
 def PreviewSurface.showCustom (s : PreviewSurface) (heading : String) (anchor? : Option Element)
     (render : Element → DomM Unit) : DomM Unit := do
   let _ ← s.supersede
@@ -357,6 +362,7 @@ def createPreviewSurface
     (trigger : DomM (Option Element) := pure none)
     (dismissOnOutside : Bool := true)
     (onClose? : Option (DomM Unit) := none)
+    (closeOnDetach : Bool := false)
     (onHide : DomM Unit := pure ()) : DomM PreviewSurface := do
   let behaviorRef ← RuntimeRef.new behavior
   let reactRootRef ← RuntimeRef.new (none : Option Lean.Vir.React.Root)
@@ -365,7 +371,7 @@ def createPreviewSurface
     toPreviewPanel := shell
     geometry := ← bridge.scope.panelGeometry
     bridge, placementOpts, boundary?, behaviorRef, reactRootRef
-    requestRef, onClose?, onHide
+    requestRef, onClose?, closeOnDetach, onHide
     dismissal := ← bridge.scope.panelDismissal shell.panel trigger dismissOnOutside
   }
   -- Unmount even a partially initialized surface, without calling the owner's
