@@ -14,9 +14,10 @@ Related cards: UPC-0020, UPC-0023, UPC-0024
 
 ## Summary
 
-Lean evaluates `witness` as `7`, yet Go to Definition opens a file where
-`witness` is `99`. The same mismatch affects navigation from the import.
-Lake selects the correct source in both library orders.
+With the `Peer` library listed first, Lean evaluates `witness` as `7`, yet
+Go to Definition opens a file where `witness` is `99`. Listing `Main` first
+moves the error to `second`. The same mismatch affects navigation from the
+imports. Lake selects the correct source in both orders.
 
 ## Impact
 
@@ -32,9 +33,15 @@ fix would leave the standalone and build cases open.
 
 ## Reproduction Status
 
-Reproduced on Lean 4.37.1 with stock Lake and the Lean language server,
-both with materialized artifacts and with cache-in-place imports.
-No Blueprint or third-party dependency is needed. In an empty directory run
+Reproduced on Lean 4.37.1 with stock Lake and the Lean language server.
+No Blueprint or third-party dependency is needed. Run each case in a fresh
+directory. Choose one artifact mode and start both Lake and the server
+from the same shell so they inherit the same settings.
+
+| Artifact mode | Shell command |
+| --- | --- |
+| Cache in place | `export LAKE_ARTIFACT_CACHE=true LAKE_RESTORE_ARTIFACTS=false` |
+| Materialized | `export LAKE_ARTIFACT_CACHE=false LAKE_RESTORE_ARTIFACTS=true` |
 
 ```sh
 echo leanprover/lean4:v4.37.1 > lean-toolchain
@@ -58,8 +65,9 @@ lake query +Main:lean +Peer:lean
 ```
 
 Open `Trial.lean` in a fresh server and use Go to Definition on both names
-and both imports. Repeat with the two library stanzas reversed. In all runs
-the compiler and server evaluate the names to **7** and **11**. After
+and both imports. Repeat with the two `[[lean_lib]]` stanzas reversed. For
+the control, omit the commands creating `other/Main.lean` and `src/Peer.lean`.
+In all runs the compiler and server evaluate the names to **7** and **11**. After
 diagnostics and index loading, `textDocument/definition` returned the same
 file for each declaration and its import.
 
@@ -124,13 +132,9 @@ environment. Keep absolute checkout paths out of portable compiled files.
 
 ## Current Workaround
 
-- **Project builds.** The `vbp build` parent has the Lake workspace. It
-  groups imported module names by the selected library source directory
-  in a temporary `sources.json`. The Lean child reads it once. Capture
-  resolves declarations and keeps the map for prose encountered during
-  traversal. Inline panels reuse captured locations. `IO.FS.withTempDir`
-  removes the file when the build ends. Neither the table nor its absolute
-  directories are part of the site format.
+- **Project builds.** `vbp build` passes Lake's module-to-source selection
+  to capture and rendering in a temporary file. The generated site stores
+  neither the lookup table nor its absolute directories.
 - **Standalone callers.** Without that input, Blueprint uses materialized
   artifacts to narrow the search and withholds ambiguous locations.
 
