@@ -41,6 +41,14 @@ def DomScope.addDisposer (scope : DomScope) (cleanup : DomM Unit) : DomM Unit :=
   if ← scope.signal.aborted then cleanup
   else scope.disposers.modify (·.push cleanup)
 
+/-- A failing owner must not prevent unrelated panels from closing. -/
+def runCleanups (actions : Array (DomM Unit)) : DomM Unit := do
+  let mut failure := none
+  for cleanup in actions do
+    try cleanup
+    catch e => if failure.isNone then failure := some e
+  if let some e := failure then throw e
+
 /-- Detach the stack before aborting so even a reentrant dispose runs it once.
 No listener or timer can observe the ensuing cleanup. Drain in reverse order,
 reporting the first error only after giving every resource a turn. -/
@@ -49,11 +57,7 @@ def DomScope.dispose (scope : DomScope) : DomM Unit := do
   try
     scope.abort
   finally
-    let mut failure := none
-    for cleanup in disposers.reverse do
-      try cleanup
-      catch e => if failure.isNone then failure := some e
-    if let some e := failure then throw e
+    runCleanups disposers.reverse
 
 /-- A failed mount has no caller to dispose the partially bound page. -/
 def DomScope.mount (setup : DomScope → DomM α) : DomM α := do
@@ -249,10 +253,6 @@ def getAttrTrimmed (el : @& Element) (name : String) : DomM String := do
 
 def setText (el : @& Element) (value : String) : DomM Unit := do
   el.setTextContent (← jsNullStr value)
-
-def getTextTrimmed (el : @& Element) : DomM String := do
-  let raw ← el.getTextContent
-  JsValue.toString (← raw.trim)
 
 def setHidden (el : @& Element) (hidden : Bool) : DomM Unit := do
   if let some htmlEl ← el.as? HTMLElement then

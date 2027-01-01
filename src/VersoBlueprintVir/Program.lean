@@ -30,14 +30,12 @@ public def VersoBlueprint.PageUi.mountPage
     (bridge : @& Lean.Vir.Js.Object) :
     Lean.Vir.Browser.DomM Lean.Vir.Js.Object := VersoBlueprint.Vir.PageUi.DomScope.mount fun scope => do
   let ctrl ← VersoBlueprint.Vir.PageUi.mountPageController scope bridge
-  let hideAllFn ← scope.command fun rootVal => do
-    ctrl.hideAllPopups (← Js.cast? (target := Lean.Vir.Browser.Element) rootVal)
   let refreshTemplatesFn ← scope.command fun rootVal => do
     let _ ← ctrl.refreshTemplates (← Js.cast? (target := Lean.Vir.Browser.Element) rootVal)
   return ← js%{
     -- Graph listeners and renderers retire with the same mount as their Lean surfaces.
     "signal" := scope.signal,
-    "hideAll" := hideAllFn,
+    "hideAll" := ← scope.command fun _ => hidePreviewSurfaces ctrl.registry,
     "refreshTemplates" := refreshTemplatesFn,
     "createSurface" := ← VersoBlueprint.Vir.PageUi.domFn1 ctrl.createSurface,
     "bindAnchoredPopover" := ← VersoBlueprint.Vir.PageUi.domFn1 ctrl.bindAnchoredPopover,

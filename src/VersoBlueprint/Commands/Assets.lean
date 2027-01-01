@@ -195,7 +195,8 @@ def previewPanelCss : String := Informal.Stylesheet.mark Informal.Stylesheet.pan
 }
 
 .bp_preview_panel_eyebrow[hidden],
-.bp_preview_panel_status[hidden] {
+.bp_preview_panel_status[hidden],
+.bp_preview_panel_close[hidden] {
   display: none;
 }
 
@@ -230,10 +231,6 @@ def previewPanelCss : String := Informal.Stylesheet.mark Informal.Stylesheet.pan
 .bp_preview_panel_close:focus-visible {
   outline: 2px solid var(--bp-color-focus-border);
   outline-offset: -2px;
-}
-
-.bp_preview_panel[data-bp-preview-mode="hover"] .bp_preview_panel_close {
-  display: none;
 }
 
 .bp_preview_panel_body {

@@ -595,7 +595,7 @@ def test_closing_every_popup_closes_relation_popups_cleanly(named_site, page: Pa
     panel = page.locator(".bp_relation_panel_placed:not([hidden])")
     expect(panel).to_have_count(1)
     expect(chip).to_have_attribute("aria-expanded", "true")
-    page.evaluate(blueprint_render_api_script("api.hidePreviewSurfaces(document); return true;"))
+    page.evaluate(blueprint_render_api_script("api.hidePreviewSurfaces(); return true;"))
     expect(panel).to_have_count(0)
     expect(chip).to_have_attribute("aria-expanded", "false")
     chip.click()
@@ -614,7 +614,7 @@ def test_closing_every_popup_cancels_hidden_pending_popups(named_site, page: Pag
         await api.mountPageUi();
         let closes = 0;
         api.createPreviewSurface({onHide: () => { closes += 1; }});
-        api.hidePreviewSurfaces(document);
+        api.hidePreviewSurfaces();
         return closes;
     """))
     assert closes == 1

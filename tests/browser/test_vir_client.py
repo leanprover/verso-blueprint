@@ -1179,7 +1179,7 @@ def test_page_ui_claims_one_site_until_disposed(page, vir_client_site):
         const replacement = await second.mountPageUi();
         states.push(bound());
         counts.push(panels());
-        const stale = await refused(() => first.hidePreviewSurfaces(document));
+        const stale = await refused(() => first.hidePreviewSurfaces());
         disposePageUi();
         states.push(bound());
         counts.push(panels());
@@ -1248,6 +1248,7 @@ def test_failed_mount_releases_earlier_bindings_before_retry(page, vir_client_si
         const state = () => [
             root.hasAttribute('data-bp-template-preview-bound'),
             document.querySelectorAll('.retry-probe').length,
+            document.querySelectorAll('.bp_inline_preview_panel').length,
         ];
         let rejected = false;
         try { await preview.mountPageUi(); } catch { rejected = true; }
@@ -1259,8 +1260,26 @@ def test_failed_mount_releases_earlier_bindings_before_retry(page, vir_client_si
         return {rejected, failed, mounted, retired: state()};
     }""")
     assert result == {
-        "rejected": True, "failed": [False, 0], "mounted": [True, 1], "retired": [False, 0],
+        "rejected": True, "failed": [False, 0, 0], "mounted": [True, 1, 2], "retired": [False, 0, 0],
     }
+
+
+def test_dismissal_follows_mounted_surfaces_across_dom_moves(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const {createPagePreview} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const api = createPagePreview();
+        await api.mountPageUi();
+        const container = document.body.appendChild(document.createElement('div'));
+        const surface = api.createPreviewSurface({parent: container});
+        surface.show({heading: 'Before navigation', content: '<p>Visible</p>'});
+        const copy = document.body.appendChild(surface.panel.cloneNode(true));
+        container.remove();
+        api.hidePreviewSurfaces();
+        document.body.appendChild(container);
+        return [surface.panel.hidden, surface.panel.textContent, copy.hidden];
+    }""")
+    assert result == [True, "", False]
 
 
 def test_page_abort_precedes_cleanup_and_faults_do_not_skip_siblings(page, vir_client_site):

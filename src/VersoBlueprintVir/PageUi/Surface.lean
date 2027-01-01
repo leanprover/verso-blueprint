@@ -24,18 +24,30 @@ open Lean.Vir.Browser
 open VersoBlueprint.Runtime.PopupPlacement
 open VersoBlueprint.Runtime.PopupState
 
-/-- Build the shared Blueprint preview panel DOM shell (`<aside class="bp_preview_panel ...">`). -/
-def createPreviewPanel
-    (id roleClass eyebrowText closeLabel mode placement : String)
-    (parent? : Option Element) (append : Bool) : DomM Element := do
+/-- The panel and the elements the surface updates. A relation panel directs
+title and body updates to its selected row, keeping the outer list intact. -/
+structure PreviewPanel where
+  panel : Element
+  heading : Element
+  eyebrow : Element
+  status : Element
+  title : Element
+  body : Element
+  closeButton : Element
+  headerLabel? : Option Element := none
+  defaultEyebrow : String
+  reactRootPrefix : String
+
+/-- All shells, including the two inline panels, belong to their page mount. -/
+def createPreviewPanel (scope : DomScope) (roleClass : String)
+    (id : String := "") (eyebrowText : String := "") (closeLabel : String := "")
+    (parent? : Option Element := none) : DomM PreviewPanel := do
   let doc ← Document.current
   let panel ← doc.createElement (← js#"aside")
   if !id.isEmpty then setAttr panel "id" id
   let panelClass :=
     if roleClass.isEmpty then "bp_preview_panel" else s!"bp_preview_panel {roleClass}"
   setAttr panel "class" panelClass
-  setAttr panel "data-bp-preview-mode" (normalizeMode mode "hover")
-  setAttr panel "data-bp-preview-placement" (normalizePlacement placement "anchored")
   setHidden panel true
 
   let header ← createEl doc "div" "bp_preview_panel_header"
@@ -77,13 +89,18 @@ def createPreviewPanel
   let body ← createEl doc "div" "bp_preview_panel_body"
   let _ ← panel.appendChild body
 
-  if append then
-    match parent? with
-    | some parent => let _ ← parent.appendChild panel
-    | none =>
-      if let some bodyEl := Js.Nullable.toOption (← doc.getBody) then
-        let _ ← bodyEl.appendChild panel
-  return panel
+  scope.addDisposer panel.remove
+  match parent? with
+  | some parent => let _ ← parent.appendChild panel
+  | none =>
+    if let some bodyEl := Js.Nullable.toOption (← doc.getBody) then
+      let _ ← bodyEl.appendChild panel
+  return {
+    panel, heading, eyebrow, status, title, body
+    closeButton := close
+    defaultEyebrow := Informal.BrowserString.trim eyebrowText
+    reactRootPrefix := if id.isEmpty then "vbp-panel-" else s!"vbp-{id}-"
+  }
 
 /-- Render a loading or diagnostic message for a preview panel. -/
 def previewMessageHtml (kind title detail : String) : String :=
@@ -95,9 +112,8 @@ def previewMessageHtml (kind title detail : String) : String :=
     else s!"<div class=\"bp_preview_message_detail\">{escapeHtml detail}</div>"
   head ++ body ++ "</div>"
 
-def setPreviewEyebrow (eyebrow? : Option Element)
+private def setPreviewEyebrow (eyebrow : Element)
     (source? : Option Element) (fallback : String) : DomM Unit := do
-  let some eyebrow := eyebrow? | return ()
   let fromSource ← match source? with
     | some src => getAttrTrimmed src "data-bp-preview-eyebrow"
     | none => pure ""
@@ -105,9 +121,8 @@ def setPreviewEyebrow (eyebrow? : Option Element)
   setText eyebrow text
   setHidden eyebrow text.isEmpty
 
-def setPreviewStatus (status? : Option Element)
+private def setPreviewStatus (status : Element)
     (source? : Option Element) : DomM Unit := do
-  let some status := status? | return ()
   let (symbol, suffix, meaning) ← match source? with
     | some src =>
       pure (← getAttrTrimmed src "data-bp-preview-status-symbol",
@@ -129,7 +144,7 @@ def setPreviewStatus (status? : Option Element)
   else removeAttr status "title"
   setHidden status symbol.isEmpty
 
-def setPreviewTitleLabel (titleEl : @& Element) (source? : Option Element) : DomM Unit := do
+private def setPreviewTitleLabel (titleEl : @& Element) (source? : Option Element) : DomM Unit := do
   let (label, href) ← match source? with
     | some src =>
       pure (← getAttrTrimmed src "data-bp-preview-header-label",
@@ -146,9 +161,8 @@ def setPreviewTitleLabel (titleEl : @& Element) (source? : Option Element) : Dom
   setText link text
   titleEl.replaceChildren (← js#[link])
 
-def setPreviewHeaderLink (label? : Option Element)
+private def setPreviewHeaderLink (label : Element)
     (source? : Option Element) : DomM Unit := do
-  let some label := label? | return ()
   let (text, href) ← match source? with
     | some src =>
       pure (← getAttrTrimmed src "data-bp-preview-header-label",
@@ -166,61 +180,11 @@ def setPreviewHeaderLink (label? : Option Element)
     removeAttr label "href"
     setHidden label true
 
-private def configureCloseButton (closeBtn? : Option Element) (behavior : PanelBehavior) : DomM Unit := do
-  let some btn := closeBtn? | return ()
-  let pinned := behavior.isPinned
-  setHidden btn (!pinned)
-  if let some htmlBtn ← btn.as? HTMLElement then
-    let style ← htmlBtn.getStyle
-    if pinned then removeStyleProp style "display"
-    else setStyleProp style "display" "none"
-    htmlBtn.setTabIndex (if pinned then (0 : Float) else (-1 : Float))
-  setAttr btn "aria-hidden" (if pinned then "false" else "true")
+/-- All mounted surfaces participate, even during a DOM move or a pending load. -/
+abbrev DismissRegistry := RuntimeRef (Array (DomM Unit))
 
-/-- Registry of surface dismiss callbacks so `hidePreviewSurfaces` cancels even hidden pending popups. -/
-abbrev DismissRegistry := RuntimeRef (Array (Element × DomM Unit))
-
-def registerSurfaceDismisser (registry : DismissRegistry) (panel : Element)
-    (dismiss : DomM Unit) : DomM Unit := do
-  let entries ← registry.get
-  let mut updated : Array (Element × DomM Unit) := Array.mkEmpty (entries.size + 1)
-  let mut replaced := false
-  for (p, fn) in entries do
-    if ← Js.strictEqual p panel then
-      updated := updated.push (panel, dismiss)
-      replaced := true
-    else
-      updated := updated.push (p, fn)
-  if !replaced then
-    updated := updated.push (panel, dismiss)
-  registry.set updated
-
-/-- Close every `.bp_preview_panel` under `root`, running registered owner dismissers (even on hidden
-panels so pending async loads are cancelled). -/
-def hidePreviewSurfaces (registry : DismissRegistry)
-    (root? : Option Element := none) : DomM Unit := do
-  let dismissEntries ← registry.get
-  let hideOne (panel : Element) : DomM Unit := do
-    let mut handled := false
-    for (regPanel, dismiss) in dismissEntries do
-      if ← Js.strictEqual regPanel panel then
-        dismiss
-        handled := true
-        break
-    if !handled then
-      setHidden panel true
-      clearPlacement panel
-  let panels ← match root? with
-    | some root => do
-      let mut arr : Array Element := #[]
-      if ← matchesSel root ".bp_preview_panel" then
-        arr := arr.push root
-      pure (arr ++ (← querySelAllArray root ".bp_preview_panel"))
-    | none => do
-      let doc ← Document.current
-      docQuerySelAllArray doc ".bp_preview_panel"
-  for panel in panels do
-    hideOne panel
+def hidePreviewSurfaces (registry : DismissRegistry) : DomM Unit := do
+  runCleanups (← registry.get)
 
 /-- What a preview panel shows: a React node (`.inl`), or a rendered HTML fragment
 (`.inr`). -/
@@ -231,23 +195,14 @@ def unmountReactRoot (rootRef : RuntimeRef (Option Lean.Vir.React.Root)) : DomM 
   if let some root ← rootRef.modifyGet fun root => (root, none) then
     Lean.Vir.React.Root.unmount root
 
-/-- Managed preview surface wrapping a `.bp_preview_panel` DOM shell. -/
-structure PreviewSurface where
+/-- A panel with its presentation state and dismissal behavior. -/
+structure PreviewSurface extends PreviewPanel where
   bridge : HostBridge
   geometry : PanelGeometry
-  panel : Element
-  eyebrow? : Option Element
-  status? : Option Element
-  title : Element
-  headerLabel? : Option Element
-  body : Element
-  closeButton? : Option Element
-  defaultEyebrow : String
   placementOpts : PlacementOptions
   boundary? : Option Element
   behaviorRef : RuntimeRef PanelBehavior
   reactRootRef : RuntimeRef (Option Lean.Vir.React.Root)
-  reactRootPrefix : String
   /-- Advances whenever the panel's content is replaced or dismissed, so a pending
   request can tell that it was superseded. -/
   requestRef : RuntimeRef Nat
@@ -256,13 +211,11 @@ structure PreviewSurface where
   onHide : DomM Unit
 
 def PreviewSurface.setBehavior (s : PreviewSurface) (next : PanelBehavior) : DomM Unit := do
-  let cur ← s.behaviorRef.get
-  let normalized := PanelBehavior.make next.mode next.placement cur.mode cur.placement
-  if cur.isAnchored && !normalized.isAnchored then s.geometry.clear s.panel
-  s.behaviorRef.set normalized
-  setAttr s.panel "data-bp-preview-mode" normalized.mode
-  setAttr s.panel "data-bp-preview-placement" normalized.placement
-  configureCloseButton s.closeButton? normalized
+  if (← s.behaviorRef.get).isAnchored && !next.isAnchored then s.geometry.clear s.panel
+  s.behaviorRef.set next
+  setAttr s.panel "data-bp-preview-mode" next.mode
+  setAttr s.panel "data-bp-preview-placement" next.placement
+  setHidden s.closeButton (!next.isPinned)
 
 private def PreviewSurface.supersede (s : PreviewSurface) : DomM Nat :=
   s.requestRef.modifyGet fun n => (n + 1, n + 1)
@@ -279,10 +232,10 @@ def PreviewSurface.beginRequest (s : PreviewSurface) : DomM (DomM Bool) := do
   return s.isCurrent token
 
 private def PreviewSurface.setSource (s : PreviewSurface) (source? : Option Element) : DomM Unit := do
-  setPreviewEyebrow s.eyebrow? source? s.defaultEyebrow
-  setPreviewStatus s.status? source?
-  if s.headerLabel?.isSome then
-    setPreviewHeaderLink s.headerLabel? source?
+  setPreviewEyebrow s.eyebrow source? s.defaultEyebrow
+  setPreviewStatus s.status source?
+  if let some label := s.headerLabel? then
+    setPreviewHeaderLink label source?
   else
     setPreviewTitleLabel s.title source?
 
@@ -395,59 +348,36 @@ def PreviewSurface.replace (s : PreviewSurface) (heading : String) (content : Pr
   unless ← s.fillCurrent (s.renderContent content hydrateHtml) do return ()
   setHidden s.panel false
 
-/-- Wrap the `.bp_preview_panel` shell `panel` in a surface. Closing it runs `onClose?`, or
-hides it and then runs `onHide`; `hidePreviewSurfaces` closes it the same way. -/
+/-- Attach behavior to the elements returned by the builder. -/
 def createPreviewSurface
-    (bridge : HostBridge) (registry : DismissRegistry)
-    (panel : Element)
-    (titleSelector : String := ".bp_preview_panel_title")
-    (headerLabelSelector : String := "")
-    (bodySelector : String := ".bp_preview_panel_body")
-    (defaultBehavior : PanelBehavior := {})
+    (bridge : HostBridge) (registry : DismissRegistry) (shell : PreviewPanel)
+    (behavior : PanelBehavior := {})
     (placementOpts : PlacementOptions := previewPlacement)
     (boundary? : Option Element := none)
     (trigger : DomM (Option Element) := pure none)
     (dismissOnOutside : Bool := true)
     (onClose? : Option (DomM Unit) := none)
-    (onHide : DomM Unit := pure ()) : DomM (Option PreviewSurface) := do
-  let some title ← querySel panel titleSelector | return none
-  let some body ← querySel panel bodySelector | return none
-  let eyebrow? ← querySel panel ".bp_preview_panel_eyebrow"
-  let status? ← querySel panel ".bp_preview_panel_status"
-  let headerLabel? ←
-    if headerLabelSelector.isEmpty then pure none
-    else querySel panel headerLabelSelector
-  let closeButton? ← querySel panel ".bp_preview_panel_close"
-  let defaultEyebrow ← match eyebrow? with
-    | some eb => getTextTrimmed eb
-    | none => pure ""
-  let rawMode ← getAttrTrimmed panel "data-bp-preview-mode"
-  let rawPlacement ← getAttrTrimmed panel "data-bp-preview-placement"
-  let initialBehavior := PanelBehavior.make rawMode rawPlacement defaultBehavior.mode defaultBehavior.placement
-  let behaviorRef ← RuntimeRef.new initialBehavior
+    (onHide : DomM Unit := pure ()) : DomM PreviewSurface := do
+  let behaviorRef ← RuntimeRef.new behavior
   let reactRootRef ← RuntimeRef.new (none : Option Lean.Vir.React.Root)
   let requestRef ← RuntimeRef.new (0 : Nat)
-  let panelId ← getAttrTrimmed panel "id"
-  let reactRootPrefix := if panelId.isEmpty then "vbp-panel-" else s!"vbp-{panelId}-"
   let surf : PreviewSurface := {
+    toPreviewPanel := shell
     geometry := ← bridge.scope.panelGeometry
-    bridge, panel, eyebrow?, status?, title, headerLabel?, body, closeButton?
-    defaultEyebrow, placementOpts, boundary?, behaviorRef, reactRootRef, reactRootPrefix
+    bridge, placementOpts, boundary?, behaviorRef, reactRootRef
     requestRef, onClose?, onHide
-    dismissal := ← bridge.scope.panelDismissal panel trigger dismissOnOutside
+    dismissal := ← bridge.scope.panelDismissal shell.panel trigger dismissOnOutside
   }
   -- Unmount even a partially initialized surface, without calling the owner's
   -- interactive close handler or restoring focus into a page being retired.
   bridge.scope.addDisposer surf.hideContent
-  surf.setBehavior initialBehavior
-  -- A shell may outlive its controller. Release its close handler with the owner.
-  if let some btn := closeButton? then
-    bridge.scope.on btn "click" fun ev => do
-      unless (← behaviorRef.get).isPinned do return ()
-      ev.preventDefault
-      ev.stopPropagation
-      surf.close
-  registerSurfaceDismisser registry panel surf.close
-  return some surf
+  surf.setBehavior behavior
+  bridge.scope.on shell.closeButton "click" fun ev => do
+    unless (← behaviorRef.get).isPinned do return ()
+    ev.preventDefault
+    ev.stopPropagation
+    surf.close
+  registry.modify (·.push surf.close)
+  return surf
 
 end VersoBlueprint.Vir.PageUi

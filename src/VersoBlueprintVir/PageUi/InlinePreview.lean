@@ -33,23 +33,6 @@ private def hostPolicies : Array (String × String) := #[
   (".bp_group_hover_preview", "graph-group")
 ]
 
-private def getOrCreateInlinePanel (id roleClass : String) : DomM Element := do
-  let doc ← Document.current
-  match Js.Nullable.toOption (← doc.getElementById (← jsStr id)) with
-  | some existing => return existing
-  | none =>
-    createPreviewPanel id roleClass "" "Close inline preview" "hover" "anchored" none true
-
-/-- A stable sibling of the scrolling body, reused when the page UI remounts. -/
-private def inlinePreviews (page : PreviewData) (panel : Element) : DomM TypedPreviews := do
-  let layer ← match ← querySel panel ":scope > .bp_preview_panel_portal" with
-    | some existing => pure existing
-    | none =>
-      let layer ← createEl (← Document.current) "div" "bp_preview_panel_portal"
-      let _ ← panel.appendChild layer
-      pure layer
-  page.forPortal (some layer)
-
 private def setInlinePreviewHost (panel trigger : @& Element) : DomM Unit := do
   for (selector, kind) in hostPolicies do
     if (← closestEl trigger selector).isSome then
@@ -68,36 +51,32 @@ private def isPanelHoverOrFocus (panel : @& Element) : DomM Bool := do
   if ← matchesSel panel ":hover" then return true
   matchesSel panel ":focus-within"
 
+private structure InlinePanel where
+  surface : PreviewSurface
+  previews : TypedPreviews
+  trigger : RuntimeRef (Option Element)
+  timer : HideTimer
+
+/-- Each inline surface owns one Cast portal outside its scrolling body. -/
+private def mountInlinePanel (page : PreviewData) (registry : DismissRegistry)
+    (shell : PreviewPanel) (onHide : DomM Unit := pure ()) : DomM InlinePanel := do
+  let layer ← createEl (← Document.current) "div" "bp_preview_panel_portal"
+  let _ ← shell.panel.appendChild layer
+  let trigger ← RuntimeRef.new (none : Option Element)
+  let timer ← page.bridge.scope.hideTimer
+  let surface ← createPreviewSurface page.bridge registry shell (trigger := trigger.get)
+    (onHide := do
+      timer.cancel
+      trigger.set none
+      onHide)
+  return { surface, previews := ← page.forPortal (some layer), trigger, timer }
+
 private structure InlineCtx where
-  activeTriggerRef : RuntimeRef (Option Element)
-  childActiveTriggerRef : RuntimeRef (Option Element)
-  mainHide : HideTimer
-  childHide : HideTimer
-  mainSurfaceRef : RuntimeRef (Option PreviewSurface)
-  childSurfaceRef : RuntimeRef (Option PreviewSurface)
-  main : TypedPreviews
-  child : TypedPreviews
-
-private def InlineCtx.hideChild (ctx : InlineCtx) : DomM Unit := do
-  ctx.childHide.cancel
-  ctx.childActiveTriggerRef.set none
-  if let some childSurf ← ctx.childSurfaceRef.get then
-    childSurf.hideContent
-
-private def InlineCtx.hideMain (ctx : InlineCtx) : DomM Unit := do
-  ctx.mainHide.cancel
-  ctx.hideChild
-  ctx.activeTriggerRef.set none
-  if let some mainSurf ← ctx.mainSurfaceRef.get then
-    mainSurf.hideContent
-    removeAttr mainSurf.panel "data-bp-inline-host"
+  main : InlinePanel
+  child : InlinePanel
 
 private def InlineCtx.triggerInsidePanels (ctx : InlineCtx) (trigger : @& Element) : DomM Bool := do
-  if let some mainSurf ← ctx.mainSurfaceRef.get then
-    if ← elContains mainSurf.panel trigger then return true
-  if let some childSurf ← ctx.childSurfaceRef.get then
-    if ← elContains childSurf.panel trigger then return true
-  return false
+  return (← elContains ctx.main.surface.panel trigger) || (← elContains ctx.child.surface.panel trigger)
 
 private def applyBindingHighlight (panel : @& Element) (binding : String) (active : Bool) :
     DomM Unit := do
@@ -127,14 +106,14 @@ private def bindPanelTokenHover (scope : DomScope) (panel : Element) : DomM Unit
         applyBindingHighlight panel (← getAttr tok "data-binding") false
 
 private def InlineCtx.showFromTrigger (ctx : InlineCtx) (trigger : Element) (child : Bool) : DomM Unit := do
-  let some surface ← (if child then ctx.childSurfaceRef else ctx.mainSurfaceRef).get | return ()
+  let selected := if child then ctx.child else ctx.main
+  let surface := selected.surface
   let key ← getAttrTrimmed trigger "data-bp-preview-id"
   let lookupKey ← getAttrTrimmed trigger "data-bp-preview-key"
   if key.isEmpty || lookupKey.isEmpty then
-    if child then ctx.hideChild else ctx.hideMain
+    selected.surface.close
     return ()
-  let activeRef := if child then ctx.childActiveTriggerRef else ctx.activeTriggerRef
-  activeRef.set (some trigger)
+  selected.trigger.set (some trigger)
   -- A link in another panel (for example the code summary) keeps Escape
   -- with that panel until its preview is visible. Closing or replacing the
   -- containing panel detaches the link and invalidates the pending request.
@@ -148,11 +127,10 @@ private def InlineCtx.showFromTrigger (ctx : InlineCtx) (trigger : Element) (chi
       pure current
     else
       pure (do return (← current) && (← trigger.isConnected))
-  let previews := if child then ctx.child else ctx.main
-  previews.resolve lookupKey isCurrent (panelKey := if child then "child" else "main") fun content _ => do
+  selected.previews.resolve lookupKey isCurrent (panelKey := if child then "child" else "main") fun content _ => do
     unless ← trigger.isConnected do return ()
     unless child do
-      ctx.hideChild
+      ctx.child.surface.close
       setInlinePreviewHost surface.panel trigger
     let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
     surface.showResolved (if rawTitle.isEmpty then key else rawTitle) content (some trigger)
@@ -162,52 +140,47 @@ private def InlineCtx.handleTriggerEnter (ctx : InlineCtx) (ev : Event) : DomM U
   if ← isDismissalTransfer ev then return ()
   -- Only entry cancels a pending hide. A later response must respect any
   -- departure that happened while the content was loading.
-  ctx.mainHide.cancel
+  ctx.main.timer.cancel
   let child ← ctx.triggerInsidePanels trigger
-  if child then ctx.childHide.cancel
+  if child then ctx.child.timer.cancel
   ctx.showFromTrigger trigger child
 
 private def InlineCtx.handleTriggerLeave (ctx : InlineCtx) (ev : Event) : DomM Unit := do
-  let (some mainSurface, some childSurface) := (← ctx.mainSurfaceRef.get, ← ctx.childSurfaceRef.get)
-    | return ()
   let some trigger ← resolveInlineTrigger ev | return ()
   if !(← trigger.isConnected) then return ()
   let child ← ctx.triggerInsidePanels trigger
-  let activeRef := if child then ctx.childActiveTriggerRef else ctx.activeTriggerRef
+  let activeRef := if child then ctx.child.trigger else ctx.main.trigger
   -- Two different triggers can show the same key. Only the selected element
   -- can dismiss the request, including while its first load is still pending.
   let some active ← activeRef.get | return ()
   unless ← Js.strictEqual active trigger do return ()
   let related? ← eventRelatedTarget? ev
-  if ← isPanelHoverOrFocus childSurface.panel then return ()
-  if ← shouldKeepOpen related? (some trigger) (some childSurface.panel) then return ()
+  if ← isPanelHoverOrFocus ctx.child.surface.panel then return ()
+  if ← shouldKeepOpen related? (some trigger) (some ctx.child.surface.panel) then return ()
   if child then
-    ctx.childHide.schedule ctx.hideChild
+    ctx.child.timer.schedule ctx.child.surface.close
   else
-    if ← isPanelHoverOrFocus mainSurface.panel then return ()
-    if ← shouldKeepOpen related? none (some mainSurface.panel) then return ()
-    ctx.mainHide.schedule ctx.hideMain
+    if ← isPanelHoverOrFocus ctx.main.surface.panel then return ()
+    if ← shouldKeepOpen related? none (some ctx.main.surface.panel) then return ()
+    ctx.main.timer.schedule ctx.main.surface.close
 
 private def InlineCtx.handleMainPanelLeave (ctx : InlineCtx) (ev : Event) : DomM Unit := do
-  let (some mainSurface, some childSurface) := (← ctx.mainSurfaceRef.get, ← ctx.childSurfaceRef.get)
-    | return ()
   let related? ← eventRelatedTarget? ev
   let childContainsRel ← match related? with
-    | some rel => elContains childSurface.panel rel
+    | some rel => elContains ctx.child.surface.panel rel
     | none => pure false
-  let childActive := childContainsRel || (← isPanelHoverOrFocus childSurface.panel)
-  let ptrWithin ← pointerWithinPanel mainSurface.panel ev
-  let panelActive ← isPanelHoverOrFocus mainSurface.panel
+  let childActive := childContainsRel || (← isPanelHoverOrFocus ctx.child.surface.panel)
+  let ptrWithin ← pointerWithinPanel ctx.main.surface.panel ev
+  let panelActive ← isPanelHoverOrFocus ctx.main.surface.panel
   if childActive || ptrWithin || panelActive then return ()
-  if ← shouldKeepOpen related? (← ctx.activeTriggerRef.get) (some mainSurface.panel) then return ()
-  ctx.mainHide.schedule ctx.hideMain
+  if ← shouldKeepOpen related? (← ctx.main.trigger.get) (some ctx.main.surface.panel) then return ()
+  ctx.main.timer.schedule ctx.main.surface.close
 
 private def InlineCtx.handleChildPanelLeave (ctx : InlineCtx) (ev : Event) : DomM Unit := do
-  let some childSurface ← ctx.childSurfaceRef.get | return ()
-  if ← pointerWithinPanel childSurface.panel ev then return ()
+  if ← pointerWithinPanel ctx.child.surface.panel ev then return ()
   let related? ← eventRelatedTarget? ev
-  if ← shouldKeepOpen related? (← ctx.childActiveTriggerRef.get) (some childSurface.panel) then return ()
-  ctx.childHide.schedule ctx.hideChild
+  if ← shouldKeepOpen related? (← ctx.child.trigger.get) (some ctx.child.surface.panel) then return ()
+  ctx.child.timer.schedule ctx.child.surface.close
 
 def mountInlinePreview
     (typed : TypedPreviews) (registry : DismissRegistry) :
@@ -217,52 +190,33 @@ def mountInlinePreview
   let bridge := typed.bridge
   let scope := bridge.scope
 
-  let mainPanelEl ← getOrCreateInlinePanel "bp-inline-preview-panel" "bp_inline_preview_panel"
-  let childPanelEl ← getOrCreateInlinePanel
-    "bp-inline-preview-child-panel"
-    "bp_inline_preview_panel bp_inline_preview_panel_child"
-
-  let ctx : InlineCtx := {
-    activeTriggerRef := ← RuntimeRef.new none
-    childActiveTriggerRef := ← RuntimeRef.new none
-    mainHide := ← scope.hideTimer
-    childHide := ← scope.hideTimer
-    mainSurfaceRef := ← RuntimeRef.new none
-    childSurfaceRef := ← RuntimeRef.new none
-    main := ← inlinePreviews typed.toPreviewData mainPanelEl
-    child := ← inlinePreviews typed.toPreviewData childPanelEl
-  }
-
-  scope.addDisposer (removeAttr mainPanelEl "data-bp-inline-host")
-  let some mainSurface ← createPreviewSurface bridge registry mainPanelEl
-      (defaultBehavior := {})
-      (trigger := ctx.activeTriggerRef.get) (onClose? := some ctx.hideMain)
-    | return ()
-  let some childSurface ← createPreviewSurface bridge registry childPanelEl
-      (defaultBehavior := {})
-      (trigger := ctx.childActiveTriggerRef.get) (onClose? := some ctx.hideChild)
-    | return ()
-  ctx.mainSurfaceRef.set (some mainSurface)
-  ctx.childSurfaceRef.set (some childSurface)
+  let mainPanel ← createPreviewPanel scope "bp_inline_preview_panel"
+    (id := "bp-inline-preview-panel") (closeLabel := "Close inline preview")
+  let childPanel ← createPreviewPanel scope "bp_inline_preview_panel bp_inline_preview_panel_child"
+    (id := "bp-inline-preview-child-panel") (closeLabel := "Close inline preview")
+  let child ← mountInlinePanel typed.toPreviewData registry childPanel
+  let main ← mountInlinePanel typed.toPreviewData registry mainPanel do
+    child.surface.close
+    removeAttr mainPanel.panel "data-bp-inline-host"
+  let ctx : InlineCtx := { main, child }
 
   scope.on doc "mouseover" ctx.handleTriggerEnter
   scope.on doc "focusin" ctx.handleTriggerEnter
   scope.on doc "mouseout" ctx.handleTriggerLeave
   scope.on doc "focusout" ctx.handleTriggerLeave
 
-  scope.on mainSurface.panel "mouseenter" fun _ => ctx.mainHide.cancel
-  scope.on mainSurface.panel "focusin" fun _ => ctx.mainHide.cancel
-  scope.on mainSurface.panel "mouseleave" ctx.handleMainPanelLeave
-  scope.on mainSurface.panel "focusout" ctx.handleMainPanelLeave
-  scope.on childSurface.panel "mouseenter" fun _ => do
-    ctx.mainHide.cancel
-    ctx.childHide.cancel
-  scope.on childSurface.panel "focusin" fun _ => do
-    ctx.mainHide.cancel
-    ctx.childHide.cancel
-  scope.on childSurface.panel "mouseleave" ctx.handleChildPanelLeave
-  scope.on childSurface.panel "focusout" ctx.handleChildPanelLeave
-  bindPanelTokenHover scope mainSurface.panel
-  bindPanelTokenHover scope childSurface.panel
+  let enterChild (_ : Event) : DomM Unit := do
+    main.timer.cancel
+    child.timer.cancel
+  scope.on mainPanel.panel "mouseenter" fun _ => main.timer.cancel
+  scope.on mainPanel.panel "focusin" fun _ => main.timer.cancel
+  scope.on mainPanel.panel "mouseleave" ctx.handleMainPanelLeave
+  scope.on mainPanel.panel "focusout" ctx.handleMainPanelLeave
+  scope.on childPanel.panel "mouseenter" enterChild
+  scope.on childPanel.panel "focusin" enterChild
+  scope.on childPanel.panel "mouseleave" ctx.handleChildPanelLeave
+  scope.on childPanel.panel "focusout" ctx.handleChildPanelLeave
+  bindPanelTokenHover scope mainPanel.panel
+  bindPanelTokenHover scope childPanel.panel
 
 end VersoBlueprint.Vir.PageUi

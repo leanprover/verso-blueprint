@@ -26,6 +26,7 @@ namespace VersoBlueprint.Vir.PageUi
 
 open Lean.Vir
 open Lean.Vir.Browser
+open VersoBlueprint.Runtime.PopupState (PanelBehavior)
 open scoped Lean.Vir.Js
 
 structure PageController where
@@ -36,15 +37,12 @@ def PageController.scope (ctrl : PageController) : DomScope := ctrl.typed.bridge
 
 def mountPageController (scope : DomScope) (bridgeObj : @& Js.Object) : DomM PageController := do
   let typed ← TypedPreviews.create (← parseHostBridge scope bridgeObj)
-  let registry ← RuntimeRef.new (#[] : Array (Element × DomM Unit))
+  let registry ← RuntimeRef.new (#[] : Array (DomM Unit))
   scope.addDisposer (registry.set #[])
   mountInlinePreview typed registry
   mountRelationPanels typed registry
   let _ ← bindTemplatePreviewDescriptors typed registry
   return { typed, registry }
-
-def PageController.hideAllPopups (ctrl : PageController) (root? : Option Element) : DomM Unit :=
-  hidePreviewSurfaces ctrl.registry root?
 
 def PageController.refreshTemplates (ctrl : PageController) (root? : Option Element) : DomM Nat :=
   bindTemplatePreviewDescriptors ctrl.typed ctrl.registry root?
@@ -117,10 +115,12 @@ def PageController.createSurface (ctrl : PageController) (opts : Js.Any) : DomM 
   let bridge := ctrl.typed.bridge
   let scope := bridge.scope
   if ← scope.signal.aborted then return ← jsNull
-  let panel ← createPreviewPanel (← jsStringField opts "id") (← jsStringField opts "roleClass")
-    "" (← jsStringField opts "closeLabel") (← jsStringField opts "mode")
-    (← jsStringField opts "placement") (← jsElementField? opts "parent") true
-  scope.addDisposer panel.remove
+  let shell ← createPreviewPanel scope (← jsStringField opts "roleClass")
+    (id := ← jsStringField opts "id") (closeLabel := ← jsStringField opts "closeLabel")
+    (parent? := ← jsElementField? opts "parent")
+  let panel := shell.panel
+  let behavior := PanelBehavior.make
+    (← jsStringField opts "mode") (← jsStringField opts "placement")
   let (placementOpts, boundary?) ← readPlacementOptions opts
   let renderBody? : Option (Js.Function2 Element Js.Any Unit) ← jsFnField? opts "renderBody"
   let onHide? : Option (Js.Function0 Unit) ← jsFnField? opts "onHide"
@@ -130,13 +130,14 @@ def PageController.createSurface (ctrl : PageController) (opts : Js.Any) : DomM 
     timer.cancel
     active.set none
     if let some fn := onHide? then fn.callVoid
-  let some s ← createPreviewSurface bridge ctrl.registry panel
+  let s ← createPreviewSurface bridge ctrl.registry shell behavior
       (placementOpts := placementOpts) (boundary? := boundary?) (trigger := active.get)
       (dismissOnOutside := false) (onHide := onHide)
-    | return ← jsNull
 
   let setBehavior (arg : Js.Any) : DomM Unit := do
-    s.setBehavior { mode := ← jsStringField arg "mode", placement := ← jsStringField arg "placement" }
+    let cur ← s.behaviorRef.get
+    s.setBehavior (PanelBehavior.make (← jsStringField arg "mode") (← jsStringField arg "placement")
+      cur.mode cur.placement)
   let showFilled (request : Js.Any) : DomM Unit := do
     let heading ← jsStringField request "heading"
     let some content ← jsFieldOpt request "content" | return ()

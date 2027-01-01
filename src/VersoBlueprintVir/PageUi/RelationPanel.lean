@@ -133,7 +133,6 @@ private def readRelationEntries (tablesRef : RuntimeRef RelationTables)
   return rows
 
 private structure RelationView where
-  panel : Element
   surface : PreviewSurface
   rows : Array RelationRow
   headingStatus? : Option Element
@@ -157,7 +156,7 @@ private def RelationCtx.withinPopup (ctx : RelationCtx) (node? : Option Element)
   let some node := node? | return false
   if ← elContains ctx.chip node then return true
   if let some v ← ctx.viewRef.get then
-    if ← elContains v.panel node then return true
+    if ← elContains v.surface.panel node then return true
   return (← closestEl node ".bp_inline_preview_panel").isSome
 
 private def RelationCtx.resetChip (ctx : RelationCtx) : DomM Unit := do
@@ -173,7 +172,7 @@ private def RelationCtx.closePopup (ctx : RelationCtx) : DomM Unit := do
   let some v ← ctx.viewRef.get | return ()
   let doc ← Document.current
   let hadFocus ← match Js.Nullable.toOption (← doc.getActiveElement) with
-    | some active => elContains v.panel active
+    | some active => elContains v.surface.panel active
     | none => pure false
   ctx.resetChip
   v.surface.hideContent
@@ -218,10 +217,10 @@ private def copyRowLinkAttrs (label link : Element) : DomM Unit := do
 -- or pointer movement can supersede the initial selection before it loads.
 private def RelationCtx.fitHeight (ctx : RelationCtx) (v : RelationView) : DomM Unit := do
   if v.rows.size < 2 || !(← ctx.stateRef.get).isOpen then return ()
-  if let some htmlPanel ← v.panel.as? HTMLElement then
+  if let some htmlPanel ← v.surface.panel.as? HTMLElement then
     let style ← htmlPanel.getStyle
     if !(← getStyleProp style "height").isEmpty then return ()
-    let rect ← readElementRect v.panel
+    let rect ← readElementRect v.surface.panel
     setStyleProp style "height" (formatPx (rect.bottom - rect.top))
     if !ctx.inSlide then v.surface.position (some ctx.chip)
 
@@ -237,7 +236,7 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
     else previewMessageHtml "error" "Preview unavailable" "This block has no rendered preview."
   v.surface.replace row.title (.inr initialHtml) (some row.element)
     (hydrateHtml := false)
-  if let some previewLabel ← querySel v.panel ".bp_relation_preview_label" then
+  if let some previewLabel := v.surface.headerLabel? then
     if let some rowLink ← querySel row.element ":scope > a.bp_relation_target" then
       copyRowLinkAttrs previewLabel rowLink
   showRowMarks v row
@@ -262,13 +261,12 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
     (if ctx.inSlide then "" else " bp_relation_panel_placed") ++
     (if single then " bp_relation_panel_single" else "")
   let closeLabel := s!"Close {(if eyebrow.isEmpty then "popup" else eyebrow).toLower}"
-  let panel ← createPreviewPanel "" roleClass eyebrow closeLabel ctx.configuredMode "anchored"
-    (if ctx.inSlide then some ctx.wrap else none) true
   let scope := ctx.typed.bridge.scope
-  scope.addDisposer panel.remove
   let panelNum ← ctx.panelCounterRef.modifyGet fun n => (n + 1, n + 1)
   let panelId := s!"bp-relation-popup-{panelNum}"
-  setAttr panel "id" panelId
+  let shell ← createPreviewPanel scope roleClass panelId eyebrow closeLabel
+    (parent? := if ctx.inSlide then some ctx.wrap else none)
+  let panel := shell.panel
   setAttr panel "role" "dialog"
   let ariaLabel :=
     if !eyebrow.isEmpty && !ownerTitle.isEmpty then s!"{eyebrow}: {ownerTitle}"
@@ -276,11 +274,10 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
   setAttr panel "aria-label" ariaLabel
   setAttr ctx.chip "aria-controls" panelId
 
-  if let some panelHeading ← querySel panel ".bp_preview_panel_heading" then
-    if !ownerLabel.isEmpty then setAttr panelHeading "title" ownerLabel
+  if !ownerLabel.isEmpty then setAttr shell.heading "title" ownerLabel
 
   let doc ← Document.current
-  let some bodyEl ← querySel panel ".bp_preview_panel_body" | return none
+  let bodyEl := shell.body
   if !note.isEmpty then
     let _ ← bodyEl.appendChild (← createEl doc "div" "bp_relation_note" (some note))
   let list ← createEl doc "ul" "bp_relation_list"
@@ -291,27 +288,26 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
   let headingStatus ← createEl doc "span" "bp_relation_preview_status"
   let headingBadges ← createEl doc "span" "bp_relation_preview_badges"
   if single then let _ ← heading.appendChild headingStatus
-  let _ ← heading.appendChild (← createEl doc "span" "bp_relation_preview_title")
+  let title ← createEl doc "span" "bp_relation_preview_title"
+  let _ ← heading.appendChild title
   if single then let _ ← heading.appendChild headingBadges
   let previewLabel ← createEl doc "a" "bp_relation_preview_label"
   setHidden previewLabel true
   let _ ← heading.appendChild previewLabel
   let _ ← preview.appendChild heading
-  let _ ← preview.appendChild (← createEl doc "div" "bp_relation_preview_body")
+  let body ← createEl doc "div" "bp_relation_preview_body"
+  let _ ← preview.appendChild body
   let _ ← bodyEl.appendChild list
   let _ ← bodyEl.appendChild preview
 
   ctx.typed.bridge.hydrate.callVoid panel (← JsValue.ofBool false)
 
-  let some surface ← createPreviewSurface ctx.typed.bridge ctx.registry panel
-      (titleSelector := ".bp_relation_preview_title")
-      (headerLabelSelector := ".bp_relation_preview_label")
-      (bodySelector := ".bp_relation_preview_body")
-      (defaultBehavior := PanelBehavior.make ctx.configuredMode "anchored")
-      (trigger := pure (some ctx.chip)) (onClose? := some ctx.closePopup)
-    | return none
+  let surface ← createPreviewSurface ctx.typed.bridge ctx.registry
+    { shell with title, body, headerLabel? := some previewLabel }
+    (PanelBehavior.make ctx.configuredMode "anchored")
+    (trigger := pure (some ctx.chip)) (onClose? := some ctx.closePopup)
   let view : RelationView := {
-    panel, surface, rows
+    surface, rows
     headingStatus? := if single then some headingStatus else none
     headingBadges? := if single then some headingBadges else none
   }
@@ -337,7 +333,7 @@ private def RelationCtx.focusPopup (v : RelationView) : DomM Unit := do
     ".bp_preview_panel_close"
   ]
   for sel in selectors do
-    if let some node ← querySel v.panel sel then
+    if let some node ← querySel v.surface.panel sel then
       if let some htmlNode ← node.as? HTMLElement then
         if (← (← htmlNode.getClientRects).getLength) > (0 : Float) then
           htmlNode.focus
@@ -356,12 +352,12 @@ private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit :
   v.surface.setBehavior (PanelBehavior.make effMode "anchored")
   if !newlyOpened then return ()
   v.surface.armDismissal
-  setHidden v.panel false
+  setHidden v.surface.panel false
   if !ctx.inSlide then v.surface.position (some ctx.chip)
   setAttr ctx.chip "aria-expanded" "true"
   addClass ctx.wrap "bp_relation_wrap_open"
   if v.rows.size >= 2 then
-    if let some htmlPanel ← v.panel.as? HTMLElement then
+    if let some htmlPanel ← v.surface.panel.as? HTMLElement then
       removeStyleProp (← htmlPanel.getStyle) "height"
   if let some row := v.rows.find? (!·.current) then
     ctx.activateRow v row

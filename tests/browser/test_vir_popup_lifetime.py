@@ -432,7 +432,7 @@ def test_dismiss_pending_panel(page, server, kind):
     panels, select, expected = preview_panel(page, server, kind)
     page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
     with hold_preview_response(page, "/bodies/", select):
-        page.evaluate(blueprint_render_api_script("api.hidePreviewSurfaces(document);"))
+        page.evaluate(blueprint_render_api_script("api.hidePreviewSurfaces();"))
         if kind == "relation":
             # Row listeners live until page disposal. Late focus must not reopen a closed panel.
             panels.locator('[data-bp-preview-header-label="prepared_resource_blank"]').dispatch_event("focusin")
@@ -512,6 +512,21 @@ def external_surface(page, server):
         });
     }""")
     return page.locator("#surface-test")
+
+
+def test_hide_all_survives_a_failing_panel(page, server):
+    page.goto(server)
+    state = page.evaluate(blueprint_render_api_script("""
+        await api.mountPageUi();
+        const calls = [];
+        const first = api.createPreviewSurface({onHide() { calls.push(1); throw Error("hide failed"); }});
+        const second = api.createPreviewSurface({onHide() { calls.push(2); }});
+        for (const surface of [first, second]) surface.show({heading: "Open", content: "Body"});
+        try { api.hidePreviewSurfaces(); }
+        catch (error) { return [calls, first.panel.hidden, second.panel.hidden, String(error)]; }
+    """))
+    assert state[:3] == [[1, 2], True, True]
+    assert "hide failed" in state[3]
 
 
 @pytest.mark.parametrize("action", ["hide", "dispose", "replace"])

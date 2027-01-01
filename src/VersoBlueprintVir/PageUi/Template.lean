@@ -43,7 +43,7 @@ private def lookupTemplate (templates : Array (String × String)) (key : String)
 
 private structure TemplateCtx where
   typed : TypedPreviews
-  panel : Element
+  surface : PreviewSurface
   triggerSelector : String
   keyAttr : String
   titleAttr : String
@@ -51,20 +51,13 @@ private structure TemplateCtx where
   templates : Array (String × String)
   activeTriggerRef : RuntimeRef (Option Element)
   hideTimer : HideTimer
-  surfaceRef : RuntimeRef (Option PreviewSurface)
-
-private def TemplateCtx.hidePanel (ctx : TemplateCtx) : DomM Unit := do
-  ctx.hideTimer.cancel
-  ctx.activeTriggerRef.set none
-  if let some surf ← ctx.surfaceRef.get then
-    surf.hideContent
 
 private def TemplateCtx.showTrigger (ctx : TemplateCtx) (trigger : Element) : DomM Unit := do
-  let some surface ← ctx.surfaceRef.get | return ()
+  let surface := ctx.surface
   ctx.hideTimer.cancel
   let key ← getAttrTrimmed trigger ctx.keyAttr
   if key.isEmpty then
-    ctx.hidePanel
+    ctx.surface.close
     return ()
   let hasTitleAttr ← trigger.hasAttribute (← jsStr ctx.titleAttr)
   let fallbackTitle ←
@@ -74,9 +67,9 @@ private def TemplateCtx.showTrigger (ctx : TemplateCtx) (trigger : Element) : Do
   if !ctx.allowHtmlCache then
     match lookupTemplate ctx.templates key with
     | some html =>
-      if html.isEmpty then return ← ctx.hidePanel
+      if html.isEmpty then return ← ctx.surface.close
       surface.showHtml fallbackTitle html (some trigger)
-    | none => ctx.hidePanel
+    | none => ctx.surface.close
     return ()
   let lookupKey ← getAttrTrimmed trigger "data-bp-preview-key"
   surface.armDismissal
@@ -91,21 +84,21 @@ private def TemplateCtx.resolveTrigger (ctx : TemplateCtx) (ev : @& Event) :
   closestEl target ctx.triggerSelector
 
 private def TemplateCtx.handleTriggerLeave (ctx : TemplateCtx) (ev : Event) : DomM Unit := do
-  let some surface ← ctx.surfaceRef.get | return ()
+  let surface := ctx.surface
   let some trigger ← ctx.resolveTrigger ev | return ()
   let cur ← surface.behaviorRef.get
   if !cur.isHover then return ()
   let related? ← eventRelatedTarget? ev
-  if ← shouldKeepOpen related? (some trigger) (some ctx.panel) then return ()
-  ctx.hideTimer.schedule ctx.hidePanel
+  if ← shouldKeepOpen related? (some trigger) (some surface.panel) then return ()
+  ctx.hideTimer.schedule ctx.surface.close
 
 private def TemplateCtx.handlePanelLeave (ctx : TemplateCtx) (ev : Event) : DomM Unit := do
-  let some surface ← ctx.surfaceRef.get | return ()
+  let surface := ctx.surface
   let cur ← surface.behaviorRef.get
   if !cur.isHover then return ()
   let related? ← eventRelatedTarget? ev
-  if ← shouldKeepOpen related? (← ctx.activeTriggerRef.get) (some ctx.panel) then return ()
-  ctx.hideTimer.schedule ctx.hidePanel
+  if ← shouldKeepOpen related? (← ctx.activeTriggerRef.get) (some surface.panel) then return ()
+  ctx.hideTimer.schedule ctx.surface.close
 
 /-- Bind a single `[data-bp-template-preview-root]` element. -/
 def bindTemplatePreviewRoot
@@ -131,23 +124,19 @@ def bindTemplatePreviewRoot
   if (!allowHtmlCache && templates.isEmpty) || triggers.isEmpty then
     return false
 
-  let defaultBehavior := PanelBehavior.make mode placement
-  let panel ← createPreviewPanel "" panelClass eyebrow closeLabel defaultBehavior.mode defaultBehavior.placement none true
   let scope := bridge.scope
-  -- The descriptor survives a page remount, but this controller owns its panel.
-  scope.addDisposer panel.remove
+  let shell ← createPreviewPanel scope panelClass (eyebrowText := eyebrow) (closeLabel := closeLabel)
+  let panel := shell.panel
+  let activeTriggerRef ← RuntimeRef.new (none : Option Element)
+  let hideTimer ← scope.hideTimer
+  let surface ← createPreviewSurface bridge registry shell (PanelBehavior.make mode placement)
+    (trigger := activeTriggerRef.get) (onHide := do
+      hideTimer.cancel
+      activeTriggerRef.set none)
   let ctx : TemplateCtx := {
-    typed, panel, triggerSelector, keyAttr, titleAttr, allowHtmlCache, templates
-    activeTriggerRef := ← RuntimeRef.new none
-    hideTimer := ← scope.hideTimer
-    surfaceRef := ← RuntimeRef.new none
+    typed, surface, triggerSelector, keyAttr, titleAttr, allowHtmlCache, templates
+    activeTriggerRef, hideTimer
   }
-
-  let some surface ← createPreviewSurface bridge registry panel
-      (defaultBehavior := defaultBehavior)
-      (trigger := ctx.activeTriggerRef.get) (onClose? := some ctx.hidePanel)
-    | return false
-  ctx.surfaceRef.set (some surface)
 
   scope.on root "mouseover" fun ev => do
     let some trigger ← ctx.resolveTrigger ev | return ()
@@ -165,12 +154,12 @@ def bindTemplatePreviewRoot
       let key ← JsValue.toString (← ev.getKey)
       unless key == "ArrowDown" || (key == "Enter" && (← getAttr trigger "role") == "button") do return ()
       if ← isHidden panel then ctx.showTrigger trigger
-      let some link ← querySel panel ".bp_preview_panel_body a[href]" | return ()
+      let some link ← querySel surface.body "a[href]" | return ()
       ev.preventDefault
       focusElement link
     scope.on panel "click" fun ev => do
       let some target ← eventTarget? ev | return ()
-      if ← matchesSel target "a[href], a[href] *" then ctx.hidePanel
+      if ← matchesSel target "a[href], a[href] *" then ctx.surface.close
   scope.on root "mouseout" ctx.handleTriggerLeave
   scope.on root "focusout" ctx.handleTriggerLeave
   scope.on panel "mouseenter" fun _ => ctx.hideTimer.cancel
