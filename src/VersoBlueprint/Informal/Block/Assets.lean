@@ -741,36 +741,6 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
   color: var(--bp-color-status-error-text);
 }
 
-.bp_external_status_icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.08rem;
-  height: 1.08rem;
-  border-radius: 999px;
-  font-size: 0.74rem;
-  line-height: 1;
-  color: var(--bp-color-surface);
-  border: 1px solid rgba(15, 23, 42, 0.14);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.18);
-}
-
-.bp_external_status_ok {
-  background: var(--bp-color-accent-success);
-}
-
-.bp_external_status_sorry {
-  background: var(--bp-color-accent-warning);
-}
-
-.bp_external_status_missing {
-  background: var(--bp-color-accent-danger);
-}
-
-.bp_external_status_error {
-  background: var(--bp-color-accent-info);
-}
-
 .bp_code_panel {
   margin: 0;
 }
@@ -1326,14 +1296,6 @@ a.bp_relation_target:hover {
   white-space: nowrap;
 }
 
-.bp_external_status_badge_summary {
-  padding-right: 0.58rem;
-}
-
-.bp_external_status_badge_text {
-  display: inline-block;
-}
-
 .bp_external_decl_ok {
   color: var(--bp-color-status-success-text);
 }
@@ -1346,52 +1308,19 @@ a.bp_relation_target:hover {
   color: var(--bp-color-status-error-text);
 }
 
-.bp_external_decl_error {
-  color: #7c3aed;
-}
-
-.bp_external_status_badge.bp_external_decl_ok,
-.bp_external_status_badge.bp_external_status_ok {
+.bp_external_status_badge.bp_external_decl_ok {
   background: rgba(22, 101, 52, 0.08);
   border-color: rgba(22, 101, 52, 0.18);
 }
 
-.bp_external_status_badge.bp_external_decl_sorry,
-.bp_external_status_badge.bp_external_status_sorry {
+.bp_external_status_badge.bp_external_decl_sorry {
   background: rgba(161, 98, 7, 0.09);
   border-color: rgba(161, 98, 7, 0.2);
 }
 
-.bp_external_status_badge.bp_external_decl_missing,
-.bp_external_status_badge.bp_external_status_missing {
+.bp_external_status_badge.bp_external_decl_missing {
   background: rgba(185, 28, 28, 0.08);
   border-color: rgba(185, 28, 28, 0.18);
-}
-
-.bp_external_status_badge.bp_external_decl_error,
-.bp_external_status_badge.bp_external_status_error {
-  background: rgba(124, 58, 237, 0.08);
-  border-color: rgba(124, 58, 237, 0.18);
-}
-
-.bp_external_decl_meta {
-  margin-top: 0.18rem;
-  color: #475569;
-  font-size: 0.75rem;
-  line-height: 1.45;
-}
-
-.bp_external_decl_rendered_meta {
-  display: flex;
-  align-items: center;
-  gap: 0.3rem 0.7rem;
-  flex-wrap: wrap;
-}
-
-.bp_external_decl_footer_status {
-  padding: 0.1rem 0.42rem;
-  font-size: 0.7rem;
-  font-weight: 700;
 }
 
 .bp_external_decl_list {
@@ -1435,46 +1364,6 @@ a.bp_relation_target:hover {
   word-break: break-word;
 }
 
-.bp_external_decl_head_meta {
-  color: #64748b;
-  font-size: 0.76rem;
-}
-
-.bp_external_decl_rendered_source {
-  margin-left: auto;
-}
-
-.bp_external_decl_details {
-  margin-top: 0.12rem;
-}
-
-.bp_external_decl_details summary {
-  cursor: pointer;
-  font-size: 0.72rem;
-  color: var(--bp-color-text-muted);
-}
-
-.bp_external_decl_preview {
-  margin-top: 0.2rem;
-  border-left: 2px solid var(--bp-color-border-soft);
-  padding-left: 0.45rem;
-}
-
-.bp_external_decl_preview summary {
-  cursor: pointer;
-  font-size: 0.72rem;
-  color: var(--bp-color-text-strong);
-}
-
-.bp_external_decl_preview pre {
-  margin: 0.2rem 0 0;
-  max-height: 8.5rem;
-  overflow: auto;
-  white-space: pre-wrap;
-  font-size: 0.7rem;
-  line-height: 1.35;
-}
-
 .bp_external_decl_stmt {
   margin: 0.32rem 0 0;
   padding: 0.1rem 0 0.1rem 0.7rem;
@@ -1486,6 +1375,10 @@ a.bp_relation_target:hover {
   font-size: 0.8rem;
   line-height: 1.5;
   color: var(--bp-color-text-strong);
+}
+
+.bp_external_decl_stmt.bp_external_decl_render_error {
+  color: var(--bp-color-status-error-text);
 }
 
 .bp_external_decl_stmt.bp_code_hover_none {
@@ -1796,11 +1689,6 @@ a.bp_code_origin:hover {
   overflow-wrap: anywhere;
 }
 
-.bp_external_decl_rendered_source .bp_code_link {
-  font-size: 0.76rem;
-  white-space: nowrap;
-}
-
 @media (max-width: 700px) {
   .bp_code_block summary {
     align-items: flex-start;
@@ -1812,12 +1700,6 @@ a.bp_code_origin:hover {
   }
 
   .bp_code_summary_indicator {
-    margin-left: 0;
-  }
-
-  .bp_external_decl_head_meta,
-  .bp_external_decl_rendered_source {
-    width: 100%;
     margin-left: 0;
   }
 

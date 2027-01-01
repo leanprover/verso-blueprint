@@ -247,7 +247,7 @@ private def unavailableHeading (rendered : CodeSummary.RenderParts) : Bool :=
       knownSorry := #[{ location := .statement, origin := .dependency }],
       unverified := #[{ location := .proof, declaration := `Hidden.clean, reason := .bodyUnavailable }] }) &&
     hidden.presentation.summaryText == "unverified" &&
-    hidden.presentation.externalPanelText == "unverified" &&
+    hidden.presentation.badge.headerText == "unverified" &&
     !hidden.hasKnownSorry
 
 end Verso.VersoBlueprintTests.BlueprintExternalHeadingStatus

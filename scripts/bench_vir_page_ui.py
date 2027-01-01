@@ -661,7 +661,6 @@ _INSPECT_PANEL_JS = """() => {
     const castTokenCount = tokenCountsByDecl.reduce((total, count) => total + count, 0);
     const diagnosticSelectors = [
         '.bp_external_decl_missing',
-        '.bp_external_decl_error',
         '.bp_external_decl_render_error',
         '.bp_preview_message[data-bp-preview-message="error"]',
     ];

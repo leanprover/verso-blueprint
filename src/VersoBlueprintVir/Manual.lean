@@ -103,7 +103,7 @@ structure CastRenderState where
 /-- The panel supplies the surrounding chrome for prose, inline code and docstrings. -/
 def CastRenderState.renderBlocks (cast : CastRenderState)
     (blocks : Array (Verso.Doc.Block Verso.Genre.Manual)) : ReactM Node :=
-  VersoCast.Renderer.renderBlocks cast.styles blocks { chrome := .bare } cast.renderers
+  VersoCast.Renderer.renderBlocks cast.styles blocks { chrome := .bare, includeStylesheet := false } cast.renderers
 
 /-- The `:where()` stylesheet, hoisted once per popup tree. -/
 def CastRenderState.stylesheet (cast : CastRenderState) : ReactM Node := do

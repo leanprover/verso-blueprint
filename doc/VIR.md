@@ -132,7 +132,9 @@ authored and assigned tags. Native fragments omit the table’s DOM ID even
 when rendered with the page state.
 
 [Declaration markup](./DESIGN_RATIONALE.md#shared-rendering-plan) is shared
-between the static page and Cast. Keep layout changes in `DeclSnippet.Renderer`.
+between the static page and Cast. `DeclRow.render` owns the list item,
+including missing names and render errors. `DeclSnippet.Renderer` lays out
+the captured declaration.
 Supply the destination's highlighting, hover state and Manual block rendering
 at the call site. A second signature is present only for a distinct narrow
 layout.

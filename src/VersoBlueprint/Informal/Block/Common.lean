@@ -151,10 +151,8 @@ def declarationStatusPresentation (status : Option Data.ProvedStatus) (present :
   else if let some status := status then
     status.presentation
   else {
-    summaryText := "awaiting capture"
-    externalPanelText := "awaiting capture"
-    badge := .awaiting
-    codeDeclClass := "bp_code_decl_status_awaiting" }
+    summaryText := VersoBlueprint.DeclSnippet.DeclHeaderBadge.awaiting.summaryText
+    badge := .awaiting }
 
 def externalCodeEntryTitle (found total missing withGaps : Nat) : String :=
   if missing > 0 then

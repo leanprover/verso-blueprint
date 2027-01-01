@@ -387,15 +387,6 @@ def ExternalDeclProvenance.sourcePath? : ExternalDeclProvenance → Option Strin
   | .outWorkspace _ sourcePath? => sourcePath?
   | .unknown => none
 
-inductive ExternalDeclLookupError where
-  | notPresentAtRegistration
-  | notFoundInEnvironment
-deriving Repr, Inhabited, DecidableEq, ToJson, FromJson, Quote
-
-def ExternalDeclLookupError.message : ExternalDeclLookupError → String
-  | .notPresentAtRegistration => "name was not present during directive/code-block registration"
-  | .notFoundInEnvironment => "name is not present in current environment"
-
 instance {ε α : Type} [ToJson ε] [ToJson α] : ToJson (Except ε α) where
   toJson
     | .ok value => Json.mkObj [("ok", toJson value)]

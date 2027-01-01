@@ -209,7 +209,7 @@ private def htmlTestContext :
       let (withHovers, hoverState) :=
         (Informal.DeclSnippet.renderDeclSnippetHtmlWithHovers
           (m := StateM (Verso.Code.Hover.State Verso.Output.Html))
-          payload.exports payload.snippet).run {}
+          payload.exports payload.snippet none none).run {}
       let pageHtml := withHovers.render
       let selfContained :=
         (Informal.DeclSnippet.renderDeclSnippetSelfContained payload.exports payload.snippet).render
@@ -258,7 +258,7 @@ private def htmlTestContext :
     let (_, singleHoverState) :=
       (Informal.DeclSnippet.renderDeclSnippetHtmlWithHovers
         (m := StateM (Verso.Code.Hover.State Verso.Output.Html))
-        exports snippet).run {}
+        exports snippet none none).run {}
     let payloadCount := singleHoverState.dedup.contentId.size
     let previewHtml := Informal.ExternalCode.renderPreviewHtml #[ref, ref] lookupSnippet |>.render
     let (graftHtml, graftHoverState) :=
@@ -296,7 +296,9 @@ private def htmlTestContext :
     let (pageErrorHtml, _) :=
       Id.run <| (renderPage #[failedRef] htmlTestContext).run {}
     let pageErrorHtml := pageErrorHtml.render
-    let errorFooter := "bp_external_decl_footer_status bp_external_decl_error\">render failed"
+    let withoutSource := #[none, some ""].all fun href =>
+      let html := (Informal.ExternalCode.renderPreviewHtml #[{ failedRef with sourceHref? := href }] lookupSnippet).render
+      html.contains expectedError && !html.contains "open source"
     pure <|
       payloadCount > 0 &&
       hoverState.dedup.contentId.size == payloadCount &&
@@ -306,13 +308,14 @@ private def htmlTestContext :
         !html.contains "data-bp-external-hover-local=\"" &&
         !html.contains "data-bp-external-hover-inline-local=\"" &&
         !html.contains "class=\"hover-info\"") &&
-      !pageHtml.contains "bp_external_decl_footer_status" &&
+      withoutSource &&
       previewHtml.contains "class=\"hover-info\"" &&
       !previewHtml.contains "data-bp-external-hover-local=\"" &&
       !previewHtml.contains "data-bp-external-hover-inline-local=\"" &&
       #[previewErrorHtml, graftErrorHtml, pageErrorHtml].all (fun errorHtml =>
         errorHtml.contains "bp_external_decl_render_error" && errorHtml.contains expectedError &&
-          errorHtml.contains errorFooter && errorHtml.contains "https://example.invalid/Lean.lean#L7")
+          (errorHtml.toLower.splitOn "render failed").length == 2 &&
+          (errorHtml.splitOn "open source").length == 2 && errorHtml.contains "https://example.invalid/Lean.lean#L7")
 
 /-- info: true -/
 #guard_msgs in
@@ -472,7 +475,7 @@ including with three contributors (`A` and `C` identical, `B` differing). -/
     conflictBCA.conflicts == #[expectedConflict] &&
     conflictCBA.conflicts == #[expectedConflict]
 
-/-- The project refresher and `externalDeclHeaderSourceOfRef?`
+/-- The project refresher and `externalDeclHeaderOriginOfRef?`
 pass the resolved origin link directly when rendering, while `present = false` and
 explicit `renderError?` always take precedence over stored canonical snippets. -/
 private def projectSourceLinkAndOccurrencePrecedenceTest : CoreM Bool := do
