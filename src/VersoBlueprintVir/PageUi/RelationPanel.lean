@@ -246,7 +246,7 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
     return ()
   ctx.typed.resolve previewKey isCurrent (panelKey := "relation")
     (onCommitted := ctx.fitHeight v)
-    fun content title => v.surface.replace (if title.isEmpty then row.title else title) content
+    fun content target => v.surface.replace (target.titleOr row.title) content
 
 private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationView) := do
   let rows ← readRelationEntries ctx.tablesRef ctx.wrap

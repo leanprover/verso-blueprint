@@ -8,7 +8,7 @@ module
 public import VersoBlueprintVir.PageUi.Chunks
 public import VersoBlueprintVir.PageUi.Surface
 public import VersoBlueprintVir.DeclSnippet
-public import VersoBlueprintRuntime.CodeGroup
+public import VersoBlueprintVir.Manifest
 meta import Vir.Compiler.Interface.JsonSafeDecoder
 
 public section
@@ -34,6 +34,7 @@ open Lean.Vir
 open scoped Lean.Vir.Js
 open Lean.Vir.Browser
 open Informal.PreviewManifest
+open Informal.HoverRender (InlinePreviewTarget)
 open VersoBlueprint (ChunkLocator)
 open VersoBlueprint.PreviewBody (BodyChunk)
 open VersoBlueprint.DeclSnippet
@@ -41,12 +42,6 @@ open VersoBlueprint.Vir.DeclSnippet
 open VersoBlueprint.Vir.Manual (CastRenderState)
 
 abbrev ManualBlock := Verso.Doc.Block Verso.Genre.Manual
-
-deriving instance Lean.Vir.Js.FromJsonSafe for EntryKind
-
-private def readEntryKind? (entry : Js.Any) : RuntimeM (Option EntryKind) := do
-  let some raw ← jsFieldOpt entry "targetKind" | return none
-  return (← Js.decode? (α := EntryKind) raw).toOption
 
 -- Decode the closed manifest types directly from their JS values.
 run_elab do
@@ -86,7 +81,7 @@ private def groupPanels? (bridge : HostBridge) (entry : Js.Any) : DomM (Option (
   let keys ← liftM ((← keys.toLeanArray).mapM jsAsString)
   let member? (key : String) : DomM (Option (EntryKind × Js.Any)) := do
     let member ← bridge.manifestEntry.call (← jsStr key)
-    let some kind ← readEntryKind? member | return none
+    let some kind ← Manifest.readEntryKind? member | return none
     return some (kind, member)
   let panel (key : String) (kind : EntryKind) (member : Js.Any) : DomM (Except String Panel) := do
     if let some (_, row) := overrides.find? (·.1 == key) then return .ok (.inl row)
@@ -217,7 +212,7 @@ private def missingEntryHtml (store key : String) : String :=
     s!"The site has no entry for {key}."
 
 /-- Show the preview of a manifest key through `display`, which receives the content and the
-entry's title (empty when unknown). Every preview surface uses this one choice:
+target from the same entry. Every preview surface uses this one choice:
 - an entry with declaration rows shows only those rows in `VersoCast`, or a diagnostic if they cannot load;
 - an entry with a typed body shows only that body, or a diagnostic if it cannot load;
 - other entries use the fragment cache. With `showBodyless := false`, an external
@@ -229,59 +224,61 @@ def TypedPreviews.resolve
     (previews : TypedPreviews)
     (lookupKey : String)
     (isCurrent : DomM Bool)
-    (display : PreviewContent → String → DomM Unit)
+    (display : PreviewContent → InlinePreviewTarget → DomM Unit)
     (panelKey : String := "main")
     (showBodyless : Bool := true)
     (onCommitted : DomM Unit := pure ()) : DomM Unit := do
   let page := previews.toPreviewData
   let bridge := page.bridge
-  let showHtml (html title : String) : DomM Unit := do
+  let missing := InlinePreviewTarget.manifestBacked lookupKey ""
+  let showHtml (target : InlinePreviewTarget) (html : String) : DomM Unit := do
     if ← isCurrent then
-      display (.inr (if html.isEmpty then unavailablePreviewHtml lookupKey else html)) title
+      display (.inr (if html.isEmpty then unavailablePreviewHtml lookupKey else html)) target
       if ← isCurrent then onCommitted
-  let loadFailed (store title : String) (error : Lean.Vir.Error) : DomM Unit := do
+  let loadFailed (store : String) (target : InlinePreviewTarget) (error : Lean.Vir.Error) : DomM Unit := do
     if !(← isCurrent) then return ()
     let message ← error.message
     let detail := s!"Could not load {lookupKey}. Retry or rebuild the site."
-    showHtml (previewMessageHtml "error" s!"Preview {store} unavailable."
-      (if message.isEmpty then detail else s!"{detail} {message}")) title
+    showHtml target (previewMessageHtml "error" s!"Preview {store} unavailable."
+      (if message.isEmpty then detail else s!"{detail} {message}"))
   let key ← jsStr lookupKey
   discard <| bridge.scope.onSettled (← bridge.loadManifestEntry.call key)
     (onFulfilled := fun entry => do
       if !(← isCurrent) then return ()
       if !(← jsIsPresent entry) then
-        return ← showHtml (missingEntryHtml "manifest" lookupKey) ""
-      let title := Informal.BrowserString.trim (← jsStringField entry "title")
+        return ← showHtml missing (missingEntryHtml "manifest" lookupKey)
+      let target ← Manifest.entryTarget lookupKey entry
+      let showBody := showHtml target
       let render (view : CastRenderState → Lean.Vir.React.ReactM Lean.Vir.React.Node) : DomM Unit := do
         if !(← isCurrent) then return ()
         let mathFn ← resolveMathComponent bridge
         let node := do
           view (← previews.renderer mathFn)
-        display (.inl (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge isCurrent node onCommitted))) title
+        display (.inl (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge isCurrent node onCommitted))) target
       let group ← jsBoolField entry "codeOnlyPreview"
       let some items ← (if group then groupPanels? bridge entry else readRows entry)
-        | return ← showHtml "" title
+        | return ← showBody ""
       if !items.isEmpty then
-        return ← whenReactHostReady bridge isCurrent (onFail := showHtml "" title) do
+        return ← whenReactHostReady bridge isCurrent (onFail := showBody "") do
           withRequests bridge isCurrent (← items.mapM (requestRow page)) fun
             | some rows => render fun cast => renderDeclList cast rows panelKey
-            | none => showHtml "" title
+            | none => showBody ""
       if let some loc ← decodeTypedBody? entry then
-        return ← whenReactHostReady bridge isCurrent (onFail := showHtml "" title) do
+        return ← whenReactHostReady bridge isCurrent (onFail := showBody "") do
           withRequests bridge isCurrent #[← requestBody page loc] fun
             | some #[blocks] => render fun cast => cast.renderBlocks blocks
-            | _ => showHtml "" title
+            | _ => showBody ""
       discard <| bridge.scope.onSettled (← bridge.loadFragment.call key)
         (onFulfilled := fun result => do
           if !(← isCurrent) then return ()
           let html ← jsStringFieldD result "html" ""
-          if !html.isEmpty then return ← showHtml html title
-          if (← readEntryKind? entry) == some .externalMarkup then
+          if !html.isEmpty then return ← showBody html
+          if (← Manifest.readEntryKind? entry) == some .externalMarkup then
             if !showBodyless then return ()
-            return ← showHtml (previewMessageHtml "info" "Preview body unavailable."
-              s!"No preview body was generated for {lookupKey}.") title
-          showHtml (missingEntryHtml "HTML cache" lookupKey) title)
-        (onRejected := loadFailed "HTML cache" title))
-    (onRejected := loadFailed "manifest" "")
+            return ← showBody (previewMessageHtml "info" "Preview body unavailable."
+              s!"No preview body was generated for {lookupKey}.")
+          showBody (missingEntryHtml "HTML cache" lookupKey))
+        (onRejected := loadFailed "HTML cache" target))
+    (onRejected := loadFailed "manifest" missing)
 
 end VersoBlueprint.Vir.PageUi

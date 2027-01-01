@@ -257,6 +257,13 @@ is preserved. With no explicit text, prose uses the node title and a
 declaration docstring uses the label in code style. A docstring that
 mentions a node absent from the site keeps its text without a link.
 
+Graph variants pass the selected key to the same Lean resolver that displays
+the body. The title, tooltip and destination come from that entry, so even
+identical SVG captions can open distinct previews. If only a proof has a
+preview, the popup title links to that proof. The ordinary theorem link
+still goes to its statement. When the entry cannot load, the title shows
+the requested key.
+
 Traversal captures declaration docstrings before the site selects previews.
 Generation resolves references in each shared snippet, including member
 docstrings, then names the chunk from the final bytes. Cast renders the
@@ -307,7 +314,7 @@ terminal, including during startup. Serve the full generated output over HTTP.
 ## Graph runtime
 
 Lean generates graph controls, legends and their associated HTML IDs in
-`Commands/Graph/Data.lean`. Both the document and Slides call `renderGraphs`
+`Commands/Graph/Render.lean`. Both the document and Slides call `renderGraphs`
 in `Commands/graph.mjs` to bind those blocks. Each block keeps one live renderer.
 Revisiting a slide can ask it to refresh without binding a second set of controls.
 The page signal also covers startup while the document is still loading.

@@ -123,7 +123,9 @@ Update or remove each row when the second implementation disappears (see
 ### Data Model and Authoring Gaps
 
 - Remove the remaining duplicate data and processing steps
-  - dependency graph page JSON repeating preview fields from the manifest
+  - dependency graph page JSON repeating preview fields from the manifest.
+    The preview uses only the key. Audit the remaining layout, legend and
+    export readers before dropping fields from graph data.
   - server-rendered pages repeating per-link preview attributes and
     code-summary templates repeating manifest declaration data
   - `authoredLabel` duplicating `label`, and graft-only folding flags

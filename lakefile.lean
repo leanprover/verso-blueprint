@@ -126,6 +126,7 @@ lean_lib VersoBlueprintVirProgram where
   roots := #[
     `VersoBlueprintVir.Manual,
     `VersoBlueprintVir.DeclSnippet,
+    `VersoBlueprintVir.Manifest,
     `VersoBlueprintVir.PageUi.Dom,
     `VersoBlueprintVir.PageUi.Placement,
     `VersoBlueprintVir.PageUi.Surface,
@@ -474,6 +475,7 @@ lean_lib VersoBlueprintRuntime where
     `VersoBlueprintRuntime.Chunk,
     `VersoBlueprintRuntime.CodeGroup,
     `VersoBlueprintRuntime.DeclSnippet,
+    `VersoBlueprintRuntime.InlinePreview,
     `VersoBlueprintRuntime.PreviewBody,
     `VersoBlueprintRuntime.ManifestDefaults,
     `VersoBlueprintRuntime.PopupPlacement,

@@ -1039,15 +1039,19 @@ def test_surface_retries_manifest_only_on_new_demand(page, vir_client_site):
         const surface = preview.createPreviewSurface({panel});
         const show = previewKey => new Promise(onShown => surface.showPreview({previewKey, onShown}));
         const text = () => panel.querySelector('.bp_preview_panel_body').textContent;
+        const title = () => panel.querySelector('.bp_preview_panel_title').textContent;
         await show(key);
+        const headings = [title()];
         const failed = text();
         await show('absent<b>key</b>');
+        headings.push(title());
         const missing = text();
         if (!panel.querySelector('[data-bp-preview-message="error"]')) throw Error('missing error notice');
         const beforeHit = [...calls];
         await show(key);
-        return {failed, missing, beforeHit, calls, body: text()};
+        return {failed, missing, beforeHit, calls, body: text(), headings: [...headings, title()]};
     }""")
+    assert result["headings"] == ["native--statement", "absent<b>key</b>", "Native"]
     assert "Preview manifest unavailable" in result["failed"]
     assert "unavailable <b>temporarily</b>" in result["failed"]
     assert "Preview entry missing from manifest" in result["missing"]

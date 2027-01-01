@@ -81,8 +81,8 @@ private def TemplateCtx.showTrigger (ctx : TemplateCtx) (trigger : Element) : Do
   let lookupKey ← getAttrTrimmed trigger "data-bp-preview-key"
   surface.armDismissal
   let isCurrent ← surface.beginRequest
-  ctx.typed.resolve lookupKey isCurrent (panelKey := "template") fun content title => do
-    surface.showResolved (if title.isEmpty then fallbackTitle else title) content (some trigger)
+  ctx.typed.resolve lookupKey isCurrent (panelKey := "template") fun content target => do
+    surface.showResolved (target.titleOr fallbackTitle) content (some trigger)
 
 private def TemplateCtx.resolveTrigger (ctx : TemplateCtx) (ev : @& Event) :
     DomM (Option Element) := do
