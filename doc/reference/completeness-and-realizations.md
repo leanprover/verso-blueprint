@@ -266,10 +266,18 @@ judgments. Temporary bindings from the render callback must stay local to that
 evaluation.
 
 `set_option trace.blueprint.capture true` reports elapsed milliseconds for
-`resolveInventory` (including automatic dependencies), `configuredPolicies`,
-`collect` and `elaborate` in both standalone assessment and site capture.
-The first two steps precede collection. The timings exclude rendering and
-the Lake build.
+four stages in both standalone assessment and site capture.
+
+| Stage | Work measured |
+| --- | --- |
+| `resolveInventory` | Resolve automatic dependencies against the complete node inventory. |
+| `configuredPolicies` | Select the policies for that inventory. |
+| `collect` | Plan, observe and replay the source facts. Site capture also determines which native objects need fingerprints. |
+| `elaborate` | Assess the collected facts under the selected policies. |
+
+These intervals exclude the Lake build and rendering. A diagnostic returned
+by either of the first two stages produces a `success: false` timing and
+stops assessment. An interruption can leave a stage without a timing.
 
 For bounded performance diagnosis, `set_option trace.blueprint.capture.semantic true`
 reports each fingerprint request's roots, content scope, elapsed time, raw heartbeat delta and
