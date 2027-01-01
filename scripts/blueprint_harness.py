@@ -769,6 +769,8 @@ def command_bump_toolchain(args: argparse.Namespace) -> int:
         subverso_ref=getattr(args, "subverso_ref", None),
         proofwidgets_ref=getattr(args, "proofwidgets_ref", None),
         lean_vir_ref=getattr(args, "lean_vir_ref", None),
+        verso_cast_ref=getattr(args, "verso_cast_ref", None),
+        rosetta_ref=getattr(args, "rosetta_ref", None),
         validate=not args.skip_validation,
     )
     rc = release_candidate_name_or_none(result.lean_ref)
@@ -791,6 +793,10 @@ def command_bump_toolchain(args: argparse.Namespace) -> int:
         print(f"proofwidgets_ref={result.proofwidgets_ref}")
     if getattr(result, "lean_vir_ref", None) is not None:
         print(f"lean_vir_ref={result.lean_vir_ref}")
+    if getattr(result, "verso_cast_ref", None) is not None:
+        print(f"verso_cast_ref={result.verso_cast_ref}")
+    if getattr(result, "rosetta_ref", None) is not None:
+        print(f"rosetta_ref={result.rosetta_ref}")
     print(f"rc={rc or ''}")
     print(f"project_manifest={manifest_path}")
     print(f"validated={str(not args.skip_validation).lower()}")
@@ -1113,6 +1119,8 @@ def command_start_release_line(args: argparse.Namespace) -> int:
         subverso_ref=getattr(args, "subverso_ref", None),
         proofwidgets_ref=getattr(args, "proofwidgets_ref", None),
         lean_vir_ref=getattr(args, "lean_vir_ref", None),
+        verso_cast_ref=getattr(args, "verso_cast_ref", None),
+        rosetta_ref=getattr(args, "rosetta_ref", None),
         validate=not args.skip_validation,
     )
     release_toolchain = release_branch_from_lean_ref(result.lean_ref)
@@ -1165,6 +1173,10 @@ def command_start_release_line(args: argparse.Namespace) -> int:
         print(f"proofwidgets_ref={result.proofwidgets_ref}")
     if getattr(result, "lean_vir_ref", None) is not None:
         print(f"lean_vir_ref={result.lean_vir_ref}")
+    if getattr(result, "verso_cast_ref", None) is not None:
+        print(f"verso_cast_ref={result.verso_cast_ref}")
+    if getattr(result, "rosetta_ref", None) is not None:
+        print(f"rosetta_ref={result.rosetta_ref}")
     print(f"rc={rc or ''}")
     print(f"branch_policy={new_policy.source_path}")
     print(f"pull_request_template={pull_request_template_path}")
@@ -2236,6 +2248,43 @@ def add_release_management_commands(subparsers) -> None:
     )
     sync_root_lake.set_defaults(func=command_sync_root_lake)
 
+    def add_release_dependency_ref_arguments(command_parser: argparse.ArgumentParser) -> None:
+        command_parser.add_argument(
+            "--verso-ref",
+            default=None,
+            help="Override the `verso` release tag. Defaults to the normalized Lean toolchain ref.",
+        )
+        command_parser.add_argument(
+            "--verso-slides-ref",
+            default=None,
+            help="Override the `verso-slides` release tag. Defaults to the normalized Lean toolchain ref.",
+        )
+        command_parser.add_argument(
+            "--subverso-ref",
+            default=None,
+            help="Override the `subverso` release tag or commit SHA. Defaults to `verso-<verso-ref>`.",
+        )
+        command_parser.add_argument(
+            "--proofwidgets-ref",
+            default=None,
+            help="Override the `proofwidgets` release tag or commit SHA. Preserves the existing pin when omitted.",
+        )
+        command_parser.add_argument(
+            "--lean-vir-ref",
+            default=None,
+            help="Override the `lean_vir` release tag or commit SHA. Auto-uses `<toolchain>` when tagged upstream.",
+        )
+        command_parser.add_argument(
+            "--verso-cast-ref",
+            default=None,
+            help="Override the `verso-cast` release tag or commit SHA. Preserves the existing pin when omitted.",
+        )
+        command_parser.add_argument(
+            "--rosetta-ref",
+            default=None,
+            help="Override the `rosetta` (and `verso-rosetta`) release tag or commit SHA. Preserves the existing pin when omitted.",
+        )
+
     bump_toolchain = subparsers.add_parser(
         "bump-toolchain",
         help="Bump managed Lean and direct dependency release pins and refresh tracked manifests.",
@@ -2244,31 +2293,7 @@ def add_release_management_commands(subparsers) -> None:
         "toolchain",
         help="Lean toolchain ref such as `v4.32.0`, `4.33-rc1`, or `leanprover/lean4:v4.33.0-rc1`.",
     )
-    bump_toolchain.add_argument(
-        "--verso-ref",
-        default=None,
-        help="Override the `verso` release tag. Defaults to the normalized Lean toolchain ref.",
-    )
-    bump_toolchain.add_argument(
-        "--verso-slides-ref",
-        default=None,
-        help="Override the `verso-slides` release tag. Defaults to the normalized Lean toolchain ref.",
-    )
-    bump_toolchain.add_argument(
-        "--subverso-ref",
-        default=None,
-        help="Override the `subverso` release tag or commit SHA. Defaults to `verso-<verso-ref>`.",
-    )
-    bump_toolchain.add_argument(
-        "--proofwidgets-ref",
-        default=None,
-        help="Override the `proofwidgets` release tag or commit SHA. Preserves the existing pin when omitted.",
-    )
-    bump_toolchain.add_argument(
-        "--lean-vir-ref",
-        default=None,
-        help="Override the `lean_vir` release tag or commit SHA. Auto-uses `<toolchain>` when tagged upstream.",
-    )
+    add_release_dependency_ref_arguments(bump_toolchain)
     bump_toolchain.add_argument(
         "--skip-validation",
         action="store_true",
@@ -2284,31 +2309,7 @@ def add_release_management_commands(subparsers) -> None:
         "toolchain",
         help="Lean toolchain ref for the new line, such as `v4.33.0` or official RC name `4.33-rc1`.",
     )
-    start_release_line.add_argument(
-        "--verso-ref",
-        default=None,
-        help="Override the `verso` release tag. Defaults to the normalized Lean toolchain ref.",
-    )
-    start_release_line.add_argument(
-        "--verso-slides-ref",
-        default=None,
-        help="Override the `verso-slides` release tag. Defaults to the normalized Lean toolchain ref.",
-    )
-    start_release_line.add_argument(
-        "--subverso-ref",
-        default=None,
-        help="Override the `subverso` release tag or commit SHA. Defaults to `verso-<verso-ref>`.",
-    )
-    start_release_line.add_argument(
-        "--proofwidgets-ref",
-        default=None,
-        help="Override the `proofwidgets` release tag or commit SHA. Preserves the existing pin when omitted.",
-    )
-    start_release_line.add_argument(
-        "--lean-vir-ref",
-        default=None,
-        help="Override the `lean_vir` release tag or commit SHA. Auto-uses `<toolchain>` when tagged upstream.",
-    )
+    add_release_dependency_ref_arguments(start_release_line)
     start_release_line.add_argument(
         "--deploy-pages",
         action="store_true",

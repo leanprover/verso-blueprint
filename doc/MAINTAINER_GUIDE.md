@@ -460,13 +460,14 @@ python3 -m scripts.blueprint_harness bump-toolchain v4.37.1 --skip-validation
 
 `bump-toolchain` rewrites managed `lean-toolchain` files, updates direct pins
 in `lakefile.lean` (`verso`, `verso-slides`, `subverso`, `proofwidgets`,
-`lean_vir`; override individually with `--verso-ref`, `--verso-slides-ref`,
-`--subverso-ref`, `--proofwidgets-ref`, `--lean-vir-ref`), updates
-`project_template`'s `VersoBlueprint` pin, refreshes committed manifests for
-the root package, `project_template`, and every standalone package under
-`tests/test_blueprints/` (`preview_runtime_showcase`, `visual_inspection`),
-syncs in-repo RC target metadata, and runs validation unless `--skip-validation`
-is passed.
+`lean_vir`, `verso-cast`, `rosetta` / `verso-rosetta`; override individually
+with `--verso-ref`, `--verso-slides-ref`, `--subverso-ref`,
+`--proofwidgets-ref`, `--lean-vir-ref`, `--verso-cast-ref`, `--rosetta-ref`),
+updates `project_template`'s `VersoBlueprint` pin, refreshes committed
+manifests for the root package, `project_template`, and every standalone
+package under `tests/test_blueprints/` (`preview_runtime_showcase`,
+`visual_inspection`), syncs in-repo RC target metadata, and runs validation
+unless `--skip-validation` is passed.
 
 ### Start or Retire a Lean Release Line
 

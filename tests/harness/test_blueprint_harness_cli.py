@@ -301,6 +301,10 @@ class BlueprintHarnessCliTests(unittest.TestCase):
                 "v0.0.120",
                 "--lean-vir-ref",
                 "v4.29.0",
+                "--verso-cast-ref",
+                "v4.29.0",
+                "--rosetta-ref",
+                "v4.29.0",
                 "--skip-validation",
             ]
         )
@@ -310,6 +314,8 @@ class BlueprintHarnessCliTests(unittest.TestCase):
         self.assertEqual(args.subverso_ref, "verso-v4.29.0")
         self.assertEqual(args.proofwidgets_ref, "v0.0.120")
         self.assertEqual(args.lean_vir_ref, "v4.29.0")
+        self.assertEqual(args.verso_cast_ref, "v4.29.0")
+        self.assertEqual(args.rosetta_ref, "v4.29.0")
         self.assertTrue(args.skip_validation)
 
     def test_start_release_line_parses_optional_flags(self) -> None:
@@ -326,8 +332,13 @@ class BlueprintHarnessCliTests(unittest.TestCase):
                 "v0.0.121",
                 "--lean-vir-ref",
                 "v4.30.0-rc2",
+                "--verso-cast-ref",
+                "v4.30.0-rc2",
+                "--rosetta-ref",
+                "v4.30.0-rc2",
                 "--keep-maintenance",
-                "1",
+                "0",
+                "--keep-release-targets",
                 "--deploy-pages",
                 "--skip-validation",
             ]
@@ -337,7 +348,10 @@ class BlueprintHarnessCliTests(unittest.TestCase):
         self.assertEqual(args.subverso_ref, "verso-v4.30.0-rc2")
         self.assertEqual(args.proofwidgets_ref, "v0.0.121")
         self.assertEqual(args.lean_vir_ref, "v4.30.0-rc2")
-        self.assertEqual(args.keep_maintenance, 1)
+        self.assertEqual(args.verso_cast_ref, "v4.30.0-rc2")
+        self.assertEqual(args.rosetta_ref, "v4.30.0-rc2")
+        self.assertEqual(args.keep_maintenance, 0)
+        self.assertTrue(args.keep_release_targets)
         self.assertTrue(args.deploy_pages)
         self.assertTrue(args.skip_validation)
 
@@ -1537,9 +1551,17 @@ class BlueprintHarnessCliTests(unittest.TestCase):
                 reference_harness_mod.command_generate(args)
 
     def test_bump_toolchain_uses_helper(self) -> None:
-        args = argparse.Namespace(toolchain="4.29.0", verso_ref=None, verso_slides_ref=None, skip_validation=False)
+        args = argparse.Namespace(
+            toolchain="4.29.0",
+            verso_ref=None,
+            verso_slides_ref=None,
+            verso_cast_ref="v4.29.0",
+            rosetta_ref="v4.29.0",
+            skip_validation=False,
+        )
         layout = SimpleNamespace(package_root=Path("/tmp/package"))
         seen: dict[str, object] = {}
+        out = io.StringIO()
         with patched_attrs(
             harness_mod,
             detect_harness_layout=lambda _start=None: layout,
@@ -1551,7 +1573,7 @@ class BlueprintHarnessCliTests(unittest.TestCase):
                 }
             ),
             active_release_branch=lambda _package_root: "v4.29.0",
-            bump_toolchain_checkout=lambda package_root, toolchain, *, verso_ref, verso_slides_ref, subverso_ref=None, proofwidgets_ref=None, lean_vir_ref=None, validate: seen.update(
+            bump_toolchain_checkout=lambda package_root, toolchain, *, verso_ref, verso_slides_ref, subverso_ref=None, proofwidgets_ref=None, lean_vir_ref=None, verso_cast_ref=None, rosetta_ref=None, validate: seen.update(
                 {
                     "package_root": package_root,
                     "toolchain": toolchain,
@@ -1560,6 +1582,8 @@ class BlueprintHarnessCliTests(unittest.TestCase):
                     "subverso_ref": subverso_ref,
                     "proofwidgets_ref": proofwidgets_ref,
                     "lean_vir_ref": lean_vir_ref,
+                    "verso_cast_ref": verso_cast_ref,
+                    "rosetta_ref": rosetta_ref,
                     "validate": validate,
                 }
             )
@@ -1570,6 +1594,8 @@ class BlueprintHarnessCliTests(unittest.TestCase):
                 verso_tag_oid="deadbeef",
                 verso_slides_ref="v4.29.0",
                 verso_slides_tag_oid="feedface",
+                verso_cast_ref=verso_cast_ref,
+                rosetta_ref=rosetta_ref,
             ),
             resolve_manifest_path=lambda _path, _package_root: Path("/tmp/projects.json"),
             update_release_line_project_manifest=lambda manifest_path, *, release_id, rc: seen.update(
@@ -1580,7 +1606,8 @@ class BlueprintHarnessCliTests(unittest.TestCase):
                 }
             ),
         ):
-            self.assertEqual(harness_mod.command_bump_toolchain(args), 0)
+            with redirect_stdout(out):
+                self.assertEqual(harness_mod.command_bump_toolchain(args), 0)
 
         self.assertEqual(seen["package_root"], layout.package_root)
         self.assertEqual(seen["role_checkout_root"], layout.package_root)
@@ -1589,10 +1616,14 @@ class BlueprintHarnessCliTests(unittest.TestCase):
         self.assertEqual(seen["toolchain"], "4.29.0")
         self.assertEqual(seen["verso_ref"], None)
         self.assertEqual(seen["verso_slides_ref"], None)
+        self.assertEqual(seen["verso_cast_ref"], "v4.29.0")
+        self.assertEqual(seen["rosetta_ref"], "v4.29.0")
         self.assertTrue(seen["validate"])
         self.assertEqual(seen["manifest_path"], Path("/tmp/projects.json"))
         self.assertEqual(seen["manifest_release_id"], "v4.29.0")
         self.assertIsNone(seen["manifest_rc"])
+        self.assertIn("verso_cast_ref=v4.29.0", out.getvalue())
+        self.assertIn("rosetta_ref=v4.29.0", out.getvalue())
 
     def test_bump_toolchain_rejects_a_different_release_line_before_mutation(self) -> None:
         args = argparse.Namespace(
@@ -1778,6 +1809,8 @@ class BlueprintHarnessCliTests(unittest.TestCase):
                 subverso_ref=None,
                 proofwidgets_ref=None,
                 lean_vir_ref=None,
+                verso_cast_ref=None,
+                rosetta_ref=None,
                 validate,
             ):
                 seen["package_root"] = package_root
@@ -1787,6 +1820,8 @@ class BlueprintHarnessCliTests(unittest.TestCase):
                 seen["subverso_ref"] = subverso_ref
                 seen["proofwidgets_ref"] = proofwidgets_ref
                 seen["lean_vir_ref"] = lean_vir_ref
+                seen["verso_cast_ref"] = verso_cast_ref
+                seen["rosetta_ref"] = rosetta_ref
                 seen["validate"] = validate
                 return SimpleNamespace(
                     lean_ref="v4.30.0-rc2",
@@ -1798,6 +1833,8 @@ class BlueprintHarnessCliTests(unittest.TestCase):
                     subverso_ref="verso-v4.30.0-rc2",
                     proofwidgets_ref="v0.0.121",
                     lean_vir_ref="v4.30.0-rc2",
+                    verso_cast_ref=verso_cast_ref,
+                    rosetta_ref=rosetta_ref,
                 )
 
             out = io.StringIO()
@@ -1875,6 +1912,191 @@ class BlueprintHarnessCliTests(unittest.TestCase):
             self.assertEqual((root / "branch-policy.json").read_text(encoding="utf-8"), policy_text)
             self.assertEqual(manifest_path.read_text(encoding="utf-8"), manifest_text)
             self.assertEqual(pull_request_template.read_text(encoding="utf-8"), template_text)
+
+    def test_start_release_line_keep_maintenance_zero_and_keep_release_targets_forwards_cast_and_rosetta(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "branch-policy.json").write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "default_dev_branch": "v4.37.0",
+                        "required_backport_branches": ["v4.36.0"],
+                        "release_targets": [
+                            {
+                                "id": "v4.36.0",
+                                "toolchain": "v4.36.0",
+                                "verso_ref": "v4.36.0",
+                                "branch": "v4.36.0",
+                                "deploy_pages": False,
+                            },
+                            {
+                                "id": "v4.37.0",
+                                "toolchain": "v4.37.0",
+                                "verso_ref": "v4.37.0",
+                                "branch": "v4.37.0",
+                                "deploy_pages": True,
+                            },
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            manifest_path = root / "tests" / "harness" / "projects.json"
+            manifest_path.parent.mkdir(parents=True)
+            manifest_path.write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "projects": [
+                            {
+                                "id": "project-template",
+                                "source": {"kind": "in_repo_project", "project_root": "project_template"},
+                                "targets": [
+                                    {"release": "v4.36.0"},
+                                    {"release": "v4.37.0"},
+                                ],
+                            },
+                            {
+                                "id": "external-37",
+                                "source": {
+                                    "kind": "git_checkout",
+                                    "repository": "https://github.com/example/external.git",
+                                    "project_root": ".",
+                                },
+                                "targets": [{"release": "v4.37.0", "ref": "abc"}],
+                            },
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            pull_request_template = root / ".github" / "PULL_REQUEST_TEMPLATE.md"
+            pull_request_template.parent.mkdir(parents=True)
+            pull_request_template.write_text(
+                "This PR <summary>.\n\n<!-- Backport lines are managed by the release harness. -->\nBackport v4.36.0: pending\n",
+                encoding="utf-8",
+            )
+            cast_sha = "1" * 40
+            rosetta_sha = "2" * 40
+            args = argparse.Namespace(
+                toolchain="4.38-rc2",
+                verso_ref=None,
+                verso_slides_ref=None,
+                subverso_ref=None,
+                proofwidgets_ref=None,
+                lean_vir_ref="v4.38.0-rc2",
+                verso_cast_ref=cast_sha,
+                rosetta_ref=rosetta_sha,
+                deploy_pages=False,
+                keep_maintenance=0,
+                keep_release_targets=True,
+                skip_validation=True,
+            )
+            layout = SimpleNamespace(package_root=root)
+            seen: dict[str, object] = {}
+
+            def fake_bump(
+                package_root,
+                toolchain,
+                *,
+                verso_ref,
+                verso_slides_ref,
+                subverso_ref=None,
+                proofwidgets_ref=None,
+                lean_vir_ref=None,
+                verso_cast_ref=None,
+                rosetta_ref=None,
+                validate,
+            ):
+                seen.update(
+                    {
+                        "package_root": package_root,
+                        "toolchain": toolchain,
+                        "lean_vir_ref": lean_vir_ref,
+                        "verso_cast_ref": verso_cast_ref,
+                        "rosetta_ref": rosetta_ref,
+                        "validate": validate,
+                    }
+                )
+                return SimpleNamespace(
+                    lean_ref="v4.38.0-rc2",
+                    toolchain_spec="leanprover/lean4:v4.38.0-rc2",
+                    verso_ref="v4.38.0-rc2",
+                    verso_tag_oid="deadbeef",
+                    verso_slides_ref="v4.38.0-rc2",
+                    verso_slides_tag_oid="feedface",
+                    subverso_ref="verso-v4.38.0-rc2",
+                    proofwidgets_ref="v0.0.123",
+                    lean_vir_ref=lean_vir_ref,
+                    verso_cast_ref=verso_cast_ref,
+                    rosetta_ref=rosetta_ref,
+                )
+
+            out = io.StringIO()
+            with patched_attrs(
+                harness_mod,
+                detect_harness_layout=lambda _start=None: layout,
+                current_branch_name=lambda _checkout_root: "v4.38.0",
+                bump_toolchain_checkout=fake_bump,
+            ):
+                with redirect_stdout(out):
+                    self.assertEqual(harness_mod.command_start_release_line(args), 0)
+
+            self.assertEqual(seen["verso_cast_ref"], cast_sha)
+            self.assertEqual(seen["rosetta_ref"], rosetta_sha)
+            self.assertEqual(seen["lean_vir_ref"], "v4.38.0-rc2")
+            self.assertEqual(
+                json.loads((root / "branch-policy.json").read_text(encoding="utf-8")),
+                {
+                    "version": 2,
+                    "default_dev_branch": "v4.38.0",
+                    "required_backport_branches": [],
+                    "release_targets": [
+                        {
+                            "id": "v4.36.0",
+                            "toolchain": "v4.36.0",
+                            "verso_ref": "v4.36.0",
+                            "branch": "v4.36.0",
+                            "deploy_pages": False,
+                        },
+                        {
+                            "id": "v4.37.0",
+                            "toolchain": "v4.37.0",
+                            "verso_ref": "v4.37.0",
+                            "branch": "v4.37.0",
+                            "deploy_pages": True,
+                        },
+                        {
+                            "id": "v4.38.0",
+                            "toolchain": "v4.38.0",
+                            "verso_ref": "v4.38.0",
+                            "branch": "v4.38.0",
+                            "deploy_pages": False,
+                        },
+                    ],
+                },
+            )
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.assertEqual([project["id"] for project in manifest["projects"]], ["project-template", "external-37"])
+            self.assertEqual(
+                manifest["projects"][0]["targets"],
+                [
+                    {"release": "v4.36.0"},
+                    {"release": "v4.37.0"},
+                    {"release": "v4.38.0", "rc": "4.38-rc2"},
+                ],
+            )
+            self.assertEqual(
+                pull_request_template.read_text(encoding="utf-8"),
+                "This PR <summary>.\n\n<!-- Backport lines are managed by the release harness. -->\n",
+            )
+            stdout = out.getvalue()
+            self.assertIn(f"verso_cast_ref={cast_sha}", stdout)
+            self.assertIn(f"rosetta_ref={rosetta_sha}", stdout)
+            self.assertIn("required_backports=\n", stdout)
+            self.assertIn("retired_releases=v4.37.0,v4.36.0\n", stdout)
+            self.assertNotIn("gh label create", stdout)
 
     def test_start_release_line_rejects_negative_keep_maintenance_before_mutation(self) -> None:
         args = argparse.Namespace(

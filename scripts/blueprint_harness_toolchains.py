@@ -23,7 +23,9 @@ VERSO_REPOSITORY_URL = "https://github.com/leanprover/verso"
 VERSO_SLIDES_REPOSITORY_URL = "https://github.com/leanprover/verso-slides"
 SUBVERSO_REPOSITORY_URL = "https://github.com/leanprover/subverso"
 PROOFWIDGETS_REPOSITORY_URL = "https://github.com/leanprover-community/ProofWidgets4"
-LEAN_VIR_REPOSITORY_URL = "https://github.com/ejgallego/lean-vir"
+LEAN_VIR_REPOSITORY_URL = "https://github.com/leanprover/lean-vir"
+VERSO_CAST_REPOSITORY_URL = "https://github.com/ejgallego/verso-cast"
+ROSETTA_REPOSITORY_URL = "https://github.com/ejgallego/rosetta"
 OFFICIAL_VERSO_URL_PATTERNS = (
     r"https://github\.com/leanprover/verso(?:\.git)?",
     r"git@github\.com:leanprover/verso\.git",
@@ -45,9 +47,22 @@ OFFICIAL_PROOFWIDGETS_URL_PATTERNS = (
     r"ssh://git@github\.com/leanprover-community/ProofWidgets4\.git",
 )
 OFFICIAL_LEAN_VIR_URL_PATTERNS = (
+    r"https://github\.com/leanprover/lean-vir(?:\.git)?",
+    r"git@github\.com:leanprover/lean-vir\.git",
+    r"ssh://git@github\.com/leanprover/lean-vir\.git",
     r"https://github\.com/ejgallego/lean-vir(?:\.git)?",
     r"git@github\.com:ejgallego/lean-vir\.git",
     r"ssh://git@github\.com/ejgallego/lean-vir\.git",
+)
+OFFICIAL_VERSO_CAST_URL_PATTERNS = (
+    r"https://github\.com/ejgallego/verso-cast(?:\.git)?",
+    r"git@github\.com:ejgallego/verso-cast\.git",
+    r"ssh://git@github\.com/ejgallego/verso-cast\.git",
+)
+OFFICIAL_ROSETTA_URL_PATTERNS = (
+    r"https://github\.com/ejgallego/rosetta(?:\.git)?",
+    r"git@github\.com:ejgallego/rosetta\.git",
+    r"ssh://git@github\.com/ejgallego/rosetta\.git",
 )
 VERSO_REQUIRE_PATTERN = re.compile(
     r'^(?P<indent>\s*)require\s+verso\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?\s*$',
@@ -69,6 +84,22 @@ LEAN_VIR_REQUIRE_PATTERN = re.compile(
     r'^(?P<indent>\s*)require\s+lean_vir\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?\s*$',
     re.MULTILINE,
 )
+VERSO_CAST_REQUIRE_PATTERN = re.compile(
+    r'^(?P<indent>\s*)require\s+«verso-cast»\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?\s*$',
+    re.MULTILINE,
+)
+ROSETTA_REQUIRE_PATTERN = re.compile(
+    r'^(?P<indent>\s*)require\s+rosetta\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?\s*$',
+    re.MULTILINE,
+)
+VERSO_ROSETTA_REQUIRE_PATTERN = re.compile(
+    r'^(?P<indent>\s*)require\s+«verso-rosetta»\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?\s*/\s*"verso"\s*$',
+    re.MULTILINE,
+)
+VERSO_ROSETTA_DECLARED_PATTERN = re.compile(
+    r'^\s*require\s+«verso-rosetta»(?:\s|$)',
+    re.MULTILINE,
+)
 COMMIT_SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
 
 
@@ -79,6 +110,7 @@ class ManagedReleaseDependency:
     repository_url: str
     official_url_patterns: tuple[str, ...]
     require_pattern: re.Pattern[str]
+    sub_dir: str | None = None
 
 
 VERSO_DEPENDENCY = ManagedReleaseDependency(
@@ -116,6 +148,28 @@ LEAN_VIR_DEPENDENCY = ManagedReleaseDependency(
     official_url_patterns=OFFICIAL_LEAN_VIR_URL_PATTERNS,
     require_pattern=LEAN_VIR_REQUIRE_PATTERN,
 )
+VERSO_CAST_DEPENDENCY = ManagedReleaseDependency(
+    package_name="verso-cast",
+    require_name="«verso-cast»",
+    repository_url=VERSO_CAST_REPOSITORY_URL,
+    official_url_patterns=OFFICIAL_VERSO_CAST_URL_PATTERNS,
+    require_pattern=VERSO_CAST_REQUIRE_PATTERN,
+)
+ROSETTA_DEPENDENCY = ManagedReleaseDependency(
+    package_name="rosetta",
+    require_name="rosetta",
+    repository_url=ROSETTA_REPOSITORY_URL,
+    official_url_patterns=OFFICIAL_ROSETTA_URL_PATTERNS,
+    require_pattern=ROSETTA_REQUIRE_PATTERN,
+)
+VERSO_ROSETTA_DEPENDENCY = ManagedReleaseDependency(
+    package_name="verso-rosetta",
+    require_name="«verso-rosetta»",
+    repository_url=ROSETTA_REPOSITORY_URL,
+    official_url_patterns=OFFICIAL_ROSETTA_URL_PATTERNS,
+    require_pattern=VERSO_ROSETTA_REQUIRE_PATTERN,
+    sub_dir="verso",
+)
 
 
 @dataclass(frozen=True)
@@ -132,6 +186,10 @@ class ToolchainBumpResult:
     proofwidgets_tag_oid: str | None = None
     lean_vir_ref: str | None = None
     lean_vir_tag_oid: str | None = None
+    verso_cast_ref: str | None = None
+    verso_cast_tag_oid: str | None = None
+    rosetta_ref: str | None = None
+    rosetta_tag_oid: str | None = None
 
 
 def standalone_test_blueprint_dirs(package_root: Path) -> tuple[Path, ...]:
@@ -212,8 +270,9 @@ def rewrite_pinned_release_dependency(
         dependency,
         action=f"rewrite the pinned `{dependency.package_name}` ref automatically",
     )
+    suffix = f' / "{dependency.sub_dir}"' if dependency.sub_dir is not None else ""
     replacement = (
-        f'{match.group("indent")}require {dependency.require_name} from git "{dependency.repository_url}"@"{ref}"'
+        f'{match.group("indent")}require {dependency.require_name} from git "{dependency.repository_url}"@"{ref}"{suffix}'
     )
     rewritten = text[: match.start()] + replacement + text[match.end() :]
     lakefile.write_text(rewritten, encoding="utf-8")
@@ -238,6 +297,31 @@ def rewrite_pinned_proofwidgets_dependency(project_dir: Path, ref: str) -> tuple
 
 def rewrite_pinned_lean_vir_dependency(project_dir: Path, ref: str) -> tuple[Path, str | None]:
     return rewrite_pinned_release_dependency(project_dir, LEAN_VIR_DEPENDENCY, ref)
+
+
+def rewrite_pinned_verso_cast_dependency(project_dir: Path, ref: str) -> tuple[Path, str | None]:
+    return rewrite_pinned_release_dependency(project_dir, VERSO_CAST_DEPENDENCY, ref)
+
+
+def rewrite_pinned_verso_rosetta_dependency(project_dir: Path, ref: str) -> tuple[Path, str | None]:
+    return rewrite_pinned_release_dependency(project_dir, VERSO_ROSETTA_DEPENDENCY, ref)
+
+
+def rewrite_pinned_rosetta_dependency(project_dir: Path, ref: str) -> tuple[Path, str | None]:
+    lakefile = project_dir / "lakefile.lean"
+    has_verso_rosetta = lakefile.exists() and bool(
+        VERSO_ROSETTA_DECLARED_PATTERN.search(lakefile.read_text(encoding="utf-8"))
+    )
+    if has_verso_rosetta:
+        _require_managed_git_dependency(
+            project_dir,
+            VERSO_ROSETTA_DEPENDENCY,
+            action=f"rewrite the pinned `{VERSO_ROSETTA_DEPENDENCY.package_name}` ref automatically",
+        )
+    lakefile, previous_ref = rewrite_pinned_release_dependency(project_dir, ROSETTA_DEPENDENCY, ref)
+    if has_verso_rosetta:
+        rewrite_pinned_verso_rosetta_dependency(project_dir, ref)
+    return lakefile, previous_ref
 
 
 def verify_remote_commit_oid(
@@ -347,6 +431,14 @@ def resolve_remote_lean_vir_tag_oid(package_root: Path, ref: str) -> str | None:
     return resolve_remote_tag_oid(package_root, LEAN_VIR_DEPENDENCY, ref)
 
 
+def resolve_remote_verso_cast_tag_oid(package_root: Path, ref: str) -> str | None:
+    return resolve_remote_tag_oid(package_root, VERSO_CAST_DEPENDENCY, ref)
+
+
+def resolve_remote_rosetta_tag_oid(package_root: Path, ref: str) -> str | None:
+    return resolve_remote_tag_oid(package_root, ROSETTA_DEPENDENCY, ref)
+
+
 def refresh_managed_manifest(package_root: Path, project_dir: Path) -> None:
     with maybe_in_repo_blueprint_dependency_override(project_dir, package_root, relative=True):
         run(lean_low_priority_command(package_root, "lake", "update"), cwd=project_dir)
@@ -369,6 +461,8 @@ def bump_toolchain_checkout(
     subverso_ref: str | None = None,
     proofwidgets_ref: str | None = None,
     lean_vir_ref: str | None = None,
+    verso_cast_ref: str | None = None,
+    rosetta_ref: str | None = None,
     validate: bool = True,
 ) -> ToolchainBumpResult:
     lean_ref = normalize_lean_release_ref(requested_toolchain)
@@ -436,6 +530,34 @@ def bump_toolchain_checkout(
             lean_vir_tag_oid = auto_lean_vir_oid
             rewrite_lean_vir = True
 
+    existing_verso_cast_ref = current_pinned_release_dependency_ref(package_root, VERSO_CAST_DEPENDENCY)
+    selected_verso_cast_ref: str | None = existing_verso_cast_ref
+    verso_cast_tag_oid: str | None = None
+    rewrite_verso_cast = False
+    if verso_cast_ref is not None:
+        selected_verso_cast_ref = verso_cast_ref
+        verso_cast_tag_oid = resolve_remote_verso_cast_tag_oid(package_root, selected_verso_cast_ref)
+        if verso_cast_tag_oid is None:
+            raise SystemExit(
+                f"[blueprint-harness] no matching `verso-cast` tag `{selected_verso_cast_ref}` found in "
+                f"`{VERSO_CAST_REPOSITORY_URL}`."
+            )
+        rewrite_verso_cast = True
+
+    existing_rosetta_ref = current_pinned_release_dependency_ref(package_root, ROSETTA_DEPENDENCY)
+    selected_rosetta_ref: str | None = existing_rosetta_ref
+    rosetta_tag_oid: str | None = None
+    rewrite_rosetta = False
+    if rosetta_ref is not None:
+        selected_rosetta_ref = rosetta_ref
+        rosetta_tag_oid = resolve_remote_rosetta_tag_oid(package_root, selected_rosetta_ref)
+        if rosetta_tag_oid is None:
+            raise SystemExit(
+                f"[blueprint-harness] no matching `rosetta` tag `{selected_rosetta_ref}` found in "
+                f"`{ROSETTA_REPOSITORY_URL}`."
+            )
+        rewrite_rosetta = True
+
     for project_dir in managed_toolchain_project_dirs(package_root):
         rewrite_lean_toolchain(project_dir / "lean-toolchain", lean_ref)
 
@@ -447,6 +569,10 @@ def bump_toolchain_checkout(
         rewrite_pinned_proofwidgets_dependency(package_root, selected_proofwidgets_ref)
     if rewrite_lean_vir and selected_lean_vir_ref is not None:
         rewrite_pinned_lean_vir_dependency(package_root, selected_lean_vir_ref)
+    if rewrite_verso_cast and selected_verso_cast_ref is not None:
+        rewrite_pinned_verso_cast_dependency(package_root, selected_verso_cast_ref)
+    if rewrite_rosetta and selected_rosetta_ref is not None:
+        rewrite_pinned_rosetta_dependency(package_root, selected_rosetta_ref)
     rewrite_pinned_blueprint_dependency(
         package_root / "project_template",
         release_branch_from_lean_ref(lean_ref),
@@ -471,4 +597,8 @@ def bump_toolchain_checkout(
         proofwidgets_tag_oid=proofwidgets_tag_oid,
         lean_vir_ref=selected_lean_vir_ref,
         lean_vir_tag_oid=lean_vir_tag_oid,
+        verso_cast_ref=selected_verso_cast_ref,
+        verso_cast_tag_oid=verso_cast_tag_oid,
+        rosetta_ref=selected_rosetta_ref,
+        rosetta_tag_oid=rosetta_tag_oid,
     )
