@@ -870,6 +870,9 @@ class BlueprintHarnessProjectsTests(unittest.TestCase):
             "group: ${{ github.repository }}-reference-blueprints-pages",
             deploy_workflow_text,
         )
+        self.assertIn("cancel-in-progress: false", deploy_workflow_text)
+        self.assertIn("context.runAttempt === 1", deploy_workflow_text)
+        self.assertIn("comparison.status === 'ahead'", deploy_workflow_text)
         self.assertNotIn("reference-blueprints-pages-release-", deploy_workflow_text)
         self.assertNotIn("reference-blueprints-pages-dispatch-", deploy_workflow_text)
         self.assertIn("Install PDF toolchain", deploy_workflow_text)

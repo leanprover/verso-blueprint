@@ -581,7 +581,12 @@ python3 -m scripts.blueprint_harness release-tag --check-mathlib-pins --create
   after a passing same-repo push of `reference-blueprints.yml` once every
   published release head and the controller commit have green push runs (manual
   dispatch on the default branch bypasses the wait). Only the default-dev
-  release target adds `--pdf` during deploy unless expanded.
+  release target adds `--pdf` during deploy unless expanded. A run that decides
+  not to publish shows the reason as a warning.
+- Deployments run one at a time. A merge does not cancel a running deployment.
+  The newest waiting run publishes next. A first attempt can publish after the
+  default branch advances. A retry requires unchanged branch heads, so it cannot
+  replace a newer site.
 - Exact-identity caching (`scripts/reference_artifact_identity.py`,
   `scripts/stage_reference_deploy_artifacts.py`) keys each deploy matrix entry
   by `(release_id, project_id, one-project manifest, release-branch commit)`

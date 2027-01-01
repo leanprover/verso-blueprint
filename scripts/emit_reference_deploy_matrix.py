@@ -115,7 +115,7 @@ def payload(args: argparse.Namespace) -> dict[str, object]:
             controller_branch=policy.default_dev_branch, controller_revision=controller_revision,
         )
         if reason:
-            print(f"Skipping reference publication: {reason}.", file=sys.stderr)
+            print(f"::warning title=Pages not published::{reason}", file=sys.stderr)
             matrix = {"include": []}
     for entry in matrix["include"]:
         entry["generator_revision"] = revisions[entry["branch"]]

@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
@@ -12,6 +13,20 @@ PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 
 
 class HarnessEntrypointSmokeTests(unittest.TestCase):
+    def assert_process_exits(self, pid: int, timeout: float = 5.0) -> None:
+        """A killed process may still be tearing down when its launcher returns."""
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+            except (FileNotFoundError, ProcessLookupError):
+                return
+            if stat[stat.rfind(")") + 2 :].split(" ", 1)[0] in {"Z", "X"}:
+                return
+            if time.monotonic() >= deadline:
+                self.fail(f"Owned descendant still running: {stat}")
+            time.sleep(0.02)
+
     def run_command(
         self,
         command: list[str],
@@ -406,14 +421,7 @@ exit 37
             self.assertEqual(list(tmp_path.glob("vbp-widget-vscode-*")), [])
             if stubborn_pid_file.exists():
                 stubborn_pid = int(stubborn_pid_file.read_text(encoding="utf-8").strip())
-                stat_path = Path(f"/proc/{stubborn_pid}/stat")
-                if stat_path.exists():
-                    stat_text = stat_path.read_text(encoding="utf-8")
-                    state = stat_text[stat_text.rfind(")") + 2 :].split(" ", 1)[0]
-                    self.assertIn(state, {"Z", "X"}, msg=f"Owned descendant still running: {stat_text}")
-                else:
-                    with self.assertRaises(ProcessLookupError):
-                        os.kill(stubborn_pid, 0)
+                self.assert_process_exits(stubborn_pid)
 
             # SIGINT during the SIGTERM grace period must still kill descendants and remove profiles.
             sigint_tmp = tmp_path / "sigint-run"
@@ -458,10 +466,7 @@ exit 37
                 self.assertEqual(rc, 130)
                 self.assertEqual(list(sigint_tmp.glob("vbp-widget-vscode-*")), [])
                 child_pid = int(sigint_pid_file.read_text(encoding="utf-8").strip())
-                child_stat = Path(f"/proc/{child_pid}/stat")
-                if child_stat.exists():
-                    st = child_stat.read_text(encoding="utf-8")
-                    self.assertIn(st[st.rfind(")") + 2 :].split(" ", 1)[0], {"Z", "X"})
+                self.assert_process_exits(child_pid)
             finally:
                 if proc.poll() is None:
                     proc.kill()

@@ -28,7 +28,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--artifacts-root",
         default="_out/reference-artifact-downloads",
-        help="Directory populated by actions/download-artifact with one subdirectory per artifact.",
+        help="Directory populated by actions/download-artifact.",
     )
     parser.add_argument(
         "--output-root",
@@ -53,7 +53,7 @@ def parse_artifact_name(name: str) -> tuple[str, str] | None:
     return release_id, project_id
 
 
-def resolve_artifact_project_root(artifact_dir: Path, release_id: str, project_id: str) -> Path:
+def resolve_artifact_project_root(artifact_name: str, artifact_dir: Path, release_id: str, project_id: str) -> Path:
     candidates = (
         artifact_dir,
         artifact_dir / project_id,
@@ -63,7 +63,7 @@ def resolve_artifact_project_root(artifact_dir: Path, release_id: str, project_i
         if (candidate / "html-multi").exists():
             return candidate
     raise SystemExit(
-        f"artifact `{artifact_dir.name}` did not contain a recognizable `{project_id}` site payload"
+        f"artifact `{artifact_name}` did not contain a recognizable `{project_id}` site payload"
     )
 
 
@@ -91,6 +91,14 @@ def load_expected_identities(path: Path) -> dict[str, dict[str, object]]:
     return expected
 
 
+def downloaded_artifacts(artifacts_root: Path, expected: dict[str, dict[str, object]]) -> list[tuple[str, Path]]:
+    """Name each downloaded artifact. `actions/download-artifact` extracts a single
+    match directly into the root instead of a subdirectory."""
+    if len(expected) == 1 and (artifacts_root / IDENTITY_FILENAME).is_file():
+        return [(name, artifacts_root) for name in expected]
+    return [(path.name, path) for path in sorted(artifacts_root.iterdir()) if path.is_dir()]
+
+
 def stage_artifacts(artifacts_root: Path, output_root: Path, expected_identities_path: Path) -> None:
     if not artifacts_root.exists():
         raise SystemExit(f"missing downloaded reference artifact root: {artifacts_root}")
@@ -98,31 +106,31 @@ def stage_artifacts(artifacts_root: Path, output_root: Path, expected_identities
     expected = load_expected_identities(expected_identities_path)
     validated: list[tuple[str, str, Path]] = []
     found: set[str] = set()
-    for artifact_dir in sorted(path for path in artifacts_root.iterdir() if path.is_dir()):
-        parsed = parse_artifact_name(artifact_dir.name)
+    for artifact_name, artifact_dir in downloaded_artifacts(artifacts_root, expected):
+        parsed = parse_artifact_name(artifact_name)
         if parsed is None:
             continue
-        if artifact_dir.name not in expected:
-            raise SystemExit(f"unexpected deploy reference artifact: {artifact_dir.name}")
+        if artifact_name not in expected:
+            raise SystemExit(f"unexpected deploy reference artifact: {artifact_name}")
         release_id, project_id = parsed
-        source_root = resolve_artifact_project_root(artifact_dir, release_id, project_id)
+        source_root = resolve_artifact_project_root(artifact_name, artifact_dir, release_id, project_id)
         metadata_path = source_root / IDENTITY_FILENAME
         try:
             actual = validate_identity_envelope(
                 load_json_object(metadata_path),
-                context=f"artifact `{artifact_dir.name}`",
+                context=f"artifact `{artifact_name}`",
             )
         except ValueError as err:
             raise SystemExit(str(err)) from err
-        if actual != expected[artifact_dir.name]:
+        if actual != expected[artifact_name]:
             raise SystemExit(
-                f"artifact `{artifact_dir.name}` identity does not match the current catalog and release branch"
+                f"artifact `{artifact_name}` identity does not match the current catalog and release branch"
             )
         identity = actual["identity"]
         if identity["release_id"] != release_id or identity["project_id"] != project_id:
-            raise SystemExit(f"artifact `{artifact_dir.name}` identity does not match its artifact name")
+            raise SystemExit(f"artifact `{artifact_name}` identity does not match its artifact name")
         validated.append((release_id, project_id, source_root))
-        found.add(artifact_dir.name)
+        found.add(artifact_name)
 
     missing = sorted(set(expected) - found)
     if missing:

@@ -109,6 +109,27 @@ class StageReferenceDeployArtifactsTests(unittest.TestCase):
             self.assertFalse((output_root / "v4.28.0" / "project-template" / IDENTITY_FILENAME).exists())
             self.assertFalse((output_root / "v4.29.0" / "noperthedron" / IDENTITY_FILENAME).exists())
 
+    def test_stage_artifacts_accepts_one_artifact_extracted_into_the_root(self) -> None:
+        name = "reference-blueprints-release-v4.35.0__project__verso-flt"
+        for revision, accepted in ((REVISION_A, True), (REVISION_B, False)):
+            with self.subTest(accepted=accepted), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                artifacts_root = root / "artifacts"
+                (artifacts_root / "html-multi").mkdir(parents=True)
+                (artifacts_root / "html-multi" / "index.html").write_text("FLT", encoding="utf-8")
+                write_json(artifacts_root / IDENTITY_FILENAME, artifact_envelope("v4.35.0", "verso-flt"))
+                expected_path = root / "expected.json"
+                write_json(
+                    expected_path,
+                    {"version": 1, "artifacts": {name: artifact_envelope("v4.35.0", "verso-flt", revision)}},
+                )
+
+                result = self.run_helper(artifacts_root, root / "output", expected_path)
+
+                self.assertEqual(result.returncode == 0, accepted, msg=result.stderr)
+                page = root / "output" / "v4.35.0" / "verso-flt" / "html-multi" / "index.html"
+                self.assertEqual(page.exists(), accepted)
+
     def test_stage_artifacts_rejects_stale_identity(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -17,8 +17,9 @@ permissions:
 # this group on the default ref. Archived workflows used an unqualified group.
 concurrency:
   group: ${{ github.repository }}-reference-blueprints-pages-${{ github.ref }}
-  # A partial retry can carry old inputs. Let the running deployment finish.
-  cancel-in-progress: ${{ github.run_attempt == 1 }}
+  # Merges can arrive faster than a build finishes. Let the running deployment
+  # publish. GitHub keeps only the newest waiting run.
+  cancel-in-progress: false
 
 jobs:
   build-reference-blueprints:
@@ -305,9 +306,16 @@ jobs:
             }
             for (const [branch, expected] of revisions) {
               const {data} = await github.rest.git.getRef({...context.repo, ref: `heads/${branch}`})
-              if (data.object.sha !== expected) {
-                throw new Error(`${branch} moved from ${expected} to ${data.object.sha}. Run a fresh deployment.`)
+              const head = data.object.sha
+              if (head === expected) continue
+              // The branch may advance during a first attempt, because deployments
+              // run one at a time. A retry could replace a newer site.
+              if (context.runAttempt === 1) {
+                const {data: comparison} = await github.rest.repos.compareCommitsWithBasehead(
+                  {...context.repo, basehead: `${expected}...${head}`, per_page: 1})
+                if (comparison.status === 'ahead') continue
               }
+              throw new Error(`${branch} moved from ${expected} to ${head}. Run a fresh deployment.`)
             }
       - id: deployment
         uses: actions/deploy-pages@v5
