@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import Lean.Data.Json.FromToJson
+public import VersoBlueprintRuntime.InlinePreview
 
 /-! Typed prose bodies and resolved references shared by the native generator and the browser. -/
 
@@ -44,10 +45,7 @@ def ResolvedReference.render {α : Type} {m : Type → Type} [Monad m]
   let title := ("title", reference.label)
   let body ← match reference.href with
     | some href =>
-      -- A fragment from a single-page site belongs to that site, even in a deck.
-      let attrs := #[("href", href), title]
-      let attrs := if href.startsWith "#" then attrs.push ("data-bp-site-fragment", "") else attrs
-      element "a" attrs children
+      element "a" (Informal.HoverRender.siteLinkAttrs href #[title]) children
     | none =>
       if reference.trigger.isEmpty then element "span" #[title] children
       else element "button" #[("type", "button"), ("class", "bp_preview_only"), title] children

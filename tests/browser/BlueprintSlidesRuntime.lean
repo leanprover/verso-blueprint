@@ -60,22 +60,31 @@ namespace Verso.VersoBlueprintTests.BlueprintSlidesRuntime
 :::
 :::::::
 
+#docs (Slides) singlePageFixture "Single-page references" :=
+:::::::
+# Single-page references
+
+{blueprint_node "nested_outer" (siteBase := "blueprint")}
+:::::::
+
 private def usage : IO UInt32 := do
-  IO.eprintln "usage: lake lean tests/browser/BlueprintSlidesRuntime.lean -- --run tests/browser/BlueprintSlidesRuntime.lean <output-dir> <blueprint-manifest> <blueprint-html-cache>"
+  IO.eprintln "usage: lake lean tests/browser/BlueprintSlidesRuntime.lean -- --run tests/browser/BlueprintSlidesRuntime.lean <output-dir> <template-data-dir> <single-page-data-dir>"
   pure 1
 
 def run (args : List String) : IO UInt32 := do
   match args with
-  | [outputDirArg, manifestArg, htmlCacheArg] =>
+  | [outputDirArg, templateDir, singleDir] =>
     let outputDir := System.FilePath.mk outputDirArg
-    let manifestPath := System.FilePath.mk manifestArg
-    let htmlCachePath := System.FilePath.mk htmlCacheArg
-    Informal.Slides.slidesMainWithBlueprintPreviews
-      { outputDir := outputDir }
-      (previewManifest? := some manifestPath)
-      slidesRuntimeFixture.toPart
-      (previewHtmlCache? := some htmlCachePath)
-      (quiet := true)
+    let render := fun dest (data : System.FilePath) doc =>
+      Informal.Slides.slidesMainWithBlueprintPreviews
+        { outputDir := dest }
+        (previewManifest? := some (data / Informal.PreviewManifest.manifestFilename))
+        doc
+        (previewHtmlCache? := some (data / Informal.PreviewManifest.htmlCacheFilename))
+        (quiet := true)
+    let code ← render outputDir (.mk templateDir) slidesRuntimeFixture.toPart
+    if code != 0 then return code
+    render (outputDir / "single") (.mk singleDir) singlePageFixture.toPart
   | _ => usage
 
 end Verso.VersoBlueprintTests.BlueprintSlidesRuntime

@@ -3,7 +3,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -11,14 +10,12 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Page, expect
 
-from conftest import _shared_session_root
+from conftest import _shared_session_root, serve_site
 from support import (
     PACKAGE_ROOT,
     assert_no_runtime_errors,
-    find_free_port,
     lake_build_lock,
     record_runtime_errors,
-    wait_for_server,
 )
 from scripts.blueprint_harness_project_commands import (
     maybe_rewrite_in_repo_blueprint_dependency,
@@ -35,6 +32,7 @@ SLIDES_RUNTIME_REQUIRED_FILES = (
     "-verso-data/blueprint-html-cache.json",
     "-verso-docs.json",
     "project-template-blueprint/html-multi/index.html",
+    "single/index.html",
 )
 
 COLLATZ_STEP_HREF = "Collatz/Source-Entries/#--informal-preview-collatz_step--statement"
@@ -49,7 +47,7 @@ COLLATZ_CONJECTURE_REWRITTEN = (
 )
 
 
-def generate_project_template_preview_data(output_dir: Path) -> tuple[Path, Path]:
+def generate_project_template_preview_data(output_dir: Path) -> Path:
     project_dir = PACKAGE_ROOT / "project_template"
     manifest_snapshot = snapshot_tracked_project_manifest(project_dir)
     rewritten_lakefile, original_lakefile_text = maybe_rewrite_in_repo_blueprint_dependency(
@@ -86,7 +84,7 @@ def generate_project_template_preview_data(output_dir: Path) -> tuple[Path, Path
         html_cache_path = data_dir / "blueprint-html-cache.json"
         assert manifest_path.exists()
         assert html_cache_path.exists()
-        return manifest_path, html_cache_path
+        return data_dir
     finally:
         if rewritten_lakefile is not None and original_lakefile_text is not None:
             rewritten_lakefile.write_text(original_lakefile_text, encoding="utf-8")
@@ -94,7 +92,7 @@ def generate_project_template_preview_data(output_dir: Path) -> tuple[Path, Path
 
 
 @pytest.fixture(scope="session")
-def slides_server(tmp_path_factory):
+def slides_server(tmp_path_factory, preview_runtime_showcase_output_dir):
     session_root = _shared_session_root(tmp_path_factory)
     output_dir = session_root / "session-blueprint-slides-runtime"
     with lake_build_lock():
@@ -105,7 +103,7 @@ def slides_server(tmp_path_factory):
             staging_dir = Path(tempfile.mkdtemp(prefix=".staging-slides-runtime-", dir=session_root))
             try:
                 deck = staging_dir / "deck"
-                manifest_path, html_cache_path = generate_project_template_preview_data(
+                template_data = generate_project_template_preview_data(
                     staging_dir / "project-template-blueprint"
                 )
                 subprocess.run(
@@ -123,8 +121,8 @@ def slides_server(tmp_path_factory):
                         "--run",
                         "tests/browser/BlueprintSlidesRuntime.lean",
                         str(deck),
-                        str(manifest_path),
-                        str(html_cache_path),
+                        str(template_data),
+                        str(preview_runtime_showcase_output_dir / "html-single" / "-verso-data"),
                     ],
                     cwd=PACKAGE_ROOT,
                     check=True,
@@ -139,18 +137,8 @@ def slides_server(tmp_path_factory):
                 if staging_dir.exists():
                     shutil.rmtree(staging_dir, ignore_errors=True)
 
-    port = find_free_port()
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"],
-        cwd=output_dir,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    server_url = f"http://127.0.0.1:{port}"
-    wait_for_server(server_url, proc)
-    yield server_url
-    proc.terminate()
-    proc.wait()
+    with serve_site(output_dir) as url:
+        yield url
 
 
 def expect_slide_link(page: Page, selector: str, original_href: str, rewritten_suffix: str) -> None:
@@ -687,38 +675,43 @@ def test_slide_restart_uses_current_preview_context(slides_server, page: Page):
 
 
 def test_single_page_reference_and_popup_heading_use_the_site_base(slides_server, page: Page):
-    page.goto(f"{slides_server}/")
+    page.goto(f"{slides_server}/single/")
     node = page.locator(".bp_slide_node").first
-    trigger = node.locator('.bp_content [data-bp-preview-key="multiplication_spec--statement"]').first
+    source = "#--informal-preview-nested_outer--statement"
+    destination = "#--informal-preview-nested_inner--statement"
+    expect_slide_link(page, ".bp_slide_node_heading_link", source, f"/blueprint/{source}")
+    trigger = node.locator('.bp_content [data-bp-preview-key="nested_inner--statement"]').first
+    link = trigger.locator("a")
+    expect(link).to_have_attribute("href", f"blueprint/{destination}")
     trigger.evaluate("""trigger => {
-        const ref = trigger.querySelector("a");
-        for (const attr of ["target", "rel", "data-bp-slide-link", "data-bp-slide-href"]) {
-            ref.removeAttribute(attr);
-        }
-        ref.setAttribute("data-bp-site-fragment", "");
-        trigger.dataset.bpPreviewHeaderHref = ref.href = "#statement";
         const local = document.createElement("a");
         local.href = "#deck";
         local.id = "deck-anchor";
         trigger.after(local);
     }""")
-    link = trigger.locator("a")
     for base in ["", "first", "", "blueprint", "blueprint"]:
         trigger.evaluate("""async (trigger, base) => {
             const {prepareBlueprintLinks} = await import('./-verso-data/Slides/blueprint-slides.mjs');
             prepareBlueprintLinks(trigger.parentElement, base);
         }""", base)
-        expect(link).to_have_attribute("href", f"{base}/#statement" if base else "#statement")
+        expect(link).to_have_attribute("href", f"{base}/{destination}" if base else destination)
         if not base:
             for attr in ("target", "rel", "data-bp-slide-link", "data-bp-slide-href"):
                 assert link.get_attribute(attr) is None
     expect(page.locator("#deck-anchor")).to_have_attribute("href", "#deck")
     link.focus()
-    heading = page.locator("#bp-inline-preview-panel a[href='blueprint/#statement']")
-    expect(heading).to_be_visible()
+    heading = page.locator("#bp-inline-preview-panel .bp_preview_panel_title a")
     for el in (heading, link):
+        expect(el).to_have_attribute("href", f"blueprint/{destination}")
         expect(el).to_have_attribute("target", "bp-slide-blueprint")
         expect(el).to_have_attribute("rel", "noopener")
+    page.keyboard.press("Escape")
+    node.locator(".bp_extra_slot_uses .bp_relation_chip").click()
+    for selector in (".bp_relation_target", ".bp_relation_preview_label"):
+        anchor = node.locator(".bp_extra_slot_uses " + selector).first
+        expect(anchor).to_have_attribute("href", f"blueprint/{destination}")
+        expect(anchor).to_have_attribute("target", "bp-slide-blueprint")
+        expect(anchor).to_have_attribute("rel", "noopener")
 
 
 def test_slide_links_do_not_depend_on_graft_order(slides_server, page: Page):

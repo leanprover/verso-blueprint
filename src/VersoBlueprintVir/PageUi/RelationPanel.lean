@@ -8,6 +8,7 @@ module
 public import VersoBlueprintVir.PageUi.Surface
 public import VersoBlueprintVir.PageUi.TypedPopup
 public import VersoBlueprintRuntime.Relation
+public import VersoBlueprintRuntime.InlinePreview
 meta import Vir.Compiler.Interface.JsonSafeDecoder
 
 public section
@@ -65,7 +66,8 @@ private def createRelationRow (doc : @& Document) (index : Nat) (row : Row)
 
   let link? := if current then none else row.href
   let target ← createEl doc (if link?.isSome then "a" else "span") "bp_relation_target"
-  if let some href := link? then setAttr target "href" href
+  if let some href := link? then
+    for (name, value) in Informal.HoverRender.siteLinkAttrs href do setAttr target name value
   setAttr target "title" row.label
   let _ ← target.appendChild (← createStatusMark doc row.status)
   let name := if row.title.isEmpty then row.label else row.title
@@ -196,23 +198,6 @@ private def showRowMarks (v : RelationView) (row : RelationRow) : DomM Unit := d
     let cloned ← badge.cloneNode true
     let _ ← hb.appendChild cloned
 
-private def isOwnLinkAttr (name : String) : Bool :=
-  name == "class" || name == "title" || name == "hidden"
-
-private def copyRowLinkAttrs (label link : Element) : DomM Unit := do
-  if !(← matchesSel label "a") || !(← matchesSel link "a") then return ()
-  let labelAttrs ← Js.Array.toLeanArray (← label.getAttributeNames)
-  for attrNameJs in labelAttrs do
-    let attrName ← JsValue.toString attrNameJs
-    if !isOwnLinkAttr attrName && !(← link.hasAttribute attrNameJs) then
-      label.removeAttribute attrNameJs
-  let linkAttrs ← Js.Array.toLeanArray (← link.getAttributeNames)
-  for attrNameJs in linkAttrs do
-    let attrName ← JsValue.toString attrNameJs
-    if !isOwnLinkAttr attrName then
-      if let some val := Js.Nullable.toOption (← link.getAttribute attrNameJs) then
-        label.setAttribute attrNameJs val
-
 -- Fit once per opening, on the first row that actually commits. Keyboard focus
 -- or pointer movement can supersede the initial selection before it loads.
 private def RelationCtx.fitHeight (ctx : RelationCtx) (v : RelationView) : DomM Unit := do
@@ -236,9 +221,6 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
     else previewMessageHtml "error" "Preview unavailable" "This block has no rendered preview."
   v.surface.replace row.title (.html initialHtml) (some row.element)
     (hydrateHtml := false)
-  if let some previewLabel := v.surface.headerLabel? then
-    if let some rowLink ← querySel row.element ":scope > a.bp_relation_target" then
-      copyRowLinkAttrs previewLabel rowLink
   showRowMarks v row
   let some previewKey := row.previewKey | do
     ctx.fitHeight v

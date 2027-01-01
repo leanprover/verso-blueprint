@@ -277,7 +277,9 @@ Slide grafts and preview popups use the same link hydrator. A graft without
 `siteBase` keeps relative links. A popup outside a graft uses the deck's sole
 explicit base if there is one. With no base or conflicting bases it keeps
 relative links. Changing the order of the grafts cannot change the destination.
-Resolved references to a single-page Blueprint keep their site ownership.
+Lean marks single-page Blueprint fragments with the same `siteLinkAttrs`
+helper for slide headings, inline references and relation rows. The Slides
+hydrator resolves these links. Popup headings follow the matching anchor.
 With a base, their fragment URLs and matching popup headings lead to the
 Blueprint in a separate browsing context. Removing the base restores the
 original fragment on rehydration. Literal deck fragments stay local.

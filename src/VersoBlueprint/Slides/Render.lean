@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import Verso.Output.Html
+public import VersoBlueprintRuntime.InlinePreview
 public import VersoBlueprint.Graft.Render
 public import VersoBlueprint.PreviewManifest.BlockRender
 public import VersoBlueprint.Slides.Node
@@ -24,13 +25,8 @@ private def slideManifestBlockConfig : Informal.PreviewManifest.BlockRender.Rend
     codeBodyClass := "bp_slide_code_body"
     titleRowAttrs? := fun entry =>
       entry.href.map fun href =>
-        #[ ("class", "bp_slide_node_heading_link")
-         , ("data-bp-slide-link", "blueprint")
-         , ("href", href)
-         , ("target", "bp-slide-blueprint")
-         , ("rel", "noopener")
-         , ("title", "Open Blueprint node")
-         ]
+        HoverRender.siteLinkAttrs href #[
+          ("class", "bp_slide_node_heading_link"), ("title", "Open Blueprint node")]
     relationPanels := {
       wrapClass := fun kind => "bp_relation_wrap bp_slide_" ++ kind.key ++ "_wrap"
     }

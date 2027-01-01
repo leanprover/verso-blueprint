@@ -155,7 +155,8 @@ private def previewHeader (source? : Option Element) : DomM (String × String) :
 
 private def setHeaderDestination (link : Element) (source? : Option Element) (href : String) :
     DomM Unit := do
-  -- The header label can be reused across selections.
+  -- Only navigation follows the source. Keep the header's own title, class
+  -- and visibility, and clear the previous selection's browsing context.
   removeAttr link "target"
   removeAttr link "rel"
   if href.isEmpty then return ← removeAttr link "href"

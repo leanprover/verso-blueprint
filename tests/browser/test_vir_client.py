@@ -13,7 +13,7 @@ import pytest
 from playwright.sync_api import expect
 
 from conftest import (
-    MULTI_SITE_REQUIRED_FILES,
+    SITE_REQUIRED_FILES,
     _shared_session_root,
     build_test_blueprint_site,
     prebuilt_site_is_current,
@@ -58,7 +58,7 @@ def external_markup_manifest(request, tmp_path_factory):
     showcase_dir = resolve_prebuilt_showcase_dir(request.config.getoption("--site-dir"))
     if showcase_dir is not None:
         candidate = showcase_dir / "html-multi"
-        if prebuilt_site_is_current(candidate, MULTI_SITE_REQUIRED_FILES):
+        if prebuilt_site_is_current(candidate, SITE_REQUIRED_FILES):
             return candidate / "-verso-data" / "blueprint-manifest.json"
     site = build_test_blueprint_site(
         "preview_runtime_showcase",

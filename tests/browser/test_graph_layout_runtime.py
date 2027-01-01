@@ -1,112 +1,23 @@
 import json
-import os
 import re
-import shutil
-import subprocess
-import sys
-import tempfile
 from pathlib import Path
 
 import pytest
 from playwright.sync_api import Page, expect
 
-from conftest import _shared_session_root, prebuilt_site_is_current, resolve_prebuilt_showcase_dir
-from scripts.blueprint_harness_utils import lean_low_priority_command
+from conftest import serve_site
 from support import (
-    PACKAGE_ROOT,
     assert_no_runtime_errors,
     blueprint_render_api_script,
-    find_free_port,
     hold_preview_response,
-    lake_build_lock,
     record_runtime_errors,
-    wait_for_server,
 )
-
-
-SHOWCASE_SINGLE_REQUIRED_FILES = (
-    "index.html",
-    "-verso-data/blueprint-manifest.json",
-    "-verso-data/blueprint-html-cache.json",
-    "-verso-data/blueprint-page-runtime.mjs",
-)
-
-
-def _resolve_prebuilt_showcase_output(site_dir_opt: str | None) -> Path | None:
-    candidate = resolve_prebuilt_showcase_dir(site_dir_opt)
-    if candidate is None:
-        return None
-    single = candidate / "html-single"
-    if prebuilt_site_is_current(single, SHOWCASE_SINGLE_REQUIRED_FILES):
-        return candidate
-    return None
-
-
-def resolve_or_build_showcase_single_output(site_dir_opt: str | None, session_root: Path) -> Path:
-    prebuilt = _resolve_prebuilt_showcase_output(site_dir_opt)
-    if prebuilt is not None:
-        return prebuilt
-    destination = session_root / "session-single-preview_runtime_showcase"
-    with lake_build_lock():
-        if destination.is_dir() and all(
-            (destination / "html-single" / rel).is_file() for rel in SHOWCASE_SINGLE_REQUIRED_FILES
-        ):
-            return destination
-        project_dir = PACKAGE_ROOT / "tests" / "test_blueprints" / "preview_runtime_showcase"
-        subprocess.run(
-            lean_low_priority_command(PACKAGE_ROOT, "lake", "build", "PreviewRuntimeShowcase"),
-            cwd=project_dir,
-            check=True,
-        )
-        staging_root = Path(tempfile.mkdtemp(prefix=".staging-single-", dir=session_root))
-        try:
-            subprocess.run(
-                lean_low_priority_command(
-                    PACKAGE_ROOT,
-                    "lake",
-                    "exe",
-                    "vbp",
-                    "build",
-                    "--site",
-                    "PreviewRuntimeShowcase.Site:PreviewRuntimeShowcase.siteSingle",
-                    "--output",
-                    str(staging_root),
-                ),
-                cwd=project_dir,
-                check=True,
-            )
-            staged_single = staging_root / "html-single"
-            if not all((staged_single / rel).is_file() for rel in SHOWCASE_SINGLE_REQUIRED_FILES):
-                raise RuntimeError(f"Incomplete staged single-page showcase at {staged_single}")
-            os.replace(staging_root, destination)
-        finally:
-            if staging_root.exists():
-                shutil.rmtree(staging_root, ignore_errors=True)
-    return destination
-
-
-@pytest.fixture(scope="session")
-def preview_runtime_showcase_output_dir(request, tmp_path_factory) -> Path:
-    return resolve_or_build_showcase_single_output(
-        request.config.getoption("--site-dir"),
-        _shared_session_root(tmp_path_factory),
-    )
 
 
 @pytest.fixture(scope="session")
 def preview_runtime_showcase_root_server(preview_runtime_showcase_output_dir: Path):
-    port = find_free_port()
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"],
-        cwd=preview_runtime_showcase_output_dir,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    server_url = f"http://127.0.0.1:{port}"
-    wait_for_server(server_url, proc)
-    yield server_url
-    proc.terminate()
-    proc.wait()
+    with serve_site(preview_runtime_showcase_output_dir) as url:
+        yield url
 
 
 def wait_for_graph(page: Page):

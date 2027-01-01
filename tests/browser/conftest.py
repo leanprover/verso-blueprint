@@ -20,6 +20,7 @@ from support import (
 if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
 
+from scripts.blueprint_harness_utils import lean_low_priority_command
 from scripts.blueprint_harness_paths import (
     canonical_test_blueprint_output_dir,
 )
@@ -49,7 +50,7 @@ def browser_executable(browser_type: str) -> str | None:
     return None
 
 
-MULTI_SITE_REQUIRED_FILES = (
+SITE_REQUIRED_FILES = (
     "index.html",
     "-verso-data/blueprint-manifest.json",
     "-verso-data/blueprint-html-cache.json",
@@ -87,7 +88,7 @@ def build_test_blueprint_site(name: str, session_root: Path) -> Path:
     """
     destination = session_root / f"session-multi-{name}"
     with lake_build_lock():
-        if destination.is_dir() and all((destination / rel).is_file() for rel in MULTI_SITE_REQUIRED_FILES):
+        if destination.is_dir() and all((destination / rel).is_file() for rel in SITE_REQUIRED_FILES):
             return destination
         staging_root = Path(tempfile.mkdtemp(prefix=f".staging-{name}-", dir=session_root))
         try:
@@ -105,12 +106,73 @@ def build_test_blueprint_site(name: str, session_root: Path) -> Path:
                 check=True,
             )
             staged_multi = staging_root / name / "html-multi"
-            if not all((staged_multi / rel).is_file() for rel in MULTI_SITE_REQUIRED_FILES):
+            if not all((staged_multi / rel).is_file() for rel in SITE_REQUIRED_FILES):
                 raise RuntimeError(f"Incomplete staged multi-page site at {staged_multi}")
             os.replace(staged_multi, destination)
         finally:
             shutil.rmtree(staging_root, ignore_errors=True)
     return destination
+
+
+def _resolve_prebuilt_showcase_output(site_dir_opt: str | None) -> Path | None:
+    candidate = resolve_prebuilt_showcase_dir(site_dir_opt)
+    if candidate is None:
+        return None
+    single = candidate / "html-single"
+    if prebuilt_site_is_current(single, SITE_REQUIRED_FILES):
+        return candidate
+    return None
+
+
+def resolve_or_build_showcase_single_output(site_dir_opt: str | None, session_root: Path) -> Path:
+    prebuilt = _resolve_prebuilt_showcase_output(site_dir_opt)
+    if prebuilt is not None:
+        return prebuilt
+    destination = session_root / "session-single-preview_runtime_showcase"
+    with lake_build_lock():
+        if destination.is_dir() and all(
+            (destination / "html-single" / rel).is_file() for rel in SITE_REQUIRED_FILES
+        ):
+            return destination
+        project_dir = PACKAGE_ROOT / "tests" / "test_blueprints" / "preview_runtime_showcase"
+        subprocess.run(
+            lean_low_priority_command(PACKAGE_ROOT, "lake", "build", "PreviewRuntimeShowcase"),
+            cwd=project_dir,
+            check=True,
+        )
+        staging_root = Path(tempfile.mkdtemp(prefix=".staging-single-", dir=session_root))
+        try:
+            subprocess.run(
+                lean_low_priority_command(
+                    PACKAGE_ROOT,
+                    "lake",
+                    "exe",
+                    "vbp",
+                    "build",
+                    "--site",
+                    "PreviewRuntimeShowcase.Site:PreviewRuntimeShowcase.siteSingle",
+                    "--output",
+                    str(staging_root),
+                ),
+                cwd=project_dir,
+                check=True,
+            )
+            staged_single = staging_root / "html-single"
+            if not all((staged_single / rel).is_file() for rel in SITE_REQUIRED_FILES):
+                raise RuntimeError(f"Incomplete staged single-page showcase at {staged_single}")
+            os.replace(staging_root, destination)
+        finally:
+            if staging_root.exists():
+                shutil.rmtree(staging_root, ignore_errors=True)
+    return destination
+
+
+@pytest.fixture(scope="session")
+def preview_runtime_showcase_output_dir(request, tmp_path_factory) -> Path:
+    return resolve_or_build_showcase_single_output(
+        request.config.getoption("--site-dir"),
+        _shared_session_root(tmp_path_factory),
+    )
 
 
 def pytest_addoption(parser):
@@ -278,7 +340,7 @@ def named_site(request, tmp_path_factory):
                     else None
                 )
                 if prebuilt_site is not None and prebuilt_site_is_current(
-                    prebuilt_site, MULTI_SITE_REQUIRED_FILES
+                    prebuilt_site, SITE_REQUIRED_FILES
                 ):
                     target_site = prebuilt_site
                 else:

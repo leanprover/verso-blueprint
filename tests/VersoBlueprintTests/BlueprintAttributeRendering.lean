@@ -337,7 +337,7 @@ private def substringsInOrder (text : String) : List String → Bool
       hasSubstr html "First persisted Manual list item." &&
       hasSubstr html "Second persisted Manual list item." &&
       hasSubstr html "<strong>structurally emphasized Verso docstring body</strong>" &&
-      -- Verso v4.36 also renders the docstring into the code hovers.
+      -- Verso also renders the docstring into the code hovers.
       countSubstr html "<code>Nat.succ</code>" == 4 &&
       hasSubstr html "First imported docstring list item." &&
       hasSubstr html "Second imported docstring list item." &&
@@ -392,7 +392,7 @@ private def substringsInOrder (text : String) : List String → Bool
     let (moduleHtml, moduleState) ←
       renderManualDocHtmlStringAndState manualImpls includedDefaultLabelModuleDoc (model := model)
     let key := Informal.PreviewCache.statementKey label
-    -- Verso v4.36 also renders each docstring into the code hovers. The hover copy keeps
+    -- Verso also renders each docstring into the code hovers. The hover copy keeps
     -- links, emphasis and quotations, but not Blueprint math classes or subsection titles.
     let renderedAsExpected (html : String) : Bool :=
       countSubstr html "<strong>qualified default-label theorem</strong>" == 4 &&

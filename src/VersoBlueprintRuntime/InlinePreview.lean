@@ -10,6 +10,13 @@ public section
 
 namespace Informal.HoverRender
 
+/-- A generated fragment names a target in the Blueprint, even when the
+link is later embedded in a slide deck. Literal deck links skip this helper. -/
+def siteLinkAttrs (href : String) (extra : Array (String × String) := #[]) :
+    Array (String × String) :=
+  let attrs := #[("href", href)] ++ extra
+  if href.startsWith "#" then attrs.push ("data-bp-site-fragment", "") else attrs
+
 /-- Many triggers can name the same manifest entry. The element owns focus
 and placement. The key selects the body. The remaining fields describe
 the heading for this use of the entry. -/
