@@ -184,7 +184,7 @@ private def setPreviewHeaderLink (label : Element)
 abbrev DismissRegistry := RuntimeRef (Array (DomM Unit))
 
 def hidePreviewSurfaces (registry : DismissRegistry) : DomM Unit := do
-  for dismiss in ← registry.get do dismiss
+  runCleanups (← registry.get)
 
 /-- What a preview panel shows: a React node (`.inl`), or a rendered HTML fragment
 (`.inr`). -/
