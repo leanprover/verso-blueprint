@@ -80,7 +80,7 @@ export function createPagePreview(options = {}) {
   const mounted = () => {
     const page = owner();
     if (!page.controller) throw new Error("Blueprint preview requires a mounted page");
-    return page;
+    return page.controller;
   };
   const { hydrate, registerPreviewHydrator } = createPreviewHydration(dataApi, root => {
     // The controller scans the document on mount. Only later insertions need a refresh.
@@ -98,9 +98,8 @@ export function createPagePreview(options = {}) {
       owner();
       registerPreviewHydrator(...args);
     },
-    createPreviewPanel: options => createPreviewPanel(mounted().program, options),
-    createPreviewSurface: options => mounted().controller.createSurface(options),
-    bindAnchoredPopover: options => mounted().controller.bindAnchoredPopover(options),
+    createPreviewSurface: options => mounted().createSurface(options),
+    bindAnchoredPopover: options => mounted().bindAnchoredPopover(options),
     hidePreviewSurfaces: root => owner().controller?.hideAll(root instanceof Element ? root : null)
   });
   return preview;
@@ -135,9 +134,9 @@ function mountPageUi(page) {
         return null;
       }
       page.controller = controller;
-      page.program = program;
       page.bootstrap?.abort();
-      return controller;
+      // Consumers can observe or await the mount. Only its document can dispose it.
+      return controller.signal;
     }).catch(error => {
       page.pending = null;
       throw error;
@@ -156,8 +155,8 @@ function installLazyBootstrap(page) {
   const signal = AbortSignal.any([page.lifetime.signal, page.bootstrap.signal]);
 
   const wakeAnd = (fn) => {
-    preview.mountPageUi().then(ctrl => {
-      if (ctrl && !ctrl.signal.aborted) fn(ctrl);
+    preview.mountPageUi().then(mountSignal => {
+      if (mountSignal && !mountSignal.aborted) fn();
     }).catch((error) => {
       previewDebug("pageUi.bootstrapFailed", {
         error: failureMessage(error)
@@ -254,18 +253,4 @@ export function disposePageUi() {
   try { page.controller?.dispose(); } catch (error) {
     previewDebug("pageUi.disposeFailed", { error: failureMessage(error) });
   }
-}
-
-function createPreviewPanel(program, opts = {}) {
-  return program.call(
-    "VersoBlueprint.PageUi.createPreviewPanel",
-    typeof opts.id === "string" ? opts.id : "",
-    typeof opts.roleClass === "string" ? opts.roleClass : "",
-    typeof opts.eyebrow === "string" ? opts.eyebrow : "",
-    typeof opts.closeLabel === "string" && opts.closeLabel ? opts.closeLabel : "Close preview",
-    typeof opts.mode === "string" && opts.mode ? opts.mode : "hover",
-    typeof opts.placement === "string" && opts.placement ? opts.placement : "anchored",
-    opts.parent instanceof Element ? opts.parent : null,
-    opts.append !== false
-  );
 }

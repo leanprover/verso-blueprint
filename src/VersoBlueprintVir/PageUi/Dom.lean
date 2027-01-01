@@ -125,16 +125,15 @@ def jsNullStr (s : String) : RuntimeM (Js.Nullable Js.String) := do
 @[inline] def jsNull : RuntimeM Js.Any :=
   toAny <$> Js.Nullable.null (α := Js.Any)
 
-@[inline] def domFn0 {α : Type} [JsHandleView α] (f : DomM α) : DomM (Js.Function0 α) :=
-  Js.Function.ofLean0 f.toRuntime
+/-- A command retained by JavaScript can outlive both this page and its runtime.
+Check the native signal before entering Lean, including for a detached function. -/
+def DomScope.command (scope : DomScope) (action : Js.Any → DomM Unit) :
+    DomM (Js.Function1 Js.Any Unit) := do
+  scope.signal.unlessAborted (← DomM.domCallback action)
 
 @[inline] def domFn1 {α β : Type} [JsHandleView α] [JsHandleView β] (f : α → DomM β) :
     DomM (Js.Function1 α β) :=
   Js.Function.ofLean fun a => (f a).toRuntime
-
-@[inline] def domFn3Void {α β γ : Type} [JsHandleView α] [JsHandleView β] [JsHandleView γ]
-    (f : α → β → γ → DomM Unit) : DomM (Js.Function3 α β γ Unit) :=
-  Js.Function.ofLean3Void fun a b c => (f a b c).toRuntime
 
 def jsIsPresent (value : Js.Any) : RuntimeM Bool := do
   if ← Js.UndefinedOr.isUndefined (Js.UndefinedOr.ofJs value) then
@@ -206,20 +205,6 @@ def jsElementField? (obj : Js.Any) (name : String) : DomM (Option Element) := do
   match ← jsFieldOpt obj name with
   | some raw => Js.cast? (target := Element) raw
   | none => return none
-
-def jsTruthy (v : Js.Any) : RuntimeM Bool := do
-  if !(← jsIsPresent v) then return false
-  if let some b ← Js.cast? (target := Js Bool) v then
-    return ← JsValue.toBool b
-  if let some s ← Js.cast? (target := Js.String) v then
-    return (← s.length) > (0 : Float)
-  if let some f ← Js.cast? (target := Js Float) v then
-    let n ← JsValue.toFloat f
-    return n != (0 : Float) && !n.isNaN
-  return true
-
-def jsSet {α : Type} [JsHandleView α] (obj : @& Js.Object) (name : String) (val : α) : RuntimeM Unit := do
-  Js.Object.set obj (← jsStr name) (toAny val)
 
 def parseHostBridge (scope : DomScope) (obj : @& Js.Object) : DomM HostBridge := do
   let getFn {α : Type} [JsHandleView α] (name : String) : DomM α := do
@@ -429,5 +414,8 @@ def escapeHtml (text : String) : String := Id.run do
 def focusElement (el : @& Element) : DomM Unit := do
   if let some htmlEl ← el.as? HTMLElement then
     htmlEl.focus
+  else if (← el.as? SVGElement).isSome then
+    -- VIR currently specializes the HTMLOrSVGElement focus method to HTMLElement.
+    discard <| Js.Object.callMethod (toAny el) (← js#"focus") (← js#[])
 
 end VersoBlueprint.Vir.PageUi

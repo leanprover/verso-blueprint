@@ -166,10 +166,10 @@ The `(preview := pinned | hover)` option chooses the initial graph-node preview
 behavior. The default is `pinned`: clicking a node opens a persistent preview
 panel that stays open until closed. `hover` opens a transient preview that
 disappears after the pointer leaves the node and preview panel.
-The `(previewPlacement := docked | anchored)` option chooses where the preview
-panel appears. The default is `docked`, so both pinned and hover previews
-open in the graph corner unless `anchored` is selected to place the panel near
-the active node.
+The `(previewPlacement := docked | anchored)` option chooses where previews
+appear for both individual nodes and groups. By default, `docked` puts the
+panel in the graph corner. With `anchored`, the panel opens near the active
+node. Readers can change this setting with **Graph options → Position**.
 
 The rendered graph page is interactive:
 

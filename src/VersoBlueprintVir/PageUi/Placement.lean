@@ -219,20 +219,22 @@ structure PanelDismissal where
   private layer : RuntimeRef (Option UI.DismissLayer)
   private signal : AbortSignal
   private panel : Element
-  /-- Read the current trigger at event time. Docked graph previews have no
-  outside-press policy and stay open while the reader explores the graph. -/
+  /-- Read the current trigger at event time, including after a new selection. -/
   private trigger : DomM (Option Element)
+  /-- Graph controls stay usable while a pinned node preview is open. -/
+  private dismissOnOutside : Bool
 
 def DomScope.panelDismissal (scope : DomScope) (panel : Element)
-    (trigger : DomM (Option Element) := pure none) : DomM PanelDismissal := do
-  return { layer := ← RuntimeRef.new none, signal := scope.signal, panel, trigger }
+    (trigger : DomM (Option Element) := pure none)
+    (dismissOnOutside : Bool := true) : DomM PanelDismissal := do
+  return { layer := ← RuntimeRef.new none, signal := scope.signal, panel, trigger, dismissOnOutside }
 
 def PanelDismissal.remove (d : PanelDismissal) : DomM Unit := do
   if let some layer ← d.layer.modifyGet fun cur => (cur, none) then layer.remove
 
 private def PanelDismissal.outsidePress (d : PanelDismissal) (ev : Event) : DomM Bool := do
   -- Tab and focus restoration are handled by the panel's focus policy.
-  unless (← ev.as? PointerEvent).isSome do return false
+  unless d.dismissOnOutside && (← ev.as? PointerEvent).isSome do return false
   let some trigger ← d.trigger | return false
   let some target ← eventTarget? ev | return true
   return !(← elContains trigger target) && !(← elContains d.panel target)
@@ -253,8 +255,9 @@ private def PanelDismissal.escape (d : PanelDismissal) (ev : Event) : DomM Unit 
   if inside then
     if let some trigger := trigger? then
       -- A template trigger can wrap the link that supplied keyboard focus.
-      let control ← querySel trigger "[tabindex], a[href]"
-      focusElement (control.getD trigger)
+      let focusable := "[tabindex], a[href], button"
+      if ← matchesSel trigger focusable then focusElement trigger
+      else focusElement ((← querySel trigger focusable).getD trigger)
 
 def PanelDismissal.openPanel (d : PanelDismissal) (close : DomM Unit) : DomM Unit := do
   if (← d.layer.get).isSome then return ()
@@ -298,117 +301,6 @@ def bindAnchoredPopover (scope : DomScope) (opts : Js.Any) : DomM Js.Any := do
   scope.addDisposer close
   bindButton trigger toggle
   if let some button := closeButton? then bindButton button close
-  return toAny (← js%{ "close" := ← DomM.domAction close })
-
-/-- Bind delegated/direct trigger hover/focus/click/keyboard lifetimes and panel keep-open timers
-in `DomScope` (used by `graph.mjs` node & group hover previews). -/
-def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
-    (defaultPanel? : Option Element := none)
-    (defaultGetBehavior? : Option (Js.Function0 Js.Any) := none) : DomM Js.Object := do
-  let panel? := (← jsElementField? opts "panel") <|> defaultPanel?
-  let eventRoot? ← jsElementField? opts "eventRoot"
-  let triggerSelector ← jsStringFieldD opts "triggerSelector" ""
-  let filterCb? : Option (Js.Function3 Element Js.Any Js.Any Js.Any) ← jsFnField? opts "filterTrigger"
-  let showCb? : Option (Js.Function3 Element Js.Any Js.Any Unit) ← jsFnField? opts "show"
-  let hideCb? : Option (Js.Function0 Unit) ← jsFnField? opts "hide"
-  let getActiveCb? : Option (Js.Function0 Js.Any) ← jsFnField? opts "getActiveTrigger"
-  let getBehaviorCb? := (← jsFnField? opts "getBehavior") <|> defaultGetBehavior?
-  let activateOnClick ← jsBoolFieldD opts "activateOnClick" false
-  let activateOnKeydown ← jsBoolFieldD opts "activateOnKeydown" false
-  let enterRequiresHover ← jsBoolFieldD opts "enterRequiresHover" false
-  let bindPanel ← jsBoolFieldD opts "bindPanel" true
-  let hideDelay := (← jsFloatField? opts "hideDelay").getD (180 : Float)
-
-  let timer ← scope.hideTimer
-  let controls ← Js.Object.empty
-
-  let readBehavior : DomM (Bool × Bool) := do
-    match getBehaviorCb? with
-    | some fn =>
-      let b ← fn.call
-      if ← jsIsPresent b then
-        pure (← jsBoolField b "isHover", ← jsBoolField b "isPinned")
-      else
-        pure (true, false)
-    | none => pure (true, false)
-  let hideNow : DomM Unit := do
-    timer.cancel
-    if let some fn := hideCb? then fn.callVoid
-  let scheduleHide : DomM Unit := do
-    let (isHover, _) ← readBehavior
-    if isHover then timer.schedule hideNow hideDelay else hideNow
-
-  let passesFilter (trigger : Element) (ev : Js.Any) : DomM Bool := do
-    match filterCb? with
-    | some fn => jsTruthy (← fn.call trigger ev (toAny controls))
-    | none => return true
-  let resolveTrig (ev : @& Event) : DomM (Option Element) := do
-    let some target ← eventTarget? ev | return none
-    if triggerSelector.isEmpty then return some target
-    if ← matchesSel target triggerSelector then return some target
-    closestEl target triggerSelector
-  let showTrigger (trigger : Element) (ev : Js.Any) (force : Bool) : DomM Unit := do
-    if !(← passesFilter trigger ev) then return ()
-    let (isHover, _) ← readBehavior
-    if !force && enterRequiresHover && !isHover then return ()
-    timer.cancel
-    if let some fn := showCb? then fn.callVoid trigger ev (toAny controls)
-  let leaveTrigger (trigger : Element) (ev : Event) : DomM Unit := do
-    if !(← passesFilter trigger (toAny ev)) then return ()
-    let (isHover, _) ← readBehavior
-    if !isHover then return ()
-    if ← shouldKeepOpen (← eventRelatedTarget? ev) (some trigger) panel? then return ()
-    scheduleHide
-  let activateTrigger (trigger : Element) (ev : Event) : DomM Unit := do
-    if !(← passesFilter trigger (toAny ev)) then return ()
-    let (_, isPinned) ← readBehavior
-    if !isPinned then return ()
-    showTrigger trigger (toAny ev) true
-    ev.preventDefault
-
-  jsSet controls "cancelHide" (← DomM.domAction timer.cancel)
-  jsSet controls "scheduleHide" (← DomM.domAction scheduleHide)
-  jsSet controls "hide" (← DomM.domAction hideNow)
-  jsSet controls "showTrigger" (← domFn3Void fun t ev force => do
-    if let some el ← Js.cast? (target := Element) t then
-      showTrigger el ev (← jsTruthy force))
-  jsSet controls "refresh" (← DomM.domAction (pure ()))
-  if let some fn := getBehaviorCb? then jsSet controls "behavior" fn
-
-  if bindPanel then
-    if let some panel := panel? then
-      scope.on panel "mouseenter" fun _ => timer.cancel
-      scope.on panel "focusin" fun _ => timer.cancel
-      let onLeave (ev : Event) : DomM Unit := do
-        let (isHover, _) ← readBehavior
-        if !isHover then return ()
-        let active? ← match getActiveCb? with
-          | some fn => Js.cast? (target := Element) (← fn.call)
-          | none => pure none
-        if ← shouldKeepOpen (← eventRelatedTarget? ev) active? (some panel) then return ()
-        scheduleHide
-      scope.on panel "mouseleave" onLeave
-      scope.on panel "focusout" onLeave
-
-  if let some root := eventRoot? then
-    scope.on root "mouseover" fun ev => do
-      let some t ← resolveTrig ev | return ()
-      unless ← isDismissalTransfer ev do showTrigger t (toAny ev) false
-    scope.on root "focusin" fun ev => do
-      if let some t ← resolveTrig ev then showTrigger t (toAny ev) false
-    scope.on root "mouseout" fun ev => do
-      if let some t ← resolveTrig ev then leaveTrigger t ev
-    scope.on root "focusout" fun ev => do
-      if let some t ← resolveTrig ev then leaveTrigger t ev
-    if activateOnClick then
-      scope.on root "click" fun ev => do
-        if let some t ← resolveTrig ev then activateTrigger t ev
-    if activateOnKeydown then
-      scope.onKeydown root fun ev => do
-        let key ← JsValue.toString (← ev.getKey)
-        if key == "Enter" || key == " " then
-          if let some t ← resolveTrig ev then activateTrigger t ev
-
-  return controls
+  return toAny (← js%{ "close" := ← scope.command fun _ => close })
 
 end VersoBlueprint.Vir.PageUi

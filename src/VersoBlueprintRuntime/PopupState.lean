@@ -48,9 +48,6 @@ def PanelBehavior.isPinned (b : PanelBehavior) : Bool :=
 def PanelBehavior.isAnchored (b : PanelBehavior) : Bool :=
   b.placement == "anchored"
 
-def PanelBehavior.isDocked (b : PanelBehavior) : Bool :=
-  b.placement == "docked"
-
 /-- Pure state for a single relation popup (`uses`, `used by`, or `group`). -/
 structure RelationPopupState where
   isOpen : Bool := false

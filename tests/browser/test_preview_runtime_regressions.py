@@ -1632,15 +1632,15 @@ class TestPreviewRuntimeRegressions:
         result = page.evaluate("""async () => {
             const {blueprintPageRuntime: preview} = await import('/-verso-data/blueprint-page-runtime.mjs');
             const {getBlueprintProgram} = await import('/-verso-data/Commands/blueprint-vir-client.mjs');
-            const controller = await preview.mountPageUi();
+            const mountSignal = await preview.mountPageUi();
             const page = preview.pageSignal();
             const events = [];
             page.addEventListener('abort', () => events.push('document'));
-            controller.signal.addEventListener('abort', () => events.push('controller'));
+            mountSignal.addEventListener('abort', () => events.push('controller'));
 
             window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}));
-            const preserved = !page.aborted && !controller.signal.aborted &&
-                controller === await preview.mountPageUi();
+            const preserved = !page.aborted && !mountSignal.aborted &&
+                mountSignal === await preview.mountPageUi();
 
             window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: false}));
             window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: false}));

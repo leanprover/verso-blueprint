@@ -177,7 +177,7 @@ private def RelationCtx.closePopup (ctx : RelationCtx) : DomM Unit := do
     | none => pure false
   ctx.resetChip
   v.surface.hideContent
-  let _ ← v.surface.setBehavior (PanelBehavior.make ctx.configuredMode "anchored")
+  v.surface.setBehavior (PanelBehavior.make ctx.configuredMode "anchored")
   if hadFocus then focusElement ctx.chip
 
 private def RelationCtx.scheduleHide (ctx : RelationCtx) (ev : Event) : DomM Unit := do
@@ -353,7 +353,7 @@ private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit :
     let (next, no) := s.openPopup pin
     (no, next)
   let effMode := (← ctx.stateRef.get).effectiveMode ctx.configuredMode
-  let _ ← v.surface.setBehavior (PanelBehavior.make effMode "anchored")
+  v.surface.setBehavior (PanelBehavior.make effMode "anchored")
   if !newlyOpened then return ()
   v.surface.armDismissal
   setHidden v.panel false

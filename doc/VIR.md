@@ -229,14 +229,18 @@ render are still current. The preview also checks which group is open.
 At Graphviz's `end` event the controller checks ownership again, applies
 zoom and binds the nodes before marking the canvas with `data-bp-graph-render`.
 
+Changing graph views replaces the SVG. The page mounts a Lean preview surface
+on the persistent canvas. Its listeners handle both ordinary nodes and groups.
+Hovering a group previews the subgraph. Clicking the group or pressing Enter or
+Space opens that view. Escape dismisses the preview until the pointer leaves
+and reenters the node. Replaced SVGs can no longer select a view.
+Changing the mode or placement updates the surface and its controls together.
 
-Changing graph views replaces the SVG. The canvas and panel keep one set of
-preview listeners and share the same hide timer across those changes.
-A graph block can stay in the document when its page UI is disposed. Rendering
-it again on the same mount reuses the controller. Disposal prevents pending
-layouts from writing to the retained block or binding its controls.
-Render the block with the new context to bind the controls and draw a fresh SVG.
-Replace the block too when switching to different graph data.
+Rendering the same block again reuses its bindings until the page is disposed.
+Disposal cancels pending renders, unmounts the content and removes the panels.
+VIR's `AbortSignal.unlessAborted` checks retained panel commands before they
+can enter Lean. Render the block with the new context to draw a fresh SVG and
+bind the controls. Replace the block too when switching to different graph data.
 
 Slide grafts and preview popups use the same link hydrator. A graft without
 `siteBase` keeps relative links. A popup outside a graft uses the deck's sole
