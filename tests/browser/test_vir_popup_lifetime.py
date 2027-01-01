@@ -544,19 +544,22 @@ def test_source_activation_survives_cold_boot_and_pointer_crossover(page, server
     expect(link).to_be_focused()
 
 
-def test_late_preview_activation_leaves_focus_where_the_reader_moved_it(page, server):
+@pytest.mark.parametrize("resource", [".wasm", "/blueprint-html-cache.json"])
+def test_late_preview_activation_leaves_focus_where_the_reader_moved_it(page, server, resource):
     page.goto(f"{server}/Code-Panels/")
-    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+    if resource != ".wasm":
+        page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
     control = page.get_by_role("button", name="the Markdown source").first
     control.evaluate("""button => {
         const input = document.createElement('input');
         input.id = 'next-field';
         button.closest('.bp_inline_preview_ref').after(input);
     }""")
-    with hold_preview_response(page, "/blueprint-html-cache.json", control.focus):
+    with hold_preview_response(page, resource, control.focus):
         page.keyboard.press("Enter")
         page.keyboard.press("Tab")
         expect(page.locator("#next-field")).to_be_focused()
+    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
     expect(page.locator("#next-field")).to_be_focused()
     expect(page.locator("#bp-inline-preview-panel")).to_be_hidden()
 
@@ -659,23 +662,55 @@ def nested_panels(page, server):
     return page.locator("#bp-inline-preview-panel"), page.locator("#bp-inline-preview-child-panel")
 
 
-@pytest.mark.parametrize("keyboard", [False, True])
-def test_child_replacement_hydrates_after_removing_its_trigger(page, nested_panels, keyboard):
-    """The child owns the new commit even though its initiating link is gone."""
+@pytest.fixture
+def child_reference(page, nested_panels):
     main, child = nested_panels
-
-    def enter(link):
-        if keyboard:
-            link.focus()
-        else:
-            link.dispatch_event("mouseover")
-
     first = page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_user--statement"] a').first
     second = main.locator('[data-bp-preview-key="nested_outer--statement"] a')
-    enter(first)
-    enter(second)
+    first.focus()
+    second.focus()
     expect(child).to_have_attribute("data-hydrations", "1")
-    enter(child.locator('[data-bp-preview-key="nested_inner--statement"] a'))
+    return first, second, child.locator('[data-bp-preview-key="nested_inner--statement"] a')
+
+
+@pytest.mark.parametrize("keyboard", [False, True])
+def test_child_links_remain_navigable(page, nested_panels, child_reference, keyboard):
+    _, child = nested_panels
+    _, _, link = child_reference
+    destination = link.evaluate("a => a.href")
+    if keyboard:
+        link.evaluate("a => a.parentElement.after(a.cloneNode(true))")
+        link.focus()
+        page.keyboard.press("Tab")
+        expect(child.locator("a:focus")).to_have_attribute("href", re.compile("nested_inner"))
+        expect(link).not_to_be_focused()
+        page.keyboard.press("Shift+Tab")
+        expect(link).to_be_focused()
+        page.keyboard.press("Enter")
+    else:
+        link.hover()
+        link.click()
+    expect(page).to_have_url(destination)
+
+
+@pytest.mark.parametrize("keyboard", [False, True])
+def test_child_replacement_requires_explicit_activation(page, nested_panels, child_reference, keyboard):
+    main, child = nested_panels
+    first, second, link = child_reference
+    link.evaluate("""a => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'bp_preview_only';
+        button.textContent = a.textContent;
+        a.replaceWith(button);
+    }""")
+    button = child.locator("button.bp_preview_only")
+    if keyboard:
+        button.focus()
+        page.keyboard.press("Enter")
+    else:
+        button.hover()
+        button.click()
     expect(child).to_contain_text("Nested inner preview definition.")
     expect(child).to_have_attribute("data-hydrations", "2")
     if keyboard:

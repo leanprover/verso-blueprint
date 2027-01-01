@@ -117,9 +117,9 @@ private def InlineCtx.showFromTrigger (ctx : InlineCtx) (trigger : Element) (chi
   if !child && (← closestEl trigger ".bp_preview_panel").isNone then
     surface.armDismissal
   let current ← surface.beginRequest
-  -- A link in the child can replace its own panel. Check the link before
+  -- An action in the child can replace its own panel. Check the button before
   -- showing the result, but let the surface token guard the ensuing React
-  -- commit, which removes that link. External anchors must stay connected.
+  -- commit, which removes that button. External anchors must stay connected.
   let isCurrent : DomM Bool ← if replacing then
       pure current
     else
@@ -133,7 +133,7 @@ private def InlineCtx.showFromTrigger (ctx : InlineCtx) (trigger : Element) (chi
     let heading := if !rawTitle.isEmpty then rawTitle else target.titleOr lookupKey
     if replacing then
       -- Transfer focus before either native insertion or a React commit
-      -- can remove the focused link. Focus handlers may dismiss the panel.
+      -- can remove the focused button. Focus handlers may dismiss the panel.
       if ← matchesSel trigger ":focus-within" then focusElement surface.panel
       if ← current then surface.replace heading content (some trigger)
       return ()
@@ -150,6 +150,9 @@ private def InlineCtx.handleTriggerEnter (ctx : InlineCtx) (activate : Bool) (ev
   ctx.main.timer.cancel
   let child ← ctx.triggerInsidePanels trigger
   if child then ctx.child.timer.cancel
+  -- There is no third surface. Passive entry must leave the child's
+  -- links available for Tab and navigation. Only a button can replace it.
+  if !activate && (← elContains ctx.child.surface.body trigger) then return ()
   ctx.showFromTrigger trigger child activate
 
 private def InlineCtx.handleTriggerLeave (ctx : InlineCtx) (ev : Event) : DomM Unit := do
