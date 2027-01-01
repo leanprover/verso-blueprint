@@ -29,26 +29,35 @@ namespace Informal
 def usesAssetBundle : Informal.Commands.BlueprintAssetBundle :=
   Informal.Commands.previewPanelAssetBundle
 
-/-- A prose reference previews its target block, named and marked as its heading is: the
-popup's header is the target itself, linked, with its label in the tooltip. Native HTML and
-typed preview bodies emit the same trigger. -/
-def RenderingResolution.Reference.previewTarget
-    (reference : RenderingResolution.Reference) (state : TraverseState) (label : Data.Label)
-    (key : PreviewKey) : HoverRender.InlinePreviewTarget :=
-  let status? := (Informal.TraversalIndex.Nodes.capturedData? state label).map fun data =>
-    let visual := CodeSummary.blockStatusVisual data
-    (visual.symbol, visual.classSuffix, visual.meaning)
-  { lookupKey := toString key
-    title := reference.title
-    headerLabel? := some (Data.Label.publicString label)
-    headerHref? := reference.href
-    status? }
+/-- The heading and ordinary link are independent of which candidate has a
+body. Keep the semantic status and keys until the site chooses a preview. -/
+structure RenderingResolution.ReferencePresentation extends RenderingResolution.Reference where
+  label : Data.Label
+  status : StatusKeyEntry
 
-/-- The ordinary link is independent of preview availability. -/
-def RenderingResolution.Reference.link (reference : RenderingResolution.Reference)
-    (label : Data.Label) : VersoBlueprint.PreviewBody.ResolvedReference where
-  label := label.toString (escape := false)
-  href := reference.href
+def RenderingResolution.referencePresentation (state : TraverseState) (label : Data.Label) :
+    Except String RenderingResolution.ReferencePresentation := do
+  let data ← RenderingResolution.canonical state label
+  return { RenderingResolution.referenceOfData state data with
+    label, status := CodeSummary.blockStatusVisual data }
+
+/-- Lower only the selected key to trigger attributes. The heading follows
+the same link on a page, in a prose excerpt and in a declaration docstring. -/
+def RenderingResolution.ReferencePresentation.resolve
+    (ref : RenderingResolution.ReferencePresentation) (key? : Option PreviewKey) :
+    VersoBlueprint.PreviewBody.ResolvedReference where
+  label := ref.label.toString (escape := false)
+  href := ref.href
+  trigger := match key? with
+    | none => #[]
+    | some key =>
+      let target : HoverRender.InlinePreviewTarget := {
+        lookupKey := key.value
+        title := ref.title
+        headerLabel? := some (Data.Label.publicString ref.label)
+        headerHref? := ref.href
+        status? := some (ref.status.symbol, ref.status.classSuffix, ref.status.meaning) }
+      target.attrs
 
 open Verso.Doc.Html in
 /-- Render authored references with checked semantics and the selected output's
@@ -60,14 +69,12 @@ private def informalReferenceToHtml (renderPreview : PreviewResources.Render := 
           (fun _ => "Malformed data in Inline.informal.toHtml")
         | pure .empty
       let state ← HtmlT.state
-      let some reference ← ExtensionDecode.report? (RenderingResolution.reference state label)
+      let some reference ← ExtensionDecode.report? (RenderingResolution.referencePresentation state label)
         | pure .empty
       let content ← if inlines.isEmpty then pure #[.text reference.title] else inlines.mapM goI
-      let link := reference.link label
+      let render := fun key? => HoverRender.referenceHtml (reference.resolve key?) content
       return PreviewResources.select renderPreview reference.previewKeys
-        (fun key => HoverRender.referenceHtml
-          { link with trigger := (reference.previewTarget state label key).attrs } content)
-        (fun _ => HoverRender.referenceHtml link content) (defaultOnly := true)
+        (fun key => render (some key)) (fun _ => render none) (defaultOnly := true)
 
 @[inline_extension Inline.informal]
 public def Inline.informal.descr : InlineDescr where
