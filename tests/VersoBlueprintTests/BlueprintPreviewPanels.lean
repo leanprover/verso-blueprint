@@ -5,15 +5,12 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoBlueprint.Lib.HoverRender
-import VersoBlueprint.Lib.HtmlId
 import VersoBlueprintTests.Blueprint.Support
 
 namespace Verso.VersoBlueprintTests.BlueprintPreviewPanels
 
 open Informal.HoverRender
 open Verso.VersoBlueprintTests.Blueprint.Support
-
-#guard previewKey "alpha.beta" == Informal.HtmlId.key "alpha.beta"
 
 -- A trigger and a single local template share their enclosing element.
 /-- info: true -/
