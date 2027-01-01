@@ -85,7 +85,7 @@ def resolveExternalCodeList [MonadResolveName m] [MonadOptions m] [MonadLiftT Co
         logWarningAt labelSyntax m!"{msg}; keeping parsed name"
         let ref := parsedExternalRef ref
         pushExternalRefUnique label labelSyntax acc ref
-  liftM <| registerExternalRefsAtCurrentDir (← getOptions) resolvedRefs
+  liftM <| resolvedRefs.mapM registerExternalRef
 
 end
 

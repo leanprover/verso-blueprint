@@ -151,13 +151,8 @@ structure InlineCodeData where
   /-- Source-module and source-position identity of this code block. -/
   blockId : Name
   label : Data.Label
-  /-- Owning Lean module that elaborated this inline code block. -/
-  sourceModule? : Option Name := none
   /-- Declaration names defined by this specific code fence. -/
   declNames : Array Name := #[]
-  /-- Source location of the first declaration in this fence (for preview entries). -/
-  sourceLocation : Data.SourceLocationResult :=
-    Data.SourceLocationResult.unavailable "inline Lean preview source location unavailable"
   foldCodeBlock : Bool := false
   foldProofs : Bool := true
 deriving Repr, Inhabited, FromJson, ToJson, Quote

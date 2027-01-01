@@ -684,11 +684,6 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
       [r8AmbigA / "src", r8AmbigB / "src", r8Third / "src"] `R8Ambig "src/R8Ambig.lean"
     ensure r8Ambig?.isNone
       s!"Expected ambiguous buildDir ownership to return none rather than selecting third package, got {repr r8Ambig?}"
-    let (r8ExtPath?, r8ExtCacheable) ← Informal.resolveModuleSourcePath? producerTmp
-      [r8AmbigA / "src", r8AmbigB / "src", r8Third / "src"]
-      (some (r8SharedBuildOleanDir / "R8Ambig.olean")) `R8Ambig
-    ensure (r8ExtPath?.isNone && !r8ExtCacheable)
-      s!"Expected ExternalRefSnapshot ambiguous buildDir ownership to return (none, false), got ({repr r8ExtPath?}, {r8ExtCacheable})"
     -- Precedence: when both `lakefile.lean` and `lakefile.toml` exist with different `buildDir`s,
     -- match Lake by selecting `lakefile.lean`.
     let r9DualPkg := producerTmp / "r9-dual-pkg"
@@ -1465,7 +1460,7 @@ private def projectFiles (model : Informal.RenderModel)
     .other (Informal.Commands.Block.graph { selection := some labels }) #[]
   let (_, state) ← Informal.traverseManualBlocks blocks impls (fun msg => throw <| IO.userError msg)
   let prepared := PreviewManifest.PreparedPreviewState.prepare state
-  let files ← PreviewManifest.buildPreviewDataFiles impls (fun msg => throw <| IO.userError msg) prepared
+  let files ← PreviewManifest.buildPreviewDataFiles none impls (fun msg => throw <| IO.userError msg) prepared
   -- Check against live traversal, which has its own panel order and can see
   -- captured targets outside the site. Include each facet of the same target.
   let index := files.manifest.index

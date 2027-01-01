@@ -577,7 +577,7 @@ external markup.
       renderManualDocHtmlStringAndState extension_impls% externalMarkupShowcaseDoc
         (model := model)
     let showcaseFiles ←
-      Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ())
+      Informal.PreviewManifest.buildPreviewDataFiles none extension_impls% (fun _ => pure ())
         (preparePreviewState showcaseState)
     let manifest := showcaseFiles.manifest
     let index := manifest.index
@@ -752,7 +752,7 @@ external markup.
       renderManualDocHtmlStringAndState extension_impls% externalMarkupShowcaseDoc
         (model := model)
     let showcaseFiles ←
-      Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ())
+      Informal.PreviewManifest.buildPreviewDataFiles none extension_impls% (fun _ => pure ())
         (preparePreviewState showcaseState)
         ({ mode := .none } : Informal.ExternalMarkupRender.Config)
     let index := showcaseFiles.manifest.index
@@ -855,7 +855,7 @@ external markup.
     let traversed := (Informal.TraversalIndex.ExternalMarkup.data? externalState (Name.mkSimple "external.markup")).map (·.markup) |>.getD {}
     let traversedTex := externalMarkupRaw? traversed .tex "statement" |>.getD ""
     let traversedMd := externalMarkupRaw? traversed .markdown "proof" |>.getD ""
-    let externalFiles ← Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ())
+    let externalFiles ← Informal.PreviewManifest.buildPreviewDataFiles none extension_impls% (fun _ => pure ())
       (preparePreviewState externalState)
     let externalBlockKey := Informal.PreviewCache.statementKey (Name.mkSimple "external.markup")
     let externalMarkupOnlyKey := Informal.PreviewKey.externalMarkup (Name.mkSimple "external.markup")
@@ -863,10 +863,10 @@ external markup.
       | return false
     let (_witnessOut, witnessState) ← renderManualDocHtmlStringAndState extension_impls% externalMarkupWitnessDoc (model := model)
     let preparedWitnessState := preparePreviewState witnessState
-    let witnessFiles ← Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ()) preparedWitnessState
-    let witnessFilesNoRender ← Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ()) preparedWitnessState
+    let witnessFiles ← Informal.PreviewManifest.buildPreviewDataFiles none extension_impls% (fun _ => pure ()) preparedWitnessState
+    let witnessFilesNoRender ← Informal.PreviewManifest.buildPreviewDataFiles none extension_impls% (fun _ => pure ()) preparedWitnessState
       ({ mode := .none } : Informal.ExternalMarkupRender.Config)
-    let witnessFilesNoNotice ← Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ()) preparedWitnessState
+    let witnessFilesNoNotice ← Informal.PreviewManifest.buildPreviewDataFiles none extension_impls% (fun _ => pure ()) preparedWitnessState
       ({ showSourceNotice := false } : Informal.ExternalMarkupRender.Config)
     let witnessKey := Informal.PreviewKey.externalMarkup (Name.mkSimple "external.witness")
     let some witnessEntry := witnessFiles.manifest.previews.find? (fun entry => entry.key == witnessKey)
@@ -883,13 +883,13 @@ external markup.
     let some witnessHtmlNoNotice := witnessFilesNoNotice.htmlCache.findHtml? witnessKey
       | return false
     let (_markdownOut, markdownState) ← renderManualDocHtmlStringAndState extension_impls% externalMarkdownWitnessDoc (model := model)
-    let markdownFiles ← Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ())
+    let markdownFiles ← Informal.PreviewManifest.buildPreviewDataFiles none extension_impls% (fun _ => pure ())
       (preparePreviewState markdownState)
     let markdownKey := Informal.PreviewKey.externalMarkup (Name.mkSimple "external.markdown.witness")
     let some markdownHtml := markdownFiles.htmlCache.findHtml? markdownKey
       | return false
     let (_bodylessOut, bodylessState) ← renderManualDocHtmlStringAndState extension_impls% externalBodylessLeanWitnessDoc (model := model)
-    let bodylessFiles ← Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ())
+    let bodylessFiles ← Informal.PreviewManifest.buildPreviewDataFiles none extension_impls% (fun _ => pure ())
       (preparePreviewState bodylessState)
     let bodylessKey := Informal.PreviewCache.statementKey (Name.mkSimple "external.bodyless.lean")
     let some bodylessEntry := bodylessFiles.manifest.previews.find? (fun entry => entry.key == bodylessKey)
@@ -900,7 +900,7 @@ external markup.
     let (_punctuationOut, punctuationState) ←
       renderManualDocHtmlStringAndState extension_impls% externalPunctuationBodylessLeanWitnessDoc (model := model)
     let punctuationFiles ←
-      Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ())
+      Informal.PreviewManifest.buildPreviewDataFiles none extension_impls% (fun _ => pure ())
         (preparePreviewState punctuationState)
     let punctuationLabel := Name.mkSimple "Chapter4:Theorem4.2.1"
     let punctuationKey := Informal.PreviewCache.statementKey punctuationLabel
@@ -915,7 +915,7 @@ external markup.
       | some code => code.externalDecls.map (·.canonical)
       | _ => #[]
     let (_sourcedWitnessOut, sourcedWitnessState) ← renderManualDocHtmlStringAndState extension_impls% sourcedExternalMarkupWitnessDoc (model := model)
-    let sourcedWitnessFiles ← Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ())
+    let sourcedWitnessFiles ← Informal.PreviewManifest.buildPreviewDataFiles none extension_impls% (fun _ => pure ())
       (preparePreviewState sourcedWitnessState)
     let sourcedWitnessKey :=
       Informal.PreviewCache.statementKey (Name.mkSimple "external.sourced.witness")
@@ -1010,7 +1010,7 @@ external markup.
   let key := PreviewCache.statementKey label
   let errors ← IO.mkRef (#[] : Array String)
   let invalid := TraversalIndex.TraversalPreviews.saveData state key (Json.str "broken")
-  let files ← PreviewManifest.buildPreviewDataFiles extension_impls%
+  let files ← PreviewManifest.buildPreviewDataFiles none extension_impls%
     (fun message => errors.modify (·.push message)) (preparePreviewState invalid)
   unless (← errors.get).size == 1 &&
       (files.manifest.findEntry? key).isNone &&
@@ -1022,7 +1022,7 @@ external markup.
 #eval withCapturedModel fun model => do
   let (_, state) ← renderManualDocHtmlStringAndState extension_impls% externalMarkupShowcaseDoc
     (model := model)
-  let files ← PreviewManifest.buildPreviewDataFiles extension_impls%
+  let files ← PreviewManifest.buildPreviewDataFiles none extension_impls%
     (fun _ => pure ()) (preparePreviewState state)
   let wsDir ← IO.currentDir
   let json := (← IO.ofExcept files.manifest.encode).compress

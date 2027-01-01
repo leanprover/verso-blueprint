@@ -14,7 +14,7 @@ open Verso.VersoBlueprintTests.BlueprintSummaryLinks.Shared
 open Lean Elab Command Term
 
 run_cmd liftTermElabM do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   let entries := model.summary.definitionIndex ++ model.summary.theoremLikeIndex
   unless entries.length == model.nodes.size &&
       model.nodes.all (fun node => entries.any (·.label == node.label)) do

@@ -16,7 +16,7 @@ open Verso.VersoBlueprintTests.SorryImport.Captured
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
     let state := Informal.Environment.informalExt.getState (← getEnv)
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let label := Name.mkSimple "sorry.capture.both"
     let some node := state.inventory.get? label | return false
     let some ref := (node.nativeRefsOn `statement)[0]? | return false

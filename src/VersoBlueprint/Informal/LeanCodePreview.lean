@@ -61,7 +61,7 @@ def lookupKey (decl : Name) : String :=
   Informal.LeanCodePreviewKey.lookupKey decl
 
 inductive Source where
-  | inlineBlocks (label : Name) (blocks : Array ManualBlock) (sourceLocation : Informal.Data.SourceLocationResult)
+  | inlineBlocks (label : Name) (blocks : Array ManualBlock)
   | externalDecl (decl : Informal.Data.ExternalRef)
 deriving Inhabited, Repr, ToJson, FromJson
 
@@ -75,15 +75,12 @@ declarations from the same inline block share one preview entry.
 structure Entry where
   target : Name
   source : Source
-  sourceModule? : Option Name := none
 deriving Inhabited, Repr, ToJson, FromJson
 
 def Entry.ofInlineBlocks
     (target label : Name)
-    (blocks : Array ManualBlock)
-    (sourceLocation : Informal.Data.SourceLocationResult)
-    (sourceModule? : Option Name := none) : Entry :=
-  { target := target.eraseMacroScopes, source := .inlineBlocks label blocks sourceLocation, sourceModule? }
+    (blocks : Array ManualBlock) : Entry :=
+  { target := target.eraseMacroScopes, source := .inlineBlocks label blocks }
 
 def Entry.ofExternalDecl (target : Name) (decl : Informal.Data.ExternalRef) : Entry :=
   { target := target.eraseMacroScopes, source := .externalDecl decl }

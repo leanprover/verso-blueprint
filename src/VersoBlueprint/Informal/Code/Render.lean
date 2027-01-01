@@ -16,7 +16,7 @@ public import VersoBlueprint.Informal.CodeSummary
 public import VersoBlueprint.Informal.ExternalMarkupView
 public import VersoBlueprint.Informal.LeanCodePreview
 public import VersoBlueprint.Lib.ExtensionDecode
-public import VersoBlueprint.Source.Resolution
+public import VersoBlueprint.RuntimeCache
 public import VersoBlueprint.TeX
 public import VersoBlueprint.TraversalIndex
 
@@ -50,27 +50,15 @@ private partial def previewCodeBlocks
 
 /-- The origin of code written in the blueprint: "source", linked to the block's pinned lines in
 the blueprint's own file. -/
-private def inlineCodeOrigin (cdata : InlineCodeData) (decls : LiterateDeclarations) :
+private def inlineCodeOrigin (decls : LiterateDeclarations) :
     IO Output.Html := do
   let locations := decls.declarations.filterMap (·.sourceLocation.location)
-  let locations := if locations.isEmpty then cdata.sourceLocation.location.toArray else locations
   let some first := locations[0]? | return .empty
   let startLine := locations.foldl (fun line loc => min line loc.range.start.line) first.range.start.line
   let endLine := locations.foldl (fun line loc => max line loc.range.end.line) first.range.end.line
   let fragment := if endLine > startLine then s!"#L{startLine + 1}-L{endLine + 1}" else s!"#L{startLine + 1}"
-  let wsRoot ← IO.currentDir
-  let (path, absPath) ← match cdata.sourceModule? with
-    | some mod =>
-        let some abs ← SourceResolution.resolveOwnedModuleSourceFile? mod (System.FilePath.mk first.path)
-          | return .empty
-        let some rel ← SourcePath.relativizeWorkspacePath? wsRoot abs | return .empty
-        pure (rel, abs)
-    | none =>
-        let some rel ← SourcePath.relativizeWorkspacePath? wsRoot (System.FilePath.mk first.path)
-          | return .empty
-        pure (rel, wsRoot / rel)
-  let href? := (← RuntimeCache.pinnedUrl? absPath).map (· ++ fragment)
-  return codeOriginHtml "source" path href?
+  let href? := (← RuntimeCache.pinnedUrl? ((← IO.currentDir) / first.path)).map (· ++ fragment)
+  return codeOriginHtml "source" first.path href?
 
 @[block_extension Block.informalCode]
 public def Block.informalCode.descr : BlockDescr where
@@ -86,8 +74,7 @@ public def Block.informalCode.descr : BlockDescr where
       if !cdata.declNames.isEmpty then
         let previewKey := Informal.TraversalIndex.LeanCodePreviews.lookupInlineKey cdata.blockId
         let previewData := toJson
-          (LeanCodePreview.Entry.ofInlineBlocks cdata.blockId cdata.label previewBlocks cdata.sourceLocation
-            (sourceModule? := cdata.sourceModule?))
+          (LeanCodePreview.Entry.ofInlineBlocks cdata.blockId cdata.label previewBlocks)
         let existingPreview? := Informal.TraversalIndex.LeanCodePreviews.object? (← get) previewKey
         modify fun s => Informal.TraversalIndex.LeanCodePreviews.saveData s previewKey previewData
         if existingPreview?.isNone then
@@ -133,7 +120,7 @@ public def Block.informalCode.descr : BlockDescr where
           { source := ({ literateDeclarations := decls } : BlockCodeData).nonempty?, inlineBlocks := #[cdata] }
           getDeclHref
       let panelAttrs := attrs.push ("data-bp-proof-fold", if foldProofs then "on" else "off")
-      let origin ← inlineCodeOrigin cdata decls
+      let origin ← inlineCodeOrigin decls
       let code : Output.Html := .seq (← blocks.mapM goB)
       let panelBody := html%{
         <div class="bp_inline_code_rows">

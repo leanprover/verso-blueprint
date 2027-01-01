@@ -449,12 +449,12 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
       #["--output", "_out/site"] &&
     VersoBlueprint.Vbp.Main.siteBuildArgs "_out/site" true ==
       #["--output", "_out/site", "--verbose"] &&
-    VersoBlueprint.Vbp.Main.siteWrapperSource `ProjectTemplate.Site (some `ProjectTemplate.site)
+    VersoBlueprint.Vbp.Main.siteWrapperSource `ProjectTemplate.Site (some `ProjectTemplate.site) "src dir/inputs.json"
         #["--output", "_out/site"] ==
-      "import VersoBlueprint.SiteBuild\nimport ProjectTemplate.Site\n#blueprint_build ProjectTemplate.site \"--output\" \"_out/site\"\n" &&
-    VersoBlueprint.Vbp.Main.siteWrapperSource `ProjectTemplate.Blueprint none
+      "import VersoBlueprint.SiteBuild\nimport ProjectTemplate.Site\n#blueprint_build ProjectTemplate.site (sources := \"src dir/inputs.json\") \"--output\" \"_out/site\"\n" &&
+    VersoBlueprint.Vbp.Main.siteWrapperSource `ProjectTemplate.Blueprint none "src dir/inputs.json"
         #["--output", "_out/site"] ==
-      "import VersoBlueprint.SiteBuild\nimport ProjectTemplate.Blueprint\n#blueprint_build default ProjectTemplate.Blueprint \"--output\" \"_out/site\"\n" &&
+      "import VersoBlueprint.SiteBuild\nimport ProjectTemplate.Blueprint\n#blueprint_build default ProjectTemplate.Blueprint (sources := \"src dir/inputs.json\") \"--output\" \"_out/site\"\n" &&
     -- `#blueprint_build default` must keep `default` non-reserved for importers.
     (default : Nat) == 0 &&
     (match VersoBlueprint.Vbp.Main.parseBuildOptions ["--site", "ProjectTemplate", "--output", "_out/custom"] {} with
@@ -1537,7 +1537,7 @@ open Verso Genre Manual VersoBlueprintTests.Blueprint.Support in
   let html := site / "html-multi"
   let config : Verso.Genre.Manual.RenderConfig := {
     destination := site, htmlDepth := 2, emitHtmlSingle := .no, features := {} }
-  let generate text := Informal.buildSite { model } text []
+  let generate text := Informal.buildSite (.standalone model) text []
     (by exact extension_impls%) (config := config)
   let (_, code) ← IO.FS.withIsolatedStreams <|
     generate originalRouteDoc.toPart
@@ -1716,7 +1716,7 @@ open Verso Genre Manual VersoBlueprintTests.Blueprint.Support in
   let cfg : RenderConfig := {
     destination := site7, htmlDepth := 2, emitHtmlSingle := .no, features := {} }
   let generate (config : RenderConfig) := IO.FS.withIsolatedStreams <|
-    Informal.buildSite { model } originalRouteDoc.toPart []
+    Informal.buildSite (.standalone model) originalRouteDoc.toPart []
       (by exact extension_impls%) (config := config)
   let (_, single) ← generate { cfg with emitHtmlSingle := .immediately, emitHtmlMulti := .no }
   let refused ← try
@@ -1802,7 +1802,7 @@ open Verso Genre Manual VersoBlueprintTests.Blueprint.Support in
     let config : Verso.Genre.Manual.RenderConfig := {
       destination := site, emitHtmlSingle := .no, features := {} }
     let (output, code) ← IO.FS.withIsolatedStreams <|
-      Informal.buildSite { model } doc [] (by exact extension_impls%) (config := config)
+      Informal.buildSite (.standalone model) doc [] (by exact extension_impls%) (config := config)
     unless code == 0 do throw <| IO.userError s!"Could not generate included node fixture: {output}"
     let manifest ← VersoBlueprint.Vbp.readManifestForSite site
     let some row := manifest.findNodeRow? "query-bodyless"
@@ -2185,7 +2185,7 @@ open Verso Genre Manual VersoBlueprintTests.Blueprint.Support in
   let config : Verso.Genre.Manual.RenderConfig := {
     destination := site, emitHtmlSingle := .no, features := {} }
   let (output, code) ← IO.FS.withIsolatedStreams <|
-    Informal.buildSite { model } liveAuditRenderedDoc.toPart [] (by exact extension_impls%) (config := config)
+    Informal.buildSite (.standalone model) liveAuditRenderedDoc.toPart [] (by exact extension_impls%) (config := config)
   unless code == 0 do
     throw <| IO.userError s!"Could not generate live audit site: {output}"
   let manifest ← VersoBlueprint.Vbp.readManifestForSite site
@@ -5010,7 +5010,7 @@ open Verso Genre Manual Informal VersoBlueprintTests.Blueprint.Support in
     let site ← freshVbpFixtureRoot
     let config : RenderConfig := { destination := site, emitHtmlSingle := .no, features := {} }
     let (messages, code) ← IO.FS.withIsolatedStreams <|
-      Informal.buildSite { model := nativeEvidenceModel } doc [] (by exact extension_impls%) (config := config)
+      Informal.buildSite (.standalone nativeEvidenceModel) doc [] (by exact extension_impls%) (config := config)
     unless code == 0 do throw <| IO.userError s!"Could not generate the native evidence fixture: {messages}"
     let manifest ← VersoBlueprint.Vbp.readManifestForSite site
     let readCard (node : String) (role : Name) (standing : Validation.Standing) := do
@@ -5121,7 +5121,7 @@ open Verso Genre Manual Informal VersoBlueprintTests.Blueprint.Support in
   let site ← freshVbpFixtureRoot
   let config : RenderConfig := { destination := site, emitHtmlSingle := .no, features := {} }
   let (messages, code) ← IO.FS.withIsolatedStreams <|
-    Informal.buildSite { model := labelAddressModel } labelAddressDoc.toPart []
+    Informal.buildSite (.standalone labelAddressModel) labelAddressDoc.toPart []
       (by exact extension_impls%) (config := config)
   unless code == 0 do
     throw <| IO.userError s!"Could not generate label-addressing fixture: {messages}"
@@ -5353,7 +5353,7 @@ open System VersoBlueprint.LakeWorkspace
       "name = \"ws_a\"\nbuildDir = \"custom-build\"\nleanLibDir = \"custom-lib\"\n"
     IO.FS.writeFile oleanA ""
     let canonWsA ← IO.FS.realPath wsA
-    let ownerA? ← resolveOwnerFromOLean? [wsA] oleanA `Pkg.Mod (includeRawDir := false)
+    let ownerA? ← resolveOwnerFromOLean? [wsA] oleanA `Pkg.Mod
     unless ownerA? == some (some canonWsA) do
       throw <| IO.userError s!"Custom lakefile.toml layout should resolve to {canonWsA}, got {repr ownerA?}"
     -- Ambiguous custom library dir shared by two workspaces must fail provenance closed (`some none`).
@@ -5369,7 +5369,7 @@ open System VersoBlueprint.LakeWorkspace
     IO.FS.writeFile (sharedB / "lakefile.toml")
       "name = \"shared_b\"\nbuildDir = \"../shared-build\"\nleanLibDir = \"lean\"\n"
     IO.FS.writeFile sharedOlean ""
-    let ambig? ← resolveOwnerFromOLean? [sharedA, sharedB] sharedOlean `Pkg.Mod (includeRawDir := false)
+    let ambig? ← resolveOwnerFromOLean? [sharedA, sharedB] sharedOlean `Pkg.Mod
     unless ambig? == some none do
       throw <| IO.userError s!"Ambiguous custom lib dir must fail provenance closed as `some none`, got {repr ambig?}"
 

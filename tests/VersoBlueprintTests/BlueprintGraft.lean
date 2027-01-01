@@ -440,7 +440,7 @@ private def renderAuditNode
         (← errors.get).any (hasSubstr · expected) do
       throw <| IO.userError "Live graft concealed a required facet lookup failure"
     errors.set #[]
-    let files ← PreviewManifest.buildPreviewDataFiles manualImpls logError
+    let files ← PreviewManifest.buildPreviewDataFiles none manualImpls logError
       (PreviewManifest.PreparedPreviewState.prepare invalid)
     unless (files.manifest.findEntry? key).isNone && !(← errors.get).isEmpty do
       throw <| IO.userError "Export fabricated metadata for an invalid selected facet"
@@ -502,7 +502,7 @@ private def renderAuditNode
     unless (← errors.get).any (hasSubstr · expected) do
       throw <| IO.userError "Live graft concealed invalid code-panel metadata"
     errors.set #[]
-    let files ← PreviewManifest.buildPreviewDataFiles manualImpls logError
+    let files ← PreviewManifest.buildPreviewDataFiles none manualImpls logError
       (PreviewManifest.PreparedPreviewState.prepare invalid)
     unless (files.manifest.findEntry? key).isNone &&
         (files.htmlCache.entries.all (·.key != key)) &&
@@ -514,7 +514,7 @@ private def renderAuditNode
       (.obj (domains.erase Informal.LeanCodePreviewKey.domainName.toString)))
     | throw <| IO.userError "Could not restore state without Lean-code previews"
   let errors ← IO.mkRef (#[] : Array String)
-  let _ ← PreviewManifest.buildPreviewDataFiles manualImpls (fun message => errors.modify (·.push message))
+  let _ ← PreviewManifest.buildPreviewDataFiles none manualImpls (fun message => errors.modify (·.push message))
     (PreviewManifest.PreparedPreviewState.prepare withoutPreviews)
   unless (← errors.get).any (fun message =>
       hasSubstr message "thm:graft.facet.code" && hasSubstr message s!"Missing Blueprint Lean-code preview '{key}'") do
@@ -532,7 +532,7 @@ private def renderAuditNode
       (Lean.toJson (state.domains.insert Informal.LeanCodePreviewKey.domainName misfiledDomain)))
     | throw <| IO.userError "Could not restore state with a misfiled Lean-code panel"
   errors.set #[]
-  let _ ← PreviewManifest.buildPreviewDataFiles manualImpls (fun message => errors.modify (·.push message))
+  let _ ← PreviewManifest.buildPreviewDataFiles none manualImpls (fun message => errors.modify (·.push message))
     (PreviewManifest.PreparedPreviewState.prepare misfiled)
   unless (← errors.get).any (fun message =>
       hasSubstr message s!"stored under '{key}' but its canonical name is 'elsewhere'") do
@@ -552,10 +552,10 @@ private def exportInBothModes (state : TraverseState) :
   let prepared := PreviewManifest.PreparedPreviewState.prepare state
   let quietErrors ← IO.mkRef (#[] : Array String)
   let verboseErrors ← IO.mkRef (#[] : Array String)
-  let quiet ← PreviewManifest.buildPreviewDataFiles manualImpls
+  let quiet ← PreviewManifest.buildPreviewDataFiles none manualImpls
     (fun message => quietErrors.modify (·.push message)) prepared
   let (progress, verbose) ← IO.FS.withIsolatedStreams <|
-    PreviewManifest.buildPreviewDataFiles manualImpls
+    PreviewManifest.buildPreviewDataFiles none manualImpls
       (fun message => verboseErrors.modify (·.push message)) prepared (verbose := true)
   unless !progress.isEmpty && (← IO.ofExcept quiet.manifest.encode) == (← IO.ofExcept verbose.manifest.encode) &&
       Lean.toJson quiet.htmlCache == Lean.toJson verbose.htmlCache &&
@@ -590,7 +590,7 @@ private def exportInBothModes (state : TraverseState) :
   unless hasSubstr manual headingStatus && hasSubstr manual panelStatus do
     throw <| IO.userError "Same-document graft lost the captured heading or external panel check"
 
-  let files ← PreviewManifest.buildPreviewDataFiles manualImpls
+  let files ← PreviewManifest.buildPreviewDataFiles none manualImpls
     (fun message => throw <| IO.userError message) (PreviewManifest.PreparedPreviewState.prepare state)
   let some entry := files.manifest.findEntry? node.key
     | throw <| IO.userError "Missing manifest-backed graft fixture"
@@ -641,7 +641,6 @@ private def exportInBothModes (state : TraverseState) :
     let key := TraversalIndex.LeanCodePreviews.lookupInlineKey blockId
     keys := keys.push key
     let preview := LeanCodePreview.Entry.ofInlineBlocks blockId label previewBlocks
-      (.unavailable "synthetic panel identity test")
     state := TraversalIndex.LeanCodePreviews.saveData state key (Lean.toJson preview)
   if let some node := TraversalIndex.Nodes.node? state label then
     state := TraversalIndex.Nodes.saveNode state {
@@ -741,7 +740,7 @@ Qualified `List.map` reference.
   let some shortPreviewObj := TraversalIndex.TraversalPreviews.object? stateShort shortKey
     | throw <| IO.userError "Missing short List.map preview entry"
   let state := stateA.saveDomainObjectData TraversalIndex.TraversalPreviews.domainName shortKey shortPreviewObj.data
-  let files ← PreviewManifest.buildPreviewDataFiles manualImpls
+  let files ← PreviewManifest.buildPreviewDataFiles none manualImpls
     (fun msg => throw <| IO.userError msg) (PreviewManifest.PreparedPreviewState.prepare state)
   let codeKey := TraversalIndex.LeanCodePreviews.lookupKey `List.map
   let listMapEntries := files.manifest.previews.filter (·.targetKind == .leanDecl)
@@ -795,7 +794,7 @@ Qualified `List.map` reference.
     let updated := state.saveDomainObjectData TraversalIndex.Nodes.domainName node.label.toString
       (Lean.toJson node)
     let updated := TraversalIndex.TraversalPreviews.saveData updated shortKey (Lean.toJson preview)
-    PreviewManifest.buildPreviewDataFiles manualImpls (fun msg => throw <| IO.userError msg)
+    PreviewManifest.buildPreviewDataFiles none manualImpls (fun msg => throw <| IO.userError msg)
       (PreviewManifest.PreparedPreviewState.prepare updated)
   let renderGraft := fun (files : PreviewManifest.Files) (label : String) => do
     let .ok cache := Lean.fromJson? (α := PreviewManifest.HtmlCache.File) (Lean.toJson files.htmlCache)
@@ -1093,7 +1092,7 @@ end CanonicalSpellingFixture
 -- and aria-details consistently in the grafted chapter while leaving the source
 -- chapter's canonical margin note intact.
 #eval show Lean.Elab.Term.TermElabM Unit from do
-  let capture ← Informal.captureBlueprint
+  let capture ← Informal.captureBlueprint none
   liftM (m := IO) do
   let pid ← IO.Process.getPID
   let stamp ← IO.monoNanosNow

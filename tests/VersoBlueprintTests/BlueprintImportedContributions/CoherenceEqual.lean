@@ -30,7 +30,7 @@ open Lean Informal Verso.Genre
 :::::::
 
 #eval show Lean.Elab.Term.TermElabM Unit from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   liftM (m := IO) <| (do
     let some rendered := model.nodes.find? (·.label == `coherent_equal)
       | throw <| IO.userError "Capture omitted the selected node"

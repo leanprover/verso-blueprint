@@ -137,7 +137,7 @@ private def batchingAndKindControl : CoreM Bool := do
     `sorryImportAdmitted, `sorryImportAxiom]
   let statuses ← analyzeDeclarations names
   let individual ← names.mapM statusOf
-  let refs ← registerExternalRefsAtCurrentDir {} <| names.map ExternalRef.ofName
+  let refs ← (names.map ExternalRef.ofName).mapM registerExternalRef
   return statuses == individual && statuses[0]!.isProved &&
     statuses[1]!.isUnverified && statuses[2]!.hasKnownSorry &&
     statuses[3]!.isAxiomLike && refs.all (fun ref => ref.present && ref.provedStatus.isNone) &&
@@ -164,15 +164,15 @@ private def importAllBodyCoverageControl : CoreM Bool := do
 
 private def externalRefRenderingControl : CoreM Bool := do
   let checkedReference (reference : ExternalRef) : CoreM ExternalRef := do
-    let reference ← registerExternalRefAtCurrentDir {} reference
+    let reference ← registerExternalRef reference
     return { reference with provedStatus := some (← statusOf reference.canonical) }
   let ref ← checkedReference {
     (ExternalRef.ofName `sorryImportTypeOnly) with kind := .thm }
   let proofRef ← checkedReference {
     (ExternalRef.ofName `sorryImportComposed) with kind := .thm }
-  let completeRef ← registerExternalRefAtCurrentDir {} {
+  let completeRef ← registerExternalRef {
     (ExternalRef.ofName `sorryImportComplete) with kind := .thm }
-  let missingRef ← registerExternalRefAtCurrentDir {} (ExternalRef.ofName `unknownSorryImport)
+  let missingRef ← registerExternalRef (ExternalRef.ofName `unknownSorryImport)
   let nestedRef ← checkedReference {
     (ExternalRef.ofName `sorryImportNestedHypothesis) with kind := .thm }
   let env ← getEnv

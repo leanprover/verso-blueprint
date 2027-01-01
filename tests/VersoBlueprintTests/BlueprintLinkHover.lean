@@ -241,7 +241,7 @@ pub fn unrendered_attachment() {}
   ]
   unless references.size == cases.size do
     throw <| IO.userError "Reference fixture paragraphs changed"
-  let files ← PreviewManifest.buildPreviewDataFiles manualImpls
+  let files ← PreviewManifest.buildPreviewDataFiles none manualImpls
     (fun error => errors.modify (·.push error)) (PreviewManifest.PreparedPreviewState.prepare state)
   for (reference, (label, key, linked)) in references.zip cases do
     let html ← renderManualBlocksHtmlWithState #[reference] manualImpls state
@@ -449,7 +449,7 @@ Read {Informal.citet hover.cite}[] and compare {Informal.citep hover.cite (index
     let (out, st) ← renderManualDocHtmlStringAndState manualImpls citedWithoutBibliography (model := model)
     let (blocks, state) ← traverseManualDocBlocksAndState manualImpls citedWithoutBibliography (model := model)
     let excerpt ← renderManualBlocksHtmlWithState blocks manualImpls state
-    let files ← Informal.PreviewManifest.buildPreviewDataFiles manualImpls
+    let files ← Informal.PreviewManifest.buildPreviewDataFiles none manualImpls
       (fun msg => throw (IO.userError msg)) (Informal.PreviewManifest.PreparedPreviewState.prepare st)
     let #[entry] := files.manifest.previews.filter (·.targetKind == .citation) | return false
     return entry.key == hoverCiteItem.previewKey && entry.href.isNone &&

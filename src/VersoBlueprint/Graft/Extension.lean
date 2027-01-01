@@ -81,7 +81,7 @@ private def renderLeanCodePreviewBody?
   let hasSnippet := Informal.TraversalIndex.ExternalDeclSnippets.hasSnippet state
   let lookupSnippet := Informal.TraversalIndex.ExternalDeclSnippets.lookupSnippet? state
   let (body, facts) ← match panel.preview.source with
-    | .inlineBlocks _label blocks _sourceLocation =>
+    | .inlineBlocks _label blocks =>
       pure (VersoBlueprint.Html.scopeIds (graftIdPrefix id) (← renderManualBlocks goB blocks), panel.facts)
     | .externalDecl decl =>
       let facetDecl :=

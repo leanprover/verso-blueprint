@@ -431,7 +431,7 @@ end ManifestDoc
   let impls := declSnippetManifestModel.withExtensions extension_impls%
   let (_, state) ← Informal.traverseManualBlocks declSnippetManifestDoc.toPart.content impls
     (fun msg => throw <| IO.userError msg)
-  let files ← Informal.PreviewManifest.buildPreviewDataFiles impls
+  let files ← Informal.PreviewManifest.buildPreviewDataFiles none impls
     (fun msg => throw <| IO.userError msg)
     (Informal.PreviewManifest.PreparedPreviewState.prepare state)
   unless (files.manifest.texPrelude.splitOn "\\DeclSnipMacro").length > 1 do

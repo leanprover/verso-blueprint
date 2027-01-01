@@ -90,7 +90,7 @@ run_cmd liftTermElabM do
         unless fromOccurrence.title == explicit.title && fromOccurrence.href == explicit.href &&
             fromOccurrence.previewKey == explicit.previewKey do
           throw <| IO.userError "Explicit reference presentation depends on the supplied occurrence"
-      let files ← PreviewManifest.buildPreviewDataFiles extension_impls%
+      let files ← PreviewManifest.buildPreviewDataFiles none extension_impls%
         (fun error => errors.modify (·.push error)) (PreviewManifest.PreparedPreviewState.prepare state)
       for (facet, body, sourcePage) in #[
           (PreviewCache.Facet.statement, "A completed statement from page one.", "1"),
@@ -238,7 +238,7 @@ run_cmd liftTermElabM do
       unless hasSubstr html.render "Proof of Theorem 1" &&
           !hasSubstr html.render ">Proof 1<" do
         throw <| IO.userError "Proof-only references lost the theorem kind"
-    let files ← PreviewManifest.buildPreviewDataFiles extension_impls%
+    let files ← PreviewManifest.buildPreviewDataFiles none extension_impls%
       (fun error => errors.modify (·.push error)) (PreviewManifest.PreparedPreviewState.prepare state)
     if order == #[2] then
       let some proof := files.manifest.findEntry? "filled_facet--proof"
@@ -272,7 +272,7 @@ run_cmd liftTermElabM do
   for mode in #[Verso.Genre.Manual.Mode.single, .multi] do
     let some document ← (HtmlDocument.traverse mode cfg facetBlueprintText).run impls |>.run logger
       | throw <| IO.userError s!"Mixed-facet traversal rejected: {← errors.get}"
-    let files ← PreviewManifest.buildPreviewDataFiles impls (fun message => errors.modify (·.push message))
+    let files ← PreviewManifest.buildPreviewDataFiles none impls (fun message => errors.modify (·.push message))
       (PreviewManifest.PreparedRendererState.prepare document).previewState
     for facet in [PreviewCache.Facet.statement, .proof] do
       let key := PreviewCache.key `filled_facet facet

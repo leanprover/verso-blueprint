@@ -36,7 +36,7 @@ private def attachedInductiveCtorAndRecursor? : CoreM (Option (Name × Name)) :=
 private def externalRefRejectedWithKind (decl : Name) (expectedKind : String) : CoreM Bool := do
   let opts ← getOptions
   try
-    let _ ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName decl)
+    let _ ← Informal.registerExternalRef (Informal.Data.ExternalRef.ofName decl)
     pure false
   catch ex =>
     let msg ← liftM <| ex.toMessageData.toString
@@ -124,7 +124,7 @@ private def hasLabel (labels : Array Informal.Data.Label) (label : String) : Boo
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let extInlineOut ← renderManualDocHtmlString manualImpls conflictExternalThenInline (model := model)
     let inlineExtOut ← renderManualDocHtmlString manualImpls conflictInlineThenExternal (model := model)
     pure <|

@@ -123,408 +123,25 @@ private def canonicalCurrentSourcePath? (workspaceRoot : System.FilePath)
   else
     return some (← SourcePath.canonical (workspaceRoot / fileName))
 
-private inductive SelectionRangeMatch where
-  | exactName
-  | ownerName
-  | syntaxKeyword
-  | mismatch
-deriving DecidableEq
-
-private def selectionRangeBounds? (contents : String) (selectionRange : Lean.Lsp.Range) :
-    Option (String.Pos.Raw × String.Pos.Raw) :=
-  let fileMap := Lean.FileMap.ofString contents
-  let span := fileMap.lspRangeToUtf8Range selectionRange
-  -- FileMap can clip or advance past an invalid column. Accept only exact spans.
-  if span.start.byteIdx < span.stop.byteIdx && span.stop.byteIdx <= contents.utf8ByteSize &&
-      fileMap.utf8RangeToLspRange span == selectionRange then
-    some (span.start, span.stop)
-  else none
-
-private def isCompleteTokenSpan (contents : String) (startPos endPos : String.Pos.Raw) : Bool :=
-  let prevOk :=
-    if startPos.byteIdx == 0 then
-      true
-    else
-      let prevPos := String.Pos.Raw.prev contents startPos
-      let prevChar := String.Pos.Raw.get contents prevPos
-      if Lean.isIdRest prevChar || prevChar == '«' then
-        false
-      else if prevChar == '.' && prevPos.byteIdx > 0 then
-        let beforeDot := String.Pos.Raw.get contents (String.Pos.Raw.prev contents prevPos)
-        !(Lean.isIdRest beforeDot || beforeDot == '»')
-      else
-        true
-  let nextOk :=
-    if endPos.byteIdx >= contents.utf8ByteSize then
-      true
-    else
-      let nextChar := String.Pos.Raw.get contents endPos
-      if Lean.isIdRest nextChar || nextChar == '»' then
-        false
-      else if nextChar == '.' then
-        let afterDotPos := String.Pos.Raw.next contents endPos
-        if afterDotPos.byteIdx < contents.utf8ByteSize then
-          let afterDot := String.Pos.Raw.get contents afterDotPos
-          !(Lean.isIdFirst afterDot || afterDot == '«')
-        else
-          true
-      else
-        true
-  prevOk && nextOk
-
-/-- Split a written Lean dotted identifier (preserving guillemet-quoted segments
-such as `N.«dotted.name»`) into `(isRootQualified, components)`.
-An unquoted leading `_root_.` marks an absolute root-qualified identifier,
-whereas a quoted `«_root_»` segment is treated as an ordinary name component.
-Returns `none` on empty segments or unbalanced guillemets. -/
-private def splitWrittenNameComponents? (slice : String) : Option (Bool × List String) := Id.run do
-  if slice.isEmpty then
-    return none
-  let mut parts : Array (String × Bool) := #[]
-  let mut cur : Array Char := #[]
-  let mut inGuillemet := false
-  let mut segmentHadGuillemet := false
-  let mut afterCloseGuillemet := false
-  for c in slice.toList do
-    if inGuillemet then
-      if c == '»' then
-        inGuillemet := false
-        afterCloseGuillemet := true
-      else
-        cur := cur.push c
-    else if c == '.' then
-      if cur.isEmpty && !segmentHadGuillemet then
-        return none
-      parts := parts.push (String.ofList cur.toList, segmentHadGuillemet)
-      cur := #[]
-      segmentHadGuillemet := false
-      afterCloseGuillemet := false
-    else if c == '«' then
-      if !cur.isEmpty || segmentHadGuillemet then
-        return none
-      inGuillemet := true
-      segmentHadGuillemet := true
-    else if c == '»' || afterCloseGuillemet then
-      return none
-    else
-      cur := cur.push c
-  if inGuillemet || (cur.isEmpty && !segmentHadGuillemet) then
-    return none
-  parts := parts.push (String.ofList cur.toList, segmentHadGuillemet)
-  match parts.toList with
-  | ("_root_", false) :: rest@(_ :: _) =>
-      return some (true, rest.map Prod.fst)
-  | all =>
-      return some (false, all.map Prod.fst)
-
-private def canonicalNameComponents : Lean.Name → List String
-  | .anonymous => []
-  | .str parent s => canonicalNameComponents parent ++ [s]
-  | .num parent n => canonicalNameComponents parent ++ [toString n]
-
-private def isNonEmptyListSuffix [BEq α] (suffix full : List α) : Bool :=
-  !suffix.isEmpty && suffix.length ≤ full.length &&
-    full.drop (full.length - suffix.length) == suffix
-
-private def selectionMatchesName (slice : String) (name : Lean.Name) : Bool :=
-  match splitWrittenNameComponents? slice with
-  | none => false
-  | some (true, written) => written == canonicalNameComponents name
-  | some (false, written) => isNonEmptyListSuffix written (canonicalNameComponents name)
-
-private def selectionMatchesOwnerPrefix (slice : String) : Lean.Name → Bool
-  | .anonymous => false
-  | .str parent _ =>
-      if parent.isAnonymous then
-        false
-      else
-        selectionMatchesName slice parent || selectionMatchesOwnerPrefix slice parent
-  | .num parent _ =>
-      if parent.isAnonymous then
-        false
-      else
-        selectionMatchesName slice parent || selectionMatchesOwnerPrefix slice parent
-
-private def declarationSyntaxKeywords : Array String := #[
-  "instance", "example", "inductive", "structure", "class", "theorem", "lemma",
-  "def", "abbrev", "opaque", "axiom", "noncomputable", "deriving", "macro",
-  "syntax", "elab"
-]
-
-private def classifySelectionRange (contents : String) (canonical : Lean.Name)
-    (selectionRange : Lean.Lsp.Range) : SelectionRangeMatch :=
-  match selectionRangeBounds? contents selectionRange with
-  | none => .mismatch
-  | some (startPos, endPos) =>
-      if !isCompleteTokenSpan contents startPos endPos then
-        .mismatch
-      else
-        let slice := (String.Pos.Raw.extract contents startPos endPos).trimAscii.toString
-        if selectionMatchesName slice canonical then
-          .exactName
-        else if selectionMatchesOwnerPrefix slice canonical then
-          .ownerName
-        else if declarationSyntaxKeywords.contains slice then
-          .syntaxKeyword
-        else
-          .mismatch
-
-private structure CandidateEvidenceScore where
-  primary : SelectionRangeMatch
-  exactCount : Nat := 0
-  extraMismatches : Nat := 0
-
-private def readCandidateMatch (path : System.FilePath) (canonical : Lean.Name)
-    (selectionRange : Lean.Lsp.Range)
-    (extraEvidence : Array (Lean.Name × Lean.Lsp.Range) := #[]) :
-    IO CandidateEvidenceScore := do
-  try
-    let contents ← IO.FS.readFile path
-    let primary := classifySelectionRange contents canonical selectionRange
-    if primary == .mismatch then
-      return { primary := .mismatch }
-    let mut exactCount : Nat := if primary == .exactName then 1 else 0
-    let mut extraMismatches : Nat := 0
-    for (extraName, extraRange) in extraEvidence do
-      match classifySelectionRange contents extraName extraRange with
-      | .exactName => exactCount := exactCount + 1
-      | .mismatch => extraMismatches := extraMismatches + 1
-      | .ownerName | .syntaxKeyword => pure ()
-    return { primary, exactCount, extraMismatches }
-  catch _ =>
-    return { primary := .mismatch }
-
-private def resolveModuleSourcePathWithCandidates? (candidates : Array System.FilePath)
-    (pkgRoot? : Option System.FilePath) (canonical? : Option Lean.Name := none)
-    (selectionRange? : Option Lean.Lsp.Range := none)
-    (extraEvidence : Array (Lean.Name × Lean.Lsp.Range) := #[]) :
-    IO (Option System.FilePath × Bool) := do
-  let anchored : Array System.FilePath := match pkgRoot? with
-    | some pkgRoot => candidates.filter (SourcePath.isDirectDescendant pkgRoot)
-    | none => #[]
-  if let (some canonical, some selRange) := (canonical?, selectionRange?) then
-    let mut strong : Array (System.FilePath × CandidateEvidenceScore) := #[]
-    let mut weakOwner : Array System.FilePath := #[]
-    let mut weakSyntax : Array System.FilePath := #[]
-    for path in candidates do
-      let score ← readCandidateMatch path canonical selRange extraEvidence
-      if score.primary != .mismatch then
-        if score.exactCount > 0 then
-          strong := strong.push (path, score)
-        else if score.extraMismatches == 0 then
-          match score.primary with
-          | .ownerName => weakOwner := weakOwner.push path
-          | .syntaxKeyword => weakSyntax := weakSyntax.push path
-          | _ => pure ()
-    let selectUnique (pool : Array System.FilePath) (requireAnchor : Bool)
-        (requireAnchorIfPresent : Bool) : Option System.FilePath × Bool :=
-      if pool.size == 1 then
-        match pkgRoot? with
-        | some pkgRoot =>
-            if (!requireAnchor && !requireAnchorIfPresent) ||
-                SourcePath.isDirectDescendant pkgRoot pool[0]! then
-              (some pool[0]!, true)
-            else
-              (none, false)
-        | none =>
-            if requireAnchor then (none, false) else (some pool[0]!, true)
-      else if pool.size > 1 then
-        match pkgRoot? with
-        | some pkgRoot =>
-            let poolAnchored := pool.filter (SourcePath.isDirectDescendant pkgRoot)
-            if poolAnchored.size == 1 then
-              -- A tie-break among multiple matching candidates is provisional:
-              -- another declaration in the same module may distinguish them.
-              (some poolAnchored[0]!, false)
-            else
-              (none, false)
-        | none => (none, false)
-      else
-        (none, false)
-    if let some first := strong[0]? then
-      -- Prefer candidates with the fewest extra-evidence mismatches and, among
-      -- those, the most exact declaration matches before any `.olean` tie-break.
-      let minMismatches := strong.foldl (init := first.2.extraMismatches) fun acc (_, s) =>
-        min acc s.extraMismatches
-      let fewestMismatches := strong.filter fun (_, s) => s.extraMismatches == minMismatches
-      let maxExact := fewestMismatches.foldl (init := 0) fun acc (_, s) =>
-        max acc s.exactCount
-      let bestStrong := fewestMismatches.filterMap fun (p, s) =>
-        if s.exactCount == maxExact then some p else none
-      return selectUnique bestStrong false false
-    if !weakOwner.isEmpty then
-      return selectUnique weakOwner false true
-    if !weakSyntax.isEmpty then
-      -- An introducing keyword alone (e.g. `instance`) does not identify a
-      -- module without independent corroboration from `extraEvidence` or an
-      -- `.olean` package anchor.
-      return selectUnique weakSyntax true true
-    return (none, false)
-  if anchored.size == 1 then
-    return (some anchored[0]!, candidates.size == 1)
-  if pkgRoot?.isNone && candidates.size == 1 then
-    return (some candidates[0]!, true)
-  return (none, false)
-
-/-- Resolve the `.lean` source file for an imported `moduleName`, preventing
-shadowing when multiple packages on `LEAN_SRC_PATH` or workspace subdirectories
-define a file with the same module name (such as `.lake/packages/MD4Lean/Main.lean`
-shadowing a project's `src/Main.lean`).
-
-Returns `(sourcePath?, cacheable)`. Whenever declaration range evidence
-(`canonical?`, `selectionRange?`) is available, every candidate must span a
-complete Lean token on the declared line(s) matching either the declaration
-name (with every explicitly written qualifier matching the canonical suffix), an
-owner prefix (e.g., `Nat` for `Nat.recOn`), or introducing syntax (e.g.,
-`instance` for an anonymous instance). Syntax-keyword-only matches require
-independent corroboration (either an exact-name match from `extraEvidence` or
-an unconflicted `.olean` package anchor). -/
-def resolveModuleSourcePath? (workspaceRoot : System.FilePath)
-    (srcSearchPath : Lean.SearchPath) (oleanPath? : Option System.FilePath)
-    (moduleName : Lean.Name) (canonical? : Option Lean.Name := none)
-    (selectionRange? : Option Lean.Lsp.Range := none)
-    (extraEvidence : Array (Lean.Name × Lean.Lsp.Range) := #[]) :
-    IO (Option System.FilePath × Bool) := do
-  let some ⟨pkgRoot?, candidates⟩ ←
-      SourceResolution.search? workspaceRoot srcSearchPath oleanPath? moduleName (declaration := true)
-    | return (none, false)
-  resolveModuleSourcePathWithCandidates? candidates pkgRoot? canonical? selectionRange? extraEvidence
-
-private def maxModuleExtraEvidence : Nat := 4
-
-private def isEligibleModuleEvidenceInfo : ConstantInfo → Bool
-  | .thmInfo _ | .defnInfo _ | .inductInfo _ | .axiomInfo _ | .opaqueInfo _ => true
-  | _ => false
-
 private abbrev EnvLookup := StateT Environment IO
 
 private instance : MonadEnv EnvLookup where
   getEnv := get
   modifyEnv := modify
 
-private abbrev ModuleEvidence := Array (Lean.Name × Lean.Lsp.Range)
-
-/-- Keep one spare so each lookup can exclude itself and still use the first
-four eligible peers, in module order. -/
-private def collectModuleEvidence (idx : Lean.ModuleIdx) : EnvLookup ModuleEvidence := do
-  let env ← getEnv
-  let some modData := env.header.moduleData[idx.toNat]? | return #[]
-  let mut out := #[]
-  for name in modData.constNames do
-    if out.size > maxModuleExtraEvidence then break
-    if name.isInternal then continue
-    let some info := env.find? name | continue
-    if !isEligibleModuleEvidenceInfo info then continue
-    if let some ranges ← findDeclarationRanges? name then
-      out := out.push (name, ranges.selectionRange.toLspRange)
-  return out
-
-private def validatedCachedModuleSourcePath? (workspaceRoot : System.FilePath)
-    (searchCandidates : Array System.FilePath) (pkgRoot? : Option System.FilePath)
-    (moduleName : Lean.Name) (canonical : Lean.Name)
-    (selectionRange? : Option Lean.Lsp.Range) :
-    IO (Option System.FilePath) := do
-  let some path ← RuntimeCache.lookupModuleSourcePath? workspaceRoot moduleName
-    | return none
-  -- Always re-rank when more than one candidate is present.
-  unless searchCandidates == #[path] && pkgRoot?.all (SourcePath.isDirectDescendant · path) do
-    return none
-  if let some range := selectionRange? then
-    let score ← readCandidateMatch path canonical range
-    unless score.primary == .exactName do return none
-  return some path
-
-private def resolveCachedModuleSourcePathWith?
-    (workspaceRoot : System.FilePath)
-    (srcSearchPath : Lean.SearchPath) (oleanPath? : Option System.FilePath)
-    (moduleName canonical : Lean.Name) (selectionRange? : Option Lean.Lsp.Range)
-    (extraEvidence : IO ModuleEvidence)
-    (prior : Data.ExternalDeclProvenance := .unknown) :
-    IO (Option System.FilePath) := do
-  let external := prior matches .outWorkspace ..
-  let some ⟨pkgRoot?, candidates⟩ ←
-      SourceResolution.search? workspaceRoot srcSearchPath oleanPath? moduleName
-        (prior.sourcePath?.getD "") (declaration := true) (external := external)
-    | return none
-  if let some cached ← validatedCachedModuleSourcePath? workspaceRoot candidates pkgRoot?
-      moduleName canonical selectionRange? then
-    return cached
-  let (resolved, cacheable) ←
-    resolveModuleSourcePathWithCandidates? candidates pkgRoot? (some canonical) selectionRange?
-      (← extraEvidence)
-  if cacheable then
-    if let some path := resolved then
-      RuntimeCache.storeModuleSourcePath workspaceRoot moduleName path
-  return resolved
-
-/-- Resolve and cache a module source path using explicit search-path inputs.
-Cached paths are reused only when they remain the sole candidate under the
-current search inputs and match the current declaration's selection range. -/
-def resolveCachedModuleSourcePath? (workspaceRoot : System.FilePath)
-    (srcSearchPath : Lean.SearchPath) (oleanPath? : Option System.FilePath)
-    (moduleName : Lean.Name) (canonical : Lean.Name)
-    (selectionRange? : Option Lean.Lsp.Range)
-    (extraEvidence : Array (Lean.Name × Lean.Lsp.Range) := #[]) :
-    Lean.CoreM (Option System.FilePath) := do
-  resolveCachedModuleSourcePathWith? workspaceRoot srcSearchPath oleanPath? moduleName canonical
-    selectionRange? (pure extraEvidence)
-
-/-- All source lookups in a capture share a single immutable Lean environment.
-Only a miss in the path cache needs the module's other declarations. -/
 private structure ModuleSources where
   env : Environment
   workspaceRoot : System.FilePath
-  currentDir : System.FilePath
-  readSrcSearchPath : IO Lean.SearchPath
   currentSourcePath? : Option System.FilePath
-  oleans : IO.Ref (Std.HashMap Lean.Name (Option System.FilePath))
-  evidence : IO.Ref (Std.HashMap ModuleIdx ModuleEvidence)
+  lakeSources? : Option SourceResolution.LakeSources
 
-private def ModuleSources.create (workspaceRoot : System.FilePath)
-    (readSrcSearchPath : IO Lean.SearchPath) : CoreM ModuleSources := do
-  return {
-    env := ← getEnv
-    workspaceRoot
-    currentDir := ← IO.currentDir
-    readSrcSearchPath
-    currentSourcePath? := ← canonicalCurrentSourcePath? workspaceRoot (← Lean.getFileName)
-    oleans := ← IO.mkRef {}
-    evidence := ← IO.mkRef {}
-  }
-
-private def ModuleSources.existingOLean? (sources : ModuleSources)
-    (moduleName : Lean.Name) : IO (Option System.FilePath) := do
-  if let some cached := (← sources.oleans.get)[moduleName]? then return cached
-  let resolved ← SourceResolution.existingOLean? moduleName
-  sources.oleans.modify (·.insert moduleName resolved)
-  return resolved
-
-private def ModuleSources.extraEvidenceFor (sources : ModuleSources)
-    (moduleIdx? : Option Lean.ModuleIdx) (skip : Lean.Name) : IO ModuleEvidence := do
-  let some idx := moduleIdx? | return #[]
-  let all ← match (← sources.evidence.get)[idx]? with
-    | some cached => pure cached
-    | none =>
-      let loaded ← (collectModuleEvidence idx).run' sources.env
-      sources.evidence.modify (·.insert idx loaded)
-      pure loaded
-  return (all.filter (·.1 != skip)).take maxModuleExtraEvidence
-
-private def ModuleSources.resolve? (sources : ModuleSources) (moduleName canonical : Lean.Name)
-    (selectionRange? : Option Lean.Lsp.Range) (prior : Data.ExternalDeclProvenance) :
+private def ModuleSources.resolve? (sources : ModuleSources) (moduleName canonical : Name) :
     IO (Option System.FilePath) := do
-  let idx? := sources.env.getModuleIdxFor? canonical
-  if idx?.isNone && moduleName == sources.env.mainModule then
-    return sources.currentSourcePath?
-  -- Cache-in-place imports may have no materialized artifact or source-path entry.
-  -- Look for live imports in Lean's working directory, even when rendering for
-  -- another checkout. Resolve recorded dependencies in the receiving checkout.
-  let searchRoot := match prior with
-    | .outWorkspace .. => sources.workspaceRoot
-    | _ => sources.currentDir
-  resolveCachedModuleSourcePathWith? searchRoot (← sources.readSrcSearchPath)
-    (← sources.existingOLean? moduleName) moduleName canonical selectionRange?
-    (sources.extraEvidenceFor idx? canonical) prior
+  unless ExternalModuleSource.moduleNameForDecl? sources.env canonical == some moduleName do
+    return none
+  if (sources.env.getModuleIdxFor? canonical).isNone then
+    return if sources.env.contains canonical then sources.currentSourcePath? else none
+  SourceResolution.resolve? sources.lakeSources? sources.workspaceRoot moduleName
 
 /-- The package a declaration comes from: its `.lake/packages` directory, "Lean core" for the
 toolchain's own modules, and "source" for this project. -/
@@ -582,49 +199,31 @@ private def mkProvenance (workspaceRoot : System.FilePath)
   else
     return .outWorkspace moduleName (some relPath)
 
-/-- Registration discovers the declaration's owner. Refresh uses its recorded
-owner, including an explicit `.unknown`, so a consumer cannot supply a shadow. -/
 private structure SourceRequest where
   canonical : Name
   range? : Option Lean.Lsp.Range
-  selectionRange? : Option Lean.Lsp.Range
-  prior? : Option Data.ExternalDeclProvenance := none
+  owner? : Option Name
 deriving BEq, Hashable
 
 private def ModuleSources.finalize (sources : ModuleSources) (opts : Options)
     (request : SourceRequest) : IO (Data.ExternalDeclProvenance × Option String) := do
-  let owner? := match request.prior? with
-    | none => ExternalModuleSource.moduleNameForDecl? sources.env request.canonical
-    | some prior => prior.moduleName?
-  let some owner := owner? | return (.unknown, none)
-  let path? ← sources.resolve? owner request.canonical request.selectionRange?
-    (request.prior?.getD .unknown)
+  let some owner := request.owner? | return (.unknown, none)
+  let path? ← sources.resolve? owner request.canonical
   let provenance ← mkProvenance sources.workspaceRoot owner path?
   let href? ← sourceLinkHref? opts sources.workspaceRoot owner path? request.range?
   return (provenance, href?)
-
-/-- Record a checked declaration at its point of registration. Local declarations
-resolve to the current file before the resolver needs the import search path. -/
-def registerExternalRefSource (opts : Options) (workspaceRoot : System.FilePath)
-    (ref : Data.ExternalRef) : CoreM Data.ExternalRef := do
-  let sources ← ModuleSources.create workspaceRoot Lean.getSrcSearchPath
-  let ranges? ← findDeclarationRanges? ref.canonical
-  let range? := ranges?.map (·.range.toLspRange)
-  let selectionRange? := ranges?.map (·.selectionRange.toLspRange)
-  let (provenance, sourceHref?) ← sources.finalize opts {
-    canonical := ref.canonical, range?, selectionRange?
-  }
-  return { ref with range?, selectionRange?, provenance, sourceHref? }
 
 abbrev ExternalRefRefresher := Data.ExternalRef → IO Data.ExternalRef
 
 /-- Bind one capture's options, environment and source caches. A declaration's
 live ranges depend only on its name. Provenance and links also depend on the
 reference's recorded origin and any ranges we have to retain. -/
-def makeExternalRefRefresher (opts : Lean.Options) (workspaceRoot : System.FilePath) :
-    CoreM ExternalRefRefresher := do
-  -- Freeze the path for the full capture. A one-shot local registration never needs it.
-  let sources ← ModuleSources.create workspaceRoot (pure (← Lean.getSrcSearchPath))
+def makeExternalRefRefresher (opts : Lean.Options) (workspaceRoot : System.FilePath)
+    (lakeSources? : Option SourceResolution.LakeSources) : CoreM ExternalRefRefresher := do
+  let sources : ModuleSources := {
+    env := ← getEnv, workspaceRoot, lakeSources?
+    currentSourcePath? := ← canonicalCurrentSourcePath? workspaceRoot (← Lean.getFileName)
+  }
   let ranges ← IO.mkRef ({} : Std.HashMap Lean.Name (Option Lean.DeclarationRanges))
   let links ← IO.mkRef ({} : Std.HashMap SourceRequest (Data.ExternalDeclProvenance × Option String))
   return fun ref => do
@@ -638,7 +237,7 @@ def makeExternalRefRefresher (opts : Lean.Options) (workspaceRoot : System.FileP
         pure live
     let range? := ranges?.map (·.range.toLspRange) <|> ref.range?
     let selectionRange? := ranges?.map (·.selectionRange.toLspRange) <|> ref.selectionRange?
-    let request : SourceRequest := { canonical, range?, selectionRange?, prior? := some ref.provenance }
+    let request : SourceRequest := { canonical, range?, owner? := ref.provenance.moduleName? }
     let (provenance, sourceHref?) ← match (← links.get)[request]? with
       | some cached => pure cached
       | none =>

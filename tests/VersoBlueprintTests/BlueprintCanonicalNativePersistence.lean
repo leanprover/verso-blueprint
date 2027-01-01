@@ -62,7 +62,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
   -- statement/proof slot.
   let beforeArbitraryFacet ← getEnv
   try
-    let ref ← registerExternalRefAtCurrentDir (← getOptions)
+    let ref ← registerExternalRef
       (Data.ExternalRef.ofName `Nat.add_assoc)
     unless ref.present do throwError "Arbitrary-facet control needs a real current native declaration"
     let selected : Realizations.RealizationBase := ⟨label, `arbitraryFacet, `lean⟩

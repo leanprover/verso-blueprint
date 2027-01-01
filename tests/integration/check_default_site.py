@@ -99,17 +99,37 @@ def policy_obligations(manifest: dict) -> list[dict]:
 
 def check_parity_and_extensions(proj: Path) -> None:
     """Case 1: deterministic parity with/without Site.lean, custom extension, library options."""
+    # A path dependency owns Facts.Claim even though the consumer contains
+    # a shadow at the same module-relative path, with the same declaration.
+    vendor = proj / "Vendor"
+    (vendor / "Src/Facts").mkdir(parents=True)
+    (vendor / "lakefile.toml").write_text(
+        'name = "Vendor"\n[[lean_lib]]\nname = "Facts"\nsrcDir = "Src"\n', encoding="utf-8"
+    )
+    claim = "module\npublic def remoteWitness : Nat := 2\n"
+    (vendor / "Src/Facts/Claim.lean").write_text(claim, encoding="utf-8")
+    (proj / "Facts").mkdir()
+    (proj / "Facts/Claim.lean").write_text(claim, encoding="utf-8")
     write_lakefile(
         proj,
         "[leanOptions]\n"
         'experimental.module = true\n'
         'weak.verso.blueprint.project = "PkgFallback"\n'
         'weak.verso.blueprint.standardPolicy = false\n'
+        '[[require]]\nname = "Vendor"\npath = "Vendor"\n'
         '[[lean_lib]]\nname = "ParityLib"\n'
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "LibOverride"\n'
-        'weak.verso.blueprint.standardPolicy = true\n',
+        'weak.verso.blueprint.standardPolicy = true\n'
+        'weak.verso.blueprint.externalCode.sourceLinkTemplate = "https://example.org/{relpath}#L{line}"\n'
+        '[[lean_lib]]\nname = "Main"\nsrcDir = "src"\n'
+        '[[lean_lib]]\nname = "Unrelated"\nsrcDir = "other"\n',
     )
+    # MD4Lean also ships an executable Main. Only our library owns this import.
+    (proj / "src").mkdir()
+    provider = proj / "src/Main.lean"
+    provider.write_text("module\npublic def parityWitness : Nat := 7\n", encoding="utf-8")
+    (proj / "other/ParityLib").mkdir(parents=True)
     (proj / "ParityLib").mkdir()
     (proj / "ParityLib/Extension.lean").write_text(
         "module\n\n"
@@ -136,10 +156,16 @@ def check_parity_and_extensions(proj: Path) -> None:
         "public import Verso\n"
         "public import VersoManual\n"
         "public import VersoBlueprint\n"
+        "public import Main\n"
+        "public import Facts.Claim\n"
         "public import ParityLib.Extension\n\n"
         "open Verso.Genre Manual Informal\n\n"
         '#doc (Manual) "Parity Book" =>\n\n'
         "Custom extension: {parityTag}[custom extension body].\n\n"
+        ':::definition "parity.import" (lean := "parityWitness")\nA number.\n:::\n\n'
+        ':::definition "parity.dependency" (lean := "remoteWitness")\nA dependency.\n:::\n\n'
+        ':::definition "parity.inline"\nIts successor.\n:::\n\n'
+        '```lean "parity.inline"\ndef parityNext := parityWitness + 1\n```\n\n'
         ':::theorem "parity.thm" (lean := "Nat.add_zero")\n'
         "Zero is a right identity for addition.\n"
         ":::\n\n"
@@ -148,6 +174,12 @@ def check_parity_and_extensions(proj: Path) -> None:
         encoding="utf-8",
     )
     site_file = write_module_site(proj / "ParityLib")
+
+    # Both builders must select the right files with competing copies on LEAN_SRC_PATH.
+    (proj / "other/Main.lean").write_text(
+        provider.read_text(encoding="utf-8").replace(":= 7", ":= 9"), encoding="utf-8"
+    )
+    shutil.copyfile(proj / "ParityLib/Blueprint.lean", proj / "other/ParityLib/Blueprint.lean")
 
     r_custom = run_vbp(proj, "build", "--output", "out-custom")
     if r_custom.returncode != 0:
@@ -211,6 +243,38 @@ def check_parity_and_extensions(proj: Path) -> None:
     if not policies or any(o["source"]["origin"] != "LibOverride" or o["target"]["origin"] != "LibOverride"
                            for o in policies):
         raise SystemExit(f"Case 1 expected library policy and project overrides: {policies!r}")
+
+    def check_link(line: int) -> None:
+        result = run_vbp(proj, "query", "--site", "out-default", "node", "parity.import")
+        expected = f"https://example.org/src/Main.lean#L{line}"
+        page = (proj / "out-default/html-multi/index.html").read_text(encoding="utf-8")
+        if result.returncode or expected not in result.stdout or expected not in page:
+            raise SystemExit(f"Expected {expected} on the page and in the node query: {result!r}")
+
+    check_link(2)
+    # The file parity check above covers both builders. Inspect the selected
+    # paths as well, since both could agree on an incorrect or missing location.
+    rows = manifest["previews"]
+    for kind in ("inlineLeanCode", "block"):
+        paths = {(row["sourceLocation"]["location"] or {}).get("path")
+                 for row in rows if row["targetKind"] == kind}
+        if paths != {"ParityLib/Blueprint.lean"}:
+            raise SystemExit(f"Expected the captured chapter for {kind}, got {paths}")
+    declarations = {row["label"]: row["sourceLocation"]["location"]
+                    for row in rows if row["targetKind"] == "leanDecl"}
+    remote = declarations.get("remoteWitness") or {}
+    if remote.get("path") != "Vendor/Src/Facts/Claim.lean" or remote.get("href") != (
+        "https://example.org/Vendor/Src/Facts/Claim.lean#L2"
+    ):
+        raise SystemExit(f"Expected the source selected in the path dependency, got {remote}")
+    core = declarations.get("Nat.add_zero") or {}
+    if not core.get("path", "").startswith("Init/") or core.get("href") is not None:
+        raise SystemExit(f"Expected a portable toolchain location without a workspace URL, got {core}")
+    provider.write_text("-- shifted\n" + provider.read_text(encoding="utf-8"), encoding="utf-8")
+    edited = run_vbp(proj, "build", "--output", "out-default")
+    if edited.returncode:
+        raise SystemExit(f"Edited build failed: {edited!r}")
+    check_link(3)
 
 
 def check_broken_site_never_falls_back(proj: Path) -> None:

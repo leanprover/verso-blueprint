@@ -14,6 +14,11 @@ namespace Verso.VersoBlueprintTests.BlueprintMainWrapper
 open Verso Genre Manual Informal
 open Verso.VersoBlueprintTests.Blueprint.Support
 
+-- Reconstructing a capture from its model would silently discard the source
+-- selection for prose. Standalone renderers opt into that explicitly.
+#guard_msgs (drop info) in
+#check_failure fun (c : BlueprintCapture) => ({ model := c.model } : BlueprintCapture)
+
 #docs (Manual) pdfSmokeDoc "PDF Smoke" :=
 :::::::
 This tiny document exercises PDF engine invocation.
@@ -148,7 +153,7 @@ private def freshPdfSmokeRoot : IO System.FilePath :=
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let capture ← Informal.captureBlueprint
+    let capture ← Informal.captureBlueprint none
     liftM (m := IO) do
     let root ← freshBlueprintMainWrapperRoot "verso-blueprint-highlighted-startup-patch-test"
     let outDir := root / "site"
@@ -223,7 +228,7 @@ private def writeFakePdfEngine (root : System.FilePath) : IO System.FilePath := 
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let capture ← Informal.captureBlueprint
+    let capture ← Informal.captureBlueprint none
     liftM (m := IO) do
     let root ← freshPdfSmokeRoot
     let engine ← writeFakePdfEngine root
@@ -337,7 +342,7 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
     seen.modify (·.push layout)
     IO.FS.writeFile (staged / "post-render.txt") "ready"
   let (messages, code) ← IO.FS.withIsolatedStreams <|
-    PreviewManifest.blueprintMain { model } pdfSmokeDoc.toPart ["--with-html-single"]
+    PreviewManifest.blueprintMain (.standalone model) pdfSmokeDoc.toPart ["--with-html-single"]
       (config := cfg) (extraSteps := [step])
   unless code == 0 && (← seen.get) == #["html-single", "html-multi"] do
     throw <| IO.userError s!"Did not render both layouts in order: {messages}"
@@ -346,7 +351,7 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
       throw <| IO.userError s!"Missing published post-render output for {layout}"
   let destination := root / "incomplete"
   let (_, code) ← IO.FS.withIsolatedStreams <|
-    PreviewManifest.blueprintMain { model } pdfSmokeDoc.toPart []
+    PreviewManifest.blueprintMain (.standalone model) pdfSmokeDoc.toPart []
       (config := { cfg with destination, maxTraversals := 0 })
   unless code != 0 && !(← destination.pathExists) do
     throw <| IO.userError "An incomplete traversal emitted files"
@@ -370,7 +375,7 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
     for (field, config) in #[("emitHtmlSingle", { cfg with emitHtmlSingle := how }),
         ("emitHtmlMulti", { cfg with emitHtmlMulti := how })] do
       let (messages, code) ← IO.FS.withIsolatedStreams <|
-        PreviewManifest.blueprintMain { model } pdfSmokeDoc.toPart []
+        PreviewManifest.blueprintMain (.standalone model) pdfSmokeDoc.toPart []
           (config := config) (extraSteps := [step])
       unless code == 2 && hasSubstr messages field && hasSubstr messages ".immediately or .no" &&
           !(← called.get) &&
@@ -378,7 +383,7 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
         throw <| IO.userError s!"Unsupported HTML output reached generation: {messages}"
   for flag in ["--delay-html-single", "--resume-html-single", "--delay-html-multi", "--resume-html-multi"] do
     let (messages, code) ← IO.FS.withIsolatedStreams <|
-      Informal.buildSite { model } pdfSmokeDoc.toPart
+      Informal.buildSite (.standalone model) pdfSmokeDoc.toPart
         [flag, file.toString] extension_impls% (config := cfg)
     unless code == 2 && hasSubstr messages s!"Unknown option {flag}" &&
         !hasSubstr PreviewManifest.helpText flag && !(← cfg.destination.pathExists) &&
@@ -392,7 +397,7 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
   let replay := ["--rosetta-bundle", (root / "missing.bundle").toString]
   let obsolete := { cfg with emitHtmlMulti := EmitHtml.resumeFrom file }
   let run (config : RenderConfig) (args : List String) := IO.FS.withIsolatedStreams <|
-    Informal.buildSite { model } pdfSmokeDoc.toPart args extension_impls% (config := config)
+    Informal.buildSite (.standalone model) pdfSmokeDoc.toPart args extension_impls% (config := config)
   for (config, args, diagnostic) in #[
       (cfg, ["--depth", "abc"], "Expected a natural number"),
       (cfg, ["--external-markup-render", "markdwon"], "Unknown value"),
@@ -427,7 +432,7 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
     IO.FS.writeFile (prepared.config.destination / "extra") "unfinished"
     Verso.reportError "failed after rendering"
   let (messages, code) ← IO.FS.withIsolatedStreams <|
-    Informal.PreviewManifest.blueprintMain { model } pdfSmokeDoc.toPart [] (config := cfg)
+    Informal.PreviewManifest.blueprintMain (.standalone model) pdfSmokeDoc.toPart [] (config := cfg)
       (extraSteps := [fail])
   unless code != 0 && hasSubstr messages "failed after rendering" &&
       (← IO.FS.readFile (html / "index.html")) == "old" && !(← (destination / "extra").pathExists) do
@@ -601,7 +606,7 @@ private def checkRecoveryVisibility (backup : System.FilePath) (page : String) :
 #eval withCapturedModel fun model => do
   for flag in ["--dump-manifest", "--dump-html-cache"] do
     let (messages, code) ← IO.FS.withIsolatedStreams <|
-      Informal.buildSite { model } pdfSmokeDoc.toPart
+      Informal.buildSite (.standalone model) pdfSmokeDoc.toPart
         [flag] extension_impls% (config := { maxTraversals := 0 })
     unless code != 0 && hasSubstr messages "has not converged" &&
         !hasSubstr messages "\"previews\"" && !hasSubstr messages "\"entries\"" do
@@ -649,7 +654,7 @@ This statement has a pending native proof.
   let destination ← freshBlueprintMainWrapperRoot "invalid-prepared-manifest"
   for options in #[[], ["--dump-manifest"]] do
     let (messages, code) ← IO.FS.withIsolatedStreams <|
-      Informal.buildSite { model := inconsistent } text options extension_impls%
+      Informal.buildSite (.standalone inconsistent) text options extension_impls%
         (config := { cfg with destination })
     unless code != 0 && hasSubstr messages "Invalid Blueprint manifest: finishNative proof action" &&
         !(← destination.pathExists) && !hasSubstr messages "\"previews\"" do

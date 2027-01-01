@@ -135,9 +135,6 @@ private def leanImpl : CodeBlockExpanderOf CodeConfig
     let some block ← Environment.withCodeRegistration (Lean.elabCommands leanCfg contents) fun res => do
       let codeBlock := res.block
       let decls := (res.definedDefs.map (·.name)) ++ (res.definedTheorems.map (·.name))
-      let sourceLocation :=
-        ((res.definedDefs.map (·.sourceLocation)) ++ (res.definedTheorems.map (·.sourceLocation)))[0]?.getD
-          (Informal.Data.SourceLocationResult.unavailable "inline Lean preview source location unavailable")
       let project ← liftM <| Environment.sourceProject
       let opts ← getOptions
       let autoDeps : Array SourceData.AutoDepSpec ←
@@ -159,9 +156,7 @@ private def leanImpl : CodeBlockExpanderOf CodeConfig
       let data : InlineCodeData := {
         blockId
         label := cfg.label
-        sourceModule? := if moduleName.isAnonymous then none else some moduleName
         declNames := decls
-        sourceLocation
         foldCodeBlock := verso.blueprint.foldCodeBlocks.get (← getOptions)
         foldProofs := verso.blueprint.foldProofs.get (← getOptions)
       }

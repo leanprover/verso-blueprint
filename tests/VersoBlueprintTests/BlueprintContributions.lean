@@ -150,8 +150,7 @@ private def diagnosticSnapshotA : Record := { a with
   nativeAssociations := BlueprintNativeFixture.associations `shared `statement #[{ (ExternalRef.ofName `declA .directiveLean) with
     present := false
     provedStatus := some (.incomplete { knownSorry := #[{ location := .proof }] })
-    provenance := .outWorkspace `Snapshot "snapshot.lean"
-    sourceHref? := some "https://example.invalid/snapshot"
+    provenance := .outWorkspace `Snapshot none
     renderError? := none }]
   source := some { path := "Snapshot.lean", range := default } }
 
@@ -167,7 +166,7 @@ private def collisionMessagesFor (records : List Record) : Array String :=
       messages.any (·.contains "origin (") &&
       messages.any (·.contains "presence (") &&
       messages.any (·.contains "registration source") &&
-      messages.any (·.contains "source metadata") &&
+      messages.any (·.contains "declaration owner") &&
       messages.any (·.contains "status (") &&
       messages.any (·.contains "render differs (")
 

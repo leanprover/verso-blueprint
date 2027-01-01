@@ -60,7 +60,7 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let (_out, st) ← renderManualDocHtmlStringAndState extension_impls%
       Verso.VersoBlueprintTests.BlueprintPreviewSource.Provider.proofFallbackPreviewSourceDoc
       (model := model)
@@ -79,7 +79,7 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let (_out, st) ← renderManualDocHtmlStringAndState extension_impls%
       Verso.VersoBlueprintTests.BlueprintPreviewSource.Provider.proofFallbackPreviewSourceDoc
       (model := model)
@@ -103,7 +103,7 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let (_out, st) ← renderManualDocHtmlStringAndState extension_impls%
       Verso.VersoBlueprintTests.BlueprintPreviewSource.Provider.proofFallbackPreviewSourceDoc
       (model := model)
@@ -132,7 +132,7 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let (_out, st) ← renderManualDocHtmlStringAndState extension_impls%
       Verso.VersoBlueprintTests.BlueprintPreviewSource.Provider.proofFallbackPreviewSourceDoc
       (model := model)
@@ -160,7 +160,7 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let (_out, st) ← renderManualDocHtmlStringAndState extension_impls%
       Verso.VersoBlueprintTests.BlueprintPreviewSource.Provider.proofFallbackPreviewSourceDoc
       (model := model)
@@ -189,7 +189,7 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let (_out, st) ← renderManualDocHtmlStringAndState extension_impls%
       Verso.VersoBlueprintTests.BlueprintPreviewSource.Provider.externalMarkupPreviewSourceDoc
       (model := model)
@@ -216,13 +216,13 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let (_out, st) ← renderManualDocHtmlStringAndState extension_impls%
       Verso.VersoBlueprintTests.BlueprintPreviewSource.Provider.externalMarkupGraphPreviewSourceDoc
       (model := model)
     let label := Name.mkSimple "preview.external_graph_bodyless"
     let externalKey := Informal.PreviewKey.externalMarkup label
-    let files ← Informal.PreviewManifest.buildPreviewDataFiles extension_impls% (fun _ => pure ())
+    let files ← Informal.PreviewManifest.buildPreviewDataFiles none extension_impls% (fun _ => pure ())
       (Informal.PreviewManifest.PreparedPreviewState.prepare st)
       ({ mode := .none } : Informal.ExternalMarkupRender.Config)
     let some entry := files.manifest.previews.find? (fun entry => entry.key == externalKey)
@@ -254,7 +254,7 @@ Text after the embedded graph.
     | throwError "Capture failed for embedded graph preview"
   let selection? := Informal.PreviewSource.capturedSelection? (← getEnv)
     (Name.mkSimple "preview.embedded_graph") snapshot
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   let html := (← renderManualSelectionHtml extension_impls% selection? model).render
   unless hasSubstr html "Text before the embedded graph." &&
       hasSubstr html "bp_graph_canvas" && hasSubstr html "Text after the embedded graph." do

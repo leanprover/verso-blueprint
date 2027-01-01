@@ -242,7 +242,7 @@ the three-state distinction: `some (some root)` for a unique verified owner root
 `some none` when ownership is ambiguous across multiple packages sharing a custom Lean
 library directory, and `none` when no `.olean` ownership evidence applies. -/
 def resolveOwnerFromOLean? (srcPath : Lean.SearchPath) (oleanPath : System.FilePath)
-    (moduleName : Name) (includeRawDir : Bool := true) :
+    (moduleName : Name) :
     IO (Option (Option System.FilePath)) := do
   let oleanSuffix :=
     (Lean.modToFilePath (System.FilePath.mk "") moduleName "olean").components.filter (!·.isEmpty)
@@ -259,8 +259,6 @@ def resolveOwnerFromOLean? (srcPath : Lean.SearchPath) (oleanPath : System.FileP
   | none =>
       if let some buildRoot := stripTrailingPathComponents libDir ["lib", "lean"] then
         return some (some buildRoot)
-      if includeRawDir then
-        return some (some libDir)
-      return none
+      return some (some libDir)
 
 end VersoBlueprint.LakeWorkspace

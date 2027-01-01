@@ -96,7 +96,7 @@ structure Snapshot where
 
 def render (model : RenderModel) (source : Source.Ref) : IO Snapshot := do
   let (html, state) ← renderManualDocHtmlStringAndState impls (← withSource source) (model := model)
-  let files ← PreviewManifest.buildPreviewDataFiles impls
+  let files ← PreviewManifest.buildPreviewDataFiles none impls
     (fun error => throw <| IO.userError error) (PreviewManifest.PreparedPreviewState.prepare state)
   pure { state, files, html }
 
@@ -185,7 +185,7 @@ private def xrefTargets (state : TraverseState) : Except String Json := do
   }
   let (_, badState) ← renderManualDocHtmlStringAndState impls (← withSource absPdfSource) (model := model)
   let badErrors ← IO.mkRef (#[] : Array String)
-  let badFiles ← PreviewManifest.buildPreviewDataFiles impls
+  let badFiles ← PreviewManifest.buildPreviewDataFiles none impls
     (fun err => badErrors.modify (·.push err)) (PreviewManifest.PreparedPreviewState.prepare badState)
   let badErrors ← badErrors.get
   let badJson := (← IO.ofExcept badFiles.manifest.encode).compress
@@ -201,7 +201,7 @@ private def xrefTargets (state : TraverseState) : Except String Json := do
   let unresolved := { decl with provenance := .outWorkspace `Missing.Claims none, sourceHref? := none }
   let unresolvedState := TraversalIndex.LeanCodePreviews.saveData baseline.state codeKey
     (toJson { preview with source := .externalDecl unresolved })
-  let unresolvedFiles ← PreviewManifest.buildPreviewDataFiles impls
+  let unresolvedFiles ← PreviewManifest.buildPreviewDataFiles none impls
     (fun err => throw <| IO.userError err) (PreviewManifest.PreparedPreviewState.prepare unresolvedState)
   let some entry := unresolvedFiles.manifest.findEntry? codeKey
     | throw <| IO.userError "Unresolved source removed the declaration preview"
@@ -233,7 +233,7 @@ private def xrefTargets (state : TraverseState) : Except String Json := do
     }
     let importedState :=
       TraversalIndex.TraversalPreviews.saveData baseline.state primary.key (toJson importedEntry)
-    let importedFiles ← PreviewManifest.buildPreviewDataFiles impls
+    let importedFiles ← PreviewManifest.buildPreviewDataFiles none impls
       (fun _ => pure ()) (PreviewManifest.PreparedPreviewState.prepare importedState)
     let some pubEntry := importedFiles.manifest.findEntry? primary.key
       | throw <| IO.userError "Missing exported imported-chapter entry"

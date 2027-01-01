@@ -117,7 +117,7 @@ def widgetMarkdown : Nat := 0
     let label := Name.mkSimple "widget_preview"
     let some selection := PreviewSource.capturedSelection? (← getEnv) label snapshot
       | return false
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let previewHtml := (← renderManualSelectionHtml extension_impls% (some selection) model).render
     let assessment := snapshot.assessmentFor label
     pure (
@@ -159,7 +159,7 @@ private def usesSharedMathNode (json : String) : Bool :=
   let suffix ← IO.rand 0 1000000000000
   let out := System.FilePath.mk ".lake/build/tmp" / s!"compiled-macro-prelude-{suffix}"
   try
-    let (messages, code) ← IO.FS.withIsolatedStreams <| PreviewManifest.blueprintMain { model } text
+    let (messages, code) ← IO.FS.withIsolatedStreams <| PreviewManifest.blueprintMain (.standalone model) text
       ["--output", out.toString, "--without-html-single", "--without-html-multi"]
       (extensionImpls := impls)
       (config := { emitTeX := true })
@@ -326,7 +326,7 @@ checkRawMathInput(root => renderBlueprintMath(root, {
   let .ok snapshot ← Informal.Realizations.Assessment.run
     | throwError "Capture failed for TeX macro preview tests"
   let env ← getEnv
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   let renderLabel (name : String) := do
     let sel? := PreviewSource.capturedSelection? env (Name.mkSimple name) snapshot
     return (← renderManualSelectionHtml extension_impls% sel? model).render
@@ -334,7 +334,7 @@ checkRawMathInput(root => renderBlueprintMath(root, {
   let rowHtml ← renderLabel "widget_row"
   let markdownHtml ← renderLabel "widget_markdown"
   let (chapterHtml, state) ← renderManualDocHtmlStringAndState extension_impls% chapterA (model := model)
-  let previewFiles ← PreviewManifest.buildPreviewDataFiles extension_impls%
+  let previewFiles ← PreviewManifest.buildPreviewDataFiles none extension_impls%
     (fun msg => throw <| IO.userError msg) (PreviewManifest.PreparedPreviewState.prepare state)
   unless Math.projectPreludeChunks? state == some model.projectTexPreludeChunks &&
       previewFiles.manifest.texPrelude == model.projectTexPrelude do
@@ -406,7 +406,7 @@ private def lualatexAvailable : IO Bool := do
     IO.FS.withTempDir fun out => do
       let text := { compiledMacroRoot.toPart with
         content := #[.para #[.text "A math-free document."]] ++ extra }
-      let (messages, code) ← IO.FS.withIsolatedStreams <| PreviewManifest.blueprintMain { model := caseModel } text
+      let (messages, code) ← IO.FS.withIsolatedStreams <| PreviewManifest.blueprintMain (.standalone caseModel) text
         ["--output", out.toString, "--without-html-single", "--without-html-multi"]
         (extensionImpls := extension_impls%)
         (config := { emitTeX := true })
@@ -443,7 +443,7 @@ private def lualatexAvailable : IO Bool := do
   IO.FS.withTempDir fun out => do
     let swatch := out / "swatch.png"
     IO.FS.writeBinFile swatch pngBytes
-    let (messages, code) ← IO.FS.withIsolatedStreams <| PreviewManifest.blueprintMain { model } docstringImages.toPart
+    let (messages, code) ← IO.FS.withIsolatedStreams <| PreviewManifest.blueprintMain (.standalone model) docstringImages.toPart
       ["--output", out.toString, "--without-html-single", "--without-html-multi"]
       (extensionImpls := impls)
       (config := { emitTeX := true, extraFilesTeX := [(swatch, "swatch.png")] })

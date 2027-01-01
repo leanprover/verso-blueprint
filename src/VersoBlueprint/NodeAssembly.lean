@@ -157,14 +157,6 @@ private def provedStatusMessage : ProvedStatus → String
 private def snapshotStatusMessage (ref : ExternalRef) : String :=
   (ref.provedStatus.map provedStatusMessage).getD "awaiting capture"
 
-private def externalSourceMessage (ref : ExternalRef) : String :=
-  let provenance := match ref.provenance with
-    | .inWorkspace moduleName sourcePath => s!"workspace:{moduleName}:{sourcePath}"
-    | .outWorkspace moduleName sourcePath? =>
-      s!"external:{moduleName}:{sourcePath?.getD "-"}"
-    | .unknown => "unknown"
-  s!"{provenance}; href={ref.sourceHref?.getD "-"}"
-
 private def registrationSourceMessage : Option SourceLocation → String
   | none => "-"
   | some source =>
@@ -200,11 +192,10 @@ private def collisionDifferenceMessage (first record : Record) : String := Id.ru
     let presence := referenceFieldMessage first.allReferences (fun ref => toString ref.present)
     let recordPresence := referenceFieldMessage record.allReferences (fun ref => toString ref.present)
     differences := differences.push s!"presence ({presence} → {recordPresence})"
-  if first.allReferences.map (fun ref => (ref.provenance, ref.sourceHref?)) !=
-      record.allReferences.map (fun ref => (ref.provenance, ref.sourceHref?)) then
-    let sources := referenceFieldMessage first.allReferences externalSourceMessage
-    let recordSources := referenceFieldMessage record.allReferences externalSourceMessage
-    differences := differences.push s!"source metadata ({sources} → {recordSources})"
+  if first.allReferences.map (·.provenance.moduleName?) != record.allReferences.map (·.provenance.moduleName?) then
+    let owners := referenceFieldMessage first.allReferences (fun ref => toString ref.provenance.moduleName?)
+    let recordOwners := referenceFieldMessage record.allReferences (fun ref => toString ref.provenance.moduleName?)
+    differences := differences.push s!"declaration owner ({owners} → {recordOwners})"
   if first.allReferences.map (·.provedStatus) != record.allReferences.map (·.provedStatus) then
     let statuses := referenceFieldMessage first.allReferences snapshotStatusMessage
     let recordStatuses := referenceFieldMessage record.allReferences snapshotStatusMessage

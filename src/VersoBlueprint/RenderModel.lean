@@ -121,7 +121,7 @@ private def projectSite (collected : CollectedSite) : ProjectedSite :=
 /-- Stage 3: use the capture's bound refresher for external declarations and
 reconcile each inline module and path pair once across the site. -/
 private def finishSite (root : System.FilePath) (refreshExternalRef : ExternalRefRefresher)
-    (projected : ProjectedSite) : IO RenderModel := do
+    (lakeSources? : Option SourceResolution.LakeSources) (projected : ProjectedSite) : IO RenderModel := do
   let reconcileCache ← IO.mkRef ({} : Std.HashMap (Option Name × String) (Except String String))
   let reconcileCached (mod? : Option Name) (rawLoc : Data.SourceLocationResult) :
       IO Data.SourceLocationResult := do
@@ -132,7 +132,7 @@ private def finishSite (root : System.FilePath) (refreshExternalRef : ExternalRe
     let reconciled ← match (← reconcileCache.get)[key]? with
       | some cached => pure cached
       | none =>
-        let res ← Data.SourceLocationResult.reconcilePathForModule root mod? loc.path
+        let res ← Data.SourceLocationResult.reconcilePathForModule root mod? loc.path lakeSources?
         reconcileCache.modify (·.insert key res)
         pure res
     return Data.SourceLocationResult.applyReconciledPath rawLoc reconciled
@@ -159,25 +159,28 @@ private def finishSite (root : System.FilePath) (refreshExternalRef : ExternalRe
 
 /-- Project an assessed realization snapshot and the current environment into a
 typed `RenderModel`. -/
-def RenderModel.ofSnapshot (snapshot : Realizations.Assessment.Snapshot) :
+def RenderModel.ofSnapshot (lakeSources? : Option SourceResolution.LakeSources)
+    (snapshot : Realizations.Assessment.Snapshot) :
     Lean.Elab.Term.TermElabM RenderModel := do
   let collected ← collectSite snapshot
   let projected := projectSite collected
   let root ← workspaceRoot
-  let refresh ← makeExternalRefRefresher collected.options root
-  liftM <| finishSite root refresh projected
+  let refresh ← makeExternalRefRefresher collected.options root lakeSources?
+  liftM <| finishSite root refresh lakeSources? projected
 
 /-- Capture the project's typed `RenderModel` through the single configured
 realization projection (`Realizations.Assessment.elabRender`). -/
-def captureRenderModel : Lean.Elab.Term.TermElabM RenderModel := do
+def captureRenderModel (lakeSources? : Option SourceResolution.LakeSources) :
+    Lean.Elab.Term.TermElabM RenderModel := do
   checkCaptureEnvironment
-  Realizations.Assessment.elabRender RenderModel.ofSnapshot
+  Realizations.Assessment.elabRender (RenderModel.ofSnapshot lakeSources?)
 
 /-- Capture the project's typed `RenderModel` for site builders invoked via
 `#blueprint_build`. -/
-def captureBlueprint : Lean.Elab.Term.TermElabM BlueprintCapture := do
-  let model ← captureRenderModel
-  return { model }
+def captureBlueprint (lakeSources? : Option SourceResolution.LakeSources) :
+    Lean.Elab.Term.TermElabM BlueprintCapture := do
+  let model ← captureRenderModel lakeSources?
+  return { model, lakeSources? }
 
 end Informal
 

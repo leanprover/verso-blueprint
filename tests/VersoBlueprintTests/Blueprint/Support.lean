@@ -119,7 +119,7 @@ def buildManualPreviewDataFiles
     (model : Informal.RenderModel) :
     IO Informal.PreviewManifest.Files := do
   let (_html, st) ← renderManualDocHtmlStringAndState impls doc (model := model)
-  Informal.PreviewManifest.buildPreviewDataFiles impls logError
+  Informal.PreviewManifest.buildPreviewDataFiles none impls logError
     (Informal.PreviewManifest.PreparedPreviewState.prepare st)
 
 def findExtraJsContaining? (st : TraverseState) (needle : String) : Option String :=
@@ -168,11 +168,11 @@ def stageProofCoverageReview (node : Lean.Name) (prerequisiteName? : Option Lean
 /-- Capture a typed `RenderModel` using the standard formalization policy despite
 the test library disabling it. -/
 def captureDefaultFormalizationModel : Lean.Elab.Term.TermElabM Informal.RenderModel :=
-  Lean.withOptions (·.erase `verso.blueprint.standardPolicy) Informal.captureRenderModel
+  Lean.withOptions (·.erase `verso.blueprint.standardPolicy) (Informal.captureRenderModel none)
 
 /-- Capture a typed `RenderModel` at the call site and run an `IO` test body with it. -/
 def withCapturedModel (k : Informal.RenderModel → IO α) : Lean.Elab.Term.TermElabM α := do
-  liftM (k (← Informal.captureRenderModel))
+  liftM (k (← Informal.captureRenderModel none))
 
 /-- Capture a typed `RenderModel` under the standard formalization policy and run an `IO`
 test body with it. -/

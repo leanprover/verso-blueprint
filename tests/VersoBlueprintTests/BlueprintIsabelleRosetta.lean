@@ -185,7 +185,7 @@ private def runChecks (codeOnlyPlacedModel localIsabelleModel : Informal.RenderM
     let outDir := renderTmpDir / "site"
     let (streamOut, exitCode) ← IO.FS.withIsolatedStreams <|
       Informal.buildSite
-        { model := localIsabelleModel }
+        (.standalone localIsabelleModel)
         localIsabelleDoc.toPart
         ["--output", outDir.toString, "--with-html-single", "--with-html-multi", "--with-tex",
          "--rosetta-bundle", synthBundlePath.toString, "--rosetta-source-dir", "tests",
@@ -364,7 +364,7 @@ private def runChecks (codeOnlyPlacedModel localIsabelleModel : Informal.RenderM
     let placedValidDir := renderTmpDir / "placed-valid-site"
     let (placedValidOut, placedValidCode) ← IO.FS.withIsolatedStreams <|
       Informal.buildSite
-        { model := localIsabelleModel }
+        (.standalone localIsabelleModel)
         placedOnlyDoc.toPart
         ["--output", placedValidDir.toString, "--with-html-single", "--with-html-multi", "--without-tex",
          "--rosetta-bundle", placedBundlePath.toString, "--rosetta-source-dir", "tests",
@@ -382,7 +382,7 @@ private def runChecks (codeOnlyPlacedModel localIsabelleModel : Informal.RenderM
     let placedEmptyDir := renderTmpDir / "placed-empty-site"
     let (placedEmptyOut, placedEmptyCode) ← IO.FS.withIsolatedStreams <|
       Informal.buildSite
-        { model := localIsabelleModel }
+        (.standalone localIsabelleModel)
         placedOnlyDoc.toPart
         ["--output", placedEmptyDir.toString, "--with-html-single", "--without-html-multi", "--without-tex",
          "--rosetta-bundle", emptyBundlePath.toString, "--rosetta-source-dir", "tests",
@@ -537,7 +537,7 @@ private def runChecks (codeOnlyPlacedModel localIsabelleModel : Informal.RenderM
     let pendingDir := excerptTmpDir / "pending"
     let (pendingOut, pendingCode) ← IO.FS.withIsolatedStreams <|
       Informal.buildSite
-        { model := localIsabelleModel }
+        (.standalone localIsabelleModel)
         excerptPart
         ["--output", pendingDir.toString, "--with-html-single", "--without-html-multi", "--without-tex"]
         (extensionImpls := by exact extension_impls%)
@@ -548,7 +548,7 @@ private def runChecks (codeOnlyPlacedModel localIsabelleModel : Informal.RenderM
     let replayedDir := excerptTmpDir / "replayed"
     let (replayedOut, replayedCode) ← IO.FS.withIsolatedStreams <|
       Informal.buildSite
-        { model := localIsabelleModel }
+        (.standalone localIsabelleModel)
         excerptPart
         ["--output", replayedDir.toString, "--with-html-single", "--with-html-multi", "--with-tex",
          "--rosetta-bundle", exBundlePath.toString, "--rosetta-source-dir", "tests"]
@@ -714,7 +714,7 @@ private def runChecks (codeOnlyPlacedModel localIsabelleModel : Informal.RenderM
     try IO.FS.removeDirAll tmpDir catch _ => pure ()
 
 #eval show Lean.Elab.Term.TermElabM Unit from do
-  let localIsabelleModel ← Informal.captureRenderModel
+  let localIsabelleModel ← Informal.captureRenderModel none
   let probeLabel := Lean.Name.mkSimple "unit.placed.probe"
   -- Capture the code-only model at the end of the file with the prose source removed
   -- from `unit.placed.probe`; only the unused `initialCount` field differs (6 vs 0)
@@ -730,7 +730,7 @@ private def runChecks (codeOnlyPlacedModel localIsabelleModel : Informal.RenderM
             | _ => true
           { st with inventory := st.inventory.insert probeLabel { node with sources } }
         | none => st
-    Informal.captureRenderModel
+    Informal.captureRenderModel none
   runChecks codeOnlyPlacedModel localIsabelleModel
 
 private partial def collectCustomHovers (infoState : Lean.Elab.InfoState) :
