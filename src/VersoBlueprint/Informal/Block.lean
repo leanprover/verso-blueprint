@@ -124,7 +124,9 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
         let (blocks, retainedContents) ←
           if parsedContents.body.isEmpty then pure (#[], ← `(#[]))
           else
-            let terms ← parsedContents.body.mapM elabBlock
+            -- The body becomes a closed definition, so its code cannot refer to the page's tables.
+            let elabBody : DocElabM _ := parsedContents.body.mapM elabBlock
+            let terms ← fun ctx => elabBody { ctx with docReconstructionPlaceholder := none }
             liftM <| retainElaboratedBlocks terms
         let sourceText := do
           let first ← parsedContents.body[0]?

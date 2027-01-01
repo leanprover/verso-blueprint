@@ -1475,6 +1475,20 @@ class TestPreviewRuntimeRegressions:
             expect(tooltip).to_have_count(0)
         page.keyboard.press("Escape")
 
+        page.locator('.bp_inline_preview_ref[data-bp-preview-key="typed_lean_code--statement"]').first.hover()
+        expect(body).to_contain_text("The term Nat.pred 3 is small.")
+        expect(body).not_to_contain_text("extension:")
+        block = body.locator("pre code.hl.lean")
+        expect(block).to_have_text(re.compile(r"^\s*example : Nat\.pred 3 = 2 := rfl\s*$"))
+        codes = body.locator("code.hl.lean")
+        expect(codes).to_have_count(2)
+        for index in range(2):
+            codes.nth(index).get_by_text("Nat.pred", exact=True).hover()
+            expect(page.get_by_text("The predecessor of a natural number").first).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(page.get_by_text("The predecessor of a natural number")).to_have_count(0)
+        page.keyboard.press("Escape")
+
         page.locator('.bp_inline_preview_ref[data-bp-preview-key="typed_term_use--statement"]').first.hover()
         link = body.locator("a", has_text="typed widget")
         expect(link).to_have_attribute("href", re.compile(r"#--tech-term-typed-widget$"))

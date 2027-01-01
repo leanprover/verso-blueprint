@@ -158,6 +158,49 @@ See {bpref "index_only"}[], {bpref "see_only"}[], {bpref "paragraph_only"}[] and
 :::
 :::::::
 
+#docs (Genre.Manual) statementLeanDoc "Lean in statements" :=
+:::::::
+Outside a statement, {InlineLean.lean}`Nat.add 1 1` uses the page's code table.
+
+:::lemma_ "lean_inside"
+The term {InlineLean.lean}`Nat.pred 3` is small.
+
+```InlineLean.lean
+example : Nat.pred 3 = 2 := rfl
+```
+:::
+
+:::proof "lean_inside"
+Compute {InlineLean.lean}`Nat.pred 2`.
+
+```InlineLean.lean
+example : Nat.pred 2 = 1 := rfl
+```
+:::
+:::::::
+
+-- A statement is compiled apart from its page, so it cannot use the page's named links or footnotes.
+/--
+error: The link label [site] can't be used here, because this text is elaborated outside of a document
+---
+error: The footnote label [^note] can't be used here, because this text is elaborated outside of a document
+---
+warning: Unused link [site]
+---
+warning: Unused footnote [^note]
+-/
+#guard_msgs in
+#docs (Genre.Manual) statementLabelsDoc "Labels in statements" :=
+:::::::
+:::lemma_ "labels_inside"
+A named [link][site] and a footnote[^note].
+:::
+
+[site]: https://example.org
+
+[^note]: Note text.
+:::::::
+
 /-- Generate the preview data of a whole site, with sections and their tags, as
 `vbp build` does. Any traversal or generation error fails the test. -/
 private def buildSiteFiles (model : RenderModel) (doc : Doc.VersoDoc Genre.Manual) :
@@ -570,4 +613,27 @@ private def checkBodyLocators (files : PreviewManifest.Files) : IO Unit := do
   unless (refs.splitOn "<a ").length == 5 && (refs.splitOn "data-bp-preview-key=").length == 2 &&
       hasSubstr refs s!"data-bp-preview-key=\"{codeKey}\"" do
     throw <| IO.userError s!"Keep all four links and only the code preview: {refs}"
+  IO.println "ok"
+
+-- Lean terms and blocks work in statements and proofs, and their previews are typed.
+/-- info: ok -/
+#guard_msgs in
+#eval withCapturedModel fun model => do
+  let files ← buildSiteFiles model statementLeanDoc
+  let context ← Graft.RenderContext.ofFiles files
+  let name := Name.mkSimple "lean_inside"
+  for (key, term, goal) in [
+      (PreviewCache.statementKey name, "Nat.pred 3", "Nat.pred 3 = 2"),
+      (PreviewCache.proofKey name, "Nat.pred 2", "Nat.pred 2 = 1")] do
+    let some entry := files.manifest.findEntry? key | throw <| IO.userError s!"Missing {key}"
+    unless entry.typedBody.isSome && (files.htmlCache.findHtml? key).isNone do
+      throw <| IO.userError s!"{key} is not typed"
+    let some html ← context.bodyHtml? entry | throw <| IO.userError s!"{key} has no body"
+    let text := (html.splitOn "<").map (fun part => (part.splitOn ">").getLast!) |> String.join
+    for expected in [term, s!"example : {goal} := rfl"] do
+      unless hasSubstr text expected do throw <| IO.userError s!"{key} lost {expected}: {text}"
+  -- Code outside a statement still shares the page's table. Code inside carries itself.
+  let table := statementLeanDoc.docReconstructionData
+  unless hasSubstr table "Nat.add" && !hasSubstr table "Nat.pred" do
+    throw <| IO.userError "Unexpected page code table"
   IO.println "ok"

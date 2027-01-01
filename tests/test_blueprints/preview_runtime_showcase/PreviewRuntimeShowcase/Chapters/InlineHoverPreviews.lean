@@ -98,13 +98,22 @@ Read the {ref "issue-130-external-decl-heading-repro"}[nested heading example].{
 A {deftech}[typed widget] extends {InlineLean.name}`Nat.succ` by {tactic}`rfl`.
 :::
 
+:::lemma_ "typed_lean_code"
+The term {InlineLean.lean}`Nat.pred 3` is small.
+
+```InlineLean.lean
+example : Nat.pred 3 = 2 := rfl
+```
+:::
+
 :::lemma_ "typed_term_use"
 Every {tech}[typed widget] counts.
 :::
 
 :::lemma_ "typed_body_user"
 Hover {uses "typed_section_link"}[] and {uses "typed_native_only"}[].
-Compare {bpref "typed_lean_terms"}[Lean in prose] and {bpref "typed_term_use"}[a term].
+Compare {bpref "typed_lean_terms"}[Lean in prose], {bpref "typed_lean_code"}[Lean code]
+and {bpref "typed_term_use"}[a term].
 :::
 
 {blueprint_bibliography}
