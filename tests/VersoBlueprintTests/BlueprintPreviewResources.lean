@@ -295,6 +295,7 @@ private def readFiles (root : System.FilePath) : IO EmittedFiles := do
       let hasLink (html text : String) := ((html.splitOn "<a ").drop 1).any fun link =>
         let attrs := (link.takeWhile (· != '>')).toString
         hasSubstr attrs s!"href=\"{href}\"" && hasSubstr attrs "title=\"resource_missing\"" &&
+          (hasSubstr attrs "data-bp-site-fragment=") == href.startsWith "#" &&
           link.startsWith s!"{attrs}>{text}</a>"
       unless hasLink page "Unavailable target" && hasLink page reference.title &&
           hasSubstr page "resource_omitted" do

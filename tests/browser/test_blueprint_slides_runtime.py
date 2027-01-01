@@ -690,24 +690,35 @@ def test_single_page_reference_and_popup_heading_use_the_site_base(slides_server
     page.goto(f"{slides_server}/")
     node = page.locator(".bp_slide_node").first
     trigger = node.locator('.bp_content [data-bp-preview-key="multiplication_spec--statement"]').first
-    trigger.evaluate("""async trigger => {
-        const {prepareBlueprintLinks} = await import('./-verso-data/Slides/blueprint-slides.mjs');
+    trigger.evaluate("""trigger => {
         const ref = trigger.querySelector("a");
-        ref.removeAttribute("data-bp-slide-href");
+        for (const attr of ["target", "rel", "data-bp-slide-link", "data-bp-slide-href"]) {
+            ref.removeAttribute(attr);
+        }
         ref.setAttribute("data-bp-site-fragment", "");
         trigger.dataset.bpPreviewHeaderHref = ref.href = "#statement";
         const local = document.createElement("a");
         local.href = "#deck";
         local.id = "deck-anchor";
         trigger.after(local);
-        for (let i = 0; i < 2; i++) prepareBlueprintLinks(trigger.parentElement, "blueprint");
     }""")
     link = trigger.locator("a")
-    expect(link).to_have_attribute("href", "blueprint/#statement")
+    for base in ["", "first", "", "blueprint", "blueprint"]:
+        trigger.evaluate("""async (trigger, base) => {
+            const {prepareBlueprintLinks} = await import('./-verso-data/Slides/blueprint-slides.mjs');
+            prepareBlueprintLinks(trigger.parentElement, base);
+        }""", base)
+        expect(link).to_have_attribute("href", f"{base}/#statement" if base else "#statement")
+        if not base:
+            for attr in ("target", "rel", "data-bp-slide-link", "data-bp-slide-href"):
+                assert link.get_attribute(attr) is None
     expect(page.locator("#deck-anchor")).to_have_attribute("href", "#deck")
     link.focus()
     heading = page.locator("#bp-inline-preview-panel a[href='blueprint/#statement']")
     expect(heading).to_be_visible()
+    for el in (heading, link):
+        expect(el).to_have_attribute("target", "bp-slide-blueprint")
+        expect(el).to_have_attribute("rel", "noopener")
 
 
 def test_slide_links_do_not_depend_on_graft_order(slides_server, page: Page):

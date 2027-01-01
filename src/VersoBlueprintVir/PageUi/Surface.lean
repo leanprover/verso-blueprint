@@ -151,13 +151,23 @@ private def previewHeader (source? : Option Element) : DomM (String × String) :
   let some src := source? | return ("", "")
   let label ← getAttrTrimmed src "data-bp-preview-header-label"
   let href ← getAttrTrimmed src "data-bp-preview-header-href"
-  -- Slides can rebase a reference before its popup opens. Follow that link
-  -- only when the original heading and reference shared a destination.
-  if !href.isEmpty then
-    if let some link ← querySel src ":scope > a[data-bp-slide-href]" then
-      if (← getAttrTrimmed link "data-bp-slide-href") == href then
-        return (label, ← getAttrTrimmed link "href")
   return (label, href)
+
+private def setHeaderDestination (link : Element) (source? : Option Element) (href : String) :
+    DomM Unit := do
+  -- The header label can be reused across selections.
+  removeAttr link "target"
+  removeAttr link "rel"
+  if href.isEmpty then return ← removeAttr link "href"
+  setAttr link "href" href
+  -- Slides can rebase a reference before its popup opens. Follow the same
+  -- destination and browsing context only when the original URLs match.
+  let some src := source? | return ()
+  let some anchor ← querySel src ":scope > a[data-bp-slide-href]" | return ()
+  unless (← getAttrTrimmed anchor "data-bp-slide-href") == href do return ()
+  for attr in ["href", "target", "rel"] do
+    let value ← getAttrTrimmed anchor attr
+    unless value.isEmpty do setAttr link attr value
 
 private def setPreviewTitleLabel (titleEl : @& Element) (source? : Option Element) : DomM Unit := do
   let (label, href) ← previewHeader source?
@@ -168,24 +178,16 @@ private def setPreviewTitleLabel (titleEl : @& Element) (source? : Option Elemen
   if (← querySel titleEl "a").isSome then return ()
   let doc ← Document.current
   let link ← doc.createElement (← js#"a")
-  setAttr link "href" href
+  setHeaderDestination link source? href
   setText link text
   titleEl.replaceChildren (← js#[link])
 
 private def setPreviewHeaderLink (label : Element)
     (source? : Option Element) : DomM Unit := do
   let (text, href) ← previewHeader source?
-  if !text.isEmpty then
-    setText label text
-    if !href.isEmpty then
-      setAttr label "href" href
-    else
-      removeAttr label "href"
-    setHidden label false
-  else
-    setText label ""
-    removeAttr label "href"
-    setHidden label true
+  setText label text
+  setHeaderDestination label source? (if text.isEmpty then "" else href)
+  setHidden label text.isEmpty
 
 /-- All mounted surfaces participate, even during a DOM move or a pending load. -/
 abbrev DismissRegistry := RuntimeRef (Array (DomM Unit))
