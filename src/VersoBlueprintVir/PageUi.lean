@@ -32,6 +32,7 @@ open scoped Lean.Vir.Js
 structure PageController where
   typed : TypedPreviews
   registry : DismissRegistry
+  inlinePanel? : Option Element
 
 def PageController.scope (ctrl : PageController) : DomScope := ctrl.typed.bridge.scope
 
@@ -39,14 +40,14 @@ def mountPageController (scope : DomScope) (bridgeObj : @& Js.Object) : DomM Pag
   let typed ← TypedPreviews.create (← parseHostBridge scope bridgeObj)
   let registry ← RuntimeRef.new (#[] : Array (DomM Unit))
   scope.addDisposer (registry.set #[])
-  mountInlinePreview typed registry
+  let inlinePanel? ← mountInlinePreview typed registry
   mountRelationPanels typed registry
-  mountTemplatePreviews typed.bridge registry
-  return { typed, registry }
+  mountTemplatePreviews typed.bridge registry inlinePanel?
+  return { typed, registry, inlinePanel? }
 
 /-- Delegate from the persistent canvas because Graphviz replaces the SVG on layout.
 The surface owns its behavior, active node and hide timer throughout the request. -/
-private def bindPreviewNodes (s : PreviewSurface) (canvas : Element)
+private def bindPreviewNodes (inlinePanel? : Option Element) (s : PreviewSurface) (canvas : Element)
     (requestFor : Js.Function1 Element Js.Any) (openPreview : Js.Any → DomM Unit)
     (handleGroup? : Option (Js.Function2 Element (Js Bool) (Js Bool)))
     (active : RuntimeRef (Option Element)) (timer : HideTimer) : DomM Unit := do
@@ -84,7 +85,7 @@ private def bindPreviewNodes (s : PreviewSurface) (canvas : Element)
   let leave (ev : Event) : DomM Unit := do
     unless (← s.behaviorRef.get).isHover do return ()
     let some trigger ← active.get | return ()
-    if ← shouldKeepOpen (← eventRelatedTarget? ev) (some trigger) (some s.panel) then return ()
+    if ← shouldKeepOpen (← eventRelatedTarget? ev) (some trigger) (some s.panel) inlinePanel? then return ()
     timer.schedule s.close
   let leaveNode (ev : Event) : DomM Unit := do
     let some trigger ← active.get | return ()
@@ -161,7 +162,7 @@ def PageController.createSurface (ctrl : PageController) (opts : Js.Any) : DomM 
 
   if let some canvas ← jsElementField? opts "canvas" then
     if let some requestFor ← jsFnField? opts "requestFor" then
-      bindPreviewNodes s canvas requestFor showPreview (← jsFnField? opts "handleGroup") active timer
+      bindPreviewNodes ctrl.inlinePanel? s canvas requestFor showPreview (← jsFnField? opts "handleGroup") active timer
 
   return toAny (← js%{
     "panel" := panel,

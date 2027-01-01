@@ -34,14 +34,15 @@ private def templateTrigger? (ev : @& Event) : DomM (Option Element) := do
 
 /-- Delegate to the document so replacing hydrated markup neither loses the binding
 nor leaves a panel or listeners behind for a retired trigger. -/
-def mountTemplatePreviews (bridge : HostBridge) (registry : DismissRegistry) : DomM Unit := do
+def mountTemplatePreviews (bridge : HostBridge) (registry : DismissRegistry)
+    (inlinePanel? : Option Element) : DomM Unit := do
   let scope := bridge.scope
   let doc ← Document.current
   let shell ← createPreviewPanel scope ""
   let panel := shell.panel
   let active ← RuntimeRef.new (none : Option Element)
   let timer ← scope.hideTimer
-  let surface ← createPreviewSurface bridge registry shell (trigger := active.get)
+  let surface ← createPreviewSurface bridge registry shell (trigger := active.get) (closeOnDetach := true)
     (onHide := do
       timer.cancel
       active.set none)
@@ -53,7 +54,6 @@ def mountTemplatePreviews (bridge : HostBridge) (registry : DismissRegistry) : D
     let some content ← templateBody? trigger | return ← surface.close
     active.set (some trigger)
     setPanelRole panel (← getAttrTrimmed trigger "data-bp-template-preview")
-    setAttr shell.closeButton "aria-label" (← getAttrTrimmed trigger "data-bp-preview-close-label")
     surface.showCustom (← getAttrTrimmed trigger "data-bp-preview-title") (some trigger) fun body => do
       let clone ← content.cloneNode true
       body.replaceChildren (← js#[clone])
@@ -61,11 +61,13 @@ def mountTemplatePreviews (bridge : HostBridge) (registry : DismissRegistry) : D
 
   let enter (ev : Event) : DomM Unit := do
     let some trigger ← templateTrigger? ev | return ()
+    if ← matchesSel panel ":focus-within" then return ()
     unless ← isDismissalTransfer ev do showTrigger trigger
   let leave (ev : Event) : DomM Unit := do
     let some trigger ← active.get | return ()
-    if ← shouldKeepOpen (← eventRelatedTarget? ev) (some trigger) (some panel) then return ()
-    timer.schedule surface.close
+    if ← shouldKeepOpen (← eventRelatedTarget? ev) (some trigger) (some panel) inlinePanel? then return ()
+    timer.schedule do
+      unless ← matchesSel panel ":focus-within" do surface.close
   let leaveTrigger (ev : Event) : DomM Unit := do
     let some trigger ← active.get | return ()
     let some source ← templateTrigger? ev | return ()
@@ -79,18 +81,21 @@ def mountTemplatePreviews (bridge : HostBridge) (registry : DismissRegistry) : D
   scope.on panel "mouseleave" leave
   scope.on panel "focusout" leave
 
-  -- A different trigger may have been hovered since focus arrived. Re-select
-  -- the focused trigger before moving to its first link. Keep native link activation.
-  scope.onActivationKey doc fun ev key => do
-    unless key == "ArrowDown" || key == "Enter" || key == " " do return ()
+  -- Enter, Space and assistive activation all produce a native button click.
+  -- ArrowDown also works on links, without repurposing their normal click.
+  let activate (ev : Event) : DomM Unit := do
+    if ← ev.getDefaultPrevented then return ()
     let some trigger ← templateTrigger? ev | return ()
-    if key != "ArrowDown" then
-      let some target ← eventTarget? ev | return ()
-      unless ← matchesSel target "button, [role=button]" do return ()
     showTrigger trigger
     let some link ← querySel surface.body "a[href]" | return ()
     ev.preventDefault
     focusElement link
+  scope.on doc "click" fun ev => do
+    let some target ← eventTarget? ev | return ()
+    if (← closestEl target "button").isSome then activate ev
+  scope.on doc "bp-activate-preview" activate
+  scope.onActivationKey doc fun ev key => do
+    if key == "ArrowDown" then activate ev
   scope.on panel "click" fun ev => do
     let some target ← eventTarget? ev | return ()
     if (← closestEl target "a[href]").isSome then surface.close

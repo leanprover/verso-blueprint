@@ -27,19 +27,11 @@ open VersoBlueprint.Runtime.PopupState
 def inlineTriggerSelector : String :=
   ".bp_inline_preview_ref[data-bp-preview-key]"
 
-private def hostPolicies : Array (String × String) := #[
-  (".bp_summary_preview_wrap", "summary"),
-  (".bp_relation_panel", "relation"),
-  (".bp_graph_preview", "graph"),
-  (".bp_group_hover_preview", "graph-group")
-]
-
 private def setInlinePreviewHost (panel trigger : @& Element) : DomM Unit := do
-  for (selector, kind) in hostPolicies do
-    if (← closestEl trigger selector).isSome then
-      setAttr panel "data-bp-inline-host" kind
-      return ()
-  removeAttr panel "data-bp-inline-host"
+  if ← matchesSel trigger ".bp_summary_preview_wrap" then
+    setAttr panel "data-bp-inline-host" "summary"
+  else
+    removeAttr panel "data-bp-inline-host"
 
 private def resolveInlineTrigger (ev : @& Event) : DomM (Option Element) := do
   match ← eventTarget? ev with
@@ -157,12 +149,12 @@ private def InlineCtx.handleTriggerLeave (ctx : InlineCtx) (ev : Event) : DomM U
   unless ← Js.strictEqual active trigger do return ()
   let related? ← eventRelatedTarget? ev
   if ← isPanelHoverOrFocus ctx.child.surface.panel then return ()
-  if ← shouldKeepOpen related? (some trigger) (some ctx.child.surface.panel) then return ()
+  if ← shouldKeepOpen related? (some trigger) (some ctx.child.surface.panel)
+      (some ctx.main.surface.panel) then return ()
   if child then
     ctx.child.timer.schedule ctx.child.surface.close
   else
     if ← isPanelHoverOrFocus ctx.main.surface.panel then return ()
-    if ← shouldKeepOpen related? none (some ctx.main.surface.panel) then return ()
     ctx.main.timer.schedule ctx.main.surface.close
 
 private def InlineCtx.handleMainPanelLeave (ctx : InlineCtx) (ev : Event) : DomM Unit := do
@@ -180,14 +172,15 @@ private def InlineCtx.handleMainPanelLeave (ctx : InlineCtx) (ev : Event) : DomM
 private def InlineCtx.handleChildPanelLeave (ctx : InlineCtx) (ev : Event) : DomM Unit := do
   if ← pointerWithinPanel ctx.child.surface.panel ev then return ()
   let related? ← eventRelatedTarget? ev
-  if ← shouldKeepOpen related? (← ctx.child.trigger.get) (some ctx.child.surface.panel) then return ()
+  if ← shouldKeepOpen related? (← ctx.child.trigger.get) (some ctx.child.surface.panel)
+      (some ctx.main.surface.panel) then return ()
   ctx.child.timer.schedule ctx.child.surface.close
 
 def mountInlinePreview
     (typed : TypedPreviews) (registry : DismissRegistry) :
-    DomM Unit := do
+    DomM (Option Element) := do
   let doc ← Document.current
-  if (← doc.getBody).isNull then return ()
+  if (← doc.getBody).isNull then return none
   let bridge := typed.bridge
   let scope := bridge.scope
 
@@ -219,5 +212,6 @@ def mountInlinePreview
   scope.on childPanel.panel "focusout" ctx.handleChildPanelLeave
   bindPanelTokenHover scope mainPanel.panel
   bindPanelTokenHover scope childPanel.panel
+  return some mainPanel.panel
 
 end VersoBlueprint.Vir.PageUi

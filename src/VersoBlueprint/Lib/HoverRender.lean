@@ -56,32 +56,25 @@ def withInlinePreviewRenderContext {m α}
 element. The page clones it on demand, so a key, a selector and a separate store
 would all repeat the same association. -/
 def templatePreviewRoot
-    (rootClass triggerClass activeTriggerClass previewTitle panelClass : String)
+    (rootClass triggerClass previewTitle panelClass : String)
     (trigger body : Verso.Output.Html)
     (focusable : Bool := false)
     (ariaLabel? : Option String := none)
-    (eyebrow : String := "")
-    (closeLabel : String := "Close preview")
-    (extraTriggerAttrs : Array (String × String) := #[]) : Verso.Output.Html :=
+    (eyebrow : String := "") : Verso.Output.Html :=
   let triggerAttrs := Id.run do
     let mut attrs := #[
-      ("class", s!"{triggerClass} {activeTriggerClass}"),
       ("data-bp-template-preview", panelClass),
-      ("data-bp-preview-close-label", closeLabel),
       ("data-bp-preview-title", previewTitle)
     ]
+    if !triggerClass.isEmpty then attrs := attrs.push ("class", triggerClass)
     if !eyebrow.isEmpty then attrs := attrs.push ("data-bp-preview-eyebrow", eyebrow)
-    if focusable then
-      attrs := attrs.push ("tabindex", "0")
-      attrs := attrs.push ("role", "button")
+    if focusable then attrs := attrs.push ("type", "button")
     if let some ariaLabel := ariaLabel? then
       attrs := attrs.push ("aria-label", ariaLabel)
-    pure (attrs ++ extraTriggerAttrs)
+    pure attrs
   html%{
     <span class={rootClass}>
-      <span {...triggerAttrs}>
-        {trigger}
-      </span>
+      {Lean.Html.element (if focusable then "button" else "span") triggerAttrs trigger}
       <template>
         {body}
       </template>

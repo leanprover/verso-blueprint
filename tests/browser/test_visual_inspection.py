@@ -50,7 +50,7 @@ def test_heading_status_distinguishes_each_formalization_state(named_site, page:
     assert observed == expected
     page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
     trigger = page.locator(
-        '[title="status_proof_attachment"] .bp_extra_slot_code .bp_code_summary_preview_wrap_active'
+        '[title="status_proof_attachment"] .bp_extra_slot_code .bp_code_summary_preview_wrap'
     )
     expect(trigger).to_have_accessible_name(re.compile("Proof: complete"))
     trigger.focus()
@@ -111,7 +111,7 @@ def test_mark_popup_links_to_the_open_work_by_keyboard(named_site, page: Page, l
     errors = record_runtime_errors(page)
     page.goto(f"{named_site('visual_inspection')}/Status-Matrix/")
     page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
-    trigger = page.locator(f'.bp_wrapper[title="{label}"] .bp_code_summary_preview_wrap_active').first
+    trigger = page.locator(f'.bp_wrapper[title="{label}"] .bp_code_summary_preview_wrap').first
     control = trigger if key == "Enter" else trigger.locator("a.bp_code_link")
     control.focus()
     popup = page.locator(".bp_code_summary_preview_panel:visible")

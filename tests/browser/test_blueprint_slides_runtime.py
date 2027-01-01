@@ -302,7 +302,7 @@ class TestBlueprintSlidesRuntime:
         )
         assert max(box["top"] for box in chip_boxes) - min(box["top"] for box in chip_boxes) < 1
         assert max(box["height"] for box in chip_boxes) - min(box["height"] for box in chip_boxes) < 1
-        code_chip = node.locator(".bp_extra_slot_code .bp_code_summary_preview_wrap_active")
+        code_chip = node.locator(".bp_extra_slot_code .bp_code_summary_preview_wrap")
         expect(code_chip).to_have_count(1)
         code_chip.hover()
         code_panel = page.locator(".bp_code_summary_preview_panel").first
@@ -468,7 +468,7 @@ class TestBlueprintSlidesRuntime:
         expect(proof_node).to_contain_text("Unfold the definition of multiplication")
         expect(proof_node.locator(".bp_code_panel_wrapper")).to_have_count(0)
         theorem_code_chip = theorem_node.locator(
-            ".bp_extra_slot_code .bp_code_summary_preview_wrap_active"
+            ".bp_extra_slot_code .bp_code_summary_preview_wrap"
         )
         expect(theorem_code_chip).to_have_count(1)
         theorem_code_chip.hover()

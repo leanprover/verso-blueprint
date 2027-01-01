@@ -419,7 +419,7 @@ def test_template_previews_follow_inserted_content_without_retaining_roots(page,
         link.href = '#latest';
         link.textContent = 'Current source';
         host.querySelector('template').content.replaceChildren(link);
-        const trigger = host.querySelector('.bp_code_summary_preview_wrap_active');
+        const trigger = host.querySelector('.bp_code_summary_preview_wrap');
         trigger.tabIndex = 0;
         trigger.focus();
         return [mounted, panels()];
@@ -430,7 +430,7 @@ def test_template_previews_follow_inserted_content_without_retaining_roots(page,
     expect(panel).to_be_visible()
     link = panel.get_by_role("link", name="Current source")
     expect(link).to_be_visible()
-    trigger = page.locator("#inserted .bp_code_summary_preview_wrap_active")
+    trigger = page.locator("#inserted .bp_code_summary_preview_wrap")
     assert trigger.evaluate("""node => {
         for (const flags of [{repeat: true}, {isComposing: true}, {canceled: true}]) {
             const ev = new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true, ...flags});
@@ -441,7 +441,7 @@ def test_template_previews_follow_inserted_content_without_retaining_roots(page,
         return true;
     }""")
     # A pointer passing over another control must not redirect keyboard activation.
-    page.locator(".bp_code_summary_preview_wrap_active").first.dispatch_event("mouseover")
+    page.locator(".bp_code_summary_preview_wrap").first.dispatch_event("mouseover")
     expect(link).to_have_count(0)
     expect(trigger).to_be_focused()
     page.keyboard.press("ArrowDown")
@@ -452,6 +452,8 @@ def test_template_previews_follow_inserted_content_without_retaining_roots(page,
     expect(page.locator("#inserted template")).to_have_count(1)
     trigger.dispatch_event("mouseover")
     expect(link).to_be_visible()
+    trigger.evaluate("node => node.parentElement.remove()")
+    expect(panel).to_be_hidden()
 
 
 def test_source_button_opens_its_link_and_gets_focus_back(page, server):
@@ -469,6 +471,34 @@ def test_source_button_opens_its_link_and_gets_focus_back(page, server):
         page.keyboard.press("Escape")
         expect(chip).to_be_focused()
         expect(panel).to_be_hidden()
+
+
+def test_source_activation_survives_cold_boot_and_pointer_crossover(page, server):
+    page.goto(f"{server}/Source-Metadata/")
+    chip = page.locator(
+        '.bp_wrapper[title="custom_client_external_markdown_metadata"] .bp_source_ref_chip'
+    ).first
+    panel = page.locator(".bp_source_ref_panel")
+    with hold_preview_response(page, ".wasm", chip.focus):
+        page.keyboard.press("Enter")
+    link = panel.locator("a[href]").first
+    expect(link).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    chip.hover()
+    chip.evaluate("button => button.click()")
+    expect(link).to_be_focused()
+    page.mouse.move(4, 4)
+    page.locator(".bp_source_ref_chip").evaluate_all("""nodes => {
+        const other = nodes.find(node => !node.closest('[title="custom_client_external_markdown_metadata"]'));
+        other.dispatchEvent(new MouseEvent("mouseover", {bubbles: true}));
+    }""")
+    page.wait_for_timeout(400)  # outlast the hide timer
+    expect(link).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(chip).to_be_focused()
+    chip.evaluate("button => button.click()")
+    expect(link).to_be_focused()
 
 
 def test_summary_whitespace_does_not_mount_the_preview_controller(page, server):
@@ -944,7 +974,7 @@ def test_only_the_top_open_surface_claims_escape(page, external_surface):
 def test_uncovering_a_summary_after_dismissal_is_not_pointer_entry(page, server):
     page.goto(f"{server}/Preview-Relationships/")
     page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
-    control = page.locator('.bp_code_summary_preview_wrap_active[role="button"]:visible').first
+    control = page.locator('button.bp_code_summary_preview_wrap:visible').first
     panel = page.locator(".bp_code_summary_preview_panel:visible")
     control.evaluate("""trigger => {
         const previous = document.querySelector('#bp-inline-preview-panel[hidden] .bp_preview_panel_body');
@@ -961,7 +991,7 @@ def test_template_escape_restores_the_control_without_reopening(page, server, pe
     """The first link in the code summary opens a nested declaration preview."""
     page.goto(f"{server}/Preview-Relationships/")
     page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
-    control = page.locator('.bp_code_summary_preview_wrap_active[role="button"]:visible').first
+    control = page.locator('button.bp_code_summary_preview_wrap:visible').first
     control.focus()
     panel = page.locator(".bp_code_summary_preview_panel:visible")
     expect(panel).to_have_count(1)

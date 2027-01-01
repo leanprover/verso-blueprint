@@ -500,8 +500,7 @@ private def renderSourceRefPreview (documents : Array Source.Document) (sourceRe
   let previewItems := sourceRefs.map (renderSourceRefPreviewItem documents (sourceRefs.size > 1))
   Informal.HoverRender.templatePreviewRoot
     "bp_source_ref_wrap"
-    "bp_source_ref_trigger"
-    "bp_source_ref_trigger_active"
+    ""
     panelTitle
     "bp_source_ref_panel"
     html%{
@@ -515,7 +514,6 @@ private def renderSourceRefPreview (documents : Array Source.Document) (sourceRe
       </ul>
     }
     (eyebrow := eyebrow)
-    (closeLabel := "Close source provenance")
 
 /-- The source chip and its popup. `documents` supplies registered titles. -/
 def renderSourceHeaderExtra? (sourceRefs : Array Source.Ref)

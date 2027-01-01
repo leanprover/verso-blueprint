@@ -480,12 +480,14 @@ class TestPreviewRuntimeRegressions:
         page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
 
         trigger = page.locator(
-            '.bp_wrapper[title="used_target"] .bp_extra_slot_code .bp_code_summary_preview_wrap_active'
+            '.bp_wrapper[title="used_target"] .bp_extra_slot_code .bp_code_summary_preview_wrap'
         ).first
         expect(trigger).to_have_count(1)
-        expect(trigger).to_have_attribute("tabindex", "0")
+        expect(trigger).to_have_role("button")
+        expect(trigger).to_have_js_property("tabIndex", 0)
 
         trigger.focus()
+        expect(trigger).to_be_focused()
 
         panel = page.locator(".bp_code_summary_preview_panel").first
         expect(panel).to_be_visible()
@@ -529,7 +531,7 @@ class TestPreviewRuntimeRegressions:
             '.bp_wrapper[title="panel_external_short_name_definition"]'
         ).first
         trigger = wrapper.locator(
-            ".bp_extra_slot_code .bp_code_summary_preview_wrap_active"
+            ".bp_extra_slot_code .bp_code_summary_preview_wrap"
         ).first
         expect(trigger).to_have_count(1)
         trigger.hover()

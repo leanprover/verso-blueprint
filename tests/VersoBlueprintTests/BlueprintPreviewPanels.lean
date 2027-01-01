@@ -20,14 +20,13 @@ open Verso.VersoBlueprintTests.Blueprint.Support
 #guard_msgs in
 #eval
   let body : Verso.Output.Html := .element "p" #[] (.text "Local")
-  let html := (templatePreviewRoot "root" "wrap" "wrap_active" "Title"
+  let html := (templatePreviewRoot "root" "wrap" "Title"
     "bp_code_summary_preview_panel" .empty body (focusable := true)
-    (eyebrow := "Lean code") (closeLabel := "Close it")).render
+    (eyebrow := "Lean code")).render
   hasSubstr html "data-bp-template-preview=\"bp_code_summary_preview_panel\"" &&
     hasSubstr html "data-bp-preview-eyebrow=\"Lean code\"" &&
-    hasSubstr html "data-bp-preview-close-label=\"Close it\"" &&
     hasSubstr html "data-bp-preview-title=\"Title\"" &&
-    hasSubstr html "role=\"button\"" &&
+    hasSubstr html "<button " && hasSubstr html "type=\"button\"" &&
     hasSubstr html "<template><p>Local</p></template>" &&
     !hasSubstr html "data-bp-preview-key" &&
     !hasSubstr html "<aside"

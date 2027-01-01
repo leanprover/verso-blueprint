@@ -154,6 +154,10 @@ the inline panel, including for a first focus on a link inside the trigger.
 Code status badges and source chips already have local content. On entry
 `PageUi.Template` clones the element in the adjacent `<template>` into one
 shared panel. Document listeners also cover content inserted after mount.
+Native buttons use click for pointer, keyboard and assistive activation.
+ArrowDown enters the first link even from a linked trigger. During lazy
+startup a focus change cancels pending activation. Once inside a
+panel, keyboard focus takes precedence over pointer movement.
 Hydration runs math and registered callbacks without scanning for triggers.
 
 ## Resource ownership

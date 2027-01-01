@@ -154,7 +154,7 @@ def test_repeated_external_panels_have_distinct_targets(named_site, page: Page):
     selected_id = selected.get_attribute("id")
     expect(selected).to_contain_text("A completed statement from page one.")
     page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
-    selected.locator(".bp_extra_slot_code .bp_code_summary_preview_wrap_active").hover()
+    selected.locator(".bp_extra_slot_code .bp_code_summary_preview_wrap").hover()
     summary_panel = page.locator(".bp_code_summary_preview_panel:not([hidden])").first
     expect(summary_panel).to_be_visible()
     link = summary_panel.locator("a").filter(has_text="facetExternal").first

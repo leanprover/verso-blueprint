@@ -211,6 +211,7 @@ structure PreviewSurface extends PreviewPanel where
   requestRef : RuntimeRef Nat
   dismissal : PanelDismissal
   onClose? : Option (DomM Unit)
+  closeOnDetach : Bool
   onHide : DomM Unit
 
 def PreviewSurface.setBehavior (s : PreviewSurface) (next : PanelBehavior) : DomM Unit := do
@@ -282,6 +283,7 @@ def PreviewSurface.armDismissal (s : PreviewSurface) : DomM Unit :=
 def PreviewSurface.position (s : PreviewSurface) (anchor? : Option Element) : DomM Unit := do
   let anchored := (← s.behaviorRef.get).isAnchored && !(← isHidden s.panel)
   s.geometry.place s.panel (if anchored then anchor? else none) s.placementOpts s.boundary?
+    (if s.closeOnDetach then s.close else pure ())
 
 /-- Reuse the surface's React root for typed content and unmount it before inserting
 a generated fragment. A transient relation status needs no hydration. -/
@@ -360,6 +362,7 @@ def createPreviewSurface
     (trigger : DomM (Option Element) := pure none)
     (dismissOnOutside : Bool := true)
     (onClose? : Option (DomM Unit) := none)
+    (closeOnDetach : Bool := false)
     (onHide : DomM Unit := pure ()) : DomM PreviewSurface := do
   let behaviorRef ← RuntimeRef.new behavior
   let reactRootRef ← RuntimeRef.new (none : Option Lean.Vir.React.Root)
@@ -368,7 +371,7 @@ def createPreviewSurface
     toPreviewPanel := shell
     geometry := ← bridge.scope.panelGeometry
     bridge, placementOpts, boundary?, behaviorRef, reactRootRef
-    requestRef, onClose?, onHide
+    requestRef, onClose?, closeOnDetach, onHide
     dismissal := ← bridge.scope.panelDismissal shell.panel trigger dismissOnOutside
   }
   -- Unmount even a partially initialized surface, without calling the owner's

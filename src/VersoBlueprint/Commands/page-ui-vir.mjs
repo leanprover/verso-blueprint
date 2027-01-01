@@ -150,10 +150,12 @@ function installLazyBootstrap(page) {
   page.bootstrap = new AbortController();
   const signal = AbortSignal.any([page.lifetime.signal, page.bootstrap.signal]);
 
+  let pendingActivation = null;
   const wakeAnd = (fn) => {
     preview.mountPageUi().then(mountSignal => {
       if (mountSignal && !mountSignal.aborted) fn();
     }).catch((error) => {
+      pendingActivation = null;
       previewDebug("pageUi.bootstrapFailed", {
         error: failureMessage(error)
       });
@@ -186,9 +188,31 @@ function installLazyBootstrap(page) {
     }
   };
 
+  // Deliver one outstanding action to the mounted controller. A real focus
+  // move cancels it, but a click need not have been preceded by focus.
+  const activate = (ev, target) => {
+    ev.preventDefault();
+    const action = { target };
+    pendingActivation = action;
+    wakeAnd(() => {
+      if (pendingActivation !== action) return;
+      pendingActivation = null;
+      if (target.isConnected) target.dispatchEvent(new Event("bp-activate-preview", { bubbles: true }));
+    });
+  };
+  document.addEventListener("focusout", () => { pendingActivation = null; }, { signal });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "ArrowDown" || ev.defaultPrevented || ev.repeat || ev.isComposing) return;
+    const target = ev.target;
+    if (target instanceof Element && target.closest("[data-bp-template-preview]")) activate(ev, target);
+  }, { signal });
+
   const onClick = (ev) => {
     const target = ev.target;
     if (!(target instanceof Element)) return;
+    if (ev.defaultPrevented) return;
+    const button = target.closest("button");
+    if (button?.closest("[data-bp-template-preview]")) return activate(ev, button);
     const chip = target.closest(".bp_relation_wrap > button.bp_relation_chip");
     if (!chip) return;
     ev.preventDefault();

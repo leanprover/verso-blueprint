@@ -363,18 +363,20 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   display: inline-flex;
   align-items: center;
   min-width: 0;
-}
-
-.bp_code_summary_preview_wrap_active {
   border-radius: var(--bp-radius-sm);
   cursor: help;
 }
 
-.bp_code_summary_preview_wrap_active[tabindex="0"] {
-  outline: none;
+button.bp_code_summary_preview_wrap {
+  background: none;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
 }
 
-.bp_code_summary_preview_wrap_active:focus-visible {
+.bp_code_summary_preview_wrap:focus-visible {
   background: var(--bp-color-focus-surface);
   box-shadow: 0 0 0 0.16rem var(--bp-color-focus-ring);
 }
