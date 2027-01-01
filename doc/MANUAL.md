@@ -192,18 +192,29 @@ First chapter
 
 :::author "author_1" (name := "Jason Example") (url := "https://example.org/jason") (image_url := "https://example.org/jason.png")
 :::
+
+:::tag "starter"
+Introductory entries included in the starter walkthrough.
+:::
 ```
 
 - `:::group` body is the group title shown in member headers (keep it short).
 - `:::author` accepts `(name := ...)`, optional `(url := ...)` and
   `(image_url := ...)`, or falls back to its directive body for the display
   name when `name` is omitted.
+- `:::tag` declares a tag ID (trimmed and lowercased; commas and empty IDs are
+  rejected) with an optional plain-text description body shown as the hover
+  title on rendered tag chips. Every tag referenced by `(tags := ...)` on a
+  node must be declared earlier in the file or in an imported module. Each tag
+  has a single project-wide declaration, so sibling chapters that share a tag
+  should import one shared declarations module (for example
+  `ProjectTemplate/Declarations.lean`).
 
 Statement-like directives can carry:
 
 - `(parent := "group_1")`
 - `(owner := "author_1")`
-- `(tags := "starter, arithmetic")`
+- `(tags := "starter, arithmetic")` (every tag must be declared with `:::tag`)
 - `(effort := "small" | "medium" | "large")`
 - `(priority := "high" | "medium" | "low")`
 - `(pr_url := "https://github.com/org/repo/pull/123")`

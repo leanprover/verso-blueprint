@@ -24,8 +24,9 @@ run_cmd do
       (uses := ["attr.exported.definition"])
       (proofUses := ["attr.exported.undocumented"])]
     theorem $declName : True := trivial))
-  Lean.Elab.Command.liftCoreM <| discard <|
-    Informal.Environment.contribute (Name.mkSimple "attr.exported.theorem") {
+  Lean.Elab.Command.liftCoreM do
+    discard <| Informal.Environment.registerTag "late-attribute" {}
+    discard <| Informal.Environment.contribute (Name.mkSimple "attr.exported.theorem") {
       tags := #["late-attribute"]
       effort := some "small"
     }

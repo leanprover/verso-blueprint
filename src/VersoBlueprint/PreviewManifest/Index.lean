@@ -332,11 +332,9 @@ def Index.ownerValues (index : Index) : Array String :=
       | some owner => pushUnique owners owner
   owners.qsort (· < ·)
 
-/-- Sorted tag values present on queryable statement entries. -/
+/-- Sorted declared tag IDs from the manifest's `tags` table, including declared tags with zero entries. -/
 def Index.tagValues (index : Index) : Array String :=
-  let tags := index.nodeMetadata.foldl (init := #[]) fun tags entry =>
-      entry.tags.foldl pushUnique tags
-  tags.qsort (· < ·)
+  (index.file.tags.map (·.id)).qsort (· < ·)
 
 private def containsSearchText (text value : String) : Bool :=
   value.toLower.contains text

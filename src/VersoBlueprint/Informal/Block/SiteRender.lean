@@ -143,6 +143,14 @@ private def informalBlockToHtml
           markup? := renderExternalMarkupHeaderExtra? markup
           code? := some (HeaderExtra.code codeEntry)
         }
+        let declaredTags : Array Data.TagDeclaration ←
+          if data.isProof || data.tags.isEmpty then pure #[]
+          else
+            match Informal.TraversalIndex.RenderOverviews.required s `tags with
+            | .ok tags => pure tags
+            | .error message => Verso.reportError message; pure #[]
+        let tagDescription? (id : String) : Option String :=
+          (declaredTags.find? (·.id == id)).bind (·.description)
         return renderInformalBlockModel {
           data
           context := InformalBlockRenderContext.forBlock data
@@ -152,6 +160,7 @@ private def informalBlockToHtml
             (headerExtras := headerExtras)
             (sourceDocuments :=
               Informal.TraversalIndex.SourceDocuments.forRefs s data.sourceRef.toArray)
+            (tagDescription? := tagDescription?)
             (folded := data.foldInformalShell)
           content := content ++ #[links.render, openWork.render]
           companionPanels := #[externalPanel]

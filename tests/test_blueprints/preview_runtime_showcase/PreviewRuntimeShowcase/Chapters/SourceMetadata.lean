@@ -12,6 +12,12 @@ open Verso.Genre.Manual
 Custom render external metadata group.
 :::
 
+:::Informal.tag "external"
+:::
+
+:::Informal.tag "markdown"
+:::
+
 :::Informal.source_document "custom-client-paper"
 %%%
 title := "Representation Theory"

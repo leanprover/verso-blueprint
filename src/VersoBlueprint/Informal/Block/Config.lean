@@ -55,6 +55,8 @@ structure Config where
   owner : Option Data.AuthorId := none
   /-- Normalized tag names, deduplicated in source order. -/
   tags : Array String := #[]
+  /-- Syntax node of the original `(tags := ...)` argument, when present. -/
+  tagsSyntax : Syntax := Syntax.missing
   policyOptOuts : Option String := none
   /-- Raw effort option, normalized during directive resolution. -/
   effort : Option String := none
@@ -87,16 +89,15 @@ private def normalizeEffort? (raw : String) : Option String :=
   | _ => none
 
 private def normalizeTags (raw : String) : Array String :=
-  DirectiveArgParsing.splitCommaSeparatedList raw
-    |>.map (fun tag => tag.trimAscii.toString.toLower)
-    |>.foldl (init := #[]) fun acc tag => if acc.contains tag then acc else acc.push tag
+  DirectiveArgParsing.normalizeTagList raw
 
 section
 variable [Monad m] [MonadInfoTree m] [MonadResolveName m] [MonadLiftT CoreM m] [MonadEnv m]
     [MonadError m] [MonadFileMap m] [MonadLog m] [AddMessageContext m] [MonadOptions m]
 
 def Config.parse : ArgParse m Config :=
-  (fun (labelArg : Verso.ArgParse.WithSyntax String) lean leanDocstring autoDeps parent priority owner tags effort prUrl
+  (fun (labelArg : Verso.ArgParse.WithSyntax String) lean leanDocstring autoDeps parent priority owner
+      (tagsArg : Option (Verso.ArgParse.WithSyntax String)) effort prUrl
       issueUrl uses usesOrigin usesIntent optOuts =>
     let parsedLabel := LabelArg.parse labelArg
     let useMetadata := UseConfig.parseMetadata usesOrigin usesIntent
@@ -108,7 +109,8 @@ def Config.parse : ArgParse m Config :=
       parent := parent.map LabelNameParsing.parse
       priority := priority
       owner := owner.map LabelNameParsing.parse
-      tags := normalizeTags (tags.getD "")
+      tags := normalizeTags ((tagsArg.map (·.val)).getD "")
+      tagsSyntax := (tagsArg.map (·.syntax)).getD Syntax.missing
       policyOptOuts := optOuts
       effort := effort
       prUrl := prUrl.map (·.trimAscii.toString)
@@ -120,7 +122,7 @@ def Config.parse : ArgParse m Config :=
     }) <$> .positional `label (.withSyntax .string) <*> .named `lean .string true
         <*> .named `leanDocstring .string true <*> .named' `autoDeps true
         <*> .named `parent .string true <*> .named `priority .string true <*> .named `owner .string true
-        <*> .named `tags .string true <*> .named `effort .string true <*> .named `pr_url .string true
+        <*> .named `tags (.withSyntax .string) true <*> .named `effort .string true <*> .named `pr_url .string true
         <*> .named `issue_url .string true
         <*> .named `uses .string true <*> .named `uses_origin .string true <*> .named `uses_intent .string true
         <*> .named `policyOptOuts .string true
@@ -181,13 +183,20 @@ private def resolveEffort? {m}
       pure none
 
 private def resolveTags {m}
-    [Monad m] [MonadOptions m] [MonadLog m] [AddMessageContext m] [MonadFileMap m]
+    [Monad m] [MonadEnv m] [MonadOptions m] [MonadLog m] [AddMessageContext m] [MonadFileMap m]
     (cfg : Config) (isProof : Bool) : m (Array String) := do
+  let errRef := if cfg.tagsSyntax.isMissing then cfg.labelSyntax else cfg.tagsSyntax
   if isProof && !cfg.tags.isEmpty then
-    logErrorAt cfg.labelSyntax m!"Label {cfg.label} cannot use '(tags := ...)' in a proof block"
+    logErrorAt errRef m!"Label {cfg.label} cannot use '(tags := ...)' in a proof block"
     pure #[]
   else
-    pure cfg.tags
+    let mut resolved : Array String := #[]
+    for tag in cfg.tags do
+      if (← Environment.getTag? tag).isNone then
+        logErrorAt errRef m!"Label {cfg.label} uses unknown tag '{tag}'; declare it first with ':::tag'"
+      else
+        resolved := resolved.push tag
+    pure resolved
 
 /--
 Validate a URL-valued statement option such as `pr_url`. Proof blocks reject the

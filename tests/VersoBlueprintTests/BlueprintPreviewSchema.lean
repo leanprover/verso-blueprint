@@ -174,8 +174,10 @@ private def checkObjectSchema (name : String) (fields : Array (String Ã— (Json â
         !nodeRowHasRealizations &&
         fileProps.contains "previews" &&
         fileProps.contains "groups" &&
+        fileProps.contains "tags" &&
         fileProps.contains "sourceDocuments" &&
         fileProps.contains "texPrelude" &&
+        defs.contains "Informal.Data.TagDeclaration" &&
         defs.contains "VersoBlueprint.ChunkLocator" &&
         entryProps.contains "key" &&
         entryProps.contains "typedBody" &&
@@ -447,7 +449,8 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
 /-- Supply `model` as the captured project graph that every graph occurrence selects from. -/
 private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Informal.Graph.GraphModel) :
     Verso.Genre.Manual.TraverseState :=
-  Informal.TraversalIndex.RenderOverviews.saveData state `graph (toJson model)
+  let state := Informal.TraversalIndex.RenderOverviews.saveData state `graph (toJson model)
+  Informal.TraversalIndex.RenderOverviews.saveData state `tags (#[] : Array Informal.Data.TagDeclaration)
 
 -- Only site occurrences contribute catalog rows. Graphs are finalized for HTML.
 #eval show IO Unit from do

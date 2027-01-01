@@ -11,6 +11,7 @@ public import VersoBlueprint.RenderModel.Install
 public meta import VersoBlueprint.RenderModel.Data
 public meta import VersoBlueprint.Commands.Graph.Data
 public meta import VersoBlueprint.Commands.Summary.Collect
+public meta import VersoBlueprint.DirectiveArgParsing
 public meta import VersoBlueprint.ExternalRefSnapshot
 public meta import VersoBlueprint.ExternalRefSnapshot.Data
 public meta import VersoBlueprint.Macros.Data
@@ -49,6 +50,23 @@ private structure ProjectedSite where
   model : RenderModel
   inlineLocations : Std.HashMap Name InlineDeclLocations
 
+/-- Reject nodes (including those populated via `Environment.contribute` or off-site)
+that reference tags not declared with `:::tag`. -/
+private def checkDeclaredNodeTags (state : Environment.State) :
+    Lean.Elab.Term.TermElabM Unit := do
+  let mut missing : Array (Name × String) := #[]
+  for (label, node) in state.inventory.toArray do
+    for tag in node.tags do
+      unless state.tags.contains tag do
+        missing := missing.push (label, tag)
+  unless missing.isEmpty do
+    let sorted := missing.qsort fun a b =>
+      Data.Label.publicString a.1 < Data.Label.publicString b.1 ||
+        (Data.Label.publicString a.1 == Data.Label.publicString b.1 && a.2 < b.2)
+    let lines := sorted.map fun (label, tag) =>
+      s!"Label {label} uses unknown tag '{tag}'; declare it first with ':::tag'"
+    throwError "{String.intercalate "\n" lines.toList}"
+
 /-- Stage 1: collect the inventory, options and snippets inside `TermElabM`. -/
 private def collectSite (snapshot : Realizations.Assessment.Snapshot) :
     Lean.Elab.Term.TermElabM CollectedSite := do
@@ -56,6 +74,7 @@ private def collectSite (snapshot : Realizations.Assessment.Snapshot) :
   let env ← getEnv
   let options ← getOptions
   let state := Environment.informalExt.getState env
+  checkDeclaredNodeTags state
   let externalDeclSnippets ← checkedExternalDeclSnippetStore state.inventory
   let projectTexPreludeChunks := Macros.texPreludeChunksOfEnv env
   return {
@@ -104,9 +123,11 @@ private def projectSite (collected : CollectedSite) : ProjectedSite :=
       Commands.verso.blueprint.summary.debugDiagnostics.defValue
   let summary := Commands.buildSummaryPure state snapshot showDebugDiagnostics
     (assessmentFor := assessmentFor) (actionableStages := actionableStages) (completion := completion.progress)
+  let tags : Array Data.TagDeclaration := state.declaredTags
   {
     model := {
       nodes
+      tags
       graph
       summary
       frontier

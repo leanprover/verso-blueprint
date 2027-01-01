@@ -228,6 +228,7 @@ private def finishNative (node role : Name) : Informal.Frontier.ActionRow :=
   { action := .finishNative (.named (.declaration realization object) role), anchors := #[realization] }
 
 private def sampleMetadataManifest : ManifestFile := withNodeRows {
+  tags := #[{ id := "alpha" }, { id := "beta" }, { id := "zeta" }]
   previews := #[
     {
       key := "informal:zeta_statement:statement"

@@ -10,6 +10,7 @@ open Verso.Genre
 open Lean Informal
 
 run_cmd do
+  discard <| Informal.Environment.registerTag "proof" {}
   discard <| Informal.Environment.contributeRecord
     { id := {
         moduleName := Name.mkSimple "Proof"

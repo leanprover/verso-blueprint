@@ -37,7 +37,7 @@ def manifestFilename : String := "blueprint-manifest.json"
 def htmlCacheFilename : String := "blueprint-html-cache.json"
 
 /-- Internal format marker for generated manifests. -/
-def manifestInternalSchemaVersion : Nat := 48
+def manifestInternalSchemaVersion : Nat := 49
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -299,6 +299,8 @@ structure Contents where
   previews : Array Entry := #[]
   /-- Groups referenced by node parent links, in first appearance order. -/
   groups : Array Relation.GroupMetadata := #[]
+  /-- Declared project tags (`:::tag`), sorted by normalized id, including tags with zero entries. -/
+  tags : Array Informal.Data.TagDeclaration := #[]
   /-- Referenced off-site labels in traversal order paired with the number
   of preceding site nodes. Unknown labels have no placement. -/
   offsiteOrder : Array (Name × Nat) := #[]

@@ -67,6 +67,11 @@ def leanHoverPanel : Nat := Nat.pred 3
 
 #docs (Genre.Manual) slideMetadataPanelDoc "Slide Metadata Panel" :=
 :::::::
+:::tag "slides"
+:::
+:::tag "renderer"
+:::
+
 :::definition "def:slide.meta.panel" (tags := "slides, renderer") (effort := "small") (priority := "high")
 Manifest-backed slide rendering should use the standard Blueprint block renderer.
 :::

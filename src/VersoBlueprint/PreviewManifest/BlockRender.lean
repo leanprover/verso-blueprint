@@ -64,6 +64,8 @@ structure RenderConfig where
   relationPanels : RelationPanelsConfig := {}
   /-- The site's source documents, so source popups name them by title. -/
   sourceDocuments : Array Informal.Source.Document := #[]
+  /-- Declared project tags, for optional hover descriptions on tag chips. -/
+  tags : Array Informal.Data.TagDeclaration := #[]
 
 /-- Per-node render options for a preview-data-backed Blueprint block. -/
 structure RenderOptions where
@@ -220,6 +222,7 @@ def renderWithRenderedContent
         (headerExtras := renderHeaderExtras cfg.relationPanels entry blockData panels statusOf content.openWork)
         (sourceRefs := entry.sources)
         (sourceDocuments := cfg.sourceDocuments)
+        (tagDescription? := fun id => (cfg.tags.find? (·.id == id)).bind (·.description))
         (folded := blockData.foldInformalShell)
       content := #[content.body, content.links.render, content.openWork.render]
       companionPanels := #[codePanel]

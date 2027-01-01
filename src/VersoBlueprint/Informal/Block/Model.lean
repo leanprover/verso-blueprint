@@ -10,6 +10,7 @@ public import VersoBlueprintRuntime.BlockHeading
 public import VersoBlueprint.Realizations.PreparedBlocks
 public import Lean
 public import VersoBlueprint.Data
+public import VersoBlueprint.DirectiveArgParsing
 public import VersoBlueprint.PreviewCache
 public import VersoBlueprint.Source.Data
 public import VersoBlueprint.Validation

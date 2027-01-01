@@ -299,7 +299,9 @@ public def renderNodeFromManifestCache
             pure <| cfg.renderMissingNode node diag.title diag.detail
         | .ok content =>
             let blockRenderConfig :=
-              { cfg.blockRenderConfig with sourceDocuments := index.file.sourceDocuments }
+              { cfg.blockRenderConfig with
+                sourceDocuments := index.file.sourceDocuments
+                tags := index.file.tags }
             pure <| renderNodeWithContent { cfg with blockRenderConfig } node entry content
               (index.panels entry.label) index.statusOf
 

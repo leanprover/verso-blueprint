@@ -486,7 +486,10 @@ methods on `Informal.PreviewManifest.File` (`nodeEntries`,
 `Informal.PreviewManifest.Index` (`file.index.ownerValues`,
 `file.index.tagValues`, `file.index.resolveNode?` and
 `file.index.nodeMetadata?`).
-The manifest stores one `nodes` row per included Blueprint label. Its `assessment`
+The manifest stores one `nodes` row per included Blueprint label, and a sorted
+`tags` table of declared `:::tag` IDs and optional descriptions (including
+declared tags referenced by zero nodes, read by `file.index.tagValues`). Each
+`nodes` row's `assessment`
 carries native validation. The separate `completion` field counts
 [requested work](cli-query.md#completion-in-generated-sites). The generator sets
 `primaryKey` to the statement resource when available, otherwise to the proof.

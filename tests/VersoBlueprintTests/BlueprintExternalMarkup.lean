@@ -290,6 +290,27 @@ textRoot := "tests/fixtures/source-texts/external-markup"
 %%%
 :::
 
+:::tag "external-source"
+:::
+:::tag "mixed-markup"
+:::
+:::tag "native-body"
+:::
+:::tag "markdown-only"
+:::
+:::tag "bodyless"
+:::
+:::tag "selected-markdown"
+:::
+:::tag "raw-label"
+:::
+:::tag "tex-only"
+:::
+:::tag "multi-page"
+:::
+:::tag "reviewed"
+:::
+
 # Native Blueprint text with imported witnesses
 
 This first node has a normal Verso body. The source witnesses are review data:

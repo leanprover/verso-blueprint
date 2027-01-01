@@ -24,8 +24,10 @@ run_cmd liftTermElabM do
     unless diagnostics.any (fun diagnostic => diagnostic.code == "imported-conflict" &&
         diagnostic.subject == (Name.mkSimple "dup.imported.group").toString) &&
         diagnostics.any (fun diagnostic => diagnostic.code == "imported-conflict" &&
-          diagnostic.subject == (Name.mkSimple "dup.imported.author").toString) do
-      throwError "Atomic capture rejection omitted the imported group or author conflict: {repr diagnostics}"
+          diagnostic.subject == (Name.mkSimple "dup.imported.author").toString) &&
+        diagnostics.any (fun diagnostic => diagnostic.code == "imported-conflict" &&
+          diagnostic.subject == (Name.mkSimple "dup.imported.tag").toString) do
+      throwError "Atomic capture rejection omitted the imported group, author, or tag conflict: {repr diagnostics}"
   | .ok _ => throwError "Conflicting imported author/group batch produced a Blueprint document"
 
 /-- info: true -/
@@ -36,6 +38,7 @@ run_cmd liftTermElabM do
     pure <|
       !conflicts.any (fun conflict => conflict.kind == .node && conflict.label == Name.mkSimple "dup.imported.node") &&
       conflicts.contains { kind := .group, label := Name.mkSimple "dup.imported.group" } &&
-      conflicts.contains { kind := .author, label := Name.mkSimple "dup.imported.author" }
+      conflicts.contains { kind := .author, label := Name.mkSimple "dup.imported.author" } &&
+      conflicts.contains { kind := .tag, label := Name.mkSimple "dup.imported.tag" }
 
 end Verso.VersoBlueprintTests.BlueprintImportedDuplicates.Transitive

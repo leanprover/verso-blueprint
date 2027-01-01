@@ -26,6 +26,10 @@ Imported group from provider B.
 
 :::author "dup.imported.author" (name := "Imported Author B")
 :::
+
+:::tag "dup.imported.tag"
+Same description on both sides still conflicts across imported modules.
+:::
 :::::::
 
 end Verso.VersoBlueprintTests.BlueprintImportedDuplicates.ProviderB
