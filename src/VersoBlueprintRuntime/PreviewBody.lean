@@ -29,6 +29,11 @@ structure ResolvedReference where
   trigger : Array (String × String) := #[]
 deriving Repr, DecidableEq, Inhabited, BEq, Lean.ToJson, Lean.FromJson
 
+/-- All hosts read the same private extension. The build log can report a
+failure, while a standalone excerpt can still show the authored children. -/
+def ResolvedReference.decode (data : Lean.Json) : Except String ResolvedReference :=
+  (Lean.fromJson? data).mapError fun error => s!"Malformed resolved reference ({error}): {data}"
+
 /-- The same reference on a static page and in Cast. A destination keeps its
 native link behavior. A selected preview without a destination gets a keyboard
 action. With neither, leave the authored text out of the tab order. -/
@@ -38,7 +43,11 @@ def ResolvedReference.render {α : Type} {m : Type → Type} [Monad m]
     (children : Array α) : m α := do
   let title := ("title", reference.label)
   let body ← match reference.href with
-    | some href => element "a" #[("href", href), title] children
+    | some href =>
+      -- A fragment from a single-page site belongs to that site, even in a deck.
+      let attrs := #[("href", href), title]
+      let attrs := if href.startsWith "#" then attrs.push ("data-bp-site-fragment", "") else attrs
+      element "a" attrs children
     | none =>
       if reference.trigger.isEmpty then element "span" #[title] children
       else element "button" #[("type", "button"), ("class", "bp_preview_only"), title] children

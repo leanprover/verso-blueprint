@@ -147,12 +147,20 @@ private def setPreviewStatus (status : Element)
   else removeAttr status "title"
   setHidden status symbol.isEmpty
 
+private def previewHeader (source? : Option Element) : DomM (String × String) := do
+  let some src := source? | return ("", "")
+  let label ← getAttrTrimmed src "data-bp-preview-header-label"
+  let href ← getAttrTrimmed src "data-bp-preview-header-href"
+  -- Slides can rebase a reference before its popup opens. Follow that link
+  -- only when the original heading and reference shared a destination.
+  if !href.isEmpty then
+    if let some link ← querySel src ":scope > a[data-bp-slide-href]" then
+      if (← getAttrTrimmed link "data-bp-slide-href") == href then
+        return (label, ← getAttrTrimmed link "href")
+  return (label, href)
+
 private def setPreviewTitleLabel (titleEl : @& Element) (source? : Option Element) : DomM Unit := do
-  let (label, href) ← match source? with
-    | some src =>
-      pure (← getAttrTrimmed src "data-bp-preview-header-label",
-            ← getAttrTrimmed src "data-bp-preview-header-href")
-    | none => pure ("", "")
+  let (label, href) ← previewHeader source?
   if !label.isEmpty then setAttr titleEl "title" label
   else removeAttr titleEl "title"
   let text ← JsValue.toString (← titleEl.getTextContent)
@@ -166,11 +174,7 @@ private def setPreviewTitleLabel (titleEl : @& Element) (source? : Option Elemen
 
 private def setPreviewHeaderLink (label : Element)
     (source? : Option Element) : DomM Unit := do
-  let (text, href) ← match source? with
-    | some src =>
-      pure (← getAttrTrimmed src "data-bp-preview-header-label",
-            ← getAttrTrimmed src "data-bp-preview-header-href")
-    | none => pure ("", "")
+  let (text, href) ← previewHeader source?
   if !text.isEmpty then
     setText label text
     if !href.isEmpty then

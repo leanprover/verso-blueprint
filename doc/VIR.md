@@ -277,6 +277,9 @@ Slide grafts and preview popups use the same link hydrator. A graft without
 `siteBase` keeps relative links. A popup outside a graft uses the deck's sole
 explicit base if there is one. With no base or conflicting bases it keeps
 relative links. Changing the order of the grafts cannot change the destination.
+Resolved references to a single-page Blueprint keep their site ownership.
+With a base, their fragment URLs and matching popup headings lead to the
+Blueprint. Literal deck fragments stay local.
 
 Awaiting `VersoBlueprint.slides.hydrate(root)` waits for graph initialization.
 A failed mount rejects that promise. Startup and Reveal callbacks report

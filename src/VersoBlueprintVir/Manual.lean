@@ -64,7 +64,7 @@ def createBlueprintManualRenderers
         return some (← jsx%{<img key={← JsValue.ofString key}
           src={← JsValue.ofString url} alt={← JsValue.ofString alt}/>})
       else if ext.name == VersoBlueprint.PreviewBody.resolvedReferenceExtension then
-        let .ok reference := Lean.fromJson? (α := ResolvedReference) ext.data | return none
+        let .ok reference := ResolvedReference.decode ext.data | return none
         renderReference key reference (← children ())
       else if ext.name == `Informal.Inline.informal then
         let .ok name := ext.data.getObjValAs? String "label" | return none

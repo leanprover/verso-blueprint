@@ -57,7 +57,7 @@ private partial def renderManualDocstringInline :
   | .image alt url => .element "img" #[("src", url), ("alt", alt)] .empty
   | .concat xs => .seq (xs.map renderManualDocstringInline)
   | .other ext xs =>
-    if ext.name == `Informal.Math.Inline.bpMath then
+    if ext.name == VersoBlueprint.PreviewBody.mathExtension then
       match ext.data.getObjValAs? Lean.Doc.MathMode "mode", ext.data.getObjValAs? String "source" with
       | .ok mode, .ok source =>
         .element "code" #[("class", bpMathClasses mode), ("data-bp-tex-prelude-id", "default")] (.text source)
@@ -68,7 +68,7 @@ private partial def renderManualDocstringInline :
       | _, _ => .seq (xs.map renderManualDocstringInline)
     else if ext.name == VersoBlueprint.PreviewBody.resolvedReferenceExtension then
       let children := xs.map renderManualDocstringInline
-      match fromJson? ext.data with
+      match VersoBlueprint.PreviewBody.ResolvedReference.decode ext.data with
       | .ok reference => HoverRender.referenceHtml reference children
       | .error _ => .seq children
     else if ext.name == `Informal.Inline.informal then

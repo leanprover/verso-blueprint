@@ -21,13 +21,18 @@ def hasSubstr (s needle : String) : Bool :=
 def countSubstr (s needle : String) : Nat :=
   (s.splitOn needle).length.pred
 
-/-- Inspect the contents of matching elements in document order. -/
-partial def collectHtmlBodies (select : Array (String × String) → Bool) : Output.Html → Array String
-  | .element _ attrs contents =>
-    let here := if select attrs then #[contents.render] else #[]
-    here ++ collectHtmlBodies select contents
-  | .seq items => items.flatMap (collectHtmlBodies select)
+/-- Inspect matching elements in document order without depending on attribute order. -/
+partial def collectHtmlElements (select : Array (String × String) → Bool) : Output.Html → Array Output.Html
+  | node@(.element _ attrs contents) =>
+    let here := if select attrs then #[node] else #[]
+    here ++ collectHtmlElements select contents
+  | .seq items => items.flatMap (collectHtmlElements select)
   | .text .. | .raw .. => #[]
+
+def collectHtmlBodies (select : Array (String × String) → Bool) (html : Output.Html) : Array String :=
+  (collectHtmlElements select html).filterMap fun
+    | .element _ _ body => some body.render
+    | _ => none
 
 /-- Collect rendered prose separately from heading and code-panel HTML. -/
 def collectProseBodies : Output.Html → Array String :=

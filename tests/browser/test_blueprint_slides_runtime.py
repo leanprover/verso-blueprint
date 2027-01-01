@@ -686,6 +686,30 @@ def test_slide_restart_uses_current_preview_context(slides_server, page: Page):
     assert_no_runtime_errors(errors)
 
 
+def test_single_page_reference_and_popup_heading_use_the_site_base(slides_server, page: Page):
+    page.goto(f"{slides_server}/")
+    node = page.locator(".bp_slide_node").first
+    trigger = node.locator('.bp_content [data-bp-preview-key="multiplication_spec--statement"]').first
+    trigger.evaluate("""async trigger => {
+        const {prepareBlueprintLinks} = await import('./-verso-data/Slides/blueprint-slides.mjs');
+        const ref = trigger.querySelector("a");
+        ref.removeAttribute("data-bp-slide-href");
+        ref.setAttribute("data-bp-site-fragment", "");
+        trigger.dataset.bpPreviewHeaderHref = ref.href = "#statement";
+        const local = document.createElement("a");
+        local.href = "#deck";
+        local.id = "deck-anchor";
+        trigger.after(local);
+        for (let i = 0; i < 2; i++) prepareBlueprintLinks(trigger.parentElement, "blueprint");
+    }""")
+    link = trigger.locator("a")
+    expect(link).to_have_attribute("href", "blueprint/#statement")
+    expect(page.locator("#deck-anchor")).to_have_attribute("href", "#deck")
+    link.focus()
+    heading = page.locator("#bp-inline-preview-panel a[href='blueprint/#statement']")
+    expect(heading).to_be_visible()
+
+
 def test_slide_links_do_not_depend_on_graft_order(slides_server, page: Page):
     page.route("**/empty.html", lambda route: route.fulfill(
         content_type="text/html", body="<!doctype html><body></body>",

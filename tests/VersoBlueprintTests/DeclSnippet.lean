@@ -81,7 +81,7 @@ theorem sampleRichTheorem (x y : Nat) (h : x ≤ y) : x + 0 = x ∧ x ≤ y := b
 
 end Fixtures
 
-open Verso.VersoBlueprintTests.Blueprint.Support (hasSubstr exportExternalStatement)
+open Verso.VersoBlueprintTests.Blueprint.Support (hasSubstr exportExternalStatement collectHtmlElements)
 
 private def checkPayloadRoundTrip (label : String) (payload : ManualDeclPayload) : MetaM Unit := do
   -- Chapter payloads are persisted with Lean's native instances.
@@ -467,10 +467,15 @@ end ManifestDoc
   let key := Informal.PreviewCache.statementKey label
   let .ok { href := some href, .. } := Informal.RenderingResolution.reference state label
     | throw <| IO.userError "Missing fixture destination"
-  let hasLink := fun html => hasSubstr html "the statement" &&
-    hasSubstr html s!"<a href=\"{href}\"" && hasSubstr html s!"data-bp-preview-key=\"{key}\""
-  unless hasLink (Informal.DeclSnippet.renderDeclSnippetSelfContained exports linked).render do
-    throw <| IO.userError "Native replay lost the authored text, destination or preview"
+  let html := Informal.DeclSnippet.renderDeclSnippetSelfContained exports linked
+  let #[trigger] := collectHtmlElements (·.contains ("data-bp-preview-key", key)) html
+    | throw <| IO.userError "Expected one preview of the declaration statement"
+  let #[.element "a" attrs text] := collectHtmlElements (·.contains ("href", href)) trigger
+    | throw <| IO.userError "The statement preview must wrap its own link"
+  unless text.render == "the statement" do
+    throw <| IO.userError "Native replay lost the authored text or destination"
+  unless attrs.any (·.1 == "data-bp-site-fragment") == href.startsWith "#" do
+    throw <| IO.userError "Incorrect site ownership of a fragment"
   -- The occurrence supplies a different source link, but both rows must
   -- follow the declaration into its final chunk after reference selection.
   let .ok node := Informal.TraversalIndex.Nodes.required state label
@@ -486,7 +491,7 @@ end ManifestDoc
     throw <| IO.userError "The override did not follow the canonical declaration into its final chunk"
   let context ← Informal.Graft.RenderContext.ofFiles changed
   let .ok #[(_, body)] ← context.codeHtmlEntries entry | throw <| IO.userError "No native code panel"
-  unless hasLink body && hasSubstr body "#occurrence" do
+  unless hasSubstr body trigger.render && hasSubstr body "#occurrence" do
     throw <| IO.userError "Native code panel lost the docstring reference or occurrence source"
   -- Reuse the same captured reference in a field. Its owner must not change
   -- link selection. Replaying the capture outside this site keeps only the text.
