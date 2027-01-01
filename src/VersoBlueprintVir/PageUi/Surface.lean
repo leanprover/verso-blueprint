@@ -155,20 +155,19 @@ private def previewHeader (source? : Option Element) : DomM (String × String) :
 
 private def setHeaderDestination (link : Element) (source? : Option Element) (href : String) :
     DomM Unit := do
-  -- Only navigation follows the source. Keep the header's own title, class
-  -- and visibility, and clear the previous selection's browsing context.
-  removeAttr link "target"
-  removeAttr link "rel"
+  -- Slides needs the original URL and fragment ownership on a second
+  -- hydration. Only copy navigation, never the source's presentation.
+  let navigation := ["target", "rel", "data-bp-slide-link", "data-bp-slide-href", "data-bp-site-fragment"]
+  for attr in navigation do removeAttr link attr
   if href.isEmpty then return ← removeAttr link "href"
   setAttr link "href" href
-  -- Slides can rebase a reference before its popup opens. Follow the same
-  -- destination and browsing context only when the original URLs match.
   let some src := source? | return ()
   let some anchor ← querySel src ":scope > a[data-bp-slide-href]" | return ()
   unless (← getAttrTrimmed anchor "data-bp-slide-href") == href do return ()
-  for attr in ["href", "target", "rel"] do
-    let value ← getAttrTrimmed anchor attr
-    unless value.isEmpty do setAttr link attr value
+  for attr in "href" :: navigation do
+    let name ← JsValue.ofString attr
+    if let some value := Js.Nullable.toOption (← anchor.getAttribute name) then
+      link.setAttribute name value
 
 private def setPreviewTitleLabel (titleEl : @& Element) (source? : Option Element) : DomM Unit := do
   let (label, href) ← previewHeader source?

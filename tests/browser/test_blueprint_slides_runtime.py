@@ -689,15 +689,23 @@ def test_single_page_reference_and_popup_heading_use_the_site_base(slides_server
         local.id = "deck-anchor";
         trigger.after(local);
     }""")
-    for base in ["", "first", "", "blueprint", "blueprint"]:
-        trigger.evaluate("""async (trigger, base) => {
-            const {prepareBlueprintLinks} = await import('./-verso-data/Slides/blueprint-slides.mjs');
-            prepareBlueprintLinks(trigger.parentElement, base);
-        }""", base)
-        expect(link).to_have_attribute("href", f"{base}/{destination}" if base else destination)
-        if not base:
-            for attr in ("target", "rel", "data-bp-slide-link", "data-bp-slide-href"):
-                assert link.get_attribute(attr) is None
+
+    def check_rebasing(root, *anchors):
+        for base in ["blueprint", "other", "", "blueprint"]:
+            root.evaluate("""async (root, base) => {
+                const {prepareBlueprintLinks} = await import('./-verso-data/Slides/blueprint-slides.mjs');
+                prepareBlueprintLinks(root, base);
+            }""", base)
+            for anchor in anchors:
+                expect(anchor).to_have_attribute("href", f"{base}/{destination}" if base else destination)
+                if base:
+                    expect(anchor).to_have_attribute("target", "bp-slide-blueprint")
+                    expect(anchor).to_have_attribute("rel", "noopener")
+                else:
+                    for attr in ("target", "rel", "data-bp-slide-link", "data-bp-slide-href"):
+                        assert anchor.get_attribute(attr) is None
+
+    check_rebasing(node, link)
     expect(page.locator("#deck-anchor")).to_have_attribute("href", "#deck")
     link.focus()
     heading = page.locator("#bp-inline-preview-panel .bp_preview_panel_title a")
@@ -707,11 +715,10 @@ def test_single_page_reference_and_popup_heading_use_the_site_base(slides_server
         expect(el).to_have_attribute("rel", "noopener")
     page.keyboard.press("Escape")
     node.locator(".bp_extra_slot_uses .bp_relation_chip").click()
-    for selector in (".bp_relation_target", ".bp_relation_preview_label"):
-        anchor = node.locator(".bp_extra_slot_uses " + selector).first
-        expect(anchor).to_have_attribute("href", f"blueprint/{destination}")
-        expect(anchor).to_have_attribute("target", "bp-slide-blueprint")
-        expect(anchor).to_have_attribute("rel", "noopener")
+    relation = node.locator(".bp_extra_slot_uses")
+    label = relation.locator(".bp_relation_preview_label").first
+    expect(label).to_have_attribute("href", f"blueprint/{destination}")
+    check_rebasing(relation, relation.locator(".bp_relation_target").first, label)
 
 
 def test_slide_links_do_not_depend_on_graft_order(slides_server, page: Page):
