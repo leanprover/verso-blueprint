@@ -132,6 +132,10 @@ Update or remove each row when the second implementation disappears (see
     `vbp`-owned capture worker combines chapter highlighting and the full
     environment in one process
   - repeated traversal-store decoding and validation-message assembly
+  - share the per-run memo lookup in `Realizations/Capture.lean`,
+    `ExternalRefSnapshot/Data.lean` and `RenderModel.lean` through a common
+    lower-level module. Preserve cached misses, retry after exceptions and
+    keep the tables local to one capture.
 - Extend `ProvedStatus.presentation` into a unified node-health record derived
   from `Data.NodeInventory` + external declaration checks.
 - Reject invalid nested and duplicate declarations before mutating the active

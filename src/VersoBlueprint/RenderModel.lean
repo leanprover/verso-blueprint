@@ -39,7 +39,6 @@ private structure CollectedSite where
   options : Lean.Options
   projectTexPreludeChunks : Array String
   externalDeclSnippets : Informal.DeclSnippet.RenderExternalDeclSnippets
-  externalRefFacts : ExternalRefEnvFacts
 
 /-- Raw inline-declaration source locations captured per node before workspace reconciliation. -/
 private abbrev InlineDeclLocations := Lean.NameMap (Option Name × Data.SourceLocationResult)
@@ -49,19 +48,15 @@ private abbrev InlineDeclLocations := Lean.NameMap (Option Name × Data.SourceLo
 private structure ProjectedSite where
   model : RenderModel
   inlineLocations : Std.HashMap Name InlineDeclLocations
-  options : Lean.Options
-  externalRefFacts : ExternalRefEnvFacts
 
-/-- Stage 1: collect all `Environment`/options/declaration-range facts inside `TermElabM`. -/
+/-- Stage 1: collect the inventory, options and snippets inside `TermElabM`. -/
 private def collectSite (snapshot : Realizations.Assessment.Snapshot) :
     Lean.Elab.Term.TermElabM CollectedSite := do
   checkCaptureEnvironment
   let env ← getEnv
   let options ← getOptions
   let state := Environment.informalExt.getState env
-  let externalCanonicals := presentExternalCanonicals (state.inventory.toArray.map (·.2))
-  let externalDeclSnippets ← checkedExternalDeclSnippetStore externalCanonicals
-  let externalRefFacts ← ExternalRefEnvFacts.collect externalCanonicals
+  let externalDeclSnippets ← checkedExternalDeclSnippetStore state.inventory
   let projectTexPreludeChunks := Macros.texPreludeChunksOfEnv env
   return {
     snapshot
@@ -69,7 +64,6 @@ private def collectSite (snapshot : Realizations.Assessment.Snapshot) :
     options
     projectTexPreludeChunks
     externalDeclSnippets
-    externalRefFacts
   }
 
 /-- Stage 2: pure projection from collected capture data to nodes, graph, summary,
@@ -122,15 +116,12 @@ private def projectSite (collected : CollectedSite) : ProjectedSite :=
       projectTexPreludeChunks := collected.projectTexPreludeChunks
     }
     inlineLocations
-    options := collected.options
-    externalRefFacts := collected.externalRefFacts
   }
 
-/-- Stage 3: IO-only finalization of external declaration source links and inline
-declaration source paths, deduplicating search paths, `.olean` lookups, external ref
-resolution, and module path reconciliation across all nodes. -/
-private def finishSite (root : System.FilePath) (projected : ProjectedSite) : IO RenderModel := do
-  let refreshExternalRef ← makeExternalRefRefresher projected.options root projected.externalRefFacts
+/-- Stage 3: use the capture's bound refresher for external declarations and
+reconcile each inline module and path pair once across the site. -/
+private def finishSite (root : System.FilePath) (refreshExternalRef : ExternalRefRefresher)
+    (projected : ProjectedSite) : IO RenderModel := do
   let reconcileCache ← IO.mkRef ({} : Std.HashMap (Option Name × String) (Except String String))
   let reconcileCached (mod? : Option Name) (rawLoc : Data.SourceLocationResult) :
       IO Data.SourceLocationResult := do
@@ -173,7 +164,8 @@ def RenderModel.ofSnapshot (snapshot : Realizations.Assessment.Snapshot) :
   let collected ← collectSite snapshot
   let projected := projectSite collected
   let root ← workspaceRoot
-  liftM <| finishSite root projected
+  let refresh ← makeExternalRefRefresher collected.options root
+  liftM <| finishSite root refresh projected
 
 /-- Capture the project's typed `RenderModel` through the single configured
 realization projection (`Realizations.Assessment.elabRender`). -/

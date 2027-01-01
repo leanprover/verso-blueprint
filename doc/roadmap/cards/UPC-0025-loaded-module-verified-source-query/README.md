@@ -4,12 +4,12 @@ Status: open
 Kind: upstream-api
 Priority: high
 Origin: upstream-lake
-Last reviewed: 2026-12-13
+Last reviewed: 2026-12-31
 Owner: none
 Issue: none linked
 PR: none linked
 Upstream timing: next supported-toolchain bump
-Removal target: imported-module candidate discovery in `Source/Resolution.lean`, package ownership in `LakeLayout.lean` and `LakeWorkspace/ReadConfig.lean`, declaration scoring in `ExternalRefSnapshot.lean`, and the corresponding path and layout caches in `RuntimeCache.lean`
+Removal target: imported-module candidate discovery in `Source/Resolution.lean`, package ownership in `LakeLayout.lean` and `LakeWorkspace/ReadConfig.lean`, declaration scoring in `ExternalRefSnapshot/Data.lean`, and the corresponding path and layout caches in `RuntimeCache.lean`
 Related cards: UPC-0020, UPC-0023, UPC-0024
 
 ## Summary
@@ -59,6 +59,10 @@ Reproduced and covered by:
   dependency, `srcDir`-relocated root modules, cache-in-place `.olean` paths
   without a package root, sibling checkouts, and `Lean.findDeclarationRanges?`
   range disambiguation.
+- `tests/integration/check_native_reattachment.py` imports a compiled module
+  with two candidate source files. It checks both a unique match using the
+  fourth other declaration and an unresolved tie when the difference lies
+  beyond the evidence limit.
 
 ## Preliminary Analysis
 
@@ -110,19 +114,19 @@ Reproduced and covered by:
 
 ## Current Workaround
 
-- In production, `sourcePathForModule?` in
-  `src/VersoBlueprint/ExternalRefSnapshot.lean` validates cached entries via
+- In production, `ModuleSources.resolve?` in
+  `src/VersoBlueprint/ExternalRefSnapshot/Data.lean` validates cached entries via
   `validatedCachedModuleSourcePath?` (backed by lookup/storage in
   `RuntimeCache.State.moduleSourcePaths` in `src/VersoBlueprint/RuntimeCache.lean`)
   and otherwise combines package ownership (`resolveOwnerFromOLean?` in
   `LakeLayout.lean`), the shared candidate search (`SourceResolution.search?`
   in `Source/Resolution.lean`), and
   declaration-range source-slice scoring (`classifySelectionRange`,
-  `readCandidateMatch`, `moduleExtraEvidence`,
+  `readCandidateMatch`, `collectModuleEvidence`,
   `resolveModuleSourcePathWithCandidates?`) to disambiguate colliding module
   source files.
 - Once Lean/Lake provides a direct loaded-module source query, replace the
-  imported-module branch of `sourcePathForModule?` with that API and delete the
+  imported-module branch of `ModuleSources.resolve?` with that API and delete the
   heuristic candidate scanner, range-matching helpers, `resolveModuleSourcePath?`
   / `resolveCachedModuleSourcePath?` entry points, and `moduleSourcePaths` cache
   plumbing.

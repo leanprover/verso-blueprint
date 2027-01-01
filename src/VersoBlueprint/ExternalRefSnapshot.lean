@@ -10,7 +10,6 @@ public import VersoBlueprint.ExternalRefSnapshot.Data
 public meta import Lean
 public meta import VersoBlueprint.Data
 public meta import VersoBlueprint.DeclSnippet
-public meta import VersoBlueprint.ExternalModuleSource
 public meta import VersoBlueprint.ExternalRefSnapshot.Data
 
 public meta section
@@ -45,19 +44,7 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
       provedStatus := none
       kind := Data.DeclarationKind.ofConstantInfo env cinfo
     }
-    let ranges? ← findDeclarationRanges? canonical
-    let range? := ranges?.map (·.range.toLspRange)
-    let selectionRange? := ranges?.map (·.selectionRange.toLspRange)
-    let moduleName? := ExternalModuleSource.moduleNameForDecl? env canonical
-    let sourcePath? ←
-      match moduleName? with
-      | some moduleName =>
-          sourcePathForModule? workspaceRoot moduleName (env.getModuleIdxFor? canonical)
-            canonical selectionRange?
-      | none => pure none
-    let provenance ← liftM <| mkProvenance workspaceRoot moduleName? sourcePath?
-    let sourceHref? ←
-      liftM <| sourceLinkHref? opts workspaceRoot moduleName? sourcePath? range?
+    let ref ← registerExternalRefSource opts workspaceRoot ref
     let renderError? ←
       -- `module` files cannot see imported `.olean.server`/`.olean.private` data;
       -- skip chapter-time snippet capture here so capture computes them once.
@@ -70,14 +57,7 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
           pure none
         | .error err =>
           pure (some err)
-    pure {
-      ref with
-      provenance
-      range?
-      selectionRange?
-      sourceHref?
-      renderError?
-    }
+    pure { ref with renderError? }
 
 def registerExternalRefAtCurrentDir (opts : Lean.Options)
     (ref : Data.ExternalRef) : Lean.CoreM Data.ExternalRef := do
@@ -90,27 +70,12 @@ def registerExternalRefsAtCurrentDir (opts : Lean.Options)
   let root ← workspaceRoot
   refs.mapM fun ref => registerExternalRef opts root ref
 
-/-- Collect ordered, deduplicated canonical names of all present external Lean
-references across `nodes`, including declarations whose snippet payload is already
-cached in `externalDeclSnippetExt`. -/
-def presentExternalCanonicals (nodes : Array Data.NodeInventory) : Array Name := Id.run do
-  let mut out : Array Name := #[]
-  let mut seen : Std.HashSet Name := {}
-  for node in nodes do
-    for ref in node.externalAssociationSnapshots do
-      if !ref.present then continue
-      let canonical := ref.canonical.eraseMacroScopes
-      if seen.contains canonical then continue
-      seen := seen.insert canonical
-      out := out.push canonical
-  return out
-
 /-- Checked extraction and deterministic packing of canonical external declaration
 snippet chunks for `RenderModel`, static page rendering, widget previews, and
 `PreviewManifest`. Plain chapters contribute cached payloads via
 `externalDeclSnippetExt`; any remaining declarations referenced only from
 `module` files are captured once here in the live environment. -/
-def checkedExternalDeclSnippetStore (canonicals : Array Name) :
+def checkedExternalDeclSnippetStore (inventory : NameMap Data.NodeInventory) :
     CoreM Informal.DeclSnippet.RenderExternalDeclSnippets := do
   let env ← getEnv
   let extState := externalDeclSnippetExt.getState env
@@ -121,18 +86,21 @@ def checkedExternalDeclSnippetStore (canonicals : Array Name) :
     throwError m!"Conflicting canonical external declaration snippet payloads across imported modules:\n{String.intercalate "\n" lines.toList}"
   let mut payloads : Array (Name × VersoBlueprint.DeclSnippet.ManualDeclPayload) :=
     extState.groups.toArray.filterMap fun (decl, buckets) =>
-      if buckets.size == 1 then some (decl, buckets[0]!.1) else none
-  let mut seen : Std.HashSet Name := payloads.foldl (init := {}) fun acc (d, _) =>
-    acc.insert d.eraseMacroScopes
-  for raw in canonicals do
-    let decl := raw.eraseMacroScopes
-    if seen.contains decl then continue
-    seen := seen.insert decl
-    if let some cinfo := env.find? decl then
-      match ← (Informal.DeclSnippet.captureDeclPayload decl cinfo).run' with
-      | .ok payload => payloads := payloads.push (decl, payload)
-      | .error err =>
-        logWarning m!"Failed to capture external declaration snippet for '{decl}': {err.message}"
+      match buckets with
+      | #[(payload, _)] => some (decl, payload)
+      | _ => none
+  let mut seen : Std.HashSet Name := {}
+  for (_, node) in inventory do
+    for ref in node.externalAssociationSnapshots do
+      if !ref.present then continue
+      let decl := ref.canonical.eraseMacroScopes
+      if extState.groups.contains decl || seen.contains decl then continue
+      seen := seen.insert decl
+      if let some cinfo := env.find? decl then
+        match ← (Informal.DeclSnippet.captureDeclPayload decl cinfo).run' with
+        | .ok payload => payloads := payloads.push (decl, payload)
+        | .error err =>
+          logWarning m!"Failed to capture external declaration snippet for '{decl}': {err.message}"
   match Informal.DeclSnippet.RenderExternalDeclSnippets.ofPayloads payloads with
   | .ok store => return store
   | .error err => throwError m!"Failed to pack external declaration snippet chunks: {err}"

@@ -553,7 +553,7 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Attribute-module ownership and first-application order | Attribute elaboration | `Environment.State.blueprintAttributeLabelsByModule`; node semantics remain in `Environment.State.inventory` | `{includeBlueprintModule}`, exact-module diagnostics |
 | Group and author declarations | Elaboration | `Environment.State.groups` and `Environment.State.authors` | block rendering, summary, graph/group panels |
 | Inline Lean and foreign attachments | Capture owns inline Lean proof status (`RenderNode.literateDeclarations`); elaboration plus traversal own block placement, declaration names, and code-panel indexes; `SourceLocationResult.reconcilePathForModule` owns module-relative path reconciliation | semantic code refs in environment; block-local identity (`InlineCodeData` without `provedStatus`) in compiled blocks; render-time code-panel indexes in `TraversalIndex.InlineCode` and `TraversalIndex.ForeignInlineCode` (capture finalization caches `(module?, path)` reconciliation only for that capture run) | block renderers, code panels, manifest entries |
-| External Lean declaration snapshots | Elaboration / declaration snapshot registration; capture finalization (`RenderModel.ofSnapshot`) owns live range, provenance, and source-link refresh through a capture-scoped `makeExternalRefRefresher` closure | `ExternalRef` records on semantic nodes, enriched with presence/status/source/render data; refresh-session tables (`.olean` paths, lazy per-module evidence, and refreshed refs) live only inside the closure for that single capture run and are never persisted | block renderers, code-summary badges, summary, graph, manifest |
+| External Lean declaration snapshots | Registration records the declaration and its source. Capture assesses proof status. `RenderModel.ofSnapshot` refreshes ranges, provenance and links through `makeExternalRefRefresher`. | `ExternalRef` on semantic nodes, structured snippets keyed by canonical name. Each capture owns its temporary range, module and link tables. | block renderers, code-summary badges, summary, graph, manifest |
 | Numbering, hrefs, anchors, preview keys, and placement folding policy | Traversal for each HTML layout | In-memory `TraverseState` and `TraversalIndex` domains in the checked `HtmlDocument`. Emission projects the fields needed by site readers into the manifest and pages. | page rendering, preview manifest, browser triggers |
 | Statement/proof preview source blocks | Directive registration identifies authored prose. Traversal selects the occurrence. | `TraversalIndex.TraversalPreviews` stores the selected `PreviewCache.Entry` with its optional `bodySource` from `BlockOccurrence`. | manifest/cache emission, same-document manual grafts |
 | Summary metadata | Captured nodes own PR links, owners, effort and tags. The definition and theorem-like indexes select labels and supply declaration links. | The renderer reads metadata once per selected entry in label order and derives counts from the resulting rows. | Linked PRs, Missing owner, Missing effort and Untagged |
@@ -1093,30 +1093,18 @@ rendered Lean block.
 
 ### External `(lean := "...")` references
 
-This is the path for an informal block that points at a Lean-owned declaration:
-
-1. `Informal/ExternalCode.lean` parses and resolves the directive names.
-2. `ExternalRefSnapshot.lean` enriches each resolved declaration with:
-   presence, proved status, provenance, source link, and direct declaration
-   render result.
-3. `ExternalDeclRender.lean` produces the direct external declaration HTML used
-   by that snapshot from Verso Manual declaration/signature APIs.
-4. `Informal/Block.lean` and `Informal/ExternalCode.lean` render the local
-   external declaration panel from the enriched snapshot.
-5. `Informal/CodeSummary.lean` renders the heading badge and panel indicator
-   from the same external declaration snapshot.
-6. `Commands/Summary.lean` and `Graph.lean` read the same snapshot-derived
-   status for global reporting.
-
-This path deliberately separates:
-
-- semantic status:
-  verified complete / missing / known sorry evidence / unverified coverage / axiom-like
-- render health:
-  whether the direct external declaration HTML render succeeded
-
-Semantic status should not be downgraded by a renderer bug. Instead, renderer
-problems surface as diagnostics alongside the semantic status.
+1. `Informal/ExternalCode.lean` resolves the author's names.
+   `ExternalRefSnapshot.lean` records presence, kind and source information.
+   Plain chapters can also contribute a structured declaration snippet through
+   `externalDeclSnippetExt`. A `module` chapter defers snippet extraction to
+   capture, where imported declaration data is available.
+2. `checkedExternalDeclSnippetStore` checks for conflicting contributions
+   and fills missing snippets from the inventory. The realization assessment
+   supplies proof status. During site finalization, `RenderModel.ofSnapshot`
+   refreshes source information in the environment that builds the site.
+3. Renderers turn the structured snippet into a declaration panel. The heading,
+   summary and graph use the assessment. A failed snippet render produces a
+   diagnostic and leaves the semantic status intact.
 
 ### Shared preview and manifest path
 
@@ -1391,13 +1379,24 @@ entries are checked against the modification times and sizes of configuration
 inputs. Declaration paths are revalidated against live ownership, candidate
 files and the declaration range before reuse.
 
-Capture finalization (`RenderModel.ofSnapshot`) also creates a capture-scoped
-external-reference refresh closure (`makeExternalRefRefresher`) for that single
-capture run. It binds the project's options, workspace root, `srcSearchPath`,
-pre-collected declaration facts, an `.olean` lookup table, a lazy per-module
-extra-evidence table (populated only on a `RuntimeCache` miss), and a
-refreshed-ref table inside the closure; none of that session state persists in
-`Informal.Environment.State`, traversal domains, or across captures.
+Registration and capture use the same source resolver. Registration discovers
+the owner in Lean's environment. For a declaration in the current file it
+can skip reading the import search path. Capture respects the recorded owner,
+including unknown ownership.
+
+`RenderModel.ofSnapshot` creates one `makeExternalRefRefresher` closure
+for a sequential capture, fixing the environment, options, workspace and
+source search path. For each requested canonical name the refresher caches
+Lean's range lookup, including a miss. On a miss each reference retains its
+own recorded ranges. Only references with the same canonical name, recorded
+provenance and effective ranges can share a link result.
+
+The resolver caches the `.olean` lookup by module name. If a cached source
+path cannot be reused, a separate scan can also ask Lean for ranges. It
+keeps up to five eligible declarations per module in Lean's order. Removing
+the requested declaration **before** taking four peers leaves a fourth
+witness even if the request itself was among the first four. These tables
+are discarded with the refresher.
 
 ### Portable Source Locations
 
@@ -1418,7 +1417,7 @@ establish which file it can use before displaying a source location.
   declarations. A missing owner source or ambiguous ownership prevents a
   local shadow from supplying a link. Cache-in-place imports can retain a
   package name even when the artifact path provides no owner.
-- `ExternalRefSnapshot.lean` evaluates declaration ranges and additional
+- `ExternalRefSnapshot/Data.lean` evaluates declaration ranges and additional
   names when a stale artifact and the available source files disagree.
   Manifest export reports an unavailable location if no path is verified.
 

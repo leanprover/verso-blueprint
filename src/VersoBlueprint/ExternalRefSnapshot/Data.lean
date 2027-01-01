@@ -123,9 +123,6 @@ private def canonicalCurrentSourcePath? (workspaceRoot : System.FilePath)
   else
     return some (← SourcePath.canonical (workspaceRoot / fileName))
 
-private def currentSourcePath? (workspaceRoot : System.FilePath) : Lean.CoreM (Option System.FilePath) := do
-  canonicalCurrentSourcePath? workspaceRoot (← Lean.getFileName)
-
 private inductive SelectionRangeMatch where
   | exactName
   | ownerName
@@ -399,34 +396,28 @@ private def isEligibleModuleEvidenceInfo : ConstantInfo → Bool
   | .thmInfo _ | .defnInfo _ | .inductInfo _ | .axiomInfo _ | .opaqueInfo _ => true
   | _ => false
 
-/-- Collect up to `limit` eligible declarations with selection ranges from `moduleIdx?`,
-optionally skipping `skip?`. Both single-ref lookup (`limit := 4`, `skip? := some skip`)
-and lazy `ExternalRefRefreshSession` evidence loading (`limit := 5`, `skip? := none`)
-share this single evidence selector. -/
-private def collectModuleExtraEvidence {m : Type → Type} [Monad m] [MonadEnv m] [MonadLiftT BaseIO m]
-    (moduleIdx? : Option Lean.ModuleIdx) (limit : Nat) (skip? : Option Lean.Name := none) :
-    m (Array (Lean.Name × Lean.Lsp.Range)) := do
-  let env ← getEnv
-  let some idx := moduleIdx? | return #[]
-  let some modData := env.header.moduleData[idx.toNat]? | return #[]
-  let mut out : Array (Lean.Name × Lean.Lsp.Range) := #[]
-  for name in modData.constNames do
-    if out.size >= limit then
-      break
-    if skip?.any (· == name) || name.isInternal then
-      continue
-    let some info := env.find? name | continue
-    if !isEligibleModuleEvidenceInfo info then
-      continue
-    if let some ranges ← findDeclarationRanges? name then
-      out := out.push (name, ranges.selectionRange.toLspRange)
-  return out
-
 private abbrev EnvLookup := StateT Environment IO
 
 private instance : MonadEnv EnvLookup where
   getEnv := get
   modifyEnv := modify
+
+private abbrev ModuleEvidence := Array (Lean.Name × Lean.Lsp.Range)
+
+/-- Keep one spare so each lookup can exclude itself and still use the first
+four eligible peers, in module order. -/
+private def collectModuleEvidence (idx : Lean.ModuleIdx) : EnvLookup ModuleEvidence := do
+  let env ← getEnv
+  let some modData := env.header.moduleData[idx.toNat]? | return #[]
+  let mut out := #[]
+  for name in modData.constNames do
+    if out.size > maxModuleExtraEvidence then break
+    if name.isInternal then continue
+    let some info := env.find? name | continue
+    if !isEligibleModuleEvidenceInfo info then continue
+    if let some ranges ← findDeclarationRanges? name then
+      out := out.push (name, ranges.selectionRange.toLspRange)
+  return out
 
 private def validatedCachedModuleSourcePath? (workspaceRoot : System.FilePath)
     (searchCandidates : Array System.FilePath) (pkgRoot? : Option System.FilePath)
@@ -443,27 +434,27 @@ private def validatedCachedModuleSourcePath? (workspaceRoot : System.FilePath)
     unless score.primary == .exactName do return none
   return some path
 
-private def resolveCachedModuleSourcePathWith? {m : Type → Type} [Monad m] [MonadLiftT IO m]
+private def resolveCachedModuleSourcePathWith?
     (workspaceRoot : System.FilePath)
     (srcSearchPath : Lean.SearchPath) (oleanPath? : Option System.FilePath)
     (moduleName canonical : Lean.Name) (selectionRange? : Option Lean.Lsp.Range)
-    (extraEvidence : m (Array (Lean.Name × Lean.Lsp.Range)))
+    (extraEvidence : IO ModuleEvidence)
     (prior : Data.ExternalDeclProvenance := .unknown) :
-    m (Option System.FilePath) := do
+    IO (Option System.FilePath) := do
   let external := prior matches .outWorkspace ..
-  let some ⟨pkgRoot?, candidates⟩ ← liftM <|
+  let some ⟨pkgRoot?, candidates⟩ ←
       SourceResolution.search? workspaceRoot srcSearchPath oleanPath? moduleName
         (prior.sourcePath?.getD "") (declaration := true) (external := external)
     | return none
-  if let some cached ← liftM <| validatedCachedModuleSourcePath? workspaceRoot candidates pkgRoot?
+  if let some cached ← validatedCachedModuleSourcePath? workspaceRoot candidates pkgRoot?
       moduleName canonical selectionRange? then
     return cached
-  let (resolved, cacheable) ← liftM <|
+  let (resolved, cacheable) ←
     resolveModuleSourcePathWithCandidates? candidates pkgRoot? (some canonical) selectionRange?
       (← extraEvidence)
   if cacheable then
     if let some path := resolved then
-      liftM <| RuntimeCache.storeModuleSourcePath workspaceRoot moduleName path
+      RuntimeCache.storeModuleSourcePath workspaceRoot moduleName path
   return resolved
 
 /-- Resolve and cache a module source path using explicit search-path inputs.
@@ -478,46 +469,62 @@ def resolveCachedModuleSourcePath? (workspaceRoot : System.FilePath)
   resolveCachedModuleSourcePathWith? workspaceRoot srcSearchPath oleanPath? moduleName canonical
     selectionRange? (pure extraEvidence)
 
-/-- Shared module source resolution rule used by both single-ref `sourcePathForModule?`
-and batched `ExternalRefRefreshSession.refresh`. -/
-private def resolveModuleSourceWith? {m : Type → Type} [Monad m] [MonadLiftT IO m]
-    (workspaceRoot : System.FilePath)
-    (mainModule : Lean.Name)
-    (currentSourcePath? : m (Option System.FilePath))
-    (currentDir : m System.FilePath)
-    (srcSearchPath : m Lean.SearchPath)
-    (existingOLean? : Lean.Name → m (Option System.FilePath))
-    (extraEvidence : m (Array (Lean.Name × Lean.Lsp.Range)))
-    (moduleName : Lean.Name) (moduleIdx? : Option Lean.ModuleIdx)
-    (canonical : Lean.Name) (selectionRange? : Option Lean.Lsp.Range)
-    (prior : Data.ExternalDeclProvenance := .unknown) :
-    m (Option System.FilePath) := do
-  if moduleIdx?.isNone && moduleName == mainModule then
-    return ← currentSourcePath?
-  let searchPath ← srcSearchPath
-  let oleanPath? ← existingOLean? moduleName
+/-- All source lookups in a capture share a single immutable Lean environment.
+Only a miss in the path cache needs the module's other declarations. -/
+private structure ModuleSources where
+  env : Environment
+  workspaceRoot : System.FilePath
+  currentDir : System.FilePath
+  readSrcSearchPath : IO Lean.SearchPath
+  currentSourcePath? : Option System.FilePath
+  oleans : IO.Ref (Std.HashMap Lean.Name (Option System.FilePath))
+  evidence : IO.Ref (Std.HashMap ModuleIdx ModuleEvidence)
+
+private def ModuleSources.create (workspaceRoot : System.FilePath)
+    (readSrcSearchPath : IO Lean.SearchPath) : CoreM ModuleSources := do
+  return {
+    env := ← getEnv
+    workspaceRoot
+    currentDir := ← IO.currentDir
+    readSrcSearchPath
+    currentSourcePath? := ← canonicalCurrentSourcePath? workspaceRoot (← Lean.getFileName)
+    oleans := ← IO.mkRef {}
+    evidence := ← IO.mkRef {}
+  }
+
+private def ModuleSources.existingOLean? (sources : ModuleSources)
+    (moduleName : Lean.Name) : IO (Option System.FilePath) := do
+  if let some cached := (← sources.oleans.get)[moduleName]? then return cached
+  let resolved ← SourceResolution.existingOLean? moduleName
+  sources.oleans.modify (·.insert moduleName resolved)
+  return resolved
+
+private def ModuleSources.extraEvidenceFor (sources : ModuleSources)
+    (moduleIdx? : Option Lean.ModuleIdx) (skip : Lean.Name) : IO ModuleEvidence := do
+  let some idx := moduleIdx? | return #[]
+  let all ← match (← sources.evidence.get)[idx]? with
+    | some cached => pure cached
+    | none =>
+      let loaded ← (collectModuleEvidence idx).run' sources.env
+      sources.evidence.modify (·.insert idx loaded)
+      pure loaded
+  return (all.filter (·.1 != skip)).take maxModuleExtraEvidence
+
+private def ModuleSources.resolve? (sources : ModuleSources) (moduleName canonical : Lean.Name)
+    (selectionRange? : Option Lean.Lsp.Range) (prior : Data.ExternalDeclProvenance) :
+    IO (Option System.FilePath) := do
+  let idx? := sources.env.getModuleIdxFor? canonical
+  if idx?.isNone && moduleName == sources.env.mainModule then
+    return sources.currentSourcePath?
   -- Cache-in-place imports may have no materialized artifact or source-path entry.
   -- Look for live imports in Lean's working directory, even when rendering for
   -- another checkout. Resolve recorded dependencies in the receiving checkout.
-  let searchRoot ← match prior with
-    | .outWorkspace .. => pure workspaceRoot
-    | _ => currentDir
-  resolveCachedModuleSourcePathWith? searchRoot searchPath oleanPath? moduleName canonical
-    selectionRange? extraEvidence prior
-
-def sourcePathForModule? (workspaceRoot : System.FilePath)
-    (moduleName : Lean.Name) (moduleIdx? : Option Lean.ModuleIdx)
-    (canonical : Lean.Name) (selectionRange? : Option Lean.Lsp.Range)
-    (prior : Data.ExternalDeclProvenance := .unknown) :
-    Lean.CoreM (Option System.FilePath) := do
-  let env ← getEnv
-  resolveModuleSourceWith? workspaceRoot env.mainModule
-    (currentSourcePath? workspaceRoot)
-    (liftM IO.currentDir)
-    Lean.getSrcSearchPath
-    (fun mod => liftM <| SourceResolution.existingOLean? mod)
-    (collectModuleExtraEvidence moduleIdx? maxModuleExtraEvidence (some canonical))
-    moduleName moduleIdx? canonical selectionRange? prior
+  let searchRoot := match prior with
+    | .outWorkspace .. => sources.workspaceRoot
+    | _ => sources.currentDir
+  resolveCachedModuleSourcePathWith? searchRoot (← sources.readSrcSearchPath)
+    (← sources.existingOLean? moduleName) moduleName canonical selectionRange?
+    (sources.extraEvidenceFor idx? canonical) prior
 
 /-- The package a declaration comes from: its `.lake/packages` directory, "Lean core" for the
 toolchain's own modules, and "source" for this project. -/
@@ -564,231 +571,81 @@ def externalDeclHeaderSourceOfRef? (ref : Data.ExternalRef) : Option ExternalDec
         href? := ref.sourceHref?
       }
 
-def mkProvenance (workspaceRoot : System.FilePath)
-    (moduleName? : Option Lean.Name) (sourcePath? : Option System.FilePath) :
+private def mkProvenance (workspaceRoot : System.FilePath)
+    (moduleName : Name) (sourcePath? : Option System.FilePath) :
     IO Data.ExternalDeclProvenance := do
-  match moduleName? with
-  | none => return .unknown
-  | some moduleName =>
-    let some sourcePath := sourcePath? | return .outWorkspace moduleName none
-    let some relPath ← SourcePath.relativizeWorkspacePath? workspaceRoot sourcePath
-      | return .outWorkspace moduleName (← SourceResolution.toolchainSourcePath? moduleName sourcePath)
-    if !relPath.startsWith "../" && relPath != ".." && !relPath.startsWith ".lake/packages/" then
-      return .inWorkspace moduleName relPath
-    else
-      return .outWorkspace moduleName (some relPath)
-
-/-- Shared external-reference provenance and source-link finalization rule used by both
-`resolveExternalRefSourceHref?` and `ExternalRefRefreshSession.refresh`. Resolves the live
-source file from the owning module so imported references never bind to a same-named file
-in the consuming workspace. -/
-private def finalizeExternalRefSource? {m : Type → Type} [Monad m] [MonadLiftT IO m]
-    (opts : Lean.Options) (workspaceRoot : System.FilePath)
-    (resolveModuleSource : Lean.Name → Lean.Name → Option Lean.Lsp.Range →
-      Data.ExternalDeclProvenance → m (Option System.FilePath))
-    (ref : Data.ExternalRef) : m (Data.ExternalDeclProvenance × Option String) := do
-  if !ref.present then
-    return (ref.provenance, none)
-  let moduleName? := ref.provenance.moduleName?
-  let canonical := ref.canonical.eraseMacroScopes
-  let liveSourcePath? ←
-    match moduleName? with
-    | some moduleName =>
-        resolveModuleSource moduleName canonical ref.selectionRange? ref.provenance
-    | none => pure none
-  let sourcePath? :=
-    liveSourcePath? <|>
-      (if moduleName?.isNone then ref.provenance.sourcePath?.map System.FilePath.mk else none)
-  let provenance ←
-    if moduleName?.isSome then
-      liftM <| mkProvenance workspaceRoot moduleName? liveSourcePath?
-    else
-      pure ref.provenance
-  let sourceHref? ← liftM <| sourceLinkHref? opts workspaceRoot moduleName? sourcePath? ref.range?
-  return (provenance, sourceHref?)
-
-/-- Pre-extracted environment evidence for refreshing `ExternalRef` ranges, provenance,
-and source links in `IO` (outside `CoreM`/`TermElabM`). Per-module extra evidence is
-loaded lazily on demand only when a module source lookup misses `RuntimeCache`. -/
-structure ExternalRefEnvFacts where
-  mainModule : Lean.Name := .anonymous
-  currentFileName : String := ""
-  declRanges : Std.HashMap Lean.Name Lean.DeclarationRanges := {}
-  moduleIdxs : Std.HashMap Lean.Name Lean.ModuleIdx := {}
-  /-- Lazy per-module evidence provider (up to `maxModuleExtraEvidence + 1` eligible
-  declarations), called only on a module-source cache miss. -/
-  private loadModuleEvidence : Lean.ModuleIdx → IO (Array (Lean.Name × Lean.Lsp.Range)) :=
-    fun _ => pure #[]
-deriving Inhabited
-
-/-- Collect `declRanges` and `moduleIdxs` once per unique external canonical declaration
-while in `CoreM`, deferring per-module extra evidence until a module lookup misses cache. -/
-def ExternalRefEnvFacts.collect (canonicals : Array Lean.Name) :
-    Lean.CoreM ExternalRefEnvFacts := do
-  let env ← getEnv
-  let currentFileName ← Lean.getFileName
-  let mut declRanges : Std.HashMap Lean.Name Lean.DeclarationRanges := {}
-  let mut moduleIdxs : Std.HashMap Lean.Name Lean.ModuleIdx := {}
-  let mut seen : Std.HashSet Lean.Name := {}
-  for raw in canonicals do
-    let canonical := raw.eraseMacroScopes
-    if seen.contains canonical then continue
-    seen := seen.insert canonical
-    if let some ranges ← findDeclarationRanges? canonical then
-      declRanges := declRanges.insert canonical ranges
-    if let some idx := env.getModuleIdxFor? canonical then
-      moduleIdxs := moduleIdxs.insert canonical idx
-  let loadModuleEvidence (idx : Lean.ModuleIdx) : IO (Array (Lean.Name × Lean.Lsp.Range)) :=
-    (collectModuleExtraEvidence (m := EnvLookup) (some idx) (maxModuleExtraEvidence + 1)).run' env
-  return {
-    mainModule := env.mainModule
-    currentFileName
-    declRanges
-    moduleIdxs
-    loadModuleEvidence
-  }
-
-private def filterModuleExtraEvidence (all : Array (Lean.Name × Lean.Lsp.Range))
-    (skip : Lean.Name) : Array (Lean.Name × Lean.Lsp.Range) :=
-  let filtered := all.filter (·.1 != skip)
-  if filtered.size > maxModuleExtraEvidence then
-    filtered.extract 0 maxModuleExtraEvidence
+  let some sourcePath := sourcePath? | return .outWorkspace moduleName none
+  let some relPath ← SourcePath.relativizeWorkspacePath? workspaceRoot sourcePath
+    | return .outWorkspace moduleName (← SourceResolution.toolchainSourcePath? moduleName sourcePath)
+  if !relPath.startsWith "../" && relPath != ".." && !relPath.startsWith ".lake/packages/" then
+    return .inWorkspace moduleName relPath
   else
-    filtered
+    return .outWorkspace moduleName (some relPath)
 
-private structure ExternalRefCacheKey where
-  canonical : Lean.Name
-  provenance : Data.ExternalDeclProvenance
+/-- Registration discovers the declaration's owner. Refresh uses its recorded
+owner, including an explicit `.unknown`, so a consumer cannot supply a shadow. -/
+private structure SourceRequest where
+  canonical : Name
   range? : Option Lean.Lsp.Range
   selectionRange? : Option Lean.Lsp.Range
-deriving BEq
+  prior? : Option Data.ExternalDeclProvenance := none
+deriving BEq, Hashable
 
-private instance : Hashable ExternalRefCacheKey where
-  hash k :=
-    let hashRange (r? : Option Lean.Lsp.Range) : UInt64 :=
-      match r? with
-      | none => 0
-      | some r =>
-        mixHash 1 <| mixHash (mixHash (hash r.start.line) (hash r.start.character))
-          (mixHash (hash r.end.line) (hash r.end.character))
-    let hashProv : UInt64 :=
-      match k.provenance with
-      | .inWorkspace m p => mixHash 1 (mixHash (hash m) (hash p))
-      | .outWorkspace m p => mixHash 2 (mixHash (hash m) (hash p))
-      | .unknown => 3
-    mixHash (mixHash (hash k.canonical) hashProv)
-      (mixHash (hashRange k.range?) (hashRange k.selectionRange?))
+private def ModuleSources.finalize (sources : ModuleSources) (opts : Options)
+    (request : SourceRequest) : IO (Data.ExternalDeclProvenance × Option String) := do
+  let owner? := match request.prior? with
+    | none => ExternalModuleSource.moduleNameForDecl? sources.env request.canonical
+    | some prior => prior.moduleName?
+  let some owner := owner? | return (.unknown, none)
+  let path? ← sources.resolve? owner request.canonical request.selectionRange?
+    (request.prior?.getD .unknown)
+  let provenance ← mkProvenance sources.workspaceRoot owner path?
+  let href? ← sourceLinkHref? opts sources.workspaceRoot owner path? request.range?
+  return (provenance, href?)
 
-/-- Internal IO-only session for batch-refreshing `ExternalRef` ranges, provenance,
-and source links during `RenderModel` finalization. Fetches `srcSearchPath` once and
-deduplicates `existingOLean?` and per-reference source-link resolution across nodes. -/
-private structure ExternalRefRefreshSession where
-  opts : Lean.Options
-  workspaceRoot : System.FilePath
-  currentDir : System.FilePath
-  srcSearchPath : Lean.SearchPath
-  currentSourcePath? : Option System.FilePath
-  facts : ExternalRefEnvFacts
-  oleanCache : IO.Ref (Std.HashMap Lean.Name (Option System.FilePath))
-  moduleEvidenceCache : IO.Ref (Std.HashMap Nat (Array (Lean.Name × Lean.Lsp.Range)))
-  refCache : IO.Ref (Std.HashMap ExternalRefCacheKey (Data.ExternalDeclProvenance × Option String))
-
-private def ExternalRefRefreshSession.create (opts : Lean.Options) (workspaceRoot : System.FilePath)
-    (facts : ExternalRefEnvFacts) : IO ExternalRefRefreshSession := do
-  let currentDir ← IO.currentDir
-  let srcSearchPath ← Lean.getSrcSearchPath
-  let currentSourcePath? ← canonicalCurrentSourcePath? workspaceRoot facts.currentFileName
-  let oleanCache ← IO.mkRef ({} : Std.HashMap Lean.Name (Option System.FilePath))
-  let moduleEvidenceCache ← IO.mkRef ({} : Std.HashMap Nat (Array (Lean.Name × Lean.Lsp.Range)))
-  let refCache ← IO.mkRef ({} : Std.HashMap ExternalRefCacheKey (Data.ExternalDeclProvenance × Option String))
-  return {
-    opts, workspaceRoot, currentDir, srcSearchPath, currentSourcePath?, facts
-    oleanCache, moduleEvidenceCache, refCache
+/-- Record a checked declaration at its point of registration. Local declarations
+resolve to the current file before the resolver needs the import search path. -/
+def registerExternalRefSource (opts : Options) (workspaceRoot : System.FilePath)
+    (ref : Data.ExternalRef) : CoreM Data.ExternalRef := do
+  let sources ← ModuleSources.create workspaceRoot Lean.getSrcSearchPath
+  let ranges? ← findDeclarationRanges? ref.canonical
+  let range? := ranges?.map (·.range.toLspRange)
+  let selectionRange? := ranges?.map (·.selectionRange.toLspRange)
+  let (provenance, sourceHref?) ← sources.finalize opts {
+    canonical := ref.canonical, range?, selectionRange?
   }
-
-private def ExternalRefRefreshSession.existingOLean? (session : ExternalRefRefreshSession)
-    (moduleName : Lean.Name) : IO (Option System.FilePath) := do
-  if let some cached := (← session.oleanCache.get)[moduleName]? then
-    return cached
-  let resolved ← SourceResolution.existingOLean? moduleName
-  session.oleanCache.modify (·.insert moduleName resolved)
-  return resolved
-
-private def ExternalRefRefreshSession.extraEvidenceFor (session : ExternalRefRefreshSession)
-    (moduleIdx? : Option Lean.ModuleIdx) (skip : Lean.Name) :
-    IO (Array (Lean.Name × Lean.Lsp.Range)) := do
-  let some idx := moduleIdx? | return #[]
-  let all ← match (← session.moduleEvidenceCache.get)[idx.toNat]? with
-    | some cached => pure cached
-    | none =>
-      let loaded ← session.facts.loadModuleEvidence idx
-      session.moduleEvidenceCache.modify (·.insert idx.toNat loaded)
-      pure loaded
-  return filterModuleExtraEvidence all skip
-
-private def ExternalRefRefreshSession.refresh (session : ExternalRefRefreshSession)
-    (ref : Data.ExternalRef) : IO Data.ExternalRef := do
-  if !ref.present then
-    return { ref with sourceHref? := none }
-  let canonical := ref.canonical.eraseMacroScopes
-  let ranges? := session.facts.declRanges[canonical]?
-  let range? := ranges?.map (·.range.toLspRange) <|> ref.range?
-  let selectionRange? := ranges?.map (·.selectionRange.toLspRange) <|> ref.selectionRange?
-  let ref := { ref with range?, selectionRange? }
-  let key : ExternalRefCacheKey := {
-    canonical
-    provenance := ref.provenance
-    range?
-    selectionRange?
-  }
-  if let some (provenance, sourceHref?) := (← session.refCache.get)[key]? then
-    return { ref with provenance, sourceHref? }
-  let result@(provenance, sourceHref?) ←
-    finalizeExternalRefSource? session.opts session.workspaceRoot
-      (fun moduleName canonical selectionRange? prior =>
-        let moduleIdx? := session.facts.moduleIdxs[canonical]?
-        resolveModuleSourceWith? session.workspaceRoot session.facts.mainModule
-          (pure session.currentSourcePath?)
-          (pure session.currentDir)
-          (pure session.srcSearchPath)
-          session.existingOLean?
-          (session.extraEvidenceFor moduleIdx? canonical)
-          moduleName moduleIdx? canonical selectionRange? prior)
-      ref
-  session.refCache.modify (·.insert key result)
-  return { ref with provenance, sourceHref? }
+  return { ref with range?, selectionRange?, provenance, sourceHref? }
 
 abbrev ExternalRefRefresher := Data.ExternalRef → IO Data.ExternalRef
 
-/-- Bind project options, workspace context, environment evidence, and session caches
-for one capture finalization. No lookup results persist beyond the returned closure. -/
-def makeExternalRefRefresher (opts : Lean.Options) (workspaceRoot : System.FilePath)
-    (facts : ExternalRefEnvFacts) : IO ExternalRefRefresher := do
-  let session ← ExternalRefRefreshSession.create opts workspaceRoot facts
-  return session.refresh
-
-def resolveExternalRefSourceHref? (opts : Lean.Options) (workspaceRoot : System.FilePath)
-    (ref : Data.ExternalRef) : Lean.CoreM (Option String) := do
-  if !ref.present then
-    return none
-  let env ← getEnv
-  return (← finalizeExternalRefSource? opts workspaceRoot
-    (fun moduleName canonical selectionRange? prior =>
-      sourcePathForModule? workspaceRoot moduleName (env.getModuleIdxFor? canonical)
-        canonical selectionRange? prior)
-    ref).2
-
-/-- Re-resolve `sourceHref?`, `provenance`, and declaration ranges on a single
-`ExternalRef` using the project's options and live capture environment as the single
-authority for source links (falling back to recorded ranges only if lookup returns
-`none`). Delegates directly to `makeExternalRefRefresher`. -/
-def refreshExternalRefSourceHref (opts : Lean.Options) (workspaceRoot : System.FilePath)
-    (ref : Data.ExternalRef) : Lean.CoreM Data.ExternalRef := do
-  if !ref.present then
-    return { ref with sourceHref? := none }
-  let facts ← ExternalRefEnvFacts.collect #[ref.canonical]
-  let refresh ← liftM <| makeExternalRefRefresher opts workspaceRoot facts
-  liftM <| refresh ref
+/-- Bind one capture's options, environment and source caches. A declaration's
+live ranges depend only on its name. Provenance and links also depend on the
+reference's recorded origin and any ranges we have to retain. -/
+def makeExternalRefRefresher (opts : Lean.Options) (workspaceRoot : System.FilePath) :
+    CoreM ExternalRefRefresher := do
+  -- Freeze the path for the full capture. A one-shot local registration never needs it.
+  let sources ← ModuleSources.create workspaceRoot (pure (← Lean.getSrcSearchPath))
+  let ranges ← IO.mkRef ({} : Std.HashMap Lean.Name (Option Lean.DeclarationRanges))
+  let links ← IO.mkRef ({} : Std.HashMap SourceRequest (Data.ExternalDeclProvenance × Option String))
+  return fun ref => do
+    if !ref.present then return { ref with sourceHref? := none }
+    let canonical := ref.canonical.eraseMacroScopes
+    let ranges? ← match (← ranges.get)[canonical]? with
+      | some cached => pure cached
+      | none =>
+        let live ← (findDeclarationRanges? (m := EnvLookup) canonical).run' sources.env
+        ranges.modify (·.insert canonical live)
+        pure live
+    let range? := ranges?.map (·.range.toLspRange) <|> ref.range?
+    let selectionRange? := ranges?.map (·.selectionRange.toLspRange) <|> ref.selectionRange?
+    let request : SourceRequest := { canonical, range?, selectionRange?, prior? := some ref.provenance }
+    let (provenance, sourceHref?) ← match (← links.get)[request]? with
+      | some cached => pure cached
+      | none =>
+        let resolved ← sources.finalize opts request
+        links.modify (·.insert request resolved)
+        pure resolved
+    return { ref with range?, selectionRange?, provenance, sourceHref? }
 
 structure ExternalDeclSnippetConflict where
   decl : Name
