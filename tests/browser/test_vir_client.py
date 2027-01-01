@@ -217,8 +217,7 @@ def test_vir_selector_is_lazy_shared_and_disposed(page, vir_client_site):
 def test_retired_bootstrap_cannot_start_graphs_on_document_ready(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     started = page.evaluate("""async () => {
-        const {startPageUi, disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
-        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const {createPagePreview, startPageUi, disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
         const events = [];
         Object.defineProperty(document, 'readyState', {value: 'loading', configurable: true});
         try {
@@ -1021,7 +1020,7 @@ def test_page_startup_is_private_and_lazy(page, vir_client_site, vir_client_outp
 def test_surface_retries_manifest_only_on_new_demand(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async () => {
-        const { createPagePreview } = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const { createPagePreview } = await import('./-verso-data/Commands/page-ui-vir.mjs');
         const key = 'native--statement';
         const calls = [];
         const preview = createPagePreview({
@@ -1062,7 +1061,7 @@ def test_surface_retries_manifest_only_on_new_demand(page, vir_client_site):
 def test_shared_preview_failure_survives_a_retry_in_another_panel(page, vir_client_site, stage):
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async stage => {
-        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const {createPagePreview} = await import('./-verso-data/Commands/page-ui-vir.mjs');
         const events = [];
         const api = createPagePreview({fetchJson(url) {
             const manifest = url.endsWith('blueprint-manifest.json');
@@ -1098,7 +1097,7 @@ def test_shared_preview_failure_survives_a_retry_in_another_panel(page, vir_clie
 def test_html_surface_uses_its_site_prelude(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     rendered = page.evaluate("""async () => {
-        const { createPagePreview } = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const { createPagePreview } = await import('./-verso-data/Commands/page-ui-vir.mjs');
         const preview = createPagePreview({
             fetchJson: () => ({texPrelude: "site macros", previews: []})
         });
@@ -1117,8 +1116,7 @@ def test_html_surface_uses_its_site_prelude(page, vir_client_site):
 def test_page_ui_claims_one_site_until_disposed(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async () => {
-        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
-        const {startPageUi, disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const {createPagePreview, startPageUi, disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
         const root = document.createElement('div');
         root.dataset.bpTemplatePreviewRoot = '';
         root.dataset.bpTemplatePreviewTriggerSelector = 'button';
@@ -1170,11 +1168,49 @@ def test_page_ui_claims_one_site_until_disposed(page, vir_client_site):
     }
 
 
+def test_disposal_can_hand_the_document_to_another_site(page, vir_client_site):
+    """Abort listeners run synchronously, before the retiring controller finishes cleanup."""
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const {createPagePreview, disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const first = createPagePreview();
+        const second = createPagePreview();
+        const retired = await first.mountPageUi();
+        let pending;
+        first.pageSignal().addEventListener('abort', () => { pending = second.mountPageUi(); });
+        disposePageUi();
+        const current = await pending;
+        const same = current === await second.mountPageUi();
+        const live = !current.signal.aborted;
+        disposePageUi();
+        return [retired.signal.aborted, current !== retired, live, same, current.signal.aborted];
+    }""")
+    assert result == [True] * 5
+
+
+def test_program_disposal_prevents_claiming_the_document_again(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const {createPagePreview, startPageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const {disposeBlueprintProgram} = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
+        const first = createPagePreview();
+        const second = createPagePreview();
+        startPageUi(first);
+        const signal = first.pageSignal();
+        disposeBlueprintProgram();
+        const rejected = async fn => {
+            try { await fn(); return false; } catch { return true; }
+        };
+        return [signal.aborted, await rejected(() => startPageUi(second)),
+                await rejected(second.mountPageUi), await rejected(second.pageSignal)];
+    }""")
+    assert result == [True] * 4
+
+
 def test_failed_mount_releases_earlier_bindings_before_retry(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async () => {
-        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
-        const {disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const {createPagePreview, disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
         const preview = createPagePreview();
         const root = document.body.appendChild(document.createElement('div'));
         root.dataset.bpTemplatePreviewRoot = '';
@@ -1205,7 +1241,7 @@ def test_failed_mount_releases_earlier_bindings_before_retry(page, vir_client_si
 def test_page_abort_precedes_cleanup_and_faults_do_not_skip_siblings(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async () => {
-        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const {createPagePreview} = await import('./-verso-data/Commands/page-ui-vir.mjs');
         const preview = createPagePreview();
         const controller = await preview.mountPageUi();
         const events = [];
@@ -1241,8 +1277,7 @@ def test_page_abort_precedes_cleanup_and_faults_do_not_skip_siblings(page, vir_c
 def test_named_hydrators_follow_page_context(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     calls = page.evaluate("""async () => {
-        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
-        const {startPageUi, disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const {createPagePreview, startPageUi, disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
         const first = createPagePreview();
         const second = createPagePreview();
         const calls = [];
@@ -1268,8 +1303,7 @@ def test_named_hydrators_follow_page_context(page, vir_client_site):
 def test_failed_hydrator_preserves_other_callbacks_and_math(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async () => {
-        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
-        const {startPageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const {createPagePreview, startPageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
         const preview = createPagePreview();
         startPageUi(preview);
         const calls = [];
@@ -1300,8 +1334,7 @@ def test_typed_chunk_cache_lifetime(page, vir_client_site, external_markup_manif
     chunk = external_markup_manifest.parent / "bodies" / entry["typedBody"]["chunkName"]
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async ([entry, body]) => {
-        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
-        const {disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const {createPagePreview, disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
         const calls = [];
         const diagnostics = [];
         const log = console.log;

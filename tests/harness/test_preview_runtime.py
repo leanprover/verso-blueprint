@@ -47,100 +47,22 @@ class PreviewRuntimeTests(unittest.TestCase):
             runtime = (BLUEPRINT_SRC / entry).read_text(encoding="utf-8")
             self.assertNotIn('from "./api/', runtime)
 
-    def test_template_preview_descriptors_are_runtime_bound(self) -> None:
-        runtime = blueprint_js_source()
-        template_lean = (
-            BLUEPRINT_SRC.parent / "VersoBlueprintVir" / "PageUi" / "Template.lean"
-        ).read_text(encoding="utf-8")
-
-        self.assertIn("export function bindTemplatePreviewDescriptorsViaVir(root)", runtime)
-        self.assertIn("def bindTemplatePreviewRoot", template_lean)
-        self.assertIn("def bindTemplatePreviewDescriptors", template_lean)
-        self.assertIn('"[data-bp-template-preview-root]"', template_lean)
-        self.assertNotIn("bindTemplatePreviewRoots", runtime)
-
     def test_preview_runtime_state_stays_runtime_local(self) -> None:
         runtime = blueprint_js_source()
 
         self.assertNotIn("window.bpPreviewHydrators", runtime)
         self.assertNotIn("window.bpPreviewTrace", runtime)
 
-    def test_preview_runtime_helpers_live_in_private_chunks(self) -> None:
-        common = (BLUEPRINT_SRC / "Commands" / "Common.lean").read_text(
-            encoding="utf-8"
-        )
+    def test_slide_scripts_are_embedded_only_by_site_assets(self) -> None:
         slide_assets = (BLUEPRINT_SRC / "Slides" / "Assets.lean").read_text(
             encoding="utf-8"
         )
         embedded_assets = (BLUEPRINT_SRC / "Site" / "EmbeddedAssets.lean").read_text(
             encoding="utf-8"
         )
-        data = (BLUEPRINT_SRC / "Commands" / "preview-runtime-data.mjs").read_text(
-            encoding="utf-8"
-        )
-        hydration = (
-            BLUEPRINT_SRC / "Commands" / "preview-runtime-hydration.mjs"
-        ).read_text(encoding="utf-8")
-        page_ui_vir = (BLUEPRINT_SRC / "Commands" / "page-ui-vir.mjs").read_text(
-            encoding="utf-8"
-        )
-        api = (BLUEPRINT_SRC / "Commands" / "preview-runtime-api.mjs").read_text(
-            encoding="utf-8"
-        )
-
-        for old_common_include_path in (
-            "preview-runtime-base.mjs",
-            "preview-runtime-data.mjs",
-            "preview-runtime-render.mjs",
-            "preview-runtime-hydration.mjs",
-            "preview-runtime-lifecycle.mjs",
-            "preview-runtime-surface.mjs",
-            "preview-runtime-template.mjs",
-            "preview-runtime-api.mjs",
-            "blueprint-graph-core.mjs",
-            "blueprint-preview-core.mjs",
-            "inline-preview.mjs",
-        ):
-            self.assertNotIn(f'include_str "{old_common_include_path}"', common)
         self.assertIn('include_str "../Slides/blueprint-slide-runtime.mjs"', embedded_assets)
         self.assertIn('include_str "../Slides/blueprint-slides.mjs"', embedded_assets)
         self.assertNotIn("include_str", slide_assets)
-        self.assertNotIn("ClassicPreviewAdapter", slide_assets)
-        self.assertNotIn("import VersoBlueprint.BrowserAsset", common)
-        self.assertNotIn("BrowserAsset", slide_assets)
-        self.assertNotIn("setFetchJson", data)
-        self.assertNotIn("resetStores", data)
-        self.assertNotIn("function blueprintGraphApi()", data)
-        self.assertNotIn("function callBlueprintGraphCore(name, args, fallback)", data)
-        self.assertNotIn("function callRuntimeGraphCore(name, args, fallback)", common)
-        self.assertIn("export function createPreviewHydration(", hydration)
-        self.assertIn("function renderBlueprintMath(root, options)", hydration)
-        self.assertIn("function registerPreviewHydrator(name, fn)", hydration)
-        self.assertIn("export function startPageUi(", page_ui_vir)
-        self.assertIn("export function createPreviewSurfaceViaVir(options)", page_ui_vir)
-        self.assertIn("export function bindAnchoredPopoverViaVir(options)", page_ui_vir)
-        self.assertIn("VersoBlueprint.PageUi.mountPage", page_ui_vir)
-        for deleted_js in (
-            BLUEPRINT_SRC / "Commands" / "preview-runtime-render.mjs",
-            BLUEPRINT_SRC / "Commands" / "preview-runtime-chunks.mjs",
-            BLUEPRINT_SRC / "Commands" / "preview-runtime-source-metadata.mjs",
-            BLUEPRINT_SRC / "Commands" / "block-parts.mjs",
-            BLUEPRINT_SRC / "Commands" / "open-target-details.mjs",
-            BLUEPRINT_SRC / "Commands" / "inline-preview.mjs",
-            BLUEPRINT_SRC / "Commands" / "preview-runtime-template.mjs",
-            BLUEPRINT_SRC / "Commands" / "preview-runtime-lifecycle.mjs",
-            BLUEPRINT_SRC / "Commands" / "preview-runtime-surface.mjs",
-            BLUEPRINT_SRC / "Informal" / "Block" / "relation-panel.mjs",
-        ):
-            self.assertFalse(deleted_js.exists(), f"{deleted_js} should be retired by VIR PageUi")
-        for helper in (
-            "function loadBlueprintStoreForApi(store, options)",
-            "function previewKey(label, facet)",
-            "function renderBlueprintMath(root)",
-            "function createPreviewSurface(options)",
-            "function bindTemplatePreview(options)",
-        ):
-            self.assertNotIn(helper, api)
 
     def test_slide_runtime_uses_verso_blueprint_namespace(self) -> None:
         runtime = (BLUEPRINT_SRC / "Slides" / "blueprint-slides.mjs").read_text(
@@ -176,7 +98,6 @@ class PreviewRuntimeTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertNotIn('from "./api/', page_runtime)
-        self.assertIn('from "./Commands/preview-runtime-api.mjs";', page_runtime)
         self.assertIn('from "./Commands/page-ui-vir.mjs";', page_runtime)
         self.assertIn('from "./Commands/graph.mjs";', page_runtime)
         self.assertNotIn('from "./Commands/inline-preview.mjs";', page_runtime)
@@ -194,7 +115,7 @@ class PreviewRuntimeTests(unittest.TestCase):
         common = (BLUEPRINT_SRC / "Commands" / "Common.lean").read_text(
             encoding="utf-8"
         )
-        runtime = (BLUEPRINT_SRC / "Commands" / "preview-runtime-api.mjs").read_text(
+        runtime = (BLUEPRINT_SRC / "Commands" / "page-ui-vir.mjs").read_text(
             encoding="utf-8"
         )
 

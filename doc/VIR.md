@@ -164,15 +164,20 @@ for each file, and a failed fetch or decode leaves that file available for
 retry. Creating a context has no DOM effects. Separate contexts can read
 independent sites, but exactly one owns the document UI. Page startup or an
 explicit mount claims it before any asynchronous work. Dispose the old UI
-before mounting another site. Named preview hydrators belong to the context
+before mounting another site. `startPageUi` installs the listeners that load
+VIR on demand. Calling `mountPageUi` directly starts the mount immediately.
+Named preview hydrators belong to the context
 that registered them. They run again when that context reclaims the document.
 Lean skips hydration for transient status messages and requests math rendering
 only for content that needs it. Hydration runs each named callback synchronously.
 If a callback throws, the remaining callbacks still run. Enable `bp-debug-preview`
 to see the callback name and error. Hydration does not await returned promises.
-The document claim has an abort signal from startup, even on a page that never
-loads VIR. Disposing it removes the bootstrap and Reveal listeners and makes
-queued events inert.
+
+`Commands/page-ui-vir.mjs` keeps the bootstrap listeners, mount promise and
+controller with the document claim. Releasing it detaches the claim before
+firing abort listeners. If a listener starts another site, its mount gets
+fresh state. Disposal removes the bootstrap and Reveal listeners and makes
+queued events inert, even if the page never loaded VIR.
 
 Each Lean mount owns a `DomScope`. Its listeners, requests, graph bindings and
 hide timers share the mount's abort signal. Each hover interaction keeps
@@ -292,17 +297,12 @@ through the resource library's `needs` declaration for
 `+VersoBlueprintVir.Program:virResourcePack`.
 
 `Commands/blueprint-vir-client.mjs` owns lazy startup and disposal of the
-shared program. It handles `pagehide`
-and runs callbacks registered via `registerBeforeProgramDispose` in reverse
-order. This lets the page UI unmount React roots and Cast portals while the
-program is live. The client then disposes the React host and the VIR program.
-Application bridges own argument encoding, result checks and JS object identity;
-they use VIR's existing `program.call`, not a separate invocation framework.
-The page shares the program across concurrent requests. It retains it across
-back/forward cache navigation and disposes it on non-retained `pagehide`,
-including while opening. A failed startup can be retried. Explicit disposal
-remains terminal. Serve the complete generated output over HTTP.
-
+shared program. Concurrent requests share a single startup attempt. A failed
+startup can retry. A page retained in the back/forward cache keeps its
+program. On final `pagehide`, the client aborts the program signal, then
+releases the React host and finally the program. This lets the page UI unmount
+React roots and Cast portals while both are available. Program disposal is
+terminal, including during startup. Serve the full generated output over HTTP.
 
 ## Graph runtime
 

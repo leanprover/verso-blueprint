@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Focused browser runtime benchmark for the Lean VIR Page UI (`VersoBlueprintVir.PageUi`).
 
-Measures the VIR-2a browser surface against a generated Blueprint site (defaulting to
+Measures the browser runtime against a generated Blueprint site (defaulting to
 `preview_runtime_showcase/html-multi`):
   - `.irpkg` closure (module count, raw bytes, gzip bytes, top modules)
-  - Option A static-load laziness (`/vir/` request count on page load)
-  - Cold `ensurePageUiMounted()` breakdown + `/vir/` resource waterfall (localhost and optional CDP `--rtt-ms`)
+  - Static-load laziness (`/vir/` request count on page load)
+  - Cold `blueprintPageRuntime.mountPageUi()` breakdown + `/vir/` resource waterfall (localhost and optional CDP `--rtt-ms`)
   - Warm interactive p50/p95 latencies (first build+open, reopen, close, row hover)
   - Repeated open/close soak check (DOM node count delta + `disposePageUi()` teardown)
   - Optional `--decl-snippet` mode: manifest-filtered cold/warm Cast decl-snippet hover latency (DOM settled + animation frame) and hover soak
@@ -117,9 +117,9 @@ def measure_cold_mount(browser: Any, page_url: str, rtt_ms: int) -> dict[str, An
 
         timing = page.evaluate(
             """async () => {
-                const { ensurePageUiMounted } = await import('/-verso-data/Commands/page-ui-vir.mjs');
+                const { blueprintPageRuntime } = await import('/-verso-data/blueprint-page-runtime.mjs');
                 const t0 = performance.now();
-                await ensurePageUiMounted();
+                await blueprintPageRuntime.mountPageUi();
                 const t1 = performance.now();
                 const res = performance.getEntriesByType('resource').filter(e => e.name.includes('/vir/'));
                 const fetchWallMs = res.length
@@ -160,8 +160,9 @@ def measure_warm_and_soak(
         page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
         raw = page.evaluate(
             """async ({ chipSelector, iterations, soakCycles }) => {
-                const mod = await import('/-verso-data/Commands/page-ui-vir.mjs');
-                await mod.ensurePageUiMounted();
+                const { blueprintPageRuntime } = await import('/-verso-data/blueprint-page-runtime.mjs');
+                const { disposePageUi } = await import('/-verso-data/Commands/page-ui-vir.mjs');
+                await blueprintPageRuntime.mountPageUi();
                 const chip = document.querySelector(chipSelector);
                 if (!chip) throw new Error('Chip not found: ' + chipSelector);
 
@@ -204,7 +205,7 @@ def measure_warm_and_soak(
                     chip.click();
                 }
                 const domAfter = document.querySelectorAll('*').length;
-                mod.disposePageUi();
+                disposePageUi();
                 const remainingRelationPanels = document.querySelectorAll('.bp_preview_panel.bp_relation_panel').length;
 
                 return {
@@ -806,8 +807,9 @@ def measure_decl_snippet_warm_and_soak(
         # Keep the loop in the browser so Playwright latency stays outside the measurements.
         run = page.evaluate_handle(
             """async ({selector, pool}) => {
-                const mod = await import('/-verso-data/Commands/page-ui-vir.mjs');
-                await mod.ensurePageUiMounted();
+                const { blueprintPageRuntime } = await import('/-verso-data/blueprint-page-runtime.mjs');
+                const { disposePageUi } = await import('/-verso-data/Commands/page-ui-vir.mjs');
+                await blueprintPageRuntime.mountPageUi();
                 const matches = document.querySelectorAll(selector);
                 const triggers = pool.map(([index, key]) => {
                     const el = matches[index];
@@ -848,7 +850,7 @@ def measure_decl_snippet_warm_and_soak(
                     await frame();
                     const domNodeDelta = document.querySelectorAll('*').length - before;
                     const panelHiddenAfterSoak = !document.querySelector('#bp-inline-preview-panel:not([hidden])');
-                    if (soak) mod.disposePageUi();
+                    if (soak) disposePageUi();
                     return { observations, hoverDom, hovers, hides, domNodeDelta, panelHiddenAfterSoak };
                 };
             }""",

@@ -1,22 +1,14 @@
-import { ensureBlueprintReactHost, getBlueprintProgram, registerBeforeProgramDispose } from "./blueprint-vir-client.mjs";
+import { ensureBlueprintReactHost, getBlueprintProgram, programSignal } from "./blueprint-vir-client.mjs";
 import { failureMessage, previewDebug } from "./preview-runtime-base.mjs";
-import { pageTexPrelude, projectTexPrelude } from "./preview-runtime-hydration.mjs";
+import { createBlueprintDataApi } from "./preview-runtime-data.mjs";
+import { createPreviewHydration, pageTexPrelude, projectTexPrelude } from "./preview-runtime-hydration.mjs";
 
 // Lazy bootstrap for the Lean VIR Page UI engine (`VersoBlueprintVir.PageUi`).
 // Zero `/vir/` network requests are fired on initial static page load or `#fragment`
 // navigation; the Lean `DomM` controller mounts only on first popup/relation/template
-// interaction (or explicit ready call), and delegates `pagehide` teardown to
-// `blueprint-vir-client.mjs` so controllers always dispose before `program.dispose()`.
+// interaction or explicit mount. The shared program ends the page before disposal.
 
 let pageOwner = null;
-let mountPromise = null;
-let mountedController = null;
-let mountedProgram = null;
-let mountedCreateMathComponent = null;
-let cleanupBootstrap = null;
-let unregisterBeforeDispose = null;
-let cachedMathPrelude = null;
-let cachedMathComponent = null;
 
 function openHashDetails() {
   if (typeof document === "undefined" || typeof window === "undefined") return;
@@ -32,40 +24,22 @@ function openHashDetails() {
   }
 }
 
-function resolveMathComponentForPrelude(preview, explicitPrelude) {
-  if (typeof mountedCreateMathComponent !== "function") return null;
-  if (typeof katex !== "object" || katex === null || typeof katex.renderToString !== "function") {
-    return null;
-  }
-  const prelude = projectTexPrelude(preview.dataApi, explicitPrelude) ?? pageTexPrelude() ?? "";
-  if (cachedMathComponent && cachedMathPrelude === prelude) {
-    return cachedMathComponent;
-  }
-  cachedMathPrelude = prelude;
-  cachedMathComponent = mountedCreateMathComponent(katex, { prelude });
-  return cachedMathComponent;
-}
-
 function buildHostBridge(preview, pageSignal) {
   const { dataApi } = preview;
+  let createMathComponent;
+  let cachedMath;
 
   function reportChunkFailure(path, error) {
     previewDebug("chunk.loadFailed", { url: dataApi.dataUrl(path), error: failureMessage(error) });
   }
 
-  async function ensureReactHostReady() {
-    if (pageSignal.aborted) {
-      throw new Error("Blueprint PageUi generation superseded");
-    }
-    const host = await ensureBlueprintReactHost();
-    if (pageSignal.aborted) {
-      throw new Error("Blueprint PageUi generation superseded");
-    }
-    mountedCreateMathComponent = host && host.createMathComponent ? host.createMathComponent : null;
-  }
-
   return {
-    ensureReactHost: ensureReactHostReady,
+    async ensureReactHost() {
+      pageSignal.throwIfAborted();
+      const host = await ensureBlueprintReactHost();
+      pageSignal.throwIfAborted();
+      createMathComponent = host.createMathComponent;
+    },
     loadManifestEntry: dataApi.loadManifestEntry,
     manifestEntry: dataApi.manifestEntry,
     loadFragment: dataApi.loadHtmlCacheEntry,
@@ -80,81 +54,106 @@ function buildHostBridge(preview, pageSignal) {
       }
     },
     resolveMathComponent(explicitPrelude) {
-      return resolveMathComponentForPrelude(preview, explicitPrelude);
+      if (!createMathComponent || typeof katex !== "object" || typeof katex?.renderToString !== "function") return null;
+      const prelude = projectTexPrelude(dataApi, explicitPrelude) ?? pageTexPrelude() ?? "";
+      if (cachedMath?.prelude !== prelude) {
+        cachedMath = { prelude, component: createMathComponent(katex, { prelude }) };
+      }
+      return cachedMath.component;
     },
     hydrate: preview.hydrate
   };
 }
 
-export function currentPageUi() {
-  return mountedController && mountedProgram
-    ? { controller: mountedController, program: mountedProgram }
-    : null;
-}
-
-// This lifetime begins before the lazy VIR mount. Slides and bootstrap events
-// must also stop if the document is released without ever loading the program.
-export function pageUiSignal(preview) {
-  if (!preview?.dataApi || pageOwner?.preview !== preview) {
+function requirePage(preview) {
+  if (!pageOwner || pageOwner.preview !== preview) {
     throw new Error("Blueprint document belongs to another preview context or has been disposed");
   }
-  return pageOwner.lifetime.signal;
+  return pageOwner;
 }
 
+// A site can prepare its stores before it owns the document. Resolve the
+// owner on each operation, since the same site may mount again later.
+export function createPagePreview(options = {}) {
+  const dataApi = createBlueprintDataApi(options);
+  const owner = () => requirePage(preview);
+  const mounted = () => {
+    const page = owner();
+    if (!page.controller) throw new Error("Blueprint preview requires a mounted page");
+    return page;
+  };
+  const { hydrate, registerPreviewHydrator } = createPreviewHydration(dataApi, root => {
+    // The controller scans the document on mount. Only later insertions need a refresh.
+    owner().controller?.refreshTemplates(root instanceof Element ? root : null);
+  });
+  const preview = Object.freeze({
+    dataApi,
+    pageSignal: () => owner().lifetime.signal,
+    mountPageUi: () => mountPageUi(claimPage(preview)),
+    hydrate(...args) {
+      owner();
+      return hydrate(...args);
+    },
+    registerPreviewHydrator(...args) {
+      owner();
+      registerPreviewHydrator(...args);
+    },
+    createPreviewPanel: options => createPreviewPanel(mounted().program, options),
+    createPreviewSurface: options => mounted().controller.createSurface(options),
+    bindAnchoredPopover: options => mounted().controller.bindAnchoredPopover(options),
+    hidePreviewSurfaces: root => owner().controller?.hideAll(root instanceof Element ? root : null)
+  });
+  return preview;
+}
+
+// The document lifetime starts before the lazy mount. Slides and bootstrap
+// listeners also retire when no interaction ever demanded the VIR program.
 function claimPage(preview) {
-  if (!preview?.dataApi) throw new Error("Missing Blueprint page context");
-  if (pageOwner) return pageUiSignal(preview);
+  programSignal.throwIfAborted();
+  if (pageOwner) return requirePage(preview);
   const lifetime = new AbortController();
-  pageOwner = { preview, lifetime };
-  unregisterBeforeDispose = registerBeforeProgramDispose(disposePageUi);
+  const { signal } = lifetime;
+  programSignal.addEventListener("abort", disposePageUi, { signal });
   if (typeof window !== "undefined") {
-    window.addEventListener("hashchange", openHashDetails, { signal: lifetime.signal });
+    window.addEventListener("hashchange", openHashDetails, { signal });
   }
-  return lifetime.signal;
+  pageOwner = { preview, lifetime };
+  return pageOwner;
 }
 
-// Reject a foreign claim synchronously, before callers start work for this
-// document. Only the owner receives the shared program-loading promise.
-export function ensurePageUiMounted(preview) {
-  const signal = claimPage(preview);
-  if (!mountPromise) {
-    mountPromise = (async () => {
-      const ready = await getBlueprintProgram();
+function mountPageUi(page) {
+  if (!page.pending) {
+    page.pending = getBlueprintProgram().then(({ program }) => {
+      const { signal } = page.lifetime;
       if (signal.aborted) return null;
-      mountedController = ready.program.call(
+      const controller = program.call(
         "VersoBlueprint.PageUi.mountPage",
-        buildHostBridge(preview, signal)
+        buildHostBridge(page.preview, signal)
       );
-      mountedProgram = ready.program;
-      cleanupBootstrap?.();
-      cleanupBootstrap = null;
-      return mountedController;
-    })().catch(error => {
-      if (!signal.aborted) mountPromise = null;
+      if (signal.aborted) {
+        controller.dispose();
+        return null;
+      }
+      page.controller = controller;
+      page.program = program;
+      page.bootstrap?.abort();
+      return controller;
+    }).catch(error => {
+      page.pending = null;
       throw error;
     });
   }
-  return mountPromise;
+  return page.pending;
 }
 
-// The controller scans the document on mount. Only later insertions need
-// an explicit refresh. Lean owns descriptor validation and binding lifetime.
-export function bindTemplatePreviewDescriptorsViaVir(root) {
-  mountedController?.refreshTemplates(root instanceof Element ? root : null);
-}
-
-function installLazyBootstrap(preview) {
-  if (typeof document === "undefined" || !(document.body instanceof Element)) return;
+function installLazyBootstrap(page) {
+  if (!(document.body instanceof Element)) return;
   document.body.setAttribute("data-bp-inline-preview-bound", "1");
   openHashDetails();
-  if (cleanupBootstrap || mountedController) return;
-
-  const cleanup = () => {
-    document.removeEventListener("mouseover", onPointerOrFocus);
-    document.removeEventListener("focusin", onPointerOrFocus);
-    document.removeEventListener("click", onClick);
-  };
-  cleanupBootstrap = cleanup;
+  if (page.bootstrap || page.controller || page.lifetime.signal.aborted) return;
+  const { preview } = page;
+  page.bootstrap = new AbortController();
+  const signal = AbortSignal.any([page.lifetime.signal, page.bootstrap.signal]);
 
   const wakeAnd = (fn) => {
     preview.mountPageUi().then(ctrl => {
@@ -167,7 +166,6 @@ function installLazyBootstrap(preview) {
   };
 
   const onPointerOrFocus = (ev) => {
-    if (mountedController) return;
     const target = ev.target;
     if (!(target instanceof Element)) return;
     const inlineTrigger = target.closest(".bp_inline_preview_ref[data-bp-preview-id]");
@@ -212,7 +210,6 @@ function installLazyBootstrap(preview) {
   };
 
   const onClick = (ev) => {
-    if (mountedController) return;
     const target = ev.target;
     if (!(target instanceof Element)) return;
     const chip = target.closest(".bp_relation_wrap > button.bp_relation_chip");
@@ -226,16 +223,17 @@ function installLazyBootstrap(preview) {
     });
   };
 
-  document.addEventListener("mouseover", onPointerOrFocus);
-  document.addEventListener("focusin", onPointerOrFocus);
-  document.addEventListener("click", onClick);
+  document.addEventListener("mouseover", onPointerOrFocus, { signal });
+  document.addEventListener("focusin", onPointerOrFocus, { signal });
+  document.addEventListener("click", onClick, { signal });
 }
 
 export function startPageUi(preview, onReady) {
   if (typeof document === "undefined") return;
-  const signal = claimPage(preview);
+  const page = claimPage(preview);
+  const { signal } = page.lifetime;
   const ready = () => {
-    installLazyBootstrap(preview);
+    installLazyBootstrap(page);
     onReady?.();
   };
   if (document.readyState === "loading") {
@@ -246,41 +244,19 @@ export function startPageUi(preview, onReady) {
 }
 
 export function disposePageUi() {
-  const owner = pageOwner;
+  const page = pageOwner;
+  if (!page) return;
+  // Abort listeners can synchronously claim a replacement. Finish tearing down
+  // only the detached page, even if the replacement wraps the same site.
   pageOwner = null;
-  owner?.lifetime.abort();
-  mountPromise = null;
-  if (unregisterBeforeDispose) {
-    const unregister = unregisterBeforeDispose;
-    unregisterBeforeDispose = null;
-    unregister();
+  if (typeof document !== "undefined") document.body?.removeAttribute("data-bp-inline-preview-bound");
+  page.lifetime.abort();
+  try { page.controller?.dispose(); } catch (error) {
+    previewDebug("pageUi.disposeFailed", { error: failureMessage(error) });
   }
-  if (cleanupBootstrap) {
-    cleanupBootstrap();
-    cleanupBootstrap = null;
-  }
-  // The controller owns pending requests, typed caches and React roots.
-  if (mountedController) {
-    const ctrl = mountedController;
-    mountedController = null;
-    mountedProgram = null;
-    try { ctrl.dispose(); } catch (_err) {}
-  }
-  cachedMathPrelude = null;
-  cachedMathComponent = null;
-  mountedCreateMathComponent = null;
 }
 
-function requireMountedPageUi(name) {
-  if (!mountedController || !mountedProgram) {
-    throw new Error(`${name} requires VersoBlueprint PageUi to be mounted (await preview.mountPageUi())`);
-  }
-  return { controller: mountedController, program: mountedProgram };
-}
-
-export function createPreviewPanelViaVir(options) {
-  const opts = options && typeof options === "object" ? options : {};
-  const { program } = requireMountedPageUi("createPreviewPanel");
+function createPreviewPanel(program, opts = {}) {
   return program.call(
     "VersoBlueprint.PageUi.createPreviewPanel",
     typeof opts.id === "string" ? opts.id : "",
@@ -293,39 +269,3 @@ export function createPreviewPanelViaVir(options) {
     opts.append !== false
   );
 }
-
-export function createPreviewSurfaceViaVir(options) {
-  const { controller } = requireMountedPageUi("createPreviewSurface");
-  return controller.createSurface(options && typeof options === "object" ? options : {});
-}
-
-export function bindAnchoredPopoverViaVir(options) {
-  const { controller } = requireMountedPageUi("bindAnchoredPopover");
-  return controller.bindAnchoredPopover(options && typeof options === "object" ? options : {});
-}
-
-export function hidePreviewSurfacesViaVir(root) {
-  if (mountedController) {
-    mountedController.hideAll(root instanceof Element ? root : null);
-    return;
-  }
-  const scope = root instanceof Element || root instanceof Document ? root : document;
-  if (scope instanceof Element && scope.matches(".bp_preview_panel")) {
-    scope.setAttribute("hidden", "");
-  }
-  if (scope && typeof scope.querySelectorAll === "function") {
-    scope.querySelectorAll(".bp_preview_panel").forEach(el => el.setAttribute("hidden", ""));
-  }
-}
-
-export default {
-  startPageUi,
-  ensurePageUiMounted,
-  currentPageUi,
-  disposePageUi,
-  bindTemplatePreviewDescriptorsViaVir,
-  createPreviewPanelViaVir,
-  createPreviewSurfaceViaVir,
-  bindAnchoredPopoverViaVir,
-  hidePreviewSurfacesViaVir
-};
