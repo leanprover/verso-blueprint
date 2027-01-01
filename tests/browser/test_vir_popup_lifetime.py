@@ -727,6 +727,25 @@ def test_child_focus_leaving_both_panels_retires_parent(page, nested_panels, chi
     expect(main).to_be_hidden()
 
 
+def test_mixed_reinserted_trigger_retries_an_abandoned_load(page, server):
+    page.goto(f"{server}/Code-Panels/")
+    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+    control = page.get_by_role("button", name="the Markdown source").first
+    with hold_preview_response(page, "/blueprint-html-cache.json", lambda: control.dispatch_event("mouseover")):
+        restore = control.evaluate_handle("""button => {
+            const trigger = button.closest(".bp_inline_preview_ref");
+            const marker = document.createComment("placeholder");
+            trigger.replaceWith(marker);
+            return () => marker.replaceWith(trigger);
+        }""")
+    panel = page.locator("#bp-inline-preview-panel")
+    expect(panel).to_be_hidden()
+    restore.evaluate("restore => restore()")
+    control.focus()
+    page.keyboard.press("Enter")
+    expect(panel).to_be_focused()
+
+
 def test_mixed_click_without_focus_opens_without_moving_focus(page, server):
     page.goto(f"{server}/Code-Panels/")
     control = page.get_by_role("button", name="the Markdown source").first

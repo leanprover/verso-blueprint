@@ -153,7 +153,13 @@ private def InlineCtx.showFromTrigger (ctx : InlineCtx) (trigger : Element) (chi
   let isCurrent : DomM Bool ← if replacing then
       pure current
     else
-      pure (do return (← current) && (← trigger.isConnected))
+      pure (do
+        unless ← current do return false
+        if ← trigger.isConnected then return true
+        -- A removed trigger can be reinserted later. Its abandoned load
+        -- must no longer absorb fresh demand for that same element.
+        selected.pending.set none
+        return false)
   selected.previews.resolve lookupKey isCurrent (panelKey := if child then "child" else "main") fun content target => do
     let some demand ← selected.pending.get | return ()
     selected.pending.set none
