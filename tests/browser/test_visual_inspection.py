@@ -612,10 +612,8 @@ def test_closing_every_popup_cancels_hidden_pending_popups(named_site, page: Pag
     wait_for_blueprint_render_api(page)
     closes = page.evaluate(blueprint_render_api_script("""
         await api.mountPageUi();
-        const panel = api.createPreviewPanel({ roleClass: "bp_probe_panel", parent: document.body });
         let closes = 0;
-        api.createPreviewSurface({ panel, onHide: () => { closes += 1; } });
-        panel.hidden = true;
+        api.createPreviewSurface({onHide: () => { closes += 1; }});
         api.hidePreviewSurfaces(document);
         return closes;
     """))
@@ -633,9 +631,9 @@ def test_placed_panels_never_cover_a_visible_anchor(named_site, page: Page):
         const anchor = document.createElement("span");
         anchor.style.cssText = "position: fixed; left: 175px; top: 300px; width: 40px; height: 20px;";
         document.body.appendChild(anchor);
-        const panel = api.createPreviewPanel({ roleClass: "bp_inline_preview_panel", parent: document.body });
-        const surface = api.createPreviewSurface({ panel, side: "beside" });
-        surface.show("Preview", "Preview text. ".repeat(40), anchor);
+        const surface = api.createPreviewSurface({roleClass: "bp_inline_preview_panel", side: "beside"});
+        const {panel} = surface;
+        surface.show({heading: "Preview", content: "Preview text. ".repeat(40), anchor});
         if (!panel.hasAttribute("data-bp-placed")) throw new Error("Missing preview placement");
         const a = anchor.getBoundingClientRect();
         const p = panel.getBoundingClientRect();

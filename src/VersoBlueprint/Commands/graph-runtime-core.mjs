@@ -73,19 +73,6 @@
     return "page";
   }
 
-  export function readPreviewBehaviorDefaults(panel, fallbackMode, fallbackPlacement) {
-    if (!(panel instanceof Element)) {
-      return {
-        mode: fallbackMode,
-        placement: fallbackPlacement
-      };
-    }
-    return {
-      mode: panel.getAttribute("data-bp-preview-mode") || fallbackMode,
-      placement: panel.getAttribute("data-bp-preview-placement") || fallbackPlacement
-    };
-  }
-
   function readGraphCanvasFlowBottom(graphRoot, layoutMode) {
     if (!(graphRoot instanceof Element)) return 0;
     const block = graphRoot.closest(".bp_graph_fullwidth");
@@ -190,10 +177,6 @@
     const existing = graphBlock.__bpGraphState;
     if (existing && typeof existing === "object") return existing;
     const state = {
-      previewActiveNode: null,
-      previewController: null,
-      groupHoverAnchorNode: null,
-      groupHoverController: null,
       groupHoverShownKey: "",
       groupHoverShownNodeId: "",
       graphviz: null,

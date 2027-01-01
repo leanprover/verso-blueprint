@@ -187,9 +187,9 @@ def preview_body_texts(page: Page, keys: list[str]) -> list[str]:
             """
             await api.mountPageUi();
             const texts = [];
+            const surface = api.createPreviewSurface({roleClass: "bp_test_panel"});
+            const {panel} = surface;
             for (const key of keys) {
-                const panel = api.createPreviewPanel({ roleClass: "bp_test_panel", parent: document.body });
-                const surface = api.createPreviewSurface({ panel });
                 surface.showPreview({ previewKey: key });
                 const body = panel.querySelector(".bp_preview_panel_body");
                 const deadline = Date.now() + 5000;
@@ -198,7 +198,6 @@ def preview_body_texts(page: Page, keys: list[str]) -> list[str]:
                 }
                 texts.push(body.textContent);
                 surface.hide();
-                panel.remove();
             }
             return texts;
             """

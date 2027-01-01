@@ -24,25 +24,15 @@ public def VersoBlueprint.ExternalMarkup.selectMarkup
 open Lean.Vir
 open VersoBlueprint.Vir.PageUi
 
-/-- Build the shared preview panel DOM shell directly in `DomM`. -/
-@[vir_export]
-public def VersoBlueprint.PageUi.createPreviewPanel
-    (id roleClass eyebrowText closeLabel mode placement : String)
-    (parent : @& Lean.Vir.Js.Any)
-    (append : Bool) :
-    Lean.Vir.Browser.DomM Lean.Vir.Browser.Element := do
-  let parent? ← Js.cast? (target := Lean.Vir.Browser.Element) parent
-  VersoBlueprint.Vir.PageUi.createPreviewPanel id roleClass eyebrowText closeLabel mode placement parent? append
-
 /-- Mount the page's inline, relation and template previews and return the controller. -/
 @[vir_export]
 public def VersoBlueprint.PageUi.mountPage
     (bridge : @& Lean.Vir.Js.Object) :
     Lean.Vir.Browser.DomM Lean.Vir.Js.Object := VersoBlueprint.Vir.PageUi.DomScope.mount fun scope => do
   let ctrl ← VersoBlueprint.Vir.PageUi.mountPageController scope bridge
-  let hideAllFn ← Lean.Vir.Browser.DomM.domCallback fun rootVal => do
+  let hideAllFn ← scope.command fun rootVal => do
     ctrl.hideAllPopups (← Js.cast? (target := Lean.Vir.Browser.Element) rootVal)
-  let refreshTemplatesFn ← Lean.Vir.Browser.DomM.domCallback fun rootVal => do
+  let refreshTemplatesFn ← scope.command fun rootVal => do
     let _ ← ctrl.refreshTemplates (← Js.cast? (target := Lean.Vir.Browser.Element) rootVal)
   return ← js%{
     -- Graph listeners and renderers retire with the same mount as their Lean surfaces.
@@ -51,5 +41,5 @@ public def VersoBlueprint.PageUi.mountPage
     "refreshTemplates" := refreshTemplatesFn,
     "createSurface" := ← VersoBlueprint.Vir.PageUi.domFn1 ctrl.createSurface,
     "bindAnchoredPopover" := ← VersoBlueprint.Vir.PageUi.domFn1 ctrl.bindAnchoredPopover,
-    "dispose" := ← Lean.Vir.Browser.DomM.domAction scope.dispose
+    "dispose" := ← scope.command fun _ => scope.dispose
   }

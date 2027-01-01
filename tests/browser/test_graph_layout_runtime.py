@@ -144,10 +144,10 @@ def wait_for_rendered_variant(page: Page, variant: str):
     )
 
 
-def hold_graph_layout(page: Page, *, group_preview: bool = False):
+def hold_graph_layout(page: Page, *, action: str = "direction"):
     """Run a real layout but hold the callback that commits its SVG."""
     block = page.locator(".bp_graph_fullwidth").first
-    pending = block.evaluate_handle("""(block, groupPreview) => {
+    pending = block.evaluate_handle("""(block, action) => {
         const proto = Object.getPrototypeOf(block.__bpGraphState.graphviz);
         const dot = proto.dot;
         const pending = {};
@@ -165,9 +165,12 @@ def hold_graph_layout(page: Page, *, group_preview: bool = False):
             });
         };
         try {
-            if (groupPreview) {
+            if (action === "refresh") {
+                block.__bpGraphState.render();
+            } else if (action === "group-preview") {
                 const svg = block.querySelector(".bp_graph_canvas svg");
-                const targets = svg.__bpVariantState.hoverVariantByNodeId;
+                const data = JSON.parse(block.querySelector(".bp-graph-data").textContent);
+                const targets = new Map(data.variants.find(v => v.key === "group").hoverOnNodeId);
                 const node = [...svg.querySelectorAll("g.node")].find(n => targets.has(n.id));
                 node.dispatchEvent(new MouseEvent("mouseover", {bubbles: true}));
             } else {
@@ -179,7 +182,7 @@ def hold_graph_layout(page: Page, *, group_preview: bool = False):
         } finally {
             proto.dot = dot;
         }
-    }""", group_preview)
+    }""", action)
     try:
         return page.wait_for_function("pending => pending.resume", arg=pending)
     finally:
@@ -318,6 +321,17 @@ def preview_node_by_label(page: Page, label: str):
     node = page.locator(".bp_graph_canvas svg g.node[tabindex='0']").filter(has_text=label).first
     node.wait_for()
     return node
+
+
+def open_group_view(server: str, page: Page):
+    """Read the generated group destinations independently of the runtime bindings."""
+    goto_graph_page(page, f"{server}/Dependency-Graph/")
+    wait_for_rendered_variant(page, "full")
+    block = page.locator(".bp_graph_fullwidth").first
+    block.locator(".bp_graph_view_select").select_option("group")
+    wait_for_rendered_variant(page, "group")
+    data = json.loads(block.locator("script.bp-graph-data").text_content())
+    return block, next(v for v in data["variants"] if v["key"] == "group")
 
 
 class TestGraphLayoutRuntime:
@@ -930,6 +944,89 @@ class TestGraphLayoutRuntime:
         expect(link).to_contain_text("Proof of " + node["title"])
         expect(link).to_have_attribute("href", re.compile(r"#--informal-preview-panel_proof_default--proof$"))
 
+    def test_group_activation_belongs_to_the_current_canvas(self, server: str, page: Page):
+        block, group = open_group_view(server, page)
+        selector = block.locator(".bp_graph_view_select")
+        node_id, destination = group["selectOnNodeId"][0]
+        node = block.locator(f".bp_graph_canvas g.node[id='{node_id}']")
+        retired = node.element_handle()
+        assert node.evaluate("""node => {
+            const press = (options, handled = false) => {
+                const ev = new KeyboardEvent('keydown', {
+                    key: 'Enter', bubbles: true, cancelable: true, ...options
+                });
+                if (handled) ev.preventDefault();
+                node.dispatchEvent(ev);
+                return ev.defaultPrevented;
+            };
+            return [press({repeat: true}), press({isComposing: true}), press({}, true)];
+        }""") == [False, False, True]
+        expect(selector).to_have_value("group")
+        selector.select_option("full")
+        wait_for_rendered_variant(page, "full")
+        assert not retired.evaluate("node => node.isConnected")
+        retired.dispatch_event("click")
+        expect(selector).to_have_value("full")
+        selector.select_option("group")
+        wait_for_rendered_variant(page, "group")
+        node.press("Enter")
+        expect(selector).to_have_value(destination)
+
+    def test_dismissed_group_reopens_only_on_a_new_visit(self, server: str, page: Page):
+        block, group = open_group_view(server, page)
+        node_id, _ = group["hoverOnNodeId"][0]
+        node = block.locator(f".bp_graph_canvas g.node[id='{node_id}']")
+        panel = block.locator(".bp_group_hover_preview")
+        node.dispatch_event("mouseover")
+        expect(panel).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+        node.evaluate("""node => {
+            const text = node.querySelector("text");
+            const shape = node.querySelector("polygon, path, ellipse");
+            if (!shape) throw Error("No group shape");
+            text.dispatchEvent(new MouseEvent("mouseover", {bubbles: true, relatedTarget: shape}));
+        }""")
+        expect(panel).to_be_hidden()
+        node.dispatch_event("mouseout")
+        node.dispatch_event("mouseover")
+        expect(panel).to_be_visible()
+        block.locator(".bp_graph_options_button").click()
+        block.locator(".bp_graph_preview_placement_select").select_option("anchored")
+        expect(panel).to_be_hidden()
+        block.locator(".bp_graph_options_popover_close").click()
+        node.dispatch_event("mouseover")
+        expect(panel).to_be_visible()
+        expect(panel).to_have_attribute("data-bp-preview-placement", "anchored")
+
+    def test_graph_node_keyboard_dismissal_returns_focus_to_the_svg(self, server: str, page: Page):
+        goto_graph_page(page, f"{server}/Dependency-Graph/")
+        wait_for_graph(page)
+        node = first_preview_node(page)
+        panel = page.locator(".bp_graph_preview").first
+        node.focus()
+        assert node.evaluate("""node => {
+            const press = (options, handled = false) => {
+                const event = new KeyboardEvent('keydown', {
+                    key: 'Enter', bubbles: true, cancelable: true, ...options
+                });
+                if (handled) event.preventDefault();
+                node.dispatchEvent(event);
+                return event.defaultPrevented;
+            };
+            // Even a pending selection owns Escape. All three Enter presses
+            // should leave Escape available to the containing page.
+            return [press({repeat: true}), press({isComposing: true}), press({}, true),
+                    press({key: 'Escape'})];
+        }""") == [False, False, True, False]
+        expect(panel).to_be_hidden()
+        node.press("Space")
+        expect(panel).to_be_visible()
+        panel.locator(".bp_preview_panel_close").focus()
+        page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+        expect(node).to_be_focused()
+
     def test_graph_preview_defaults_to_pinned(self, server: str, page: Page):
         page.set_viewport_size({"width": 1400, "height": 900})
         goto_graph_page(page, f"{server}/Dependency-Graph/")
@@ -1017,25 +1114,17 @@ class TestGraphLayoutRuntime:
         assert page.evaluate(
             blueprint_render_api_script(
                 """
-                if (
-                    typeof api.normalizePreviewMode !== "undefined" ||
-                    typeof api.normalizePreviewPlacement !== "undefined" ||
-                    typeof api.readPanelBehavior !== "undefined"
-                ) {
-                    return false;
-                }
-                const panel = api.createPreviewPanel({ roleClass: "bp_test_panel", parent: document.body });
-                // Without the panel's own attributes the surface takes `defaults`.
-                panel.removeAttribute("data-bp-preview-mode");
-                panel.removeAttribute("data-bp-preview-placement");
-                const surface = api.createPreviewSurface({
-                    panel: panel,
-                    defaults: { mode: "pinned", placement: "anchored" }
-                });
-                if (!surface) return false;
-                const defaultBehavior = surface.behavior;
-                const panelBehavior = surface.setBehavior({ mode: "hover", placement: "docked" });
-                const fallbackBehavior = surface.setBehavior({ mode: "invalid", placement: "invalid" });
+                const surface = api.createPreviewSurface({mode: "pinned", placement: "anchored"});
+                const {panel} = surface;
+                const readBehavior = () => [
+                    panel.dataset.bpPreviewMode, panel.dataset.bpPreviewPlacement,
+                    panel.querySelector(".bp_preview_panel_close").hidden
+                ];
+                const initial = readBehavior();
+                surface.setBehavior({mode: "hover", placement: "docked"});
+                const changed = readBehavior();
+                surface.setBehavior({mode: "invalid", placement: "invalid"});
+                const fallback = readBehavior();
                 await new Promise(resolve => surface.showPreview({
                     previewKey: "group_peer_one--statement",
                     onShown: resolve
@@ -1045,20 +1134,10 @@ class TestGraphLayoutRuntime:
                     link.getAttribute("href").endsWith("#--informal-preview-group_peer_one--statement") &&
                     link.getAttribute("title") === "group_peer_one" &&
                     link.textContent.includes("Lemma");
-                panel.remove();
                 return (
-                    defaultBehavior.mode === "pinned" &&
-                    defaultBehavior.placement === "anchored" &&
-                    defaultBehavior.isPinned &&
-                    defaultBehavior.isAnchored &&
-                    panelBehavior.mode === "hover" &&
-                    panelBehavior.placement === "docked" &&
-                    panelBehavior.isHover &&
-                    panelBehavior.isDocked &&
-                    fallbackBehavior.mode === "hover" &&
-                    fallbackBehavior.placement === "docked" &&
-                    fallbackBehavior.isHover &&
-                    fallbackBehavior.isDocked &&
+                    initial.join() === "pinned,anchored,false" &&
+                    changed.join() === "hover,docked,true" &&
+                    fallback.join() === changed.join() &&
                     linkedTitleOk
                 );
                 """
@@ -1086,6 +1165,18 @@ class TestGraphLayoutRuntime:
         assert any("/bodies/" in u for u in requests), requests
         assert not any("blueprint-html-cache.json" in u for u in requests), requests
         assert_no_runtime_errors(errors)
+
+    def test_graph_escape_cancels_the_first_request(self, server: str, page: Page):
+        goto_graph_page(page, f"{server}/Dependency-Graph/")
+        wait_for_graph(page)
+        node = preview_node_by_label(page, "nested_inner")
+        panel = page.locator(".bp_graph_preview").first
+        with hold_preview_response(page, "/bodies/", lambda: node.dispatch_event("click")):
+            expect(panel).to_be_hidden()
+            page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+        node.dispatch_event("click")
+        expect(panel).to_contain_text("Nested inner preview definition.")
 
     def test_graph_reselecting_visible_node_supersedes_pending_preview(self, server: str, page: Page):
         goto_graph_page(page, f"{server}/Dependency-Graph/")
@@ -1131,6 +1222,35 @@ class TestGraphLayoutRuntime:
         }""")
         assert result
 
+    @pytest.mark.parametrize("view", ["full", "group"])
+    def test_incomplete_redraw_cannot_activate_the_previous_svg(self, server: str, page: Page, view: str):
+        goto_graph_page(page, f"{server}/Dependency-Graph/")
+        wait_for_rendered_variant(page, "full")
+        block = page.locator(".bp_graph_fullwidth").first
+        selector = block.locator(".bp_graph_view_select")
+        if view == "group":
+            selector.select_option(view)
+            wait_for_rendered_variant(page, view)
+        node = block.locator(".bp_graph_canvas g.node[tabindex='0']").first
+        resume = hold_graph_layout(page, action="refresh")
+        try:
+            assert node.evaluate("""node => {
+                const ev = new KeyboardEvent("keydown", {key: "Enter", cancelable: true, bubbles: true});
+                node.dispatchEvent(ev);
+                return ev.defaultPrevented;
+            }""") is False
+            expect(selector).to_have_value(view)
+            expect(block.locator(".bp_graph_preview")).to_be_hidden()
+            assert resume.evaluate("resume => resume()")
+        finally:
+            resume.dispose()
+        wait_for_rendered_variant(page, view)
+        node.press("Enter")
+        if view == "group":
+            expect(selector).not_to_have_value(view)
+        else:
+            expect(block.locator(".bp_graph_preview")).to_be_visible()
+
     def test_slow_graph_layout_still_binds_keyboard_previews(self, server: str, page: Page):
         """A view that has no SVG yet cannot have finished binding its nodes."""
         page.clock.install()
@@ -1160,7 +1280,7 @@ class TestGraphLayoutRuntime:
         if group:
             block.locator(".bp_graph_view_select").select_option("group")
             wait_for_rendered_variant(page, "group")
-        resume = hold_graph_layout(page, group_preview=group)
+        resume = hold_graph_layout(page, action="group-preview" if group else "direction")
         if action == "hide-group":
             page.keyboard.press("Escape")
             expect(block.locator(".bp_group_hover_preview")).to_be_hidden()
@@ -1355,13 +1475,21 @@ class TestGraphLayoutRuntime:
         page.locator(".bp_graph_view_select").first.select_option("group")
         wait_for_rendered_variant(page, "group")
 
+        group_panel = page.locator(".bp_group_hover_preview").first
+        options = page.locator(".bp_graph_options_button").first
+        placement = page.locator(".bp_graph_preview_placement_select").first
+        options.click()
+        expect(group_panel).to_have_attribute("data-bp-preview-placement", "docked")
+        placement.select_option("anchored")
+        expect(group_panel).to_have_attribute("data-bp-preview-placement", "anchored")
+        page.locator(".bp_graph_options_popover_close").first.click()
+
         index = page.evaluate(
             """() => {
-                const block = document.querySelector(".bp_graph_fullwidth");
-                block.__bpGraphState.groupHoverController.setBehavior({ placement: "anchored" });
                 const canvas = document.querySelector(".bp_graph_canvas").getBoundingClientRect();
                 const svg = document.querySelector(".bp_graph_canvas svg");
-                const hoverTargets = svg.__bpVariantState.hoverVariantByNodeId;
+                const data = JSON.parse(svg.closest(".bp_graph_fullwidth").querySelector(".bp-graph-data").textContent);
+                const hoverTargets = new Map(data.variants.find(v => v.key === "group").hoverOnNodeId);
                 const nodes = [...svg.querySelectorAll("g.node")];
                 return nodes.findIndex((node) => {
                     const box = node.getBoundingClientRect();
@@ -1406,6 +1534,11 @@ class TestGraphLayoutRuntime:
         # ... and keeps it `margin` 10px inside the graph block.
         assert panel["left"] >= block["left"] + 9 and panel["right"] <= block["right"] - 9, geometry
         assert panel["top"] >= block["top"] + 9 and panel["bottom"] <= block["bottom"] - 9, geometry
+
+        options.click()
+        placement.select_option("docked")
+        expect(group_panel).to_be_hidden()
+        expect(group_panel).to_have_attribute("data-bp-preview-placement", "docked")
 
     def test_graph_page_does_not_force_extra_vertical_scroll(self, server: str, page: Page):
         page.set_viewport_size({"width": 1400, "height": 900})

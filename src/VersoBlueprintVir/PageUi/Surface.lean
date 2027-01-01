@@ -5,7 +5,6 @@ Author: Emilio J. Gallego Arias
 -/
 module
 
-public import VersoBlueprintRuntime.InlinePreview
 public import VersoBlueprintRuntime.PopupState
 public import VersoBlueprintVir.PageUi.Placement
 public import Vir.React
@@ -256,7 +255,7 @@ structure PreviewSurface where
   onClose? : Option (DomM Unit)
   onHide : DomM Unit
 
-def PreviewSurface.setBehavior (s : PreviewSurface) (next : PanelBehavior) : DomM PanelBehavior := do
+def PreviewSurface.setBehavior (s : PreviewSurface) (next : PanelBehavior) : DomM Unit := do
   let cur ← s.behaviorRef.get
   let normalized := PanelBehavior.make next.mode next.placement cur.mode cur.placement
   if cur.isAnchored && !normalized.isAnchored then s.geometry.clear s.panel
@@ -264,7 +263,6 @@ def PreviewSurface.setBehavior (s : PreviewSurface) (next : PanelBehavior) : Dom
   setAttr s.panel "data-bp-preview-mode" normalized.mode
   setAttr s.panel "data-bp-preview-placement" normalized.placement
   configureCloseButton s.closeButton? normalized
-  return normalized
 
 private def PreviewSurface.supersede (s : PreviewSurface) : DomM Nat :=
   s.requestRef.modifyGet fun n => (n + 1, n + 1)
@@ -379,6 +377,14 @@ def PreviewSurface.showHtml (s : PreviewSurface) (heading html : String)
   let _ ← s.supersede
   s.showResolved heading (.inr html) anchor?
 
+/-- The graph renderer draws the selected group directly into the body. -/
+def PreviewSurface.showCustom (s : PreviewSurface) (heading : String) (anchor? : Option Element)
+    (render : Element → DomM Unit) : DomM Unit := do
+  let _ ← s.supersede
+  s.present heading "" "" anchor? do
+    unmountReactRoot s.reactRootRef
+    render s.body
+
 /-- Update the current request in place. A relation row supplies its source when
 selected, then retains that chrome when the loading message gives way to content. -/
 def PreviewSurface.replace (s : PreviewSurface) (heading : String) (content : PreviewContent)
@@ -388,22 +394,6 @@ def PreviewSurface.replace (s : PreviewSurface) (heading : String) (content : Pr
     s.setSource (some source)
   unless ← s.fillCurrent (s.renderContent content hydrateHtml) do return ()
   setHidden s.panel false
-
-/-- Show a preview key's content, as `TypedPreviews.resolve` does:
-`(key, isCurrent, display content target)`. -/
-abbrev PreviewResolver :=
-  String → DomM Bool → (PreviewContent → Informal.HoverRender.InlinePreviewTarget → DomM Unit) → DomM Unit
-
-/-- Open the panel on the preview of `key` once `resolve` has it, unless the content is
-replaced or dismissed first, then run `onShown`. -/
-def PreviewSurface.showPreview (s : PreviewSurface) (resolve : PreviewResolver) (key : String)
-    (anchor? : Option Element) (onShown : DomM Unit) : DomM Unit := do
-  let isCurrent ← s.beginRequest
-  resolve key isCurrent fun content target => do
-    let label := target.headerLabel?.getD ""
-    let title := target.titleOr (if label.isEmpty then key else label)
-    s.showResolved title content anchor? (target.headerHref?.getD "") (if label == title then "" else label)
-    if ← isCurrent then onShown
 
 /-- Wrap the `.bp_preview_panel` shell `panel` in a surface. Closing it runs `onClose?`, or
 hides it and then runs `onHide`; `hidePreviewSurfaces` closes it the same way. -/
@@ -417,6 +407,7 @@ def createPreviewSurface
     (placementOpts : PlacementOptions := previewPlacement)
     (boundary? : Option Element := none)
     (trigger : DomM (Option Element) := pure none)
+    (dismissOnOutside : Bool := true)
     (onClose? : Option (DomM Unit) := none)
     (onHide : DomM Unit := pure ()) : DomM (Option PreviewSurface) := do
   let some title ← querySel panel titleSelector | return none
@@ -443,12 +434,12 @@ def createPreviewSurface
     bridge, panel, eyebrow?, status?, title, headerLabel?, body, closeButton?
     defaultEyebrow, placementOpts, boundary?, behaviorRef, reactRootRef, reactRootPrefix
     requestRef, onClose?, onHide
-    dismissal := ← bridge.scope.panelDismissal panel trigger
+    dismissal := ← bridge.scope.panelDismissal panel trigger dismissOnOutside
   }
   -- Unmount even a partially initialized surface, without calling the owner's
   -- interactive close handler or restoring focus into a page being retired.
   bridge.scope.addDisposer surf.hideContent
-  let _ ← surf.setBehavior initialBehavior
+  surf.setBehavior initialBehavior
   -- A shell may outlive its controller. Release its close handler with the owner.
   if let some btn := closeButton? then
     bridge.scope.on btn "click" fun ev => do
@@ -458,90 +449,5 @@ def createPreviewSurface
       surf.close
   registerSurfaceDismisser registry panel surf.close
   return some surf
-
-private def behaviorToJsObject (b : PanelBehavior) : RuntimeM Js.Object :=
-  js%{
-    "mode" := ← jsStr b.mode,
-    "placement" := ← jsStr b.placement,
-    "isPinned" := ← JsValue.ofBool b.isPinned,
-    "isHover" := ← JsValue.ofBool b.isHover,
-    "isAnchored" := ← JsValue.ofBool b.isAnchored,
-    "isDocked" := ← JsValue.ofBool b.isDocked
-  }
-
-/-- The browser API's `createPreviewSurface(options)`, used by `graph.mjs`: a
-`PreviewSurface` on a `createPreviewPanel` shell (`options.panel`) that the page scope
-hides on teardown. `options.defaults` gives its `{mode, placement}`, `side`, `margin`,
-`offset` and `boundary` its placement, and `onHide(surface)` runs after it is closed.
-`show(heading, content, anchor)` passes `content` to `options.renderBody(body, content,
-surface)` when given and otherwise renders it as HTML; `showPreview({previewKey, anchor, onShown})`
-resolves the heading, link and body together through `resolvePreview`. -/
-def createExternalSurface
-    (bridge : HostBridge) (registry : DismissRegistry)
-    (resolvePreview : PreviewResolver) (opts : Js.Any) : DomM Js.Any := do
-  let some panel ← jsElementField? opts "panel"
-    | return ← jsNull
-  let defaultBehavior ← match ← jsFieldOpt opts "defaults" with
-    | some d => pure (PanelBehavior.make (← jsStringField d "mode") (← jsStringField d "placement"))
-    | none => pure {}
-  let (placementOpts, boundary?) ← readPlacementOptions opts
-  let renderBody? : Option (Js.Function3 Element Js.Any Js.Any Unit) ← jsFnField? opts "renderBody"
-  let onHide? : Option (Js.Function1 Js.Any Unit) ← jsFnField? opts "onHide"
-  let jsSurf ← Js.Object.empty
-  let some s ← createPreviewSurface bridge registry panel
-      (defaultBehavior := defaultBehavior) (placementOpts := placementOpts) (boundary? := boundary?)
-      (onHide := if let some fn := onHide? then fn.callVoid (toAny jsSurf) else pure ())
-    | return ← jsNull
-  let scope := bridge.scope
-
-  let publishBehavior (b : PanelBehavior) : DomM Js.Object := do
-    let obj ← behaviorToJsObject b
-    jsSet jsSurf "behavior" obj
-    return obj
-  let setBehavior (arg : Js.Any) : DomM Js.Object := do
-    let next : PanelBehavior ←
-      if ← jsIsPresent arg then
-        pure { mode := ← jsStringField arg "mode", placement := ← jsStringField arg "placement" }
-      else
-        s.behaviorRef.get
-    publishBehavior (← s.setBehavior next)
-
-  let showFilled (headingVal content anchorVal : Js.Any) : DomM Unit := do
-    let heading ← match ← Js.cast? (target := Js.String) headingVal with
-      | some h => JsValue.toString h
-      | none => pure ""
-    let anchor? ← Js.cast? (target := Element) anchorVal
-    match renderBody? with
-    | some render =>
-      let _ ← s.supersede
-      s.present heading "" "" anchor? do
-        unmountReactRoot s.reactRootRef
-        render.callVoid s.body content (toAny jsSurf)
-    | none =>
-      let html ← match ← Js.cast? (target := Js.String) content with
-        | some h => JsValue.toString h
-        | none => pure ""
-      s.showHtml heading html anchor?
-
-  let showPreview (content : Js.Any) : DomM Unit := do
-    let key ← jsStringField content "previewKey"
-    if key.isEmpty then return ()
-    let onShown? : Option (Js.Function0 Unit) ← jsFnField? content "onShown"
-    s.showPreview resolvePreview key (← jsElementField? content "anchor")
-      (onShown := if let some fn := onShown? then fn.callVoid else pure ())
-
-  let getBehaviorFn ← domFn0 do toAny <$> behaviorToJsObject (← s.behaviorRef.get)
-
-  jsSet jsSurf "panel" panel
-  jsSet jsSurf "setBehavior" (← domFn1 fun b => do toAny <$> setBehavior b)
-  jsSet jsSurf "show" (← domFn3Void showFilled)
-  jsSet jsSurf "showPreview" (← DomM.domCallback showPreview)
-  jsSet jsSurf "hide" (← DomM.domAction s.close)
-  jsSet jsSurf "position" (← DomM.domCallback fun a => do s.position (← Js.cast? (target := Element) a))
-  jsSet jsSurf "bindTriggers" (← domFn1 fun rawOpts => do
-    toAny <$> bindPreviewTriggers scope rawOpts (defaultPanel? := some panel)
-      (defaultGetBehavior? := some getBehaviorFn))
-  let _ ← publishBehavior (← s.behaviorRef.get)
-  return toAny jsSurf
 
 end VersoBlueprint.Vir.PageUi

@@ -105,9 +105,6 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
     result = page.evaluate("""async ([outcome, stage]) => {
         const client = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
         const {program} = await client.getBlueprintProgram();
-        const panel = document.createElement('div');
-        panel.innerHTML = '<div class="bp_preview_panel_title"></div><div class="bp_preview_panel_body"></div>';
-        document.body.append(panel);
 
         async function request() {
             // A live callback propagates the precise value across VIR and the
@@ -134,7 +131,7 @@ def test_page_promise_guard_preserves_live_errors_and_drops_late_callbacks(page,
                     throw thrown;
                 }
             });
-            controller.createSurface({panel}).showPreview({previewKey: 'example'});
+            controller.createSurface({}).showPreview({previewKey: 'example'});
             if (stage === 'fragment') await Promise.resolve();
             if (!chain) throw Error('No preview callback was installed');
             return {controller, async finish() {
@@ -1035,8 +1032,8 @@ def test_surface_retries_manifest_only_on_new_demand(page, vir_client_site):
             }
         });
         await preview.mountPageUi();
-        const panel = preview.createPreviewPanel({roleClass: 'bp_probe_panel', parent: document.body});
-        const surface = preview.createPreviewSurface({panel});
+        const surface = preview.createPreviewSurface({roleClass: 'bp_probe_panel'});
+        const {panel} = surface;
         const show = previewKey => new Promise(onShown => surface.showPreview({previewKey, onShown}));
         const text = () => panel.querySelector('.bp_preview_panel_body').textContent;
         const title = () => panel.querySelector('.bp_preview_panel_title').textContent;
@@ -1081,8 +1078,9 @@ def test_shared_preview_failure_survives_a_retry_in_another_panel(page, vir_clie
         await api.mountPageUi();
         const retry = stage === 'manifest' ? api.dataApi.loadManifestEntry : api.dataApi.loadHtmlCacheEntry;
         const show = previewKey => new Promise(resolve => {
-            const panel = api.createPreviewPanel({parent: document.body});
-            api.createPreviewSurface({panel}).showPreview({previewKey, onShown() {
+            const surface = api.createPreviewSurface({});
+            const {panel} = surface;
+            surface.showPreview({previewKey, onShown() {
                 events.push(previewKey);
                 // Retry before the second surface handles the shared failure.
                 if (previewKey === 'a') resolve(retry('a').then(entry => entry.key));
@@ -1109,9 +1107,8 @@ def test_html_surface_uses_its_site_prelude(page, vir_client_site):
         await preview.mountPageUi();
         const calls = [];
         window.katex = { render(input) { calls.push(input); } };
-        const panel = preview.createPreviewPanel({roleClass: "bp_probe_panel", parent: document.body});
-        const surface = preview.createPreviewSurface({panel});
-        surface.show("Example", '<code class="bp_math inline" data-bp-tex-prelude-id="default">x</code>');
+        const surface = preview.createPreviewSurface({});
+        surface.show({heading: "Example", content: '<code class="bp_math inline" data-bp-tex-prelude-id="default">x</code>'});
         return calls;
     }""")
     assert rendered == ["site macros\nx"]
@@ -1143,15 +1140,15 @@ def test_page_ui_claims_one_site_until_disposed(page, vir_client_site):
         const lazy = await refused(second.mountPageUi);
         const mounting = first.mountPageUi();
         const pending = await refused(second.mountPageUi);
-        const controller = await mounting;
+        const mountSignal = await mounting;
         states.push(bound());
         first.hydrate(root);
         first.hydrate(root);
         const panels = () => document.querySelectorAll('.binding-probe').length;
         const counts = [panels()];
-        const shared = controller === await first.mountPageUi();
+        const shared = mountSignal === await first.mountPageUi();
         const mounted = await refused(second.mountPageUi);
-        const surface = await refused(() => second.createPreviewPanel({}));
+        const surface = await refused(() => second.createPreviewSurface({}));
         disposePageUi();
         states.push(bound());
         counts.push(panels());
@@ -1163,7 +1160,7 @@ def test_page_ui_claims_one_site_until_disposed(page, vir_client_site):
         states.push(bound());
         counts.push(panels());
         return {states, counts, lazy, pending, shared, mounted, surface, stale,
-                replaced: !!replacement && replacement !== controller};
+                replaced: !!replacement && replacement !== mountSignal};
     }""")
     assert result == {
         "states": [False, False, True, False, True, False], "counts": [1, 0, 1, 0],
@@ -1173,7 +1170,7 @@ def test_page_ui_claims_one_site_until_disposed(page, vir_client_site):
 
 
 def test_disposal_can_hand_the_document_to_another_site(page, vir_client_site):
-    """Abort listeners run synchronously, before the retiring controller finishes cleanup."""
+    """Abort listeners run synchronously, before cleanup of the retiring page finishes."""
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async () => {
         const {createPagePreview, disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
@@ -1185,9 +1182,9 @@ def test_disposal_can_hand_the_document_to_another_site(page, vir_client_site):
         disposePageUi();
         const current = await pending;
         const same = current === await second.mountPageUi();
-        const live = !current.signal.aborted;
+        const live = !current.aborted;
         disposePageUi();
-        return [retired.signal.aborted, current !== retired, live, same, current.signal.aborted];
+        return [retired.aborted, current !== retired, live, same, current.aborted];
     }""")
     assert result == [True] * 5
 
@@ -1245,20 +1242,22 @@ def test_failed_mount_releases_earlier_bindings_before_retry(page, vir_client_si
 def test_page_abort_precedes_cleanup_and_faults_do_not_skip_siblings(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async () => {
-        const {createPagePreview} = await import('./-verso-data/Commands/page-ui-vir.mjs');
-        const preview = createPagePreview();
-        const controller = await preview.mountPageUi();
+        // Exercise the underlying Lean cleanup directly so the host cannot catch its error.
+        const {getBlueprintProgram} = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
+        const {program} = await getBlueprintProgram();
+        const controller = program.call('VersoBlueprint.PageUi.mountPage', {hydrate() {}});
         const events = [];
-        const trigger = document.body.appendChild(document.createElement('button'));
-        const make = title => {
-            const panel = preview.createPreviewPanel({parent: document.body});
-            const surface = preview.createPreviewSurface({panel});
-            surface.show(title, title);
-            return surface;
-        };
-        const first = make('first');
-        first.bindTriggers({eventRoot: trigger, show: () => events.push('trigger')});
-        const second = make('second');
+        const canvas = document.body.appendChild(document.createElement('div'));
+        canvas.dataset.bpGraphRender = '1';
+        canvas.innerHTML = '<svg><g class="node"></g></svg>';
+        const trigger = canvas.querySelector('g');
+        const first = controller.createSurface({canvas, requestFor() {
+            events.push('trigger');
+            return null;
+        }});
+        const second = controller.createSurface({});
+        first.show({heading: 'first', content: 'first'});
+        second.show({heading: 'second', content: 'second'});
         const fault = new Error('test cleanup failure');
         second.panel.querySelector('.bp_preview_panel_body').replaceChildren = () => {
             events.push([controller.signal.aborted, first.panel.hidden]);
@@ -1380,8 +1379,8 @@ def test_typed_chunk_cache_lifetime(page, vir_client_site, external_markup_manif
             }
         });
         function surface() {
-            const panel = preview.createPreviewPanel({parent: document.body});
-            const view = preview.createPreviewSurface({panel});
+            const view = preview.createPreviewSurface({});
+            const {panel} = view;
             return async i => {
                 await new Promise(onShown => view.showPreview({previewKey: String(i), onShown}));
                 return Boolean(panel.querySelector('[data-bp-preview-message="error"]'));
