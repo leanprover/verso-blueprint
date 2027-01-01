@@ -47,22 +47,15 @@ run_elab do
   Vir.Interface.JsonSafeWriter.generate `Informal.PreviewBody.encodeChunk chunk
   Vir.Interface.JsonSafeReader.generate `Informal.PreviewBody.readChunk chunk
 
-/-- The ordinary link is fixed. Each candidate already carries the trigger
-attributes the native renderer would use if that preview were selected. -/
-structure Prepared.Reference where private mk ::
+/-- The Manual occurrence owns the ID. Its checked presentation needs no
+traversal state and stores the candidate keys only once. -/
+structure Prepared.Reference where
   id : Option Verso.Multi.InternalId
-  link : ResolvedReference
-  candidates : Array (PreviewKey × Array (String × String))
-
-private def reference (state : TraverseState) (ext : Genre.Manual.Inline) (label : Data.Label)
-    (target : RenderingResolution.Reference) : Prepared.Reference :=
-  { id := ext.id, link := target.link label
-    candidates := target.previewKeys.map fun key => (key, (target.previewTarget state label key).attrs) }
+  presentation : RenderingResolution.ReferencePresentation
 
 private def Prepared.Reference.finish (ref : Prepared.Reference) (available : PreviewKey → Bool) :
     Genre.Manual.Inline :=
-  let trigger := (ref.candidates.find? fun (key, _) => available key).map (·.2) |>.getD #[]
-  let resolved := { ref.link with trigger }
+  let resolved := ref.presentation.resolve (ref.presentation.previewKeys.find? available)
   { name := resolvedReferenceExtension, id := ref.id, data := toJson resolved }
 
 /-- Only references need to wait for site selection. -/
@@ -85,8 +78,8 @@ def resolveDocstrings (state : TraverseState) (available : PreviewKey → Bool)
       unless ext.name == ``Informal.Inline.informal do return .other ext body
       let .ok (data : InlineData) := fromJson? ext.data | return .concat body
       let content := if body.isEmpty then #[.code (data.label.toString (escape := false))] else body
-      let .ok target := RenderingResolution.reference state data.label | return .concat content
-      return .other ((reference state ext data.label target).finish available) content)
+      let .ok target := RenderingResolution.referencePresentation state data.label | return .concat content
+      return .other (Prepared.Reference.finish ⟨ext.id, target⟩ available) content)
     (fun _ visit ext children => .other ext (children.map visit))
   let docs := fun blocks => Array.map resolve blocks
   { snippet with
@@ -184,9 +177,9 @@ def prepare (state : TraverseState) (blocks : Array PreviewSource.ManualBlock) :
       let body ← children.mapM visit
       if ext.name == ``Informal.Inline.informal then
         let data : InlineData ← fromJson? ext.data
-        let target ← RenderingResolution.reference state data.label
+        let target ← RenderingResolution.referencePresentation state data.label
         let content := if body.isEmpty then #[.text target.title] else body
-        return .other (.inr (reference state ext data.label target)) content
+        return .other (.inr ⟨ext.id, target⟩) content
       if ext.name == ``Informal.Cite.Inline.bpCite then
         return cite state (← fromJson? ext.data) body
       if ext.name == ``Verso.Genre.Manual.Inline.ref then

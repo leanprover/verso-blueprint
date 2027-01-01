@@ -1396,10 +1396,10 @@ class TestPreviewRuntimeRegressions:
         assert not any("blueprint-html-cache.json" in u for u in requests), requests
         assert_no_runtime_errors(errors)
 
-    def test_relation_and_template_previews_render_typed_prose_without_the_html_cache(
+    def test_relation_and_summary_previews_render_typed_prose_without_the_html_cache(
         self, server: str, page: Page
     ):
-        """Relation panels and summary template previews read typed prose, never cached HTML."""
+        """Relation panels and summary previews read typed prose, never cached HTML."""
         errors = record_runtime_errors(page)
         requests: list[str] = []
         page.on("request", lambda req: requests.append(req.url))
@@ -1413,8 +1413,8 @@ class TestPreviewRuntimeRegressions:
         page.keyboard.press("Escape")
 
         page.goto(f"{server}/Blueprint-Summary/")
-        template_panel = hover_summary_preview(page, "nested_inner--statement")
-        expect(template_panel.locator(".bp_preview_panel_body")).to_contain_text(
+        summary_panel = hover_summary_preview(page, "nested_inner--statement")
+        expect(summary_panel.locator(".bp_preview_panel_body")).to_contain_text(
             "Nested inner preview definition."
         )
         assert any("/bodies/" in u for u in requests), requests

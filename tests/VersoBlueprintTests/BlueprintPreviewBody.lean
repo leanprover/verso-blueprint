@@ -232,11 +232,13 @@ private def openingTag (attrs : Array (String × String)) : String :=
   -- Authored references and citations never reach the browser unresolved.
   if hasSubstr chunk.json "\"str\":\"informal\"" || hasSubstr chunk.json "bpCite" then
     throw <| IO.userError "An authored reference or citation was left unresolved"
-  let references := resolvedReferences json
-  let triggers ← references.mapM fun data =>
-    IO.ofExcept (data.getObjValAs? (Array (String × String)) "trigger")
-  unless triggers.map (·.isEmpty) == #[false, false, true] do
-    throw <| IO.userError "Only references with a selected preview carry a trigger"
+  let references ← IO.ofExcept <| (resolvedReferences json).mapM VersoBlueprint.PreviewBody.ResolvedReference.decode
+  let #[automatic, authored, empty] := references
+    | throw <| IO.userError "Expected three reference occurrences"
+  unless automatic == authored && automatic.trigger.contains ("data-bp-preview-key", target) &&
+      automatic.href.isSome && empty.href.isSome && empty.trigger.isEmpty do
+    throw <| IO.userError "Authored text must not change the target, and a bodyless link keeps its destination"
+  let triggers := references.map (·.trigger)
   let some native := (← previewBodyHtml? files source) | throw <| IO.userError "Missing native body"
   for trigger in triggers.filter (!·.isEmpty) do
     unless hasSubstr native (openingTag trigger) do
