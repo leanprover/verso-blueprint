@@ -265,6 +265,12 @@ reviews and dependency selections. The render model publishes the resulting
 judgments. Temporary bindings from the render callback must stay local to that
 evaluation.
 
+`set_option trace.blueprint.capture true` reports elapsed milliseconds for
+`resolveInventory` (including automatic dependencies), `configuredPolicies`,
+`collect` and `elaborate` in both standalone assessment and site capture.
+The first two steps precede collection. The timings exclude rendering and
+the Lake build.
+
 For bounded performance diagnosis, `set_option trace.blueprint.capture.semantic true`
 reports each fingerprint request's roots, content scope, elapsed time, raw heartbeat delta and
 committed cache sizes, with progress after the first and every 1,024 collected
