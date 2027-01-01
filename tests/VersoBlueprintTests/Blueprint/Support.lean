@@ -21,16 +21,18 @@ def hasSubstr (s needle : String) : Bool :=
 def countSubstr (s needle : String) : Nat :=
   (s.splitOn needle).length.pred
 
-/-- Collect rendered prose bodies separately from heading and code-panel HTML. -/
-partial def collectProseBodies : Output.Html → Array String
+/-- Inspect the contents of matching elements in document order. -/
+partial def collectHtmlBodies (select : Array (String × String) → Bool) : Output.Html → Array String
   | .element _ attrs contents =>
-    let here :=
-      if attrs.any (fun (k, v) => k == "class" && (v.splitOn " ").contains "bp_content") then
-        #[contents.render]
-      else #[]
-    here ++ collectProseBodies contents
-  | .seq items => items.foldl (init := #[]) fun acc item => acc ++ collectProseBodies item
+    let here := if select attrs then #[contents.render] else #[]
+    here ++ collectHtmlBodies select contents
+  | .seq items => items.flatMap (collectHtmlBodies select)
   | .text .. | .raw .. => #[]
+
+/-- Collect rendered prose separately from heading and code-panel HTML. -/
+def collectProseBodies : Output.Html → Array String :=
+  collectHtmlBodies fun attrs =>
+    attrs.any fun (k, v) => k == "class" && (v.splitOn " ").contains "bp_content"
 
 def appearsBefore (s lhs rhs : String) : Bool :=
   match s.splitOn lhs with

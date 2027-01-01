@@ -581,11 +581,8 @@ private def exportInBothModes (state : TraverseState) :
   let headingStatus := "Native Lean requirements: complete"
 
   let rendered ← renderManualBlocksHtmlWithState blocks manualImpls state
-  let collectGrafts := rendered.visitM (m := StateM (Array String)) (tag := fun _ attrs contents => do
-    if (Informal.Graft.BlueprintNode.fromAttrs? attrs).any (·.key == node.key) then
-      modify (·.push contents.render)
-    pure none)
-  let #[manual] := (collectGrafts.run #[]).2
+  let matchesNode := fun attrs => (Informal.Graft.BlueprintNode.fromAttrs? attrs).any (·.key == node.key)
+  let #[manual] := collectHtmlBodies matchesNode rendered
     | throw <| IO.userError "Expected exactly one same-document graft for the selected definition"
   unless hasSubstr manual headingStatus && hasSubstr manual panelStatus do
     throw <| IO.userError "Same-document graft lost the captured heading or external panel check"
