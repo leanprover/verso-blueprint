@@ -60,7 +60,9 @@ private def sourceLocationOkWithPath
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let sources := ({} : SourceResolution.LakeSources).insert
+      `VersoBlueprintTests.BlueprintPreviewWiring.Shared ((← workspaceRoot) / "tests")
+    let model ← Informal.captureRenderModel (some sources)
     let files ← buildManualPreviewDataFiles manualImpls externalDocstringDedupDoc (model := model)
     let some blockEntry := files.manifest.findPrimaryBlockEntry? "def:external.docstring.one"
       | return false

@@ -20,10 +20,8 @@ structure LakeLayout where
   inputs : Array (System.FilePath × IO.FS.SystemTime × UInt64)
   directories : Array (System.FilePath × System.FilePath)
 
-/-- Runtime facts stay local to one process. A module path is only a hint.
-Revalidate it against live source files before reuse. -/
+/-- Runtime facts stay local to one process. -/
 structure State where
-  moduleSourcePaths : Std.HashMap (System.FilePath × Name) System.FilePath := {}
   gitRootsBySourceDir : Std.HashMap System.FilePath (Option System.FilePath) := {}
   gitRepoInfoByRoot : Std.HashMap System.FilePath (Option Git.RepositoryInfo) := {}
   lakeLayouts : Std.HashMap System.FilePath LakeLayout := {}
@@ -40,16 +38,6 @@ start a new logical build without restarting the Lean process.
 -/
 def clear : IO Unit :=
   stateRef.set {}
-
-/-- Missing source files may reappear, so only store successful resolutions. -/
-def storeModuleSourcePath (workspaceRoot : System.FilePath) (moduleName : Name)
-    (path : System.FilePath) : IO Unit :=
-  stateRef.modify fun s =>
-    { s with moduleSourcePaths := s.moduleSourcePaths.insert (workspaceRoot, moduleName) path }
-
-def lookupModuleSourcePath? (workspaceRoot : System.FilePath) (moduleName : Name) :
-    IO (Option System.FilePath) := do
-  return (← stateRef.get).moduleSourcePaths[(workspaceRoot, moduleName)]?
 
 /--
 Cache the nearest Git root for a source directory.

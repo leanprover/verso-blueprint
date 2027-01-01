@@ -196,36 +196,6 @@ run_cmd liftTermElabM do
     IO.FS.writeFile bindingFile original
 """
 
-# Load a provider via --setup, without a materialized library path that would
-# identify the right file. Only the fifth declaration distinguishes the copies.
-SOURCE_CONSUMER = """import VersoBlueprint.ExternalRefSnapshot
-import EvidenceSource
-
-open Lean
-#eval show CoreM Unit from IO.FS.withTempDir fun root => do
-  let env ← getEnv
-  let some idx := env.getModuleIdxFor? `witness0 | throwError "Missing provider"
-  let some provider := env.header.moduleData[idx.toNat]? | throwError "Missing provider data"
-  let #[first, _, _, _, fifth, sixth] := provider.constNames
-    | throwError "Expected six provider declarations"
-  let source : String := SOURCE_TEXT
-  let dep := root / ".lake/packages/Dep"
-  for (dir, text) in [("right", source), ("other", source.replace fifth.toString "changedX")] do
-    IO.FS.createDirAll (dep / dir)
-    IO.FS.writeFile (dep / dir / "EvidenceSource.lean") text
-  let opts := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate "{relpath}"
-  let refresh ← Informal.makeExternalRefRefresher opts root
-  -- Excluding the first name makes room for the fifth. The sixth gets only the first four.
-  for (decl, expected) in [(first, some ".lake/packages/Dep/right/EvidenceSource.lean"), (sixth, none)] do
-    let ref ← refresh {
-      written := decl, canonical := decl, present := true
-      provenance := .outWorkspace `EvidenceSource (some ".lake/packages/Dep/EvidenceSource.lean")
-    }
-    unless ref.sourceHref? == expected do
-      throwError "Expected {expected} for {decl}, got {ref.sourceHref?}"
-"""
-
-
 def run(args: list[str], *, capture: bool = False) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [str(LOW_PRIORITY), "lake", *args],
@@ -264,17 +234,12 @@ def main() -> int:
             parts = (artifact_path, Path(f"{artifact_path}.server"), Path(f"{artifact_path}.private"))
             return [[str(path) for path in parts if path.is_file()]]
 
-        source = "".join(f"def witness{i} : Nat := {i}\n" for i in range(6))
-        imports = {"EvidenceSource": compile_module("EvidenceSource", "PkgA", source)}
-        consumer = SOURCE_CONSUMER.replace("SOURCE_TEXT", json.dumps(source))
-        compile_module("EvidenceConsumer", "PkgB", consumer, imports=imports)
-
         binding_file = json.dumps(str(root / "review-binding.txt"))
         for is_verso in ("false", "true"):
             provider = compile_module("N1bProvider", "PkgA", PROVIDER.replace("DOC_VERSO", is_verso))
             consumer = CONSUMER.replace("DOC_VERSO", is_verso).replace("BINDING_FILE", binding_file)
             compile_module("N1bConsumer", "PkgB", consumer, imports={"N1bProvider": provider})
-    print("Native reattachment passed for source evidence, package contexts, fences, adoption and docstring reviews")
+    print("Native reattachment passed for package contexts, fences, adoption and docstring reviews")
     return 0
 
 

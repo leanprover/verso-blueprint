@@ -449,12 +449,12 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
       #["--output", "_out/site"] &&
     VersoBlueprint.Vbp.Main.siteBuildArgs "_out/site" true ==
       #["--output", "_out/site", "--verbose"] &&
-    VersoBlueprint.Vbp.Main.siteWrapperSource `ProjectTemplate.Site (some `ProjectTemplate.site)
+    VersoBlueprint.Vbp.Main.siteWrapperSource `ProjectTemplate.Site (some `ProjectTemplate.site) "src dir/inputs.json"
         #["--output", "_out/site"] ==
-      "import VersoBlueprint.SiteBuild\nimport ProjectTemplate.Site\n#blueprint_build ProjectTemplate.site \"--output\" \"_out/site\"\n" &&
-    VersoBlueprint.Vbp.Main.siteWrapperSource `ProjectTemplate.Blueprint none
+      "import VersoBlueprint.SiteBuild\nimport ProjectTemplate.Site\n#blueprint_build ProjectTemplate.site (sources := \"src dir/inputs.json\") \"--output\" \"_out/site\"\n" &&
+    VersoBlueprint.Vbp.Main.siteWrapperSource `ProjectTemplate.Blueprint none "src dir/inputs.json"
         #["--output", "_out/site"] ==
-      "import VersoBlueprint.SiteBuild\nimport ProjectTemplate.Blueprint\n#blueprint_build default ProjectTemplate.Blueprint \"--output\" \"_out/site\"\n" &&
+      "import VersoBlueprint.SiteBuild\nimport ProjectTemplate.Blueprint\n#blueprint_build default ProjectTemplate.Blueprint (sources := \"src dir/inputs.json\") \"--output\" \"_out/site\"\n" &&
     -- `#blueprint_build default` must keep `default` non-reserved for importers.
     (default : Nat) == 0 &&
     (match VersoBlueprint.Vbp.Main.parseBuildOptions ["--site", "ProjectTemplate", "--output", "_out/custom"] {} with

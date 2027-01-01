@@ -684,11 +684,6 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
       [r8AmbigA / "src", r8AmbigB / "src", r8Third / "src"] `R8Ambig "src/R8Ambig.lean"
     ensure r8Ambig?.isNone
       s!"Expected ambiguous buildDir ownership to return none rather than selecting third package, got {repr r8Ambig?}"
-    let (r8ExtPath?, r8ExtCacheable) ← Informal.resolveModuleSourcePath? producerTmp
-      [r8AmbigA / "src", r8AmbigB / "src", r8Third / "src"]
-      (some (r8SharedBuildOleanDir / "R8Ambig.olean")) `R8Ambig
-    ensure (r8ExtPath?.isNone && !r8ExtCacheable)
-      s!"Expected ExternalRefSnapshot ambiguous buildDir ownership to return (none, false), got ({repr r8ExtPath?}, {r8ExtCacheable})"
     -- Precedence: when both `lakefile.lean` and `lakefile.toml` exist with different `buildDir`s,
     -- match Lake by selecting `lakefile.lean`.
     let r9DualPkg := producerTmp / "r9-dual-pkg"

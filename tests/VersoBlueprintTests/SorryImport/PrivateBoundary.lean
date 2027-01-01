@@ -68,7 +68,7 @@ private def hasRenderedDeclKind (html kind : String) : Bool :=
     | some (.axiomInfo _) => true
     | _ => false
   let register (name : Name) :=
-    Informal.registerExternalRef {} (System.FilePath.mk ".") { written := name, canonical := name }
+    Informal.registerExternalRef { written := name, canonical := name }
   let htmlOf (ref : ExternalRef) : CoreM String := do
     if ref.renderError?.isSome then return ""
     let some cinfo := (← getEnv).find? ref.canonical | return ""
@@ -137,7 +137,7 @@ private def hasRenderedDeclKind (html kind : String) : Bool :=
   let env ← getEnv
   let some opaqueInfo := env.find? `PrivateSorryBoundary.hiddenOpaque | return false
   let isOpaque := match opaqueInfo with | .opaqueInfo _ => true | _ => false
-  let opaqueRef ← Informal.registerExternalRef {} (System.FilePath.mk ".") {
+  let opaqueRef ← Informal.registerExternalRef {
     written := `PrivateSorryBoundary.hiddenOpaque
     canonical := `PrivateSorryBoundary.hiddenOpaque
   }

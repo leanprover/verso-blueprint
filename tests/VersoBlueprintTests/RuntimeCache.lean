@@ -11,21 +11,6 @@ namespace Verso.VersoBlueprintTests.RuntimeCache
 
 open Lean
 
-open Informal.RuntimeCache in
-#eval show IO Unit from do
-  clear
-  let root := System.FilePath.mk "/tmp/verso-blueprint-runtime-cache-test"
-  let other := root / "other"
-  let path := root / "First.lean"
-  storeModuleSourcePath root `A path
-  storeModuleSourcePath other `A (other / "First.lean")
-  unless (← lookupModuleSourcePath? root `A) == some path &&
-      (← lookupModuleSourcePath? root `B).isNone do
-    throw <| IO.userError "Module paths must be scoped by workspace and module"
-  clear
-  unless (← lookupModuleSourcePath? root `A).isNone do
-    throw <| IO.userError "Clearing the cache retained a source path"
-
 /-- info: true -/
 #guard_msgs in
 #eval

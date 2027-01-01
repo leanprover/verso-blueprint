@@ -75,6 +75,8 @@ def RenderModel.resolveStatementBlocks? (model : RenderModel) (ref : StatementBl
 `#blueprint_build`. -/
 structure BlueprintCapture where
   model : RenderModel
+  /-- Build-local ownership for prose blocks encountered during traversal. -/
+  lakeSources? : Option SourceResolution.LakeSources := none
 
 /-- Entry point signature for a Blueprint site built by `lake exe vbp build`. -/
 abbrev SiteBuild := BlueprintCapture → List String → IO UInt32

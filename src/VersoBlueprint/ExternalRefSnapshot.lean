@@ -21,8 +21,7 @@ namespace Informal
 /-- Register source and presentation information for a native attachment.
 Canonical structured declaration snippets are stored once per declaration in
 `externalDeclSnippetExt`; current proof inspection belongs to capture. -/
-def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
-    (ref : Data.ExternalRef) : Lean.CoreM Data.ExternalRef := do
+def registerExternalRef (ref : Data.ExternalRef) : Lean.CoreM Data.ExternalRef := do
   let env ← getEnv
   let canonical := ref.canonical.eraseMacroScopes
   match env.find? canonical with
@@ -37,14 +36,21 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
   | some cinfo =>
     unless (Informal.Data.ConstantInfo.externalBlueprintNodeKind? env cinfo .definition).isSome do
       throwError m!"Unsupported external Lean reference '{ref.written}' (canonical '{canonical}') with kind '{Informal.Data.ConstantInfo.blueprintKindText cinfo}'. Only definition-like declarations, theorems, and axiom-like placeholders are currently supported."
+    -- Record only what Lean knows here. The consuming project selects files and links.
+    let ranges? ← findDeclarationRanges? canonical
     let ref : Data.ExternalRef := {
       ref with
       canonical
       present := true
+      range? := ranges?.map (·.range.toLspRange)
+      selectionRange? := ranges?.map (·.selectionRange.toLspRange)
+      provenance := match ExternalModuleSource.moduleNameForDecl? env canonical with
+        | some owner => .outWorkspace owner none
+        | none => .unknown
+      sourceHref? := none
       provedStatus := none
       kind := Data.DeclarationKind.ofConstantInfo env cinfo
     }
-    let ref ← registerExternalRefSource opts workspaceRoot ref
     let renderError? ←
       -- `module` files cannot see imported `.olean.server`/`.olean.private` data;
       -- skip chapter-time snippet capture here so capture computes them once.
@@ -58,17 +64,6 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
         | .error err =>
           pure (some err)
     pure { ref with renderError? }
-
-def registerExternalRefAtCurrentDir (opts : Lean.Options)
-    (ref : Data.ExternalRef) : Lean.CoreM Data.ExternalRef := do
-  registerExternalRef opts (← workspaceRoot) ref
-
-/-- Record chapter references in their authoring environment, deferring proof
-inspection to the project capture that can see the selected import view. -/
-def registerExternalRefsAtCurrentDir (opts : Lean.Options)
-    (refs : Array Data.ExternalRef) : Lean.CoreM (Array Data.ExternalRef) := do
-  let root ← workspaceRoot
-  refs.mapM fun ref => registerExternalRef opts root ref
 
 /-- Checked extraction and deterministic packing of canonical external declaration
 snippet chunks for `RenderModel`, static page rendering, widget previews, and

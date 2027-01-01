@@ -4,12 +4,12 @@ Status: open
 Kind: upstream-api
 Priority: high
 Origin: upstream-lake
-Last reviewed: 2026-12-31
+Last reviewed: 2027-01-01
 Owner: none
 Issue: none linked
 PR: none linked
 Upstream timing: next supported-toolchain bump
-Removal target: imported-module candidate discovery in `Source/Resolution.lean`, package ownership in `LakeLayout.lean` and `LakeWorkspace/ReadConfig.lean`, declaration scoring in `ExternalRefSnapshot/Data.lean`, and the corresponding path and layout caches in `RuntimeCache.lean`
+Removal target: standalone source discovery in `Source/Resolution.lean`, `LakeLayout.lean`, `LakeWorkspace/ReadConfig.lean` and the layout cache in `RuntimeCache.lean`
 Related cards: UPC-0020, UPC-0023, UPC-0024
 
 ## Summary
@@ -21,48 +21,25 @@ artifacts (`LAKE_ARTIFACT_CACHE=true`, `LAKE_RESTORE_ARTIFACTS=false`).
 
 ## Impact
 
-Blueprint needs each external declaration's authoritative `.lean` file path to
-emit clickable source links, record `sourceLocation` in `blueprint-manifest.json`,
-and let CLI / agent tools (`vbp query`, `vbp query code <decl>`) locate and edit
-the defining declaration.
-
-In multi-package Lake workspaces, flat `LEAN_SRC_PATH` / `LEAN_PATH` lookup
-(`srcSearchPath.findModuleWithExt "lean" moduleName` / `Lean.findOLean`) cannot
-distinguish two packages that define the same module name—most commonly `Main`,
-where a transitive dependency such as `MD4Lean` ships `MD4Lean/Main.lean`
-alongside a downstream project's own `src/Main.lean` (or a root `Main.lean`
-under a non-default `srcDir`). Without an upstream module-to-source query,
-Blueprint silently attributed all public theorems in a real downstream
-repository (`riemann-hypothesis/src/Main.lean`) to `MD4Lean/Main.lean`,
-breaking source links, manifest `sourceLocation` entries, and agent lookups.
-
-To fix this safely without upstream support, Blueprint had to land a ~500-LOC
-heuristic workaround in PR #544 (`e7e11c8b`) that infers package roots from
-`.olean` paths, scans workspace and `LEAN_SRC_PATH` candidate `.lean` files, and
-parses each candidate's source text around `Lean.findDeclarationRanges?`
-selection ranges to disambiguate colliding module names.
+Editor navigation and direct Lean commands can have a loaded environment
+without the Lake workspace that prepared it. Choosing the first file on a
+search path can open a different package's source at a plausible line.
 
 ## Roadmap Decision
 
-Track as a high-priority upstream Lake/Lean API ask. Keep the PR #544 local
-workaround until Lean/Lake exposes canonical loaded-module source metadata.
+Keep the upstream request for callers without a Lake selection. A project
+build already has that selection. It need not verify compiled files by
+reading declaration text or comparing nearby names.
 
 ## Reproduction Status
 
-Reproduced and covered by:
-- Downstream real-world failure: a project whose root package defined `Main`
-  under `src/Main.lean` while depending transitively on `MD4Lean` (which also
-  ships `Main.lean`), causing `srcSearchPath.findModuleWithExt "lean" moduleName`
-  to resolve `Main` to `MD4Lean/Main.lean`.
-- Local regression tests in `tests/VersoBlueprintTests/ExternalDeclRender.lean`
-  (added in PR #544, commit `e7e11c8b`), covering `Main` shadowing by a
-  dependency, `srcDir`-relocated root modules, cache-in-place `.olean` paths
-  without a package root, sibling checkouts, and `Lean.findDeclarationRanges?`
-  range disambiguation.
-- `tests/integration/check_native_reattachment.py` imports a compiled module
-  with two candidate source files. It checks both a unique match using the
-  fourth other declaration and an unresolved tie when the difference lies
-  beyond the evidence limit.
+- A project can define `Main` under `src/Main.lean` while MD4Lean supplies
+  another `Main.lean`. Flat source search can select MD4Lean.
+- `tests/integration/check_default_site.py` compares a clean custom build
+  and a default build with competing files, then moves the declaration and
+  checks the link after rebuilding.
+- `tests/VersoBlueprintTests/BlueprintWidget.lean` covers standalone lookup
+  across different library layouts and ambiguous owners.
 
 ## Preliminary Analysis
 
@@ -114,19 +91,9 @@ Reproduced and covered by:
 
 ## Current Workaround
 
-- In production, `ModuleSources.resolve?` in
-  `src/VersoBlueprint/ExternalRefSnapshot/Data.lean` validates cached entries via
-  `validatedCachedModuleSourcePath?` (backed by lookup/storage in
-  `RuntimeCache.State.moduleSourcePaths` in `src/VersoBlueprint/RuntimeCache.lean`)
-  and otherwise combines package ownership (`resolveOwnerFromOLean?` in
-  `LakeLayout.lean`), the shared candidate search (`SourceResolution.search?`
-  in `Source/Resolution.lean`), and
-  declaration-range source-slice scoring (`classifySelectionRange`,
-  `readCandidateMatch`, `collectModuleEvidence`,
-  `resolveModuleSourcePathWithCandidates?`) to disambiguate colliding module
-  source files.
-- Once Lean/Lake provides a direct loaded-module source query, replace the
-  imported-module branch of `ModuleSources.resolve?` with that API and delete the
-  heuristic candidate scanner, range-matching helpers, `resolveModuleSourcePath?`
-  / `resolveCachedModuleSourcePath?` entry points, and `moduleSourcePaths` cache
-  plumbing.
+`vbp build` passes its selection directly to capture and rendering.
+Standalone lookup narrows the source search using materialized artifacts
+when available and withholds ambiguous locations. Replace that lookup when
+the upstream query is available. The project wrapper can also drop its
+temporary directory groups once the same query works for cache-in-place
+imports.

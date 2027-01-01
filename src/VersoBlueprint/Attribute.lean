@@ -224,9 +224,7 @@ private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref
   let (base, context) ← Environment.nativeOwner label decl
   let roles ← Validation.NativeLean.declarationRoles info
   let (manualUses, autoDeps) ← resolveAttributeDeps decl base context roles cfg docstring
-  let opts ← getOptions
-  let extRef ←
-    registerExternalRefAtCurrentDir opts (Data.ExternalRef.ofName decl .blueprintAttr)
+  let extRef ← registerExternalRef (Data.ExternalRef.ofName decl .blueprintAttr)
 
   let some position := ref.getPos?
     | throwError "'[blueprint]' attributes require a stable source position"

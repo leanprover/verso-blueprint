@@ -641,7 +641,6 @@ private def exportInBothModes (state : TraverseState) :
     let key := TraversalIndex.LeanCodePreviews.lookupInlineKey blockId
     keys := keys.push key
     let preview := LeanCodePreview.Entry.ofInlineBlocks blockId label previewBlocks
-      (.unavailable "synthetic panel identity test")
     state := TraversalIndex.LeanCodePreviews.saveData state key (Lean.toJson preview)
   if let some node := TraversalIndex.Nodes.node? state label then
     state := TraversalIndex.Nodes.saveNode state {

@@ -553,7 +553,8 @@ listed under Data Model and Status Semantics in the [roadmap](ROADMAP.md).
 | Attribute-module ownership and first-application order | Attribute elaboration | `Environment.State.blueprintAttributeLabelsByModule`; node semantics remain in `Environment.State.inventory` | `{includeBlueprintModule}`, exact-module diagnostics |
 | Group and author declarations | Elaboration | `Environment.State.groups` and `Environment.State.authors` | block rendering, summary, graph/group panels |
 | Inline Lean and foreign attachments | Capture owns inline Lean proof status (`RenderNode.literateDeclarations`); elaboration plus traversal own block placement, declaration names, and code-panel indexes; `SourceLocationResult.reconcilePathForModule` owns module-relative path reconciliation | semantic code refs in environment; block-local identity (`InlineCodeData` without `provedStatus`) in compiled blocks; render-time code-panel indexes in `TraversalIndex.InlineCode` and `TraversalIndex.ForeignInlineCode` (capture finalization caches `(module?, path)` reconciliation only for that capture run) | block renderers, code panels, manifest entries |
-| External Lean declaration snapshots | Registration records the declaration and its source. Capture assesses proof status. `RenderModel.ofSnapshot` refreshes ranges, provenance and links through `makeExternalRefRefresher`. | `ExternalRef` on semantic nodes, structured snippets keyed by canonical name. Each capture owns its temporary range, module and link tables. | block renderers, code-summary badges, summary, graph, manifest |
+| Module source ownership | Lake selects each project import when preparing the wrapper. Lean supplies toolchain modules. | Temporary directory groups passed to the wrapper and indexed by module in `BlueprintCapture`. Discarded after rendering. | Declaration links, inline locations and prose previews |
+| External Lean declaration snapshots | Registration records the declaration, owning module and fallback ranges. Capture assesses proof status and resolves source locations. | `ExternalRef` on semantic nodes, structured snippets keyed by canonical name. Each capture owns its temporary range and link tables. | block renderers, code-summary badges, summary, graph, manifest |
 | Numbering, hrefs, anchors, preview keys, and placement folding policy | Traversal for each HTML layout | In-memory `TraverseState` and `TraversalIndex` domains in the checked `HtmlDocument`. Emission projects the fields needed by site readers into the manifest and pages. | page rendering, preview manifest, browser triggers |
 | Statement/proof preview source blocks | Directive registration identifies authored prose. Traversal selects the occurrence. | `TraversalIndex.TraversalPreviews` stores the selected `PreviewCache.Entry` with its optional `bodySource` from `BlockOccurrence`. | manifest/cache emission, same-document manual grafts |
 | Summary metadata | Captured nodes own PR links, owners, effort and tags. The definition and theorem-like indexes select labels and supply declaration links. | The renderer reads metadata once per selected entry in label order and derives counts from the resulting rows. | Linked PRs, Missing owner, Missing effort and Untagged |
@@ -1075,8 +1076,8 @@ This is the path for a rendered informal statement with a nearby Blueprint Lean
 code block:
 
 1. `Informal/Code.lean` elaborates the Lean block and records block-local
-   `InlineCodeData` (block identity, label, declaration names, source location,
-   and folding settings — without a second `provedStatus` copy).
+   `InlineCodeData` (block identity, label, declaration names and folding
+   settings). The captured declarations supply locations and proof status.
 2. `RenderNode` captures external associations and authoritative capture-time
    `literateDeclarations` proof statuses (`RenderNode.ofNode` /
    `literateDeclarationsOf`). `Informal/Block.lean` resolves these project facts
@@ -1374,57 +1375,43 @@ recomputing but should not be serialized into `Informal.Environment.State` or
 Verso traversal domains.
 
 For source links, it caches Git roots and repository metadata, the active
-toolchain, module paths and custom Lake build directories. Git and toolchain
-facts assume a stable checkout and installation for the life of a build.
-Long-lived callers can call `RuntimeCache.clear` between builds. Layout
-entries are checked against the modification times and sizes of configuration
-inputs. Declaration paths are revalidated against live ownership, candidate
-files and the declaration range before reuse.
-
-Registration and capture use the same source resolver. Registration discovers
-the owner in Lean's environment. For a declaration in the current file it
-can skip reading the import search path. Capture respects the recorded owner,
-including unknown ownership.
-
-`RenderModel.ofSnapshot` creates one `makeExternalRefRefresher` closure
-for a sequential capture, fixing the environment, options, workspace and
-source search path. For each requested canonical name the refresher caches
-Lean's range lookup, including a miss. On a miss each reference retains its
-own recorded ranges. Only references with the same canonical name, recorded
-provenance and effective ranges can share a link result.
-
-The resolver caches the `.olean` lookup by module name. If a cached source
-path cannot be reused, a separate scan can also ask Lean for ranges. It
-keeps up to five eligible declarations per module in Lean's order. Removing
-the requested declaration **before** taking four peers leaves a fourth
-witness even if the request itself was among the first four. These tables
-are discarded with the refresher.
+toolchain and custom Lake build directories. Git and toolchain facts assume
+a stable checkout and installation for the life of a build. Long-lived callers
+can call `RuntimeCache.clear` between builds. Layout entries are checked
+against the modification times and sizes of configuration inputs.
 
 ### Portable Source Locations
 
-Capture records the module and a portable path. A receiving workspace must
-establish which file it can use before displaying a source location.
+`vbp build` assumes a successful Lake build and stable inputs through rendering.
+The same workspace that prepares the wrapper identifies each imported library's
+source directory. `VbpMain` groups the selected module names by that directory
+in a temporary file beside the wrapper setup. The wrapper reads it once.
+No absolute directory index goes into a chapter, site or query response.
+A custom site should forward the original `BlueprintCapture` to the renderer.
 
-- `Source/Path.lean` handles portable paths, including siblings in the same Git
-  checkout and symlinked Lake packages.
-- `LakeLayout.lean` identifies the package behind a materialized Lean library.
-  Standard Lake and toolchain paths take the fast path. For custom layouts,
-  `LakeWorkspace/ReadConfig.lean` batches cold lookups in a separate Lean
-  process with Lake loaded at startup. The reader uses Lake's internal
-  `importConfigFileCore` and `elabConfigFile` to preserve the built package's
-  options and avoid regenerating configuration files during source lookup.
-  Check those two entry points on each toolchain bump.
-- `Source/Resolution.lean` collects canonical files and applies package
-  ownership for inline code, widgets, source locations and external
-  declarations. A missing owner source or ambiguous ownership prevents a
-  local shadow from supplying a link. Cache-in-place imports can retain a
-  package name even when the artifact path provides no owner.
-- `ExternalRefSnapshot/Data.lean` evaluates declaration ranges and additional
-  names when a stale artifact and the available source files disagree.
-  Manifest export reports an unavailable location if no path is verified.
+- Registration records Lean's module and ranges. `RenderModel.ofSnapshot` binds
+  one `makeExternalRefRefresher` to the current environment, workspace, source
+  selection and options. Live ranges win. If Lean has no range, each occurrence
+  keeps its recorded range. The refresher shares range lookups by declaration
+  and links by declaration, owner and effective range. Unknown or inconsistent
+  owners cannot acquire a link.
+- `Source/Resolution.lean` uses the selected source directory for project
+  modules and the active installation for toolchain modules. A missing file
+  never promotes a same-named file elsewhere. Manual combinations of old
+  artifacts and edited sources are outside the build contract.
+- Inline code panels and their origin links read captured declaration locations.
+  Prose previews use the same build selection for their own block ranges.
+  `Source/Path.lean` converts paths for publication, including siblings in the
+  same Git checkout and symlinked Lake packages. A pinned Git link still depends
+  on the published revision containing the source.
+- Widgets and standalone commands without this build input use conservative
+  source-path lookup. `LakeLayout.lean` identifies materialized library owners.
+  For custom layouts `LakeWorkspace/ReadConfig.lean` batches cold lookups in
+  a separate Lean process. Check Lake's `importConfigFileCore` and
+  `elabConfigFile` on each toolchain bump.
 
-See [UPC-0025](roadmap/cards/UPC-0025-loaded-module-verified-source-query/README.md)
-for the proposed Lean and Lake replacement for this lookup.
+[UPC-0025](roadmap/cards/UPC-0025-loaded-module-verified-source-query/README.md)
+tracks the remaining need for a loaded-module lookup outside project builds.
 
 ### Traversal Indexes
 

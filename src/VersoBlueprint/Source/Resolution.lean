@@ -37,56 +37,61 @@ private def addFile (paths : Array FilePath) (file : FilePath)
   if paths.contains path || !owner?.all (isDirectDescendant · path) then return paths
   return paths.push path
 
-/-- The shared search result before applying declaration-range evidence.
-A missing or ambiguous known owner fails before consulting any path cache. -/
-structure Search where
-  owner? : Option FilePath
-  candidates : Array FilePath
-
-/-- Strict location lookups use only owner files. Declaration lookups can
-compare against alternative files if there is owner source to contradict
-a stale artifact. Only declaration lookups scan additional source roots. -/
-def search? (workspace : FilePath) (srcPath : Lean.SearchPath) (olean? : Option FilePath)
-    (mod : Name) (recorded : String := "") (declaration : Bool := false)
-    (external : Bool := false) : IO (Option Search) := do
+/-- Outside a project build there is no Lake selection. Use the artifact owner
+when available and refuse ambiguous paths. -/
+private def resolveIn? (workspace : FilePath) (srcPath : Lean.SearchPath) (mod : Name)
+    (recorded : String) : IO (Option FilePath) := do
   if mod.isAnonymous then return none
-  let owner ← match olean? with
-    | some file => resolveOwnerFromOLean? srcPath file mod (includeRawDir := !declaration)
+  let owner ← match ← existingOLean? mod with
+    | some file => resolveOwnerFromOLean? srcPath file mod (includeRawDir := true)
     | none => pure none
   let root? ← match owner with
     | some none => return none
     | some (some root) => some <$> canonical (workspace / root)
     | none => capturedPackageRoot? workspace recorded
-  let root := root?.getD workspace
-  let inRoot := isDirectDescendant root
   let mut files := #[]
   for dir in srcPath do
-    files ← addFile files (modToFilePath (workspace / dir) mod "lean")
-  if root?.isSome && files.any inRoot then
-    return some ⟨root?, if declaration then files else files.filter inRoot⟩
-  if declaration then
-    if root?.isSome || files.isEmpty then
-      files ← addFile files (modToFilePath root mod "lean") root
-      let entries ← try root.readDir catch _ => pure #[]
-      for entry in entries do
-        if entry.fileName != ".lake" && entry.fileName != ".git" && (← entry.path.isDir) then
-          files ← addFile files (modToFilePath entry.path mod "lean") root
-    -- A second refresh of an unresolved dependency cannot promote a local shadow.
-    if root?.isNone && external then files := files.filter (!inRoot ·)
-  else
-    if root?.isSome then files := #[]
+    files ← addFile files (modToFilePath (workspace / dir) mod "lean") root?
+  if root?.isNone || files.isEmpty then
+    let root := root?.getD workspace
     let path := FilePath.mk recorded
+    -- A known artifact root can anchor an explicitly recorded filename,
+    -- even when the file has a different basename from the module.
     if root?.isSome || (moduleRelativeSourcePath? mod path).isSome then
       let base := if recorded.startsWith ".lake/packages/" then workspace else root
       files ← addFile files (base / path) root
     files ← addFile files (modToFilePath root mod "lean") root
-  if root?.isSome && !files.any inRoot then return none
-  return some ⟨root?, files⟩
+  return if files.size == 1 then files[0]? else none
 
-private def resolveIn? (workspace : FilePath) (srcPath : Lean.SearchPath) (mod : Name)
-    (recorded : String) : IO (Option FilePath) := do
-  let some search ← search? workspace srcPath (← existingOLean? mod) mod recorded | return none
-  return if search.candidates.size == 1 then search.candidates[0]? else none
+/-- Private input to one site build. Directory grouping is only for transport.
+The keys are exactly the modules selected by Lake for this wrapper. -/
+abbrev LakeSources := NameMap FilePath
+
+def readLakeSources (file : FilePath) : IO LakeSources := do
+  let rows : Array (FilePath × Array Name) ←
+    IO.ofExcept <| (Json.parse (← IO.FS.readFile file)).bind fromJson?
+  let mut dirs : LakeSources := {}
+  for (dir, names) in rows do
+    for name in names do dirs := dirs.insert name dir
+  return dirs
+
+/-- In a Lake build the selected library owns the source. Never substitute
+another library's file, even if the selected source is missing. Lean's own
+modules are provided by the toolchain outside the workspace. -/
+def resolve? (lakeSources? : Option LakeSources) (workspace : FilePath) (mod : Name)
+    (recorded : String := "") : IO (Option FilePath) := do
+  let some dirs := lakeSources?
+    | return ← resolveIn? workspace (← getSrcSearchPath) mod recorded
+  let dir ← match dirs.find? mod with
+    | some dir => pure dir
+    | none =>
+      let some (sysroot, lib) ← activeToolchain? | return none
+      unless ← (modToFilePath lib mod "olean").pathExists do return none
+      let src := sysroot / "src" / "lean"
+      pure (if mod.getRoot == `Lake then src / "lake" else src)
+  let path := modToFilePath dir mod "lean"
+  unless (← path.pathExists) && !(← path.isDir) do return none
+  return some (← canonical path)
 
 def resolveOwnedModuleSourceFileWith? (srcPath : Lean.SearchPath) (mod : Name)
     (recorded : FilePath) : IO (Option FilePath) := do
@@ -95,9 +100,9 @@ def resolveOwnedModuleSourceFileWith? (srcPath : Lean.SearchPath) (mod : Name)
 def resolveOwnedModuleSourceFile? (mod : Name) (recorded : FilePath) : IO (Option FilePath) := do
   resolveOwnedModuleSourceFileWith? (← getSrcSearchPath) mod recorded
 
-def reconcileModuleRelativePath? (workspace : FilePath) (mod : Name) (recorded : String) :
-    IO (Option String) := do
-  let some file ← resolveIn? workspace (← getSrcSearchPath) mod recorded | return none
+def reconcileModuleRelativePath? (workspace : FilePath) (mod : Name) (recorded : String)
+    (lakeSources? : Option LakeSources := none) : IO (Option String) := do
+  let some file ← resolve? lakeSources? workspace mod recorded | return none
   relativizeWorkspacePath? workspace file
 
 /-- Only use a module-relative display name for a verified toolchain source. -/

@@ -1464,23 +1464,6 @@ private def offsiteOrder (state : TraverseState) (nodes : Array SiteNode) (inclu
     order := order.push (target.label, cursor)
   return order
 
-private def reconcileCodeDeclSourceLocations (workspaceRoot : System.FilePath)
-    (sourceModule? : Option Name) (codeData? : Option Informal.BlockCodeData) :
-    IO (Option Informal.BlockCodeData) := do
-  let some codeData := codeData? | return none
-  let definedDefs ← codeData.literateDeclarations.definedDefs.mapM fun decl => do
-    let sourceLocation ←
-      Informal.Data.SourceLocationResult.reconcileForModule workspaceRoot sourceModule? decl.sourceLocation
-    pure { decl with sourceLocation }
-  let definedTheorems ← codeData.literateDeclarations.definedTheorems.mapM fun decl => do
-    let sourceLocation ←
-      Informal.Data.SourceLocationResult.reconcileForModule workspaceRoot sourceModule? decl.sourceLocation
-    pure { decl with sourceLocation }
-  return some {
-    codeData with
-    literateDeclarations := { definedDefs, definedTheorems }
-  }
-
 private def panelOverrides? (snippets : DeclSnippet.Lookup) (entry : Entry)
     (panels : Array Entry) : Option (Array (String × VersoBlueprint.DeclSnippet.DeclPopupItem)) := do
   guard entry.codeOnlyPreview
@@ -1507,7 +1490,7 @@ private def prepareExcerpt (impls : ExtensionImpls) (logError : String → IO Un
   return (excerpt?, rendered.hoverState)
 
 private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO Unit)
-    (workspaceRoot : System.FilePath)
+    (workspaceRoot : System.FilePath) (lakeSources? : Option SourceResolution.LakeSources)
     (state : TraverseState) (snippets : DeclSnippet.Lookup)
     (markupConfig : ExternalMarkupRender.Config) (markup : Array Data.ExternalMarkup)
     (codeEntries : Std.HashMap String Entry) (kind : EntryKind) (facet : RenderingResolution.Facet)
@@ -1527,7 +1510,7 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
   let code := panels.map (·.key)
   let sourceLocation ←
     Informal.Data.SourceLocationResult.reconcileForModule workspaceRoot preview.sourceModule?
-      preview.sourceLocation
+      preview.sourceLocation lakeSources?
   let entry := {
     blockSemanticManifestEntry state facet (externalMarkup := markup) (codeKeys := code) with
     sourceLocation
@@ -1561,7 +1544,7 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
   return (some (entry, resource), hovers)
 
 private def buildSiteNodes (impls : ExtensionImpls) (logError : String → IO Unit)
-    (workspaceRoot : System.FilePath)
+    (workspaceRoot : System.FilePath) (lakeSources? : Option SourceResolution.LakeSources)
     (state : TraverseState) (snippets : DeclSnippet.Lookup)
     (inputs : Array SiteInput) (codeEntries : Std.HashMap String Entry)
     (config : ExternalMarkupRender.Config) (hovers : Verso.Code.Hover.State Output.Html) :
@@ -1569,7 +1552,7 @@ private def buildSiteNodes (impls : ExtensionImpls) (logError : String → IO Un
   let mut nodes := #[]
   let mut hovers := hovers
   for input in inputs do
-    let render := renderSiteFacet impls logError workspaceRoot state snippets config input.markup codeEntries
+    let render := renderSiteFacet impls logError workspaceRoot lakeSources? state snippets config input.markup codeEntries
     let (statement?, next) ← match input.statement? with
       | some (kind, facet) => render kind facet hovers
       | none => pure (none, hovers)
@@ -1599,19 +1582,17 @@ private def externalDeclSourceLocation (decl : Informal.Data.ExternalRef) :
       Informal.Data.SourceLocationResult.unavailable
         s!"Lean declaration source range unavailable for {decl.canonical}"
 
-private def leanCodePreviewSourceLocation (entry : Informal.LeanCodePreview.Entry) :
-    Informal.Data.SourceLocationResult :=
-  match entry.source with
-  | .externalDecl decl => externalDeclSourceLocation decl
-  | .inlineBlocks _ _ sourceLocation => sourceLocation
-
 private def leanCodePreviewManifestEntry
     (state : TraverseState) (snippets : DeclSnippet.Lookup)
     (sourceRefs : Std.HashMap String (Array Informal.Source.Ref))
     (key : String)
     (panel : RenderingResolution.CodePanel) : Entry :=
   let entry := panel.preview
-  let sourceLocation := leanCodePreviewSourceLocation entry
+  let sourceLocation := match entry.source with
+    | .externalDecl decl => externalDeclSourceLocation decl
+    | .inlineBlocks .. =>
+      (panel.facts.literateDeclarations.declarations[0]?.map (·.sourceLocation)).getD
+        (.unavailable "inline Lean preview source location unavailable")
   -- On a declaration page the source location already identifies the full
   -- declaration. Keep the name selection and any distinct occurrence span.
   let facts := match entry.source, sourceLocation.location with
@@ -1649,7 +1630,6 @@ private def leanCodePreviewManifestEntry
 private def buildLeanCodeEntries
     (impls : ExtensionImpls)
     (logError : String → IO Unit)
-    (workspaceRoot : System.FilePath)
     (state : TraverseState) (snippets : DeclSnippet.Lookup)
     (inputs : Array SiteInput)
     (hoverState : Verso.Code.Hover.State Output.Html)
@@ -1696,7 +1676,7 @@ private def buildLeanCodeEntries
       -- Only rich inline extensions outside Cast's subset need a fragment.
       let fragment? ← match panel.preview.source with
         | .externalDecl .. => pure none
-        | .inlineBlocks _ blocks _ =>
+        | .inlineBlocks _ blocks =>
           if LeanCodePreview.supportsCast blocks then
             inlineBodies := inlineBodies.push (key, blocks)
             pure none
@@ -1707,22 +1687,8 @@ private def buildLeanCodeEntries
       if let some rendered := fragment? then hoverState := rendered.hoverState
       let htmlIsEmpty := fragment?.any (fun rendered => PreviewResources.htmlIsBlank rendered.html)
       let blankCheckFinish ← if verbose then IO.monoMsNow else pure 0
-      let manifestEntry? ←
-        if htmlIsEmpty then
-          pure none
-        else
-          let baseEntry := leanCodePreviewManifestEntry state snippets sourceRefs key panel
-          match panel.preview.source with
-          | .inlineBlocks .. =>
-              let sourceLocation ←
-                Informal.Data.SourceLocationResult.reconcileForModule workspaceRoot
-                  panel.preview.sourceModule? baseEntry.sourceLocation
-              let codeData ←
-                reconcileCodeDeclSourceLocations workspaceRoot panel.preview.sourceModule?
-                  baseEntry.codeData
-              pure (some { baseEntry with sourceLocation, codeData })
-          | .externalDecl _ =>
-              pure (some baseEntry)
+      let manifestEntry? := if htmlIsEmpty then none else
+        some (leanCodePreviewManifestEntry state snippets sourceRefs key panel)
       let metadataFinish ← if verbose then IO.monoMsNow else pure 0
       if let some manifestEntry := manifestEntry? then
         entries := entries.push (manifestEntry, fragment?.map fun r => .inr r.html)
@@ -1898,7 +1864,7 @@ def buildPreviewDataFiles
     (logError : String → IO Unit)
     (preparedState : PreparedPreviewState)
     (externalMarkupConfig : Informal.ExternalMarkupRender.Config := {})
-    (verbose : Bool := false) : IO Files := do
+    (verbose : Bool := false) (lakeSources? : Option SourceResolution.LakeSources := none) : IO Files := do
   let state := preparedState.state
   let impls := Inline.withPreviewRendering impls PreviewResources.deferred
     |> PreviewBody.withExcerptRendering
@@ -1917,7 +1883,7 @@ def buildPreviewDataFiles
   let workspaceRoot ← IO.currentDir
   let (leanCodePreviews, inlineChunks, hoverState) ←
     withTimedBuildProgress verbose "building Lean code preview entries" <|
-      buildLeanCodeEntries impls logError workspaceRoot state snippets inputs hoverState (verbose := verbose)
+      buildLeanCodeEntries impls logError state snippets inputs hoverState (verbose := verbose)
   let (citationPreviews, hoverState) ←
     withTimedBuildProgress verbose "building citation preview entries" <|
       buildCitationEntries impls logError state hoverState
@@ -1929,7 +1895,7 @@ def buildPreviewDataFiles
   let codeEntries := leanCodePreviews.foldl (init := ({} : Std.HashMap String Entry)) fun index (entry, _) =>
     index.insert entry.key entry
   let (siteNodes, hoverState) ← withTimedBuildProgress verbose "building node previews" <|
-    buildSiteNodes impls logError workspaceRoot state snippets inputs codeEntries externalMarkupConfig hoverState
+    buildSiteNodes impls logError workspaceRoot lakeSources? state snippets inputs codeEntries externalMarkupConfig hoverState
   let siteEntries ← IO.ofExcept <| sortPreviewRows (·.1.key)
     (siteNodes.flatMap SiteNode.entries ++ leanCodePreviews ++ citationPreviews)
   let previews := siteEntries.map Prod.fst
@@ -2010,7 +1976,8 @@ private def dumpPreviewDataJson
     (text : Part Manual)
     (extensionImpls : ExtensionImpls)
     (cfg : RenderConfig)
-    (externalMarkupConfig : Informal.ExternalMarkupRender.Config) : IO UInt32 := do
+    (externalMarkupConfig : Informal.ExternalMarkupRender.Config)
+    (lakeSources? : Option SourceResolution.LakeSources) : IO UInt32 := do
   let errorCount : IO.Ref Nat ← IO.mkRef 0
   let logError msg := do
     errorCount.modify (· + 1)
@@ -2022,7 +1989,7 @@ private def dumpPreviewDataJson
     | return 1
   let preparedState := PreparedPreviewState.prepare document.state
   let files ← buildPreviewDataFiles extensionImpls logError preparedState externalMarkupConfig
-    (verbose := cfg.verbose)
+    cfg.verbose lakeSources?
   if let .error err := files.manifest.validateNodes then
     logError s!"Invalid Blueprint manifest: {err}"
     return 1
@@ -2129,6 +2096,7 @@ private def PreparedRendererState.emit (prepared : PreparedRendererState) : Emit
 private def emitBlueprintHtml
     (extraSteps : List BlueprintExtraStep)
     (previewConfig? : Option Informal.ExternalMarkupRender.Config)
+    (lakeSources? : Option SourceResolution.LakeSources)
     (mode : Mode)
     (cfg : RenderConfig)
     (text : Part Manual) : EmitM Unit := do
@@ -2142,7 +2110,7 @@ private def emitBlueprintHtml
     | some previewConfig => do
       let logger ← readThe (Verso.Logger IO)
       let files ← buildPreviewDataFiles (← read) logger.reportError
-        prepared.previewState previewConfig (verbose := cfg.verbose)
+        prepared.previewState previewConfig cfg.verbose lakeSources?
       pure { prepared with previewFiles? := some files }
   if let some files := prepared.previewFiles? then
     if let .error err := files.manifest.validateNodes then
@@ -2171,6 +2139,7 @@ private def blueprintMainCore (text : Part Manual)
     (extraSteps : List BlueprintExtraStep)
     (pdfOptions : PdfOptions)
     (previewConfig? : Option Informal.ExternalMarkupRender.Config)
+    (lakeSources? : Option SourceResolution.LakeSources)
     (projectPreludeChunks : Array String) : IO UInt32 := do
   let cfg := if pdfOptions.enabled then { cfg with emitTeX := true } else cfg
   let buildMetadata ← readBuildMetadata
@@ -2186,9 +2155,9 @@ private def blueprintMainCore (text : Part Manual)
           Informal.TeX.Cleanup.patchFile cfg.toConfig projectPreludeChunks
 
       if let .immediately := cfg.emitHtmlSingle then
-        emitBlueprintHtml extraSteps previewConfig? .single cfg text
+        emitBlueprintHtml extraSteps previewConfig? lakeSources? .single cfg text
       if let .immediately := cfg.emitHtmlMulti then
-        emitBlueprintHtml extraSteps previewConfig? .multi cfg text
+        emitBlueprintHtml extraSteps previewConfig? lakeSources? .multi cfg text
 
       if let some wcFile := cfg.wordCount then
         withTimedBuildProgress cfg.verbose s!"word count emission to {wcFile}" <|
@@ -2222,7 +2191,7 @@ def blueprintMainWithExtensions (capture : BlueprintCapture)
     (pdfOptions : PdfOptions := {}) : IO UInt32 :=
   runWithOptions (parseRenderConfigOptions config options) fun cfg =>
     blueprintMainCore text (capture.model.withExtensions extensionImpls) (withBuildMetadataAssets cfg)
-      extraSteps pdfOptions none capture.model.projectTexPreludeChunks
+      extraSteps pdfOptions none capture.lakeSources? capture.model.projectTexPreludeChunks
 
 private structure PreviewOptions where
   config : RenderConfig
@@ -2289,8 +2258,8 @@ def buildSiteWithExtensions
     let extensionImpls := model.withExtensions extensionImpls
     let cfg := withBlueprintAssets parsed.config
     if let some select := parsed.dump? then
-      return ← dumpPreviewDataJson select text extensionImpls cfg parsed.externalMarkup
+      return ← dumpPreviewDataJson select text extensionImpls cfg parsed.externalMarkup capture.lakeSources?
     blueprintMainCore text extensionImpls cfg extraSteps parsed.pdf
-      (some parsed.externalMarkup) model.projectTexPreludeChunks
+      (some parsed.externalMarkup) capture.lakeSources? model.projectTexPreludeChunks
 
 end Informal.PreviewManifest

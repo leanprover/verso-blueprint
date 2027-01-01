@@ -298,8 +298,11 @@ prefixes with document-order block counts.
     `{repoRelpath}`, `{module}`, `{line}`, `{column}`, `{endLine}`, and `{endColumn}`
   - Lines in links are one-based. Columns are zero-based UTF-16 offsets, as
     in the editor. The end position is exclusive.
-  - Imported source links are resolved from the Lean source search path or the
-    workspace. They use compiled declaration ranges and serve as presentation metadata.
+  - `vbp build` uses the file selected by Lake for each project import and
+    Lean's declaration range. Keep sources stable until rendering finishes.
+    If the selected file is missing, a same-named file in another library
+    cannot supply the link. Rebuild after edits. Source links are presentation
+    metadata and have no effect on proof status.
   - `{relpath}` is relative to the Blueprint workspace when available.
     `{repoRelpath}` is relative to the source file's own Git checkout when
     available, and otherwise has the same value as `{relpath}`.

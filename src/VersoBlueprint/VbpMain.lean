@@ -587,9 +587,11 @@ private def pdfGeneratorArgs (opts : BuildOptions) : Array String :=
   | none => args
 
 /-- Source of the disposable non-module wrapper file prepared by `vbp build`. -/
-def siteWrapperSource (siteModule : Name) (siteDecl? : Option Name) (args : Array String) : String :=
+def siteWrapperSource (siteModule : Name) (siteDecl? : Option Name) (sources : FilePath)
+    (args : Array String) : String :=
   let escaped := args.map fun arg => (Json.str arg).compress
   let suffix := if escaped.isEmpty then "" else " " ++ String.intercalate " " escaped.toList
+  let suffix := s!" (sources := {(Json.str sources.toString).compress}){suffix}"
   match siteDecl? with
   | some siteDecl =>
       s!"import VersoBlueprint.SiteBuild\nimport {siteModule}\n#blueprint_build {siteDecl}{suffix}\n"
@@ -640,7 +642,8 @@ private def prepareSiteCommand
     | none => pure args
   let wrapperFile := tmpDir / "VbpBuildWrapper.lean"
   let localSetupFile := tmpDir / "VbpBuildWrapper.setup.json"
-  IO.FS.writeFile wrapperFile (siteWrapperSource target.mod.name target.siteDecl? args)
+  let sources := tmpDir / "sources.json"
+  IO.FS.writeFile wrapperFile (siteWrapperSource target.mod.name target.siteDecl? sources args)
   let spawnArgs ←
     try
       target.workspace.runBuild do
@@ -660,6 +663,13 @@ private def prepareSiteCommand
         let setup ← Lean.ModuleSetup.load lakeSetupFile
         let updated := { setup with options, package? := target.mod.pkg.id? }
         IO.FS.writeFile localSetupFile (toJson updated).compress
+        -- Consult the same workspace that prepared the imports. Group by
+        -- source directory so the temporary input does not repeat long paths.
+        let mut rows : Std.HashMap FilePath (Array Name) := {}
+        for (mod, _) in setup.importArts do
+          if let some owner := target.workspace.findModule? mod then
+            rows := rows.alter owner.lib.srcDir fun names => some <| (names.getD #[]).push mod
+        IO.FS.writeFile sources (toJson rows.toArray).compress
         return { spawnArgs with args := updatedArgs }
       finally
         removeIfExists lakeSetupFile
