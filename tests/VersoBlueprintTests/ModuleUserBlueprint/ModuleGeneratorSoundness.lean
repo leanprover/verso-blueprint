@@ -59,14 +59,14 @@ error: Blueprint capture cannot run from inside a `module` file because Lean hid
 -/
 #guard_msgs in
 #eval show TermElabM Unit from do
-  discard Informal.captureRenderModel
+  discard (Informal.captureRenderModel none)
 
 /--
 error: Blueprint capture cannot run from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Run `lake exe vbp build` (which runs `#blueprint_build` from a disposable non-module wrapper) or invoke `#blueprint_build` from a non-module file; see `doc/GETTING_STARTED.md`.
 -/
 #guard_msgs in
 #eval show TermElabM Unit from do
-  discard <| Informal.Realizations.Assessment.elabRender Informal.RenderModel.ofSnapshot
+  discard <| Informal.Realizations.Assessment.elabRender (Informal.RenderModel.ofSnapshot none)
 
 /--
 error: Blueprint capture cannot run from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Run `lake exe vbp build` (which runs `#blueprint_build` from a disposable non-module wrapper) or invoke `#blueprint_build` from a non-module file; see `doc/GETTING_STARTED.md`.
@@ -75,7 +75,7 @@ error: Blueprint capture cannot run from inside a `module` file because Lean hid
 #eval show TermElabM Unit from do
   let .ok snapshot ← Informal.Realizations.Assessment.run
     | throwError "unexpected assessment failure"
-  discard <| Informal.RenderModel.ofSnapshot snapshot
+  discard <| Informal.RenderModel.ofSnapshot none snapshot
 
 /--
 error: Blueprint capture cannot run from inside a `module` file because Lean hides imported `.olean.private` proof bodies and `.olean.server` docstrings/ranges. Run `lake exe vbp build` (which runs `#blueprint_build` from a disposable non-module wrapper) or invoke `#blueprint_build` from a non-module file; see `doc/GETTING_STARTED.md`.

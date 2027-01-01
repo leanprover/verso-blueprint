@@ -1460,7 +1460,7 @@ private def projectFiles (model : Informal.RenderModel)
     .other (Informal.Commands.Block.graph { selection := some labels }) #[]
   let (_, state) ← Informal.traverseManualBlocks blocks impls (fun msg => throw <| IO.userError msg)
   let prepared := PreviewManifest.PreparedPreviewState.prepare state
-  let files ← PreviewManifest.buildPreviewDataFiles impls (fun msg => throw <| IO.userError msg) prepared
+  let files ← PreviewManifest.buildPreviewDataFiles none impls (fun msg => throw <| IO.userError msg) prepared
   -- Check against live traversal, which has its own panel order and can see
   -- captured targets outside the site. Include each facet of the same target.
   let index := files.manifest.index

@@ -100,7 +100,7 @@ private def ensurePreviewSelection (label : Name) (capture : Except (Array Reali
     (expected : Option (PreviewCache.Facet × String)) : TermElabM Unit := do
   let env ← getEnv
   let (selection?, model) ← match capture with
-    | .ok snapshot => pure (PreviewSource.capturedSelection? env label snapshot, ← RenderModel.ofSnapshot snapshot)
+    | .ok snapshot => pure (PreviewSource.capturedSelection? env label snapshot, ← RenderModel.ofSnapshot none snapshot)
     | .error _ => pure (PreviewSource.environmentSelection? env label, ← unassessedRenderModel)
   let html := (← renderManualSelectionHtml extension_impls% selection? model).render
   let key := expected.map fun (facet, _) => PreviewCache.key label facet
@@ -122,7 +122,7 @@ private def ensureNestedPreviewRender (capture : Except (Array Realizations.Diag
   let blocks := #[Verso.Doc.Block.blockquote ExternalDocstringFixture.chapter.toPart.content]
   let selection := PreviewSource.Selection.ofBlocks one .statement blocks
   let model ← match capture with
-    | .ok snapshot => RenderModel.ofSnapshot snapshot
+    | .ok snapshot => RenderModel.ofSnapshot none snapshot
     | .error _ => unassessedRenderModel
   let rendered ← renderManualSelectionHtml extension_impls% (some selection) model
   -- Native declaration panels can independently display compiled docstrings.
@@ -276,7 +276,7 @@ private def impls : Manual.ExtensionImpls := extension_impls%
 /-- info: true -/
 #guard_msgs in
 #eval show Lean.Elab.Term.TermElabM Bool from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   let html ← renderManualDocHtmlString impls ExternalDocstringFixture.chapter (model := model)
   let files ← buildManualPreviewDataFiles impls ExternalDocstringFixture.chapter (model := model)
   let preview (label : Name) := previewBodyHtml? files (PreviewCache.statementKey label)
@@ -414,7 +414,7 @@ Manual override for inherited docstring.
 /-- info: true -/
 #guard_msgs in
 #eval show Lean.Elab.Term.TermElabM Bool from do
-  let modelAfterOverride ← Informal.captureRenderModel
+  let modelAfterOverride ← Informal.captureRenderModel none
   let label := Name.mkSimple "external.docstring.inheritedWithOwnComment"
   let rejectedText := "An own body that is overridden by inheritance."
   let manualText := "Manual override for inherited docstring."
@@ -751,7 +751,7 @@ run_cmd liftTermElabM do
 
     let render (blocks : Array (Verso.Doc.Block Manual)) (state : Manual.TraverseState) := do
       let html ← renderManualBlocksHtmlWithState blocks impls state (logError := fail)
-      let files ← PreviewManifest.buildPreviewDataFiles impls fail
+      let files ← PreviewManifest.buildPreviewDataFiles none impls fail
         (PreviewManifest.PreparedPreviewState.prepare state)
       return (collectProseBodies html, (← previewBodyHtml? files key))
     let (original, state) ← traverseManualDocBlocksAndState impls adoptedPlacementDoc (model := verifiedModel)

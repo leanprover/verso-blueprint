@@ -33,7 +33,7 @@ private def literateBlueprintText : Doc.Part Genre.Manual := (%doc VersoBlueprin
     let blocks := TraversalIndex.InlineCode.blocks state `key_theorem
     unless blocks.size == 2 && blocks[0]!.blockId != blocks[1]!.blockId do
       throw <| IO.userError "Literate blocks did not retain distinct identities"
-    let files ← PreviewManifest.buildPreviewDataFiles extension_impls%
+    let files ← PreviewManifest.buildPreviewDataFiles none extension_impls%
       (fun message => throw <| IO.userError message)
       (PreviewManifest.PreparedPreviewState.prepare state)
     let some statement := files.manifest.findEntry? "key_theorem--statement"
@@ -85,7 +85,7 @@ private def literateBlueprintText : Doc.Part Genre.Manual := (%doc VersoBlueprin
       id := source.document, kind := .text, textRoot }
     let state := TraversalIndex.TraversalPreviews.saveData state key (toJson { preview with sourceRef := some source })
     let errors ← IO.mkRef (#[] : Array String)
-    discard <| PreviewManifest.buildPreviewDataFiles extension_impls%
+    discard <| PreviewManifest.buildPreviewDataFiles none extension_impls%
       (fun message => errors.modify (·.push message)) (PreviewManifest.PreparedPreviewState.prepare state)
     let errors ← errors.get
     let ok := match expected with
@@ -140,7 +140,7 @@ theorem omittedMixedSorry : True := by sorry
     | throw <| IO.userError "Could not restore omitted-code rendering state"
   for state in #[state, restored] do
     let html ← renderManualBlocksHtmlWithState blocks extension_impls% state
-    let files ← PreviewManifest.buildPreviewDataFiles extension_impls%
+    let files ← PreviewManifest.buildPreviewDataFiles none extension_impls%
       (fun error => errors.modify (·.push error)) (PreviewManifest.PreparedPreviewState.prepare state)
     for (label, declaration, expectedCount) in #[
         (`«omitted:literate», `omittedLiterateSorry, 1),

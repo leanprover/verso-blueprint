@@ -17,7 +17,7 @@ namespace Verso.VersoBlueprintTests.BlueprintAttributeLateRendering
 private def manualImpls : ExtensionImpls := extension_impls%
 
 run_cmd do
-  let frozenModel ← Lean.Elab.Command.liftTermElabM Informal.captureRenderModel
+  let frozenModel ← Lean.Elab.Command.liftTermElabM (Informal.captureRenderModel none)
   let declName := Lean.mkIdent `lateAttributeAttachment
   Lean.Elab.Command.elabCommand (← `(
     @[blueprint "attr.exported.theorem"
@@ -29,7 +29,7 @@ run_cmd do
       tags := #["late-attribute"]
       effort := some "small"
     }
-  let model ← Lean.Elab.Command.liftTermElabM Informal.captureRenderModel
+  let model ← Lean.Elab.Command.liftTermElabM (Informal.captureRenderModel none)
   let label := Name.mkSimple "attr.exported.theorem"
   let expectedStatement : Array Data.UseRef := #[{ label := Name.mkSimple "attr.exported.definition" }]
   let expectedProof : Array Data.UseRef := #[{ label := Name.mkSimple "attr.exported.undocumented" }]

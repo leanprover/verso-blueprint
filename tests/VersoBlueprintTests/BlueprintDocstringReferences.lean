@@ -82,7 +82,7 @@ private def manualImpls : ExtensionImpls := extension_impls%
 /-- info: true -/
 #guard_msgs in
 #eval show Lean.Elab.Term.TermElabM Bool from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   for doc in #[includedDoc, placedDoc] do
     let (html, state) ← renderManualDocHtmlStringAndState manualImpls doc (model := model)
     let some source := Informal.TraversalIndex.Nodes.renderedData? state (Name.mkSimple "attr.doc.source")
@@ -121,7 +121,7 @@ private def manualImpls : ExtensionImpls := extension_impls%
 /-- info: true -/
 #guard_msgs in
 #eval show Lean.Elab.Term.TermElabM Bool from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   let files ← buildManualPreviewDataFiles manualImpls includedDoc (model := model)
   let key := Informal.PreviewCache.statementKey (Name.mkSimple "attr.doc.source")
   let some entry := files.manifest.previews.find? (·.key == key) | return false
@@ -379,7 +379,7 @@ run_cmd liftTermElabM do
         uses.any (fun use => use.reference.label == docstringTarget) do
       throwError "The composed authored statement {label} must keep only the explicit dependency"
     let selection? := Informal.PreviewSource.capturedSelection? (← getEnv) label snapshot
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let html := (← renderManualSelectionHtml manualImpls selection? model).render
     unless hasSubstr html "The authored override is the visible statement." &&
         !hasSubstr html "Untagged documentation" do

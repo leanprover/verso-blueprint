@@ -208,11 +208,11 @@ run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
 -- All three cards show the same correspondence. Only the two semantic
 -- endpoints can reach its review, and only A requests a proof.
 #eval show Lean.Elab.Term.TermElabM Unit from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   liftM (m := IO) <| IO.FS.withTempDir fun output => do
   let config : RenderConfig := { destination := output, emitHtmlSingle := .no, features := {} }
   let (messages, code) ← IO.FS.withIsolatedStreams <|
-    Informal.buildSite { model } book.toPart [] (by exact extension_impls%)
+    Informal.buildSite (.standalone model) book.toPart [] (by exact extension_impls%)
       (config := config)
   unless code == 0 do throw <| IO.userError s!"Could not render the port: {messages}"
   let site ← VersoBlueprint.Vbp.readManifestForSite output
@@ -256,7 +256,7 @@ run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
   let context := { book.toPart with content := book.toPart.content.extract 2 book.toPart.content.size }
   let cfg := { config with destination := output / "context" }
   let (messages, code) ← IO.FS.withIsolatedStreams <|
-    Informal.buildSite { model } context [] (by exact extension_impls%)
+    Informal.buildSite (.standalone model) context [] (by exact extension_impls%)
       (config := cfg)
   unless code == 0 do throw <| IO.userError s!"Could not render the context: {messages}"
   let html ← IO.FS.readFile (cfg.destination / "html-multi" / "index.html")
@@ -271,7 +271,7 @@ run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
   let excerpt := { book.toPart with content := book.toPart.content.extract 0 1 }
   let cfg := { config with destination := output / "excerpt" }
   let (messages, code) ← IO.FS.withIsolatedStreams <|
-    Informal.buildSite { model } excerpt [] (by exact extension_impls%)
+    Informal.buildSite (.standalone model) excerpt [] (by exact extension_impls%)
       (config := cfg)
   unless code == 0 do throw <| IO.userError s!"Could not render the excerpt: {messages}"
   let partialSite ← VersoBlueprint.Vbp.readManifestForSite cfg.destination

@@ -159,8 +159,8 @@ private def finishSite (root : System.FilePath) (refreshExternalRef : ExternalRe
 
 /-- Project an assessed realization snapshot and the current environment into a
 typed `RenderModel`. -/
-def RenderModel.ofSnapshot (snapshot : Realizations.Assessment.Snapshot)
-    (lakeSources? : Option SourceResolution.LakeSources := none) :
+def RenderModel.ofSnapshot (lakeSources? : Option SourceResolution.LakeSources)
+    (snapshot : Realizations.Assessment.Snapshot) :
     Lean.Elab.Term.TermElabM RenderModel := do
   let collected ← collectSite snapshot
   let projected := projectSite collected
@@ -170,14 +170,14 @@ def RenderModel.ofSnapshot (snapshot : Realizations.Assessment.Snapshot)
 
 /-- Capture the project's typed `RenderModel` through the single configured
 realization projection (`Realizations.Assessment.elabRender`). -/
-def captureRenderModel (lakeSources? : Option SourceResolution.LakeSources := none) :
+def captureRenderModel (lakeSources? : Option SourceResolution.LakeSources) :
     Lean.Elab.Term.TermElabM RenderModel := do
   checkCaptureEnvironment
-  Realizations.Assessment.elabRender fun snapshot => RenderModel.ofSnapshot snapshot lakeSources?
+  Realizations.Assessment.elabRender (RenderModel.ofSnapshot lakeSources?)
 
 /-- Capture the project's typed `RenderModel` for site builders invoked via
 `#blueprint_build`. -/
-def captureBlueprint (lakeSources? : Option SourceResolution.LakeSources := none) :
+def captureBlueprint (lakeSources? : Option SourceResolution.LakeSources) :
     Lean.Elab.Term.TermElabM BlueprintCapture := do
   let model ← captureRenderModel lakeSources?
   return { model, lakeSources? }

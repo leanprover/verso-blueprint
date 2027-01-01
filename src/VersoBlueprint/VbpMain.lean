@@ -13,6 +13,7 @@ public import VersoBlueprint.OutputTransaction
 public import VersoBlueprint.OutputTransaction.Handoff
 public import Lake.CLI.Actions
 import Lake
+import VersoBlueprint.Source.Resolution
 
 public section
 
@@ -663,13 +664,9 @@ private def prepareSiteCommand
         let setup ← Lean.ModuleSetup.load lakeSetupFile
         let updated := { setup with options, package? := target.mod.pkg.id? }
         IO.FS.writeFile localSetupFile (toJson updated).compress
-        -- Consult the same workspace that prepared the imports. Group by
-        -- source directory so the temporary input does not repeat long paths.
-        let mut rows : Std.HashMap FilePath (Array Name) := {}
-        for (mod, _) in setup.importArts do
-          if let some owner := target.workspace.findModule? mod then
-            rows := rows.alter owner.lib.srcDir fun names => some <| (names.getD #[]).push mod
-        IO.FS.writeFile sources (toJson rows.toArray).compress
+        -- Consult the same workspace that prepared the wrapper's imports.
+        Informal.SourceResolution.writeLakeSources sources setup fun mod =>
+          (target.workspace.findModule? mod).map (·.lib.srcDir)
         return { spawnArgs with args := updatedArgs }
       finally
         removeIfExists lakeSetupFile

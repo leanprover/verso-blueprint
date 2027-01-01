@@ -56,14 +56,14 @@ run_cmd liftTermElabM do
     reviews, reviewSelections := reviews.map fun r => { requirement := r.requirement, judgment := some r.id } }
 
 #eval show Lean.Elab.Term.TermElabM Unit from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   liftM (m := IO) <| IO.FS.withTempDir fun output => do
   let excerpt := { book.toPart with content := book.toPart.content.extract 0 1 }
   for (part, rendered) in #[(book.toPart, true), (excerpt, false)] do
     let config : RenderConfig := {
       destination := output / (if rendered then "book" else "excerpt"), emitHtmlSingle := .no, features := {} }
     let (messages, code) ← IO.FS.withIsolatedStreams <|
-      Informal.buildSite { model } part [] (by exact extension_impls%) (config := config)
+      Informal.buildSite (.standalone model) part [] (by exact extension_impls%) (config := config)
     unless code == 0 do throw <| IO.userError s!"Could not render the book: {messages}"
     let site ← VersoBlueprint.Vbp.readManifestForSite config.destination
     unless site.frontier.sourceDiagnostics.isEmpty && site.frontier.requirements.size == 2 &&

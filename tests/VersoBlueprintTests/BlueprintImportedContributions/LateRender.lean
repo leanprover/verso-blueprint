@@ -103,7 +103,7 @@ private def manualImpls : ExtensionImpls := extension_impls%
   unless hasSubstr restoredHtml.render "Nested proof" &&
       (Informal.TraversalIndex.Nodes.capturedData? restored `key_theorem).any (·.tags.contains "late") do
     throw <| IO.userError "Restored traversal lost the captured rendering context"
-  let build state := Informal.PreviewManifest.buildPreviewDataFiles extension_impls%
+  let build state := Informal.PreviewManifest.buildPreviewDataFiles none extension_impls%
     (fun message => throw <| IO.userError message)
     (Informal.PreviewManifest.PreparedPreviewState.prepare state)
   let files ← build state
@@ -257,11 +257,11 @@ private def captureWithoutProse (labels : Array Lean.Name) :
               | _ => true
             { st with inventory := st.inventory.insert label { node with sources } }
           | none => st
-    Informal.captureRenderModel
+    Informal.captureRenderModel none
 
 #eval show Lean.Elab.Term.TermElabM Unit from do
   let modelBeforePlacementOverride ← captureWithoutProse #[`placement_retraversal, `code_only_retraversal]
-  let modelAfterPlacementOverride ← Informal.captureRenderModel
+  let modelAfterPlacementOverride ← Informal.captureRenderModel none
   liftM (m := IO) do
   let label := `placement_retraversal
   let key := PreviewCache.statementKey label
@@ -271,7 +271,7 @@ private def captureWithoutProse (labels : Array Lean.Name) :
   let (original, originalState) ← traverseManualDocBlocksAndState manualImpls placementRetraversalDoc
     (model := modelBeforePlacementOverride)
   let chapter ← renderManualBlocksHtmlWithState original manualImpls originalState (logError := fail)
-  let previews ← PreviewManifest.buildPreviewDataFiles manualImpls fail
+  let previews ← PreviewManifest.buildPreviewDataFiles none manualImpls fail
     (PreviewManifest.PreparedPreviewState.prepare originalState)
   unless (collectProseBodies chapter).any (hasSubstr · oldText) &&
       (← previewBodyHtml? previews key).any (hasSubstr · oldText) do
@@ -279,7 +279,7 @@ private def captureWithoutProse (labels : Array Lean.Name) :
   let updatedModel := modelAfterPlacementOverride
   let (updated, freshState) ← traverseManualBlocks original (updatedModel.withExtensions manualImpls) fail
   let chapter ← renderManualBlocksHtmlWithState updated manualImpls freshState (logError := fail)
-  let previews ← PreviewManifest.buildPreviewDataFiles manualImpls fail
+  let previews ← PreviewManifest.buildPreviewDataFiles none manualImpls fail
     (PreviewManifest.PreparedPreviewState.prepare freshState)
   let isCurrent (html : String) := hasSubstr html newText && !hasSubstr html oldText
   let preview := (← previewBodyHtml? previews key)
@@ -299,7 +299,7 @@ private def captureWithoutProse (labels : Array Lean.Name) :
 
 #eval show Lean.Elab.Term.TermElabM Unit from do
   let modelBeforePlacementOverride ← captureWithoutProse #[`placement_retraversal, `code_only_retraversal]
-  let modelAfterPlacementOverride ← Informal.captureRenderModel
+  let modelAfterPlacementOverride ← Informal.captureRenderModel none
   liftM (m := IO) do
   let label := `code_only_retraversal
   let key := PreviewCache.statementKey label
@@ -311,7 +311,7 @@ private def captureWithoutProse (labels : Array Lean.Name) :
     throw <| IO.userError "Code-only fixture has a default statement selection"
   let render (blocks : Array (Doc.Block Genre.Manual)) (state : TraverseState) := do
     let html ← renderManualBlocksHtmlWithState blocks manualImpls state (logError := fail)
-    let files ← PreviewManifest.buildPreviewDataFiles manualImpls fail
+    let files ← PreviewManifest.buildPreviewDataFiles none manualImpls fail
       (PreviewManifest.PreparedPreviewState.prepare state)
     return (html.render, (← previewBodyHtml? files key))
   let (filled, state) ← traverseManualDocBlocksAndState manualImpls codeOnlyRetraversalDoc
@@ -360,7 +360,7 @@ See {bpref "graft_id_outer"}[].
 
 #eval show Lean.Elab.Term.TermElabM Unit from do
   let initialPlacementModel ← captureWithoutProse #[`graft_id_outer]
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   liftM (m := IO) do
   let fail (message : String) : IO Unit := throw <| IO.userError message
   let checkTargets (state : TraverseState) := do

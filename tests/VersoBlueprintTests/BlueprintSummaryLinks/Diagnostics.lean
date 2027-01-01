@@ -15,7 +15,7 @@ open Verso.VersoBlueprintTests.BlueprintSummaryLinks.Shared
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let out ← renderManualDocHtmlString manualImpls (summaryDiagnosticsSyntheticDoc false) (model := model)
     pure (
       !hasSubstr out "Maintainer diagnostics" &&
@@ -27,7 +27,7 @@ open Verso.VersoBlueprintTests.BlueprintSummaryLinks.Shared
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let out ← renderManualDocHtmlString manualImpls (summaryDiagnosticsSyntheticDoc true) (model := model)
     pure (
       hasSubstr out "Maintainer diagnostics" &&

@@ -123,7 +123,7 @@ def unavailable (message : String) : SourceLocationResult :=
 so imported chapters never bind to a same-named file in the consuming workspace.
 Returns the resolved relative path or the user-facing unavailability message. -/
 def reconcilePathForModule (workspaceRoot : System.FilePath) (sourceModule? : Option Lean.Name)
-    (path : String) (lakeSources? : Option SourceResolution.LakeSources := none) :
+    (path : String) (lakeSources? : Option SourceResolution.LakeSources) :
     IO (Except String String) := do
   match sourceModule? with
   | some mod =>
@@ -154,7 +154,7 @@ def applyReconciledPath (result : SourceLocationResult) (reconciled : Except Str
 /-- Reconcile a recorded source location against {lit}`workspaceRoot` using its owning module
 so imported chapters never bind to a same-named file in the consuming workspace. -/
 def reconcileForModule (workspaceRoot : System.FilePath) (sourceModule? : Option Lean.Name)
-    (result : SourceLocationResult) (lakeSources? : Option SourceResolution.LakeSources := none) :
+    (result : SourceLocationResult) (lakeSources? : Option SourceResolution.LakeSources) :
     IO SourceLocationResult := do
   let some loc := result.location | return result
   if !result.ok then

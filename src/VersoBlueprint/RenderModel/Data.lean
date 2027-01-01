@@ -76,7 +76,12 @@ def RenderModel.resolveStatementBlocks? (model : RenderModel) (ref : StatementBl
 structure BlueprintCapture where
   model : RenderModel
   /-- Build-local ownership for prose blocks encountered during traversal. -/
-  lakeSources? : Option SourceResolution.LakeSources := none
+  lakeSources? : Option SourceResolution.LakeSources
+
+/-- Render a model outside a Lake build. Custom sites should forward their capture
+or use a record update to preserve the selected sources. -/
+def BlueprintCapture.standalone (model : RenderModel) : BlueprintCapture :=
+  { model, lakeSources? := none }
 
 /-- Entry point signature for a Blueprint site built by `lake exe vbp build`. -/
 abbrev SiteBuild := BlueprintCapture → List String → IO UInt32

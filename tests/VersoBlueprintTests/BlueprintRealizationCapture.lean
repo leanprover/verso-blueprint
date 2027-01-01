@@ -1653,7 +1653,7 @@ run_cmd liftTermElabM do
   ensure (reference.canonical == ``declaredLater && !reference.present && reference.observedStatus == some .missing &&
     rendered.statementExternalChecks == #[(``declaredLater, some .missing)])
     "The forward-reference panel must agree with the declaration index and capture"
-  let model ← RenderModel.ofSnapshot snapshot
+  let model ← RenderModel.ofSnapshot none snapshot
   let html ← Verso.VersoBlueprintTests.Blueprint.Support.renderManualBlocksHtml
     extension_impls% forwardDoc.toPart.content model
   ensure (html.render.contains "bp_code_link_status_missing" && html.render.contains "missing declaration")

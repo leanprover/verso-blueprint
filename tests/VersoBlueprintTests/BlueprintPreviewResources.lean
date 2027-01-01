@@ -354,7 +354,7 @@ private def readFiles (root : System.FilePath) : IO EmittedFiles := do
       seen.set true
     renders.set 0
     let (messages, code) ← IO.FS.withIsolatedStreams <|
-      Informal.buildSite { model } text
+      Informal.buildSite (.standalone model) text
         ["--external-markup-render", "none", "--verbose"] impls (config := cfg)
         (extraSteps := [step])
     unless code == 0 && (← renders.get) == 2 && (← seen.get) do
@@ -389,7 +389,7 @@ private def readFiles (root : System.FilePath) : IO EmittedFiles := do
     renders.set 0
     let plain := { cfg with destination := root / s!"{modeName}-plain" }
     let (_, code) ← IO.FS.withIsolatedStreams <|
-      PreviewManifest.blueprintMain { model } text [] (extensionImpls := impls)
+      PreviewManifest.blueprintMain (.standalone model) text [] (extensionImpls := impls)
         (config := plain)
     unless code == 0 && (← renders.get) == 1 do
       throw <| IO.userError "Plain generation unexpectedly prepared preview resources"
@@ -474,7 +474,7 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
         .other container #[.other { name := `blankStatementBody } #[]]
       else .other container (contents.map go))
   let (blocks, state) ← Informal.traverseManualBlocks blocks (model.withExtensions impls)
-  let files ← PreviewManifest.buildPreviewDataFiles impls (fun msg => throw (IO.userError msg))
+  let files ← PreviewManifest.buildPreviewDataFiles none impls (fun msg => throw (IO.userError msg))
     (PreviewManifest.PreparedPreviewState.prepare state)
   let index := PreviewManifest.PreviewArtifactIndex.ofArtifacts files.manifest files.htmlCache
   -- A code-only statement still owns metadata even when the proof is a
@@ -801,7 +801,7 @@ Fourth emitter group member.
     descriptor with toHtml := some fun _ _ _ _ _ => pure (.raw "CUSTOM_PLAIN_BLOCK_MARKER") }
   let plainCfg := { cfg with destination := root / "plain-custom" }
   let (_, plainCode) ← IO.FS.withIsolatedStreams <|
-    PreviewManifest.blueprintMain { model } part [] (extensionImpls := customImpls)
+    PreviewManifest.blueprintMain (.standalone model) part [] (extensionImpls := customImpls)
       (config := plainCfg)
   unless plainCode == 0 do
     throw <| IO.userError s!"Plain custom-hook generation failed with exit code {plainCode}"
@@ -812,7 +812,7 @@ Fourth emitter group member.
       throw <| IO.userError s!"Plain generation dropped custom Block.informal hook in {rel}"
   let ordinaryCfg := { cfg with destination := root / "prepared-ordinary" }
   let (_, ordCode) ← IO.FS.withIsolatedStreams <|
-    Informal.buildSite { model } part [] impls (config := ordinaryCfg)
+    Informal.buildSite (.standalone model) part [] impls (config := ordinaryCfg)
   unless ordCode == 0 do
     throw <| IO.userError s!"Prepared ordinary group generation failed with exit code {ordCode}"
   checkTables ordinaryCfg.destination false
@@ -842,7 +842,7 @@ Fourth emitter group member.
   let wrappedPart := { part with subParts := part.subParts.map wrapChapter }
   let wrappedCfg := { cfg with destination := root / "prepared-discarded-first" }
   let (_, wrappedCode) ← IO.FS.withIsolatedStreams <|
-    Informal.buildSite { model } wrappedPart [] hideOnceImpls
+    Informal.buildSite (.standalone model) wrappedPart [] hideOnceImpls
       (config := wrappedCfg)
   unless wrappedCode == 0 do
     throw <| IO.userError s!"Prepared wrapped group generation failed with exit code {wrappedCode}"

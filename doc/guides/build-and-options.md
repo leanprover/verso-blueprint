@@ -31,7 +31,9 @@ end
 ```
 
 `Informal.buildSite` applies the Blueprint renderer, frontend assets, previews
-and public cross-references to the captured project.
+and public cross-references to the captured project. Forward `capture` to
+preserve Lake's source selection. If your hook changes the model, pass
+`{ capture with model := updatedModel }` so prose previews keep their links.
 
 The document and its custom site can belong to different Lean libraries in the
 root package. Make sure exactly one library owns `MyBlueprint.Site`. For example,

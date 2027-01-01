@@ -350,9 +350,9 @@ The same flow can be read as four contracts:
    are not mathematical review content.
 
 2. **Environment to traversal.**
-   `#blueprint_build` captures a typed `BlueprintCapture` (holding `RenderModel`)
-   in elaboration after importing the project's `<Lib>.Blueprint` (default) or
-   `<Lib>.Site` (custom) module, then invokes `SiteBuild` (`Informal.buildSite`)
+   After importing the project's `<Lib>.Blueprint` (default) or `<Lib>.Site`
+   (custom) module, `#blueprint_build` captures the `RenderModel` and Lake's
+   source selection in a `BlueprintCapture`. It then invokes `SiteBuild`
    directly in `IO` without JSON round-tripping or carrying a Lean environment
    into the site's library modules. The model initializes Verso's traversal
    state through a standard extension initializer, before visiting any chapter,
@@ -438,9 +438,8 @@ The same flow can be read as four contracts:
    PR-link metadata. JSON schema generation flattens inherited fields using the
    same field enumeration as Lean's derived JSON instances.
 
-   `BlueprintCapture` carries the captured `RenderModel` for `SiteBuild` entry
-   points. Captured summaries cover the selected project;
-   graph and relation enumeration distinguish rendered occurrences from other
+   Captured summaries cover the selected project. Graph and relation
+   enumeration distinguish rendered occurrences from other
    captured nodes. An empty model is an empty rendering context, not a bypass
    for stale chapter metadata. See [the API guide](API.md) for direct traversal
    and synthetic-renderer usage.
@@ -1384,10 +1383,13 @@ against the modification times and sizes of configuration inputs.
 
 `vbp build` assumes a successful Lake build and stable inputs through rendering.
 The same workspace that prepares the wrapper identifies each imported library's
-source directory. `VbpMain` groups the selected module names by that directory
-in a temporary file beside the wrapper setup. The wrapper reads it once.
+source directory. `VbpMain` supplies the workspace lookup to
+`SourceResolution.writeLakeSources`, which groups module names by directory in
+a temporary file beside the wrapper setup. The wrapper reads it once.
 No absolute directory index goes into a chapter, site or query response.
-A custom site should forward the original `BlueprintCapture` to the renderer.
+The source selection stays on `BlueprintCapture` because prose occurrences
+only become known during traversal. A custom site forwards that capture to
+the renderer. Standalone callers explicitly opt into fallback lookup.
 
 - Registration records Lean's module and ranges. `RenderModel.ofSnapshot` binds
   one `makeExternalRefRefresher` to the current environment, workspace, source

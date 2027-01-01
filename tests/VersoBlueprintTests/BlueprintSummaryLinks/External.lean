@@ -15,7 +15,7 @@ open Verso.VersoBlueprintTests.BlueprintSummaryLinks.Shared
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let out ← renderManualDocHtmlString manualImpls externalSummaryLinksDoc (model := model)
     pure (
       hasSubstr out "class=\"bp_summary_decl_list\"" &&

@@ -312,7 +312,7 @@ run_meta do
   let (html, state) ← renderManualDocHtmlStringAndState extension_impls% proofReferencesDoc (model := model)
   unless hasSubstr html "Lean declarations attached to this proof" do
     throw <| IO.userError "Proof declaration panel missing from page HTML"
-  let files ← PreviewManifest.buildPreviewDataFiles extension_impls%
+  let files ← PreviewManifest.buildPreviewDataFiles none extension_impls%
     (fun message => throw <| IO.userError message)
     (PreviewManifest.PreparedPreviewState.prepare state)
     ({ mode := .none } : ExternalMarkupRender.Config)

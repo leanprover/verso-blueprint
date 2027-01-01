@@ -60,7 +60,7 @@ private def capturedAssessment? (model : RenderModel) (label : String) : Option 
 /-- info: true -/
 #guard_msgs in
 #eval show Lean.Elab.Term.TermElabM Bool from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   let statement : SorryInfo := { location := .statement, origin := .dependency }
   let proof : SorryInfo := { location := .proof }
   let inheritedProof : SorryInfo := { location := .proof, origin := .dependency }
@@ -74,7 +74,7 @@ private def capturedAssessment? (model : RenderModel) (label : String) : Option 
 /-- info: #[] -/
 #guard_msgs in
 #eval show Lean.Elab.Term.TermElabM (Array String) from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   let stageMap := model.frontier.actionableStageMap
   let graphNode? (label : String) :=
     model.graph.nodes.find? (·.label == Name.mkSimple label)
@@ -108,7 +108,7 @@ private def capturedAssessment? (model : RenderModel) (label : String) : Option 
 /-- info: true -/
 #guard_msgs in
 #eval show Lean.Elab.Term.TermElabM Bool from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   pure <| match capturedStatus? model "sorry.capture.both" with
   | none => false
   | some status =>

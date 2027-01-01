@@ -1859,12 +1859,12 @@ semantic payloads that are not visible as rendered page bodies, such as bodyless
 external-markup directives carrying Lean preview keys. Preserve those facts in
 the manifest, and keep rendered fragments in the HTML cache.
 -/
-def buildPreviewDataFiles
+def buildPreviewDataFiles (lakeSources? : Option SourceResolution.LakeSources)
     (impls : ExtensionImpls)
     (logError : String → IO Unit)
     (preparedState : PreparedPreviewState)
     (externalMarkupConfig : Informal.ExternalMarkupRender.Config := {})
-    (verbose : Bool := false) (lakeSources? : Option SourceResolution.LakeSources := none) : IO Files := do
+    (verbose : Bool := false) : IO Files := do
   let state := preparedState.state
   let impls := Inline.withPreviewRendering impls PreviewResources.deferred
     |> PreviewBody.withExcerptRendering
@@ -1988,8 +1988,8 @@ private def dumpPreviewDataJson
       |>.run (callbackLogger logError)
     | return 1
   let preparedState := PreparedPreviewState.prepare document.state
-  let files ← buildPreviewDataFiles extensionImpls logError preparedState externalMarkupConfig
-    cfg.verbose lakeSources?
+  let files ← buildPreviewDataFiles lakeSources? extensionImpls logError preparedState
+    externalMarkupConfig cfg.verbose
   if let .error err := files.manifest.validateNodes then
     logError s!"Invalid Blueprint manifest: {err}"
     return 1
@@ -2109,8 +2109,8 @@ private def emitBlueprintHtml
     | none => pure prepared
     | some previewConfig => do
       let logger ← readThe (Verso.Logger IO)
-      let files ← buildPreviewDataFiles (← read) logger.reportError
-        prepared.previewState previewConfig cfg.verbose lakeSources?
+      let files ← buildPreviewDataFiles lakeSources? (← read) logger.reportError
+        prepared.previewState previewConfig cfg.verbose
       pure { prepared with previewFiles? := some files }
   if let some files := prepared.previewFiles? then
     if let .error err := files.manifest.validateNodes then

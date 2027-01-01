@@ -16,7 +16,7 @@ open Lean System SourcePath VersoBlueprint.LakeWorkspace
 
 /-- Only an existing leaf artifact can establish ownership. A directory for
 a module prefix can exist even when Lake uses cache-in-place imports. -/
-def existingOLean? (moduleName : Name) : IO (Option FilePath) := do
+private def existingOLean? (moduleName : Name) : IO (Option FilePath) := do
   for dir in ← searchPathRef.get do
     let path := modToFilePath dir moduleName "olean"
     if (← path.pathExists) && !(← path.isDir) then return some path
@@ -43,7 +43,7 @@ private def resolveIn? (workspace : FilePath) (srcPath : Lean.SearchPath) (mod :
     (recorded : String) : IO (Option FilePath) := do
   if mod.isAnonymous then return none
   let owner ← match ← existingOLean? mod with
-    | some file => resolveOwnerFromOLean? srcPath file mod (includeRawDir := true)
+    | some file => resolveOwnerFromOLean? srcPath file mod
     | none => pure none
   let root? ← match owner with
     | some none => return none
@@ -67,8 +67,19 @@ private def resolveIn? (workspace : FilePath) (srcPath : Lean.SearchPath) (mod :
 The keys are exactly the modules selected by Lake for this wrapper. -/
 abbrev LakeSources := NameMap FilePath
 
+private abbrev SourceGroups := Array (FilePath × Array Name)
+
+/-- Group the wrapper's project imports by library directory for one transfer. -/
+def writeLakeSources (file : FilePath) (setup : ModuleSetup)
+    (sourceDir? : Name → Option FilePath) : IO Unit := do
+  let mut groups : Std.HashMap FilePath (Array Name) := {}
+  for (mod, _) in setup.importArts do
+    if let some dir := sourceDir? mod then
+      groups := groups.alter dir fun names => some <| (names.getD #[]).push mod
+  IO.FS.writeFile file (toJson (groups.toArray : SourceGroups)).compress
+
 def readLakeSources (file : FilePath) : IO LakeSources := do
-  let rows : Array (FilePath × Array Name) ←
+  let rows : SourceGroups ←
     IO.ofExcept <| (Json.parse (← IO.FS.readFile file)).bind fromJson?
   let mut dirs : LakeSources := {}
   for (dir, names) in rows do
@@ -101,7 +112,7 @@ def resolveOwnedModuleSourceFile? (mod : Name) (recorded : FilePath) : IO (Optio
   resolveOwnedModuleSourceFileWith? (← getSrcSearchPath) mod recorded
 
 def reconcileModuleRelativePath? (workspace : FilePath) (mod : Name) (recorded : String)
-    (lakeSources? : Option LakeSources := none) : IO (Option String) := do
+    (lakeSources? : Option LakeSources) : IO (Option String) := do
   let some file ← resolve? lakeSources? workspace mod recorded | return none
   relativizeWorkspacePath? workspace file
 

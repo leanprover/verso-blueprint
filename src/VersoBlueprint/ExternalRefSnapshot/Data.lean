@@ -219,7 +219,7 @@ abbrev ExternalRefRefresher := Data.ExternalRef → IO Data.ExternalRef
 live ranges depend only on its name. Provenance and links also depend on the
 reference's recorded origin and any ranges we have to retain. -/
 def makeExternalRefRefresher (opts : Lean.Options) (workspaceRoot : System.FilePath)
-    (lakeSources? : Option SourceResolution.LakeSources := none) : CoreM ExternalRefRefresher := do
+    (lakeSources? : Option SourceResolution.LakeSources) : CoreM ExternalRefRefresher := do
   let sources : ModuleSources := {
     env := ← getEnv, workspaceRoot, lakeSources?
     currentSourcePath? := ← canonicalCurrentSourcePath? workspaceRoot (← Lean.getFileName)

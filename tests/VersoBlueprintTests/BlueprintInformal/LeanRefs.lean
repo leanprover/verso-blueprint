@@ -124,7 +124,7 @@ private def hasLabel (labels : Array Informal.Data.Label) (label : String) : Boo
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let extInlineOut ← renderManualDocHtmlString manualImpls conflictExternalThenInline (model := model)
     let inlineExtOut ← renderManualDocHtmlString manualImpls conflictInlineThenExternal (model := model)
     pure <|

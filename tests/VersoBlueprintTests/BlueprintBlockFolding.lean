@@ -123,7 +123,7 @@ set_option verso.blueprint.foldCodeBlocks false
 /-- info: true -/
 #guard_msgs in
 #eval show Lean.Elab.Term.TermElabM Bool from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   let out ← renderManualDocHtmlString manualImpls defaultProofBlockDoc (model := model)
   pure <|
     hasSubstr out "<div class=\"bp_wrapper bp_kind_proof_wrapper" &&
@@ -133,7 +133,7 @@ set_option verso.blueprint.foldCodeBlocks false
 /-- info: true -/
 #guard_msgs in
 #eval show Lean.Elab.Term.TermElabM Bool from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   let out ← renderManualDocHtmlString manualImpls proofTargetTitleDoc (model := model)
   pure <|
     -- "Proof", then "of Lemma 1", which hides when the proof joins its statement.
@@ -143,7 +143,7 @@ set_option verso.blueprint.foldCodeBlocks false
 /-- info: true -/
 #guard_msgs in
 #eval show Lean.Elab.Term.TermElabM Bool from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   let out ← renderManualDocHtmlString manualImpls blockKindDisplayDoc (model := model)
   pure <|
     hasSubstr out "bp_kind_proposition_wrapper" &&
@@ -152,7 +152,7 @@ set_option verso.blueprint.foldCodeBlocks false
 /-- info: true -/
 #guard_msgs in
 #eval show Lean.Elab.Term.TermElabM Bool from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   let out ← renderManualDocHtmlString manualImpls foldedProofBlockDoc (model := model)
   pure <|
     countSubstr out "<details class=\"bp_wrapper bp_kind_proof_wrapper" == 2 &&
@@ -163,7 +163,7 @@ set_option verso.blueprint.foldCodeBlocks false
 /-- info: true -/
 #guard_msgs in
 #eval show Lean.Elab.Term.TermElabM Bool from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   let out ← renderManualDocHtmlString manualImpls defaultCodeBlockDoc (model := model)
   pure <|
     hasSubstr out "class=\"bp_code_block bp_code_panel\"" &&
@@ -173,7 +173,7 @@ set_option verso.blueprint.foldCodeBlocks false
 /-- info: true -/
 #guard_msgs in
 #eval show Lean.Elab.Term.TermElabM Bool from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   let out ← renderManualDocHtmlString manualImpls openCodeBlockDoc (model := model)
   pure <|
     countSubstr out "class=\"bp_code_block bp_code_panel\"" == 2 &&
@@ -184,7 +184,7 @@ set_option verso.blueprint.foldCodeBlocks false
 /-- info: true -/
 #guard_msgs in
 #eval show Lean.Elab.Term.TermElabM Bool from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   let out ← renderManualDocHtmlString manualImpls foldedCodeBlockDoc (model := model)
   pure <|
     hasSubstr out "class=\"bp_code_block bp_code_panel\"" &&
@@ -196,7 +196,7 @@ set_option verso.blueprint.foldCodeBlocks false
 /-- info: true -/
 #guard_msgs in
 #eval show Lean.Elab.Term.TermElabM Bool from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   let click ← renderManualDocHtmlString manualImpls clickRelationDoc (model := model)
   let hover ← renderManualDocHtmlString manualImpls hoverRelationDoc (model := model)
   pure <|

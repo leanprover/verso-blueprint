@@ -23,7 +23,7 @@ private def sourceLocationOkWithPath
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let (out, st) ← renderManualDocHtmlStringAndState manualImpls previewWiringDoc (model := model)
     let removedTemplateBinderJs? := findRemovedTemplatePreviewBinderJs? st
     let inlineJs? := findInlinePreviewJs? st
@@ -79,7 +79,7 @@ private def sourceLocationOkWithPath
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let files ← buildManualPreviewDataFiles manualImpls usedByPreviewDoc (model := model)
     let some owner := files.manifest.findEntry?
         (Informal.PreviewCache.statementKey (Lean.Name.mkSimple "def:used.target"))
@@ -93,7 +93,7 @@ private def sourceLocationOkWithPath
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let (out, st) ← renderManualDocHtmlStringAndState manualImpls leanCodeLinkPreviewDoc (model := model)
     let inlineJs? := findInlinePreviewJs? st
     let previewKey := Informal.TraversalIndex.LeanCodePreviews.lookupKey `Nat.add
@@ -115,7 +115,7 @@ private def sourceLocationOkWithPath
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let out ← renderManualDocHtmlString manualImpls shortExternalNamePreviewDoc (model := model)
     let canonicalKey := Informal.TraversalIndex.LeanCodePreviews.lookupKey
       `Verso.VersoBlueprintTests.BlueprintPreviewWiring.Shared.ShortExternalPreview.openedSummaryDecl
@@ -131,7 +131,7 @@ private def sourceLocationOkWithPath
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let (out, st) ← renderManualDocHtmlStringAndState manualImpls externalDocstringDedupDoc (model := model)
     let declName := `Verso.VersoBlueprintTests.BlueprintPreviewWiring.Shared.externalDocstringDedupDecl
     let previewKey := Informal.TraversalIndex.LeanCodePreviews.lookupKey declName
@@ -154,7 +154,7 @@ private def sourceLocationOkWithPath
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let out ← renderManualDocHtmlString manualImpls proofFallbackSummaryDoc (model := model)
     let label := Lean.Name.mkSimple "thm:preview.proof_fallback"
     let proofKey := PreviewCache.proofKey label

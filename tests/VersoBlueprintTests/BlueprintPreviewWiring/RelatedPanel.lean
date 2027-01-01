@@ -253,7 +253,7 @@ private def cachedStatement
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let (out, st) ← renderManualDocHtmlStringAndState manualImpls usedByPreviewDoc (model := model)
     let relationJs? := findRelationPanelJs? st
     pure (
@@ -290,7 +290,7 @@ private def cachedStatement
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let out ← renderManualDocHtmlString manualImpls usedBySinglePreviewDoc (model := model)
     pure (
       hasSubstr out "uses 1" &&
@@ -313,7 +313,7 @@ private def cachedStatement
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let (out, st) ← renderManualDocHtmlStringAndState manualImpls usesPreviewDoc (model := model)
     let relationJs? := findRelationPanelJs? st
     pure (
@@ -342,7 +342,7 @@ private def cachedStatement
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let (out, st) ← renderManualDocHtmlStringAndState manualImpls groupPreviewDoc (model := model)
     let relationJs? := findRelationPanelJs? st
     pure (
@@ -365,7 +365,7 @@ private def cachedStatement
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let out ← renderManualDocHtmlString manualImpls missingGroupPreviewDoc (model := model)
     pure (
       hasSubstr out "bp_relation_chip_warn" &&
@@ -377,7 +377,7 @@ private def cachedStatement
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let model ← Informal.captureRenderModel
+    let model ← Informal.captureRenderModel none
     let out ← renderManualDocHtmlString manualImpls singleDeclaredGroupDoc (model := model)
     pure (
       !hasSubstr out "class=\"bp_extra_slot bp_extra_slot_group\"" &&

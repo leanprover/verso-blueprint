@@ -20,7 +20,7 @@ private def manualImpls : ExtensionImpls := extension_impls%
 /-- info: true -/
 #guard_msgs in
 #eval show Lean.Elab.Term.TermElabM Bool from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   let files ← buildManualPreviewDataFiles manualImpls splitDoc (model := model)
   let some statement := files.manifest.findEntry? "key_theorem--statement" | return false
   let some proof := files.manifest.findEntry? "key_theorem--proof" | return false

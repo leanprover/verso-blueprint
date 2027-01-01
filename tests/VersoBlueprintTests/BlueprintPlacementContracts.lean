@@ -92,7 +92,7 @@ private def combine (docs : Array (Doc.VersoDoc Genre.Manual)) : Doc.VersoDoc Ge
     unless countSubstr html "class=\"bp_code_block bp_code_panel\"" == 2 &&
         countSubstr html "open=\"open\"" == 1 do
       throw <| IO.userError "Repeated placements lost occurrence-local folding"
-    let files ← PreviewManifest.buildPreviewDataFiles impls (fun e => throw <| IO.userError e)
+    let files ← PreviewManifest.buildPreviewDataFiles none impls (fun e => throw <| IO.userError e)
       (PreviewManifest.PreparedPreviewState.prepare state)
     let node := ({ label := "attr.exported.theorem" } : Graft.BlueprintNodeConfig).toNode
     let some entry := files.manifest.findEntry? node.key
@@ -130,7 +130,7 @@ Proof with its own folded presentation.
     let (html, state) ← renderManualDocHtmlStringAndState impls doc (model := model)
     unless !hasSubstr html "open=\"open\"" do
       throw <| IO.userError "Direct proof and proof graft disagree on folding"
-    let files ← PreviewManifest.buildPreviewDataFiles impls (fun e => throw <| IO.userError e)
+    let files ← PreviewManifest.buildPreviewDataFiles none impls (fun e => throw <| IO.userError e)
       (PreviewManifest.PreparedPreviewState.prepare state)
     let node := ({ label := "presentation.facets", facet := some "proof" } : Graft.BlueprintNodeConfig).toNode
     let some entry := files.manifest.findEntry? node.key | throw <| IO.userError "Missing proof cache"
@@ -236,7 +236,7 @@ private partial def proseParagraphs : Doc.Block Genre.Manual → Array (Doc.Bloc
       unless countSubstr references.render s!"data-bp-preview-key=\"{node.key}\"" == 2 do
         throw <| IO.userError "Ordinary references did not request the code-only statement preview"
       for mode in #[ExternalMarkupRender.Mode.markdown, .none] do
-        let files ← PreviewManifest.buildPreviewDataFiles impls (fun e => throw <| IO.userError e)
+        let files ← PreviewManifest.buildPreviewDataFiles none impls (fun e => throw <| IO.userError e)
           (PreviewManifest.PreparedPreviewState.prepare state) { mode }
         let some entry := files.manifest.findEntry? node.key
           | throw <| IO.userError "External witness removed the standard statement key"
@@ -342,7 +342,7 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
     emitHtmlSingle := .immediately
     emitHtmlMulti := .no }
   let (messages, code) ← IO.FS.withIsolatedStreams <|
-    Informal.buildSite { model } siteNodeDoc.toPart [] impls (config := config)
+    Informal.buildSite (.standalone model) siteNodeDoc.toPart [] impls (config := config)
   unless code == 0 do
     throw <| IO.userError s!"Site node generation failed: {messages}"
   let path := output / "html-single" / "-verso-data"
@@ -524,7 +524,7 @@ run_cmd liftTermElabM do
       (#[sameStatement, sameProof], true, true), (#[sameProof, sameStatement], true, true),
       (#[folded], false, false)] do
     let (html, state) ← renderManualDocHtmlStringAndState impls (combine docs) (model := model)
-    let files ← PreviewManifest.buildPreviewDataFiles impls (fun e => throw <| IO.userError e)
+    let files ← PreviewManifest.buildPreviewDataFiles none impls (fun e => throw <| IO.userError e)
       (PreviewManifest.PreparedPreviewState.prepare state)
     let site := files.manifest
     let source (facet : PreviewCache.Facet) :=

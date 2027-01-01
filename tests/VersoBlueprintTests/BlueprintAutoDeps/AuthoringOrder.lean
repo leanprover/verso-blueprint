@@ -301,7 +301,7 @@ private def impls : Genre.Manual.ExtensionImpls := extension_impls%
 -- 3. Check rendered preview manifest (`buildManualPreviewDataFiles`) agrees for
 --    both early and late docs, including `manifest.previews` and `manifest.frontier.uses`.
 #eval show Lean.Elab.Term.TermElabM Unit from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   let earlyFiles ← buildManualPreviewDataFiles impls earlyDoc (model := model)
   let lateFiles ← buildManualPreviewDataFiles impls lateDoc (model := model)
   let checkPreview (files : PreviewManifest.Files) (labelText pText baseText : String) : IO Unit := do

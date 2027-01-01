@@ -66,7 +66,7 @@ private def exportConstTokensHaveDocs (model : RenderModel) (decl : Name) (const
 /-- info: #[] -/
 #guard_msgs in
 #eval show Lean.Elab.Term.TermElabM (Array String) from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   let checks : Array (String × Bool) := #[
     ("mod.user.def is proved",
       externalCheckOf? model "mod.user.def" ``hiddenDef == some .proved),
@@ -142,7 +142,7 @@ private def exportConstTokensHaveDocs (model : RenderModel) (decl : Name) (const
 /-- info: true -/
 #guard_msgs in
 #eval show Lean.Elab.Term.TermElabM Bool from do
-  let model ← Informal.captureRenderModel
+  let model ← Informal.captureRenderModel none
   let env ← getEnv
   let snippetState := Informal.externalDeclSnippetExt.getState env
   let noModuleContributors := snippetState.groups.toArray.all fun (_, buckets) =>

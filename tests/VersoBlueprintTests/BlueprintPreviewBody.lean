@@ -136,7 +136,7 @@ private def buildSiteFiles (model : RenderModel) (doc : Doc.VersoDoc Genre.Manua
     log := fun severity text _ => if severity == .error then throw (IO.userError text) else pure () }
   let some document ← (HtmlDocument.traverse .multi { htmlDepth := 1 } doc.toPart).run impls |>.run logger
     | throw <| IO.userError "Site traversal failed"
-  PreviewManifest.buildPreviewDataFiles impls (fun error => throw (IO.userError error))
+  PreviewManifest.buildPreviewDataFiles none impls (fun error => throw (IO.userError error))
     (PreviewManifest.PreparedPreviewState.prepare document.state)
 
 /-- The `url` of every link in a json-safe body, in document order. -/

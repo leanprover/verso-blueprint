@@ -19,10 +19,10 @@ A theorem belonging to this document.
 
 -- A registry or wrapper may import other projects after this document was captured.
 run_cmd do
-  let isolatedModel ← Lean.Elab.Command.liftTermElabM Informal.captureRenderModel
+  let isolatedModel ← Lean.Elab.Command.liftTermElabM (Informal.captureRenderModel none)
   let declName := Lean.mkIdent `unrelatedTheorem
   Lean.Elab.Command.elabCommand (← `(@[blueprint "unrelated_theorem"] theorem $declName : True := trivial))
-  let current ← Lean.Elab.Command.liftTermElabM Informal.captureRenderModel
+  let current ← Lean.Elab.Command.liftTermElabM (Informal.captureRenderModel none)
   unless isolatedModel.summary.totalEntries == 1 && current.summary.totalEntries == 2 do
     throwError "A captured project followed the caller's unrelated environment"
   let html ← renderManualDocHtmlString extension_impls% isolatedDocument

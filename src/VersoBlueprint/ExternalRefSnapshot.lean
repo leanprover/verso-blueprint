@@ -36,7 +36,8 @@ def registerExternalRef (ref : Data.ExternalRef) : Lean.CoreM Data.ExternalRef :
   | some cinfo =>
     unless (Informal.Data.ConstantInfo.externalBlueprintNodeKind? env cinfo .definition).isSome do
       throwError m!"Unsupported external Lean reference '{ref.written}' (canonical '{canonical}') with kind '{Informal.Data.ConstantInfo.blueprintKindText cinfo}'. Only definition-like declarations, theorems, and axiom-like placeholders are currently supported."
-    -- Record only what Lean knows here. The consuming project selects files and links.
+    -- At registration even a local declaration has only a known owner.
+    -- Capture classifies its location relative to the consuming workspace.
     let ranges? ← findDeclarationRanges? canonical
     let ref : Data.ExternalRef := {
       ref with

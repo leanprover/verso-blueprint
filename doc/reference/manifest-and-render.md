@@ -44,9 +44,10 @@ In practice:
   but the rendered HTML is not a portable semantic source
 
 Generator-side data flow is capture, traversal, then rendering and private site data.
-`#blueprint_build` captures a typed `Informal.BlueprintCapture` (containing the
-project's `Informal.RenderModel`) in a non-module elaboration environment after
-importing `<Lib>.Blueprint` (default) or `<Lib>.Site` (custom), then invokes
+After importing `<Lib>.Blueprint` (default) or `<Lib>.Site` (custom) in a
+non-module environment, `#blueprint_build` collects the project's
+`Informal.RenderModel` and Lake's source selection in an
+`Informal.BlueprintCapture`. It then invokes
 the `Informal.SiteBuild` function (`BlueprintCapture → List String → IO UInt32`)
 outside term elaboration.
 `Informal.buildSite` (and the internal `PreviewManifest.blueprintMain` helper)
@@ -75,9 +76,17 @@ def MyProject.site : Informal.SiteBuild := fun capture args =>
   Informal.buildSite capture (%doc MyProject.Blueprint) args
 ```
 
+Pass the capture through unchanged, or use `{ capture with model := updatedModel }`
+when transforming the model. Prose previews need the same source selection after
+traversal that capture used for declarations. Outside a project build,
+`Informal.BlueprintCapture.standalone model` explicitly requests standalone
+lookup. Ambiguous source locations can be unavailable in this mode.
+
 Direct Verso callers use `capture.model.withExtensions impls` for traversal,
 then use the resulting state in memory for HTML, TeX or previews.
-Call `RenderModel.install` if you own traversal initialization.
+Pass `capture.lakeSources?` as the first argument of `buildPreviewDataFiles`
+when preparing previews directly. Call `RenderModel.install` if you own
+traversal initialization.
 The model contains runtime data and does not require a Lean environment at render
 time. Missing node references produce a traversal diagnostic.
 

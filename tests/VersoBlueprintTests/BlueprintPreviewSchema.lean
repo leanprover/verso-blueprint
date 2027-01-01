@@ -492,7 +492,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
   let initial : Verso.Genre.Manual.TraverseState := Verso.Genre.Manual.TraverseState.initialize {}
   let (graphId, state) := (Verso.Genre.Manual.freshId (m := StateM Verso.Genre.Manual.TraverseState)).run initial
   let state := Informal.GraphApi.saveData (withProject state customModel) graphId none {}
-  let files ← buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
+  let files ← buildPreviewDataFiles none {} (fun msg => throw <| IO.userError msg)
     (PreparedPreviewState.prepare state)
   let some graph := files.graphs[0]?
     | throw <| IO.userError "Expected the finalized project graph for HTML"
@@ -548,7 +548,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     throw <| IO.userError s!"Wrong reason for rejecting a dangling reference: {message}"
   let capturedState := state
     |> (Informal.TraversalIndex.RenderOverviews.saveData · `frontier (fixtureSnapshot frontier))
-  let captured ← buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
+  let captured ← buildPreviewDataFiles none {} (fun msg => throw <| IO.userError msg)
     (PreparedPreviewState.prepare capturedState)
   -- Catalog rows for the two captured nodes, as a site with their occurrences records them.
   let bodylessRow (label : Name) (title : String) (href : String) (parent? : Option Name)
@@ -573,7 +573,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
       { node with actionableStage := some "proof", statementStatus := .formalized } else node }
   let incoherentState := Informal.GraphApi.saveData (withProject state incoherentModel) graphId none {}
   expectManifestError s!"graph '{graphKey}', node custom_assessed: actionable proof requires an incomplete proof" do
-    discard <| buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
+    discard <| buildPreviewDataFiles none {} (fun msg => throw <| IO.userError msg)
       (PreparedPreviewState.prepare incoherentState)
   IO.FS.withTempDir fun dir => do
     let path := dir / "test-manifest.json"
@@ -776,7 +776,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
   let (secondGraphId, stateTwo) :=
     (Verso.Genre.Manual.freshId (m := StateM Verso.Genre.Manual.TraverseState)).run state
   let stateTwo := Informal.GraphApi.saveData stateTwo secondGraphId (some #[`custom_assessed]) {}
-  let twoFiles ← buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
+  let twoFiles ← buildPreviewDataFiles none {} (fun msg => throw <| IO.userError msg)
     (PreparedPreviewState.prepare stateTwo)
   unless (toJson twoFiles.manifest.nodes).compress == (toJson files.manifest.nodes).compress &&
       (toJson twoFiles.manifest.groups).compress == (toJson files.manifest.groups).compress &&
@@ -820,7 +820,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     -- 1. Incoherent tuple `(ready, none, "proof")`: both generators fail without publishing partial HTML.
     let plainBadCfg := mkCfg "plain-bad"
     let (plainBadOut, plainBadCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMain { model := projectModel incoherentModel } graphDoc [] (extensionImpls := impls) (config := plainBadCfg)
+      blueprintMain (.standalone (projectModel incoherentModel)) graphDoc [] (extensionImpls := impls) (config := plainBadCfg)
     unless plainBadCode != 0 &&
         plainBadOut.contains "graph '" &&
         plainBadOut.contains "custom_assessed" &&
@@ -830,7 +830,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     expectUnpublished plainBadCfg
     let previewBadCfg := mkCfg "preview-bad"
     let (previewBadOut, previewBadCode) ← IO.FS.withIsolatedStreams <|
-      Informal.buildSite { model := projectModel incoherentModel } graphDoc ["--external-markup-render", "none"] impls
+      Informal.buildSite (.standalone (projectModel incoherentModel)) graphDoc ["--external-markup-render", "none"] impls
         (config := previewBadCfg)
     unless previewBadCode != 0 &&
         previewBadOut.contains "graph '" &&
@@ -842,7 +842,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     -- 2. Valid control `(ready, none, "statement")`: both generators succeed and emit valid GraphData.
     let plainGoodCfg := mkCfg "plain-good"
     let (plainGoodOut, plainGoodCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMain { model := projectModel readyModel } graphDoc [] (extensionImpls := impls) (config := plainGoodCfg)
+      blueprintMain (.standalone (projectModel readyModel)) graphDoc [] (extensionImpls := impls) (config := plainGoodCfg)
     unless plainGoodCode == 0 do
       throw <| IO.userError
         s!"Plain blueprintMain rejected valid control graph: code={plainGoodCode}, out={plainGoodOut}"
@@ -856,7 +856,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
       throw <| IO.userError "Plain blueprintMain control lost expected node status tuple"
     let previewGoodCfg := mkCfg "preview-good"
     let (previewGoodOut, previewGoodCode) ← IO.FS.withIsolatedStreams <|
-      Informal.buildSite { model := projectModel readyModel } graphDoc ["--external-markup-render", "none"] impls
+      Informal.buildSite (.standalone (projectModel readyModel)) graphDoc ["--external-markup-render", "none"] impls
         (config := previewGoodCfg)
     unless previewGoodCode == 0 do
       throw <| IO.userError
@@ -879,7 +879,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     }
     let plainDupValidCfg := mkCfg "plain-dup-valid"
     let (plainDupValidOut, plainDupValidCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMain { model := projectModel dupValidFirst } graphDoc [] (extensionImpls := impls)
+      blueprintMain (.standalone (projectModel dupValidFirst)) graphDoc [] (extensionImpls := impls)
         (config := plainDupValidCfg)
     unless plainDupValidCode == 0 do
       throw <| IO.userError
@@ -897,7 +897,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
       throw <| IO.userError "Plain blueprintMain valid-first duplicate did not keep the first record"
     let previewDupValidCfg := mkCfg "preview-dup-valid"
     let (previewDupValidOut, previewDupValidCode) ← IO.FS.withIsolatedStreams <|
-      Informal.buildSite { model := projectModel dupValidFirst } graphDoc ["--external-markup-render", "none"]
+      Informal.buildSite (.standalone (projectModel dupValidFirst)) graphDoc ["--external-markup-render", "none"]
         impls (config := previewDupValidCfg)
     unless previewDupValidCode == 0 do
       throw <| IO.userError
@@ -907,7 +907,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
       throw <| IO.userError "Preview generator changed the canonicalized duplicate graph"
     let plainDupInvalidCfg := mkCfg "plain-dup-invalid"
     let (plainDupInvalidOut, plainDupInvalidCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMain { model := projectModel dupInvalidFirst } graphDoc [] (extensionImpls := impls)
+      blueprintMain (.standalone (projectModel dupInvalidFirst)) graphDoc [] (extensionImpls := impls)
         (config := plainDupInvalidCfg)
     unless plainDupInvalidCode != 0 &&
         plainDupInvalidOut.contains "actionable proof requires an incomplete proof" do
@@ -916,7 +916,7 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
     expectUnpublished plainDupInvalidCfg
     let previewDupInvalidCfg := mkCfg "preview-dup-invalid"
     let (previewDupInvalidOut, previewDupInvalidCode) ← IO.FS.withIsolatedStreams <|
-      Informal.buildSite { model := projectModel dupInvalidFirst } graphDoc ["--external-markup-render", "none"]
+      Informal.buildSite (.standalone (projectModel dupInvalidFirst)) graphDoc ["--external-markup-render", "none"]
         impls (config := previewDupInvalidCfg)
     unless previewDupInvalidCode != 0 &&
         previewDupInvalidOut.contains "actionable proof requires an incomplete proof" do
