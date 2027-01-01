@@ -85,7 +85,7 @@ def inlinePreviewTargetNode
 
 /-- Render a resolved reference in native Manual HTML and in generated fragments. -/
 def referenceHtml (reference : VersoBlueprint.PreviewBody.ResolvedReference)
-    (children : Array Verso.Output.Html) : Verso.Output.Html :=
-  reference.render (m := Id) (fun tag attrs nodes => .element tag attrs (.seq nodes)) children
+    (children : Array Verso.Output.Html) (extraClass := "") : Verso.Output.Html :=
+  reference.render (m := Id) (fun tag attrs nodes => .element tag attrs (.seq nodes)) children extraClass
 
 end Informal.HoverRender

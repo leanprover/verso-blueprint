@@ -41,23 +41,20 @@ def RenderingResolution.referencePresentation (state : TraverseState) (label : D
   return { RenderingResolution.referenceOfData state data with
     label, status := CodeSummary.blockStatusVisual data }
 
-/-- Lower only the selected key to trigger attributes. The heading follows
+/-- Keep only the selected key and its heading. The heading follows
 the same link on a page, in a prose excerpt and in a declaration docstring. -/
 def RenderingResolution.ReferencePresentation.resolve
     (ref : RenderingResolution.ReferencePresentation) (key? : Option PreviewKey) :
-    VersoBlueprint.PreviewBody.ResolvedReference where
-  label := ref.label.toString (escape := false)
-  href := ref.href
-  trigger := match key? with
-    | none => #[]
-    | some key =>
-      let target : HoverRender.InlinePreviewTarget := {
-        lookupKey := key.value
-        title := ref.title
-        headerLabel? := some (Data.Label.publicString ref.label)
-        headerHref? := ref.href
-        status? := some (ref.status.symbol, ref.status.classSuffix, ref.status.meaning) }
-      target.attrs
+    VersoBlueprint.PreviewBody.ResolvedReference :=
+  let label := Data.Label.displayTitle ref.label
+  { label, href := ref.href
+    preview := key?.map fun key =>
+      let publicLabel := Data.Label.publicString ref.label
+      { lookupKey := key.value
+        heading := some {
+          title := ref.title
+          labelOverride? := if publicLabel == label then none else some publicLabel
+          status := ref.status } } }
 
 open Verso.Doc.Html in
 /-- Render authored references with checked semantics and the selected output's

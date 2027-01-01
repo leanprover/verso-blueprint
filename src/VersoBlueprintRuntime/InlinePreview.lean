@@ -6,6 +6,8 @@ Author: Emilio J. Gallego Arias
 
 module
 
+public import VersoBlueprintRuntime.DeclSnippet
+
 public section
 
 namespace Informal.HoverRender
@@ -26,7 +28,7 @@ structure InlinePreviewTarget where
   headerLabel? : Option String := none
   headerHref? : Option String := none
   eyebrow? : Option String := none
-  status? : Option (String × String × String) := none
+  status? : Option StatusKeyEntry := none
 
 /-- Use the surface's own caption if this entry has no title. -/
 def InlinePreviewTarget.titleOr (target : InlinePreviewTarget) (fallback : String) : String :=
@@ -38,15 +40,15 @@ def inlinePreviewAttrs (lookupKey : String) (extraClass := "") : Array (String �
   #[("class", cls), ("data-bp-preview-key", lookupKey)]
 
 /-- The trigger attributes, shared by native HTML and typed preview bodies. -/
-def InlinePreviewTarget.attrs (target : InlinePreviewTarget) : Array (String × String) :=
+def InlinePreviewTarget.attrs (target : InlinePreviewTarget) (extraClass := "") : Array (String × String) :=
   let optional (name : String) (value? : Option String) := (value?.map ((name, ·))).toArray
-  inlinePreviewAttrs target.lookupKey ++
+  inlinePreviewAttrs target.lookupKey extraClass ++
     #[("data-bp-preview-title", target.title)] ++
     optional "data-bp-preview-header-label" target.headerLabel? ++
     optional "data-bp-preview-header-href" target.headerHref? ++
     optional "data-bp-preview-eyebrow" target.eyebrow? ++
-    optional "data-bp-preview-status-symbol" (target.status?.map (·.1)) ++
-    optional "data-bp-preview-status-class" (target.status?.map (·.2.1)) ++
-    optional "data-bp-preview-status-title" (target.status?.map (·.2.2))
+    optional "data-bp-preview-status-symbol" (target.status?.map (·.symbol)) ++
+    optional "data-bp-preview-status-class" (target.status?.map (·.classSuffix)) ++
+    optional "data-bp-preview-status-title" (target.status?.map (·.meaning))
 
 end Informal.HoverRender

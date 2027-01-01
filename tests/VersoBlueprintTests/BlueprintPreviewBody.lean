@@ -159,13 +159,50 @@ private partial def resolvedReferences : Json → Array Json
   | .arr items => items.flatMap resolvedReferences
   | .obj fields =>
     let here := match fields.get? "data" with
-      | some data@(.obj inner) => if inner.contains "trigger" then #[data] else #[]
+      | some data@(.obj inner) => if inner.contains "preview" && inner.contains "label" then #[data] else #[]
       | _ => #[]
     here ++ fields.toArray.flatMap (resolvedReferences ·.2)
   | _ => #[]
 
 private def statementKey (label : String) : String :=
   PreviewCache.statementKey (Name.mkSimple label)
+
+-- A proof preview can retain the statement destination and the public
+-- spelling of a compound name, even without the original traversal state.
+#eval show IO Unit from do
+  for (label, display, header) in #[
+      (Name.mkSimple "inner-name", "inner-name", "inner-name"),
+      (`Outer.inner, "Outer.inner", "Outer.inner"),
+      (Name.str `Outer "inner-name", "Outer.inner-name", "Outer.«inner-name»")] do
+    let some key := PreviewKey.ofString? (PreviewCache.proofKey label)
+      | throw <| IO.userError "Invalid proof key"
+    let ref : RenderingResolution.ReferencePresentation := {
+      label, href := some "#statement", title := "Statement", status := .proved }
+    let json := toJson (ref.resolve (some key))
+    let decoded ← IO.ofExcept <| VersoBlueprint.PreviewBody.ResolvedReference.decode json
+    let attrs := decoded.triggerAttrs
+    unless decoded.label == display &&
+        attrs.contains ("data-bp-preview-header-label", header) &&
+        attrs.contains ("data-bp-preview-header-href", "#statement") &&
+        attrs.contains ("data-bp-preview-key", key.value) &&
+        attrs.contains ("data-bp-preview-title", "Statement") &&
+        attrs.contains ("data-bp-preview-status-symbol", StatusKeyEntry.proved.symbol) &&
+        hasSubstr json.compress "labelOverride" == (display != header) do
+      throw <| IO.userError s!"Incorrect reference heading: {json}"
+
+-- When the host collects errors and continues, report a bad selection
+-- without erasing its text or manufacturing a link.
+#eval show IO Unit from do
+  let name := VersoBlueprint.PreviewBody.resolvedReferenceExtension
+  let impls := ExtensionImpls.fromLists [(name, PreviewBody.resolvedReferenceDescr)] []
+  let (blocks, state) ← traverseManualBlocks
+    #[.para #[.other { name, data := .null } #[.text "keep me"]]] impls
+  let errors ← IO.mkRef #[]
+  let html ← renderManualBlocksHtmlWithState blocks impls state
+    (logError := fun msg => errors.modify (·.push msg))
+  unless (← errors.get).any (hasSubstr · "Malformed resolved reference") &&
+      hasSubstr html.render "keep me" && !hasSubstr html.render "<a " do
+    throw <| IO.userError "Malformed reference lost its text or diagnostic"
 
 /-- The opening tag native HTML would write for these trigger attributes. -/
 private def openingTag (attrs : Array (String × String)) : String :=
@@ -235,10 +272,12 @@ private def openingTag (attrs : Array (String × String)) : String :=
   let references ← IO.ofExcept <| (resolvedReferences json).mapM VersoBlueprint.PreviewBody.ResolvedReference.decode
   let #[automatic, authored, empty] := references
     | throw <| IO.userError "Expected three reference occurrences"
-  unless automatic == authored && automatic.trigger.contains ("data-bp-preview-key", target) &&
-      automatic.href.isSome && empty.href.isSome && empty.trigger.isEmpty do
+  unless automatic == authored && automatic.preview.any (fun p => p.lookupKey == target && p.heading.isSome) &&
+      automatic.href.isSome && empty.href.isSome && empty.preview.isNone do
     throw <| IO.userError "Authored text must not change the target, and a bodyless link keeps its destination"
-  let triggers := references.map (·.trigger)
+  if hasSubstr chunk.json "data-bp-preview-" || hasSubstr chunk.json "bp_inline_preview_ref" then
+    throw <| IO.userError "A typed reference contains rendered attributes"
+  let triggers := references.map (·.triggerAttrs)
   let some native := (← previewBodyHtml? files source) | throw <| IO.userError "Missing native body"
   for trigger in triggers.filter (!·.isEmpty) do
     unless hasSubstr native (openingTag trigger) do

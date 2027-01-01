@@ -20,15 +20,41 @@ def resolvedReferenceExtension : Lean.Name := `Informal.Inline.resolvedReference
 /-- Blueprint inline math, `Informal.Math.Inline.bpMath`. -/
 def mathExtension : Lean.Name := `Informal.Math.Inline.bpMath
 
-/-- An authored reference resolved against the generated site. `trigger` holds the
-preview trigger attributes native HTML emits for the selected preview, and is empty
-when the target has none. The inline content already includes the default text
-for an empty reference in prose or a declaration docstring. -/
+deriving instance Lean.ToJson, Lean.FromJson for Informal.StatusKeyEntry
+
+/-- Authored references carry a heading. Summary links use the selected entry's
+own heading. In either case the header follows the reference destination. -/
+structure ReferenceHeading where
+  title : String
+  /-- Only compound names that need Lean escaping differ from the display label. -/
+  labelOverride? : Option String := none
+  status : Informal.StatusKeyEntry
+deriving Repr, DecidableEq, Inhabited, BEq, Lean.ToJson, Lean.FromJson
+
+structure ReferencePreview where
+  lookupKey : String
+  heading : Option ReferenceHeading := none
+deriving Repr, DecidableEq, Inhabited, BEq, Lean.ToJson, Lean.FromJson
+
+/-- The selected preview is independent of the ordinary link. The children
+already include the default text for an empty reference. -/
 structure ResolvedReference where
   label : String
   href : Option String := none
-  trigger : Array (String × String) := #[]
+  preview : Option ReferencePreview := none
 deriving Repr, DecidableEq, Inhabited, BEq, Lean.ToJson, Lean.FromJson
+
+/-- Produce markup only at the rendering boundary, for both native and Cast. -/
+def ResolvedReference.triggerAttrs (reference : ResolvedReference) (extraClass := "") :
+    Array (String × String) := Id.run do
+  let some preview := reference.preview | return #[]
+  let some heading := preview.heading
+    | return Informal.HoverRender.inlinePreviewAttrs preview.lookupKey extraClass
+  let target : Informal.HoverRender.InlinePreviewTarget := {
+    lookupKey := preview.lookupKey, title := heading.title
+    headerLabel? := some (heading.labelOverride?.getD reference.label), headerHref? := reference.href
+    status? := some heading.status }
+  return target.attrs extraClass
 
 /-- All hosts read the same private extension. The build log can report a
 failure, while a standalone excerpt can still show the authored children. -/
@@ -41,16 +67,16 @@ action. With neither, leave the authored text out of the tab order. -/
 def ResolvedReference.render {α : Type} {m : Type → Type} [Monad m]
     (reference : ResolvedReference)
     (element : String → Array (String × String) → Array α → m α)
-    (children : Array α) : m α := do
+    (children : Array α) (extraClass := "") : m α := do
   let title := ("title", reference.label)
   let body ← match reference.href with
     | some href =>
       element "a" (Informal.HoverRender.siteLinkAttrs href #[title]) children
     | none =>
-      if reference.trigger.isEmpty then element "span" #[title] children
+      if reference.preview.isNone then element "span" #[title] children
       else element "button" #[("type", "button"), ("class", "bp_preview_only"), title] children
-  if reference.trigger.isEmpty then return body
-  element "span" reference.trigger #[body]
+  if reference.preview.isNone then return body
+  element "span" (reference.triggerAttrs extraClass) #[body]
 
 /-- One store chunk: typed prose bodies keyed by preview key, sorted, unique and nonempty. -/
 structure BodyChunk (Block : Type) where
