@@ -51,7 +51,9 @@ Visible captions need not be unique. -/
 def entryTarget (key : String) (entry : Js.Any) : RuntimeM InlinePreviewTarget := do
   let title := Informal.BrowserString.trim (← jsStringField entry "title")
   let label ← jsStringField? entry "authoredLabel"
-  return { InlinePreviewTarget.manifestBacked key title with
+  return {
+    lookupKey := key
+    title
     headerLabel? := label
     headerHref? := ← jsStringField? entry "href" }
 

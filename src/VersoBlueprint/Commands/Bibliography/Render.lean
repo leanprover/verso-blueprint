@@ -96,11 +96,11 @@ public def Block.bibliography.descr : BlockDescr where
               | some theoremCtx =>
                 let previewKey :=
                   PreviewCache.key theoremCtx.label (if theoremCtx.isProof then .proof else .statement)
-                let previewId :=
-                  s!"bp-bib-use-{Informal.HoverRender.previewKey href}"
-                let previewTarget := { Informal.HoverRender.InlinePreviewTarget.withLookupKey
-                  previewId summaryText previewKey with eyebrow? := some "Cited in" }
-                Informal.HoverRender.inlinePreviewTargetNode lineNode previewTarget
+                Informal.HoverRender.inlinePreviewTargetNode lineNode {
+                  lookupKey := previewKey
+                  title := summaryText
+                  eyebrow? := some "Cited in"
+                }
               | Option.none => lineNode
             html%{<li class="bp_bibliography_use_item">
               {previewLine}

@@ -305,7 +305,6 @@ private def cachedStatement
       hasSubstr out "class=\"bp_relation_chip bp_relation_chip_empty\"" &&
       hasSubstr out "data-bp-relation-eyebrow=\"Used by · 1\"" &&
       hasSubstr out "data-bp-relation-eyebrow=\"Statement uses · 1\"" &&
-      !hasSubstr out "data-bp-preview-id=\"bp-used-by-" &&
       !hasSubstr out "data-bp-preview-footer-html="
     )
 

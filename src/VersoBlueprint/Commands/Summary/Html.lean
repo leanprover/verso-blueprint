@@ -112,11 +112,8 @@ private def SummaryHtmlContext.entryRef (ctx : SummaryHtmlContext) (label : Name
     | Option.some href => html%{<a href={href}><code>{s!"{label}"}</code></a>}
     | Option.none => html%{<code>{s!"{label}"}</code>}
   PreviewResources.select ctx.renderPreview (ctx.previewKeys label)
-    (fun key => html%{
-      <span class="bp_summary_preview_wrap bp_inline_preview_ref" data-bp-preview-key={key.value}>
-        {labelNode}
-      </span>
-    })
+    (fun key => HoverRender.inlinePreviewTrigger
+      (HoverRender.inlinePreviewAttrs key.value "bp_summary_preview_wrap") labelNode)
     (fun _ => html%{<span class="bp_summary_preview_wrap">{labelNode}</span>})
     (defaultOnly := true)
 

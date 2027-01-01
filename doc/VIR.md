@@ -288,6 +288,10 @@ preview, the popup title links to that proof. The ordinary theorem link
 still goes to its statement. When the entry cannot load, the title shows
 the requested key.
 
+Every inline preview trigger carries one `data-bp-preview-key`. Two links to
+the same body share that key. Placement, dismissal and focus follow the
+active element, so leaving an earlier link cannot close the later one.
+
 Traversal captures declaration docstrings before the site selects previews.
 Generation resolves references in each shared snippet, including member
 docstrings, then names the chunk from the final bytes. Cast renders the

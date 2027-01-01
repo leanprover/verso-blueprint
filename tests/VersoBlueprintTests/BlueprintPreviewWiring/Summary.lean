@@ -26,7 +26,6 @@ private def sourceLocationOkWithPath
     let model ← Informal.captureRenderModel none
     let (out, st) ← renderManualDocHtmlStringAndState manualImpls previewWiringDoc (model := model)
     let removedTemplateBinderJs? := findRemovedTemplatePreviewBinderJs? st
-    let inlineJs? := findInlinePreviewJs? st
     let mathJs? := findMathPreludeJs? st
     pure (
       !hasSubstr out "class=\"bp_summary_preview_store\"" &&
@@ -41,7 +40,7 @@ private def sourceLocationOkWithPath
       !hasSubstr out "bp_preview_tex_prelude" &&
       !hasSubstr out "verso-tex-prelude" &&
       removedTemplateBinderJs?.isNone &&
-      inlineJs?.isNone &&
+      !hasSubstr out "data-bp-preview-id=" &&
       !hasExtraJs st "window.VersoBlueprint.onRenderReady" &&
       match mathJs? with
       | some mathJs =>
@@ -89,7 +88,6 @@ private def sourceLocationOkWithPath
   show Lean.Elab.Term.TermElabM Bool from do
     let model ← Informal.captureRenderModel none
     let (out, st) ← renderManualDocHtmlStringAndState manualImpls leanCodeLinkPreviewDoc (model := model)
-    let inlineJs? := findInlinePreviewJs? st
     let previewKey := Informal.TraversalIndex.LeanCodePreviews.lookupKey `Nat.add
     pure (
       countSubstr out s!"data-bp-preview-key=\"{previewKey}\"" >= 1 &&
@@ -101,8 +99,7 @@ private def sourceLocationOkWithPath
       hasSubstr out "class=\"bp_inline_preview_ref\"" &&
       hasSubstr out "Nat.add</code>" &&
       !hasSubstr out "Lean code:" &&
-      hasExtraCss st ".bp_inline_preview_panel" &&
-      inlineJs?.isNone
+      hasExtraCss st ".bp_inline_preview_panel"
     )
 
 /-- info: true -/

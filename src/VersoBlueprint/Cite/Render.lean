@@ -166,10 +166,9 @@ public def Inline.bpCite.descr : InlineDescr where
         if inPreviewRender then
           pure linkNode
         else
-          let previewTarget := { Informal.HoverRender.InlinePreviewTarget.manifestBacked
-            item.previewKey item.previewTitle with eyebrow? := some cfg.previewEyebrow }
           -- A linked citation already has a keyboard stop on the anchor.
-          pure <| Informal.HoverRender.inlinePreviewTargetNode linkNode previewTarget
+          pure <| Informal.HoverRender.inlinePreviewTargetNode linkNode {
+            lookupKey := item.previewKey, title := item.previewTitle, eyebrow? := some cfg.previewEyebrow }
             (focusable := href?.isNone)
       let links ← cfg.citations.mapM mkLink
       let note? ← if content.isEmpty then pure none else some <$> content.mapM goI

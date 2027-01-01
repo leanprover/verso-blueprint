@@ -35,11 +35,11 @@ typed preview bodies emit the same trigger. -/
 def RenderingResolution.Reference.previewTarget
     (reference : RenderingResolution.Reference) (state : TraverseState) (label : Data.Label)
     (key : PreviewKey) : HoverRender.InlinePreviewTarget :=
-  let id := s!"bp-uses-{HoverRender.previewKey (toString key)}"
   let status? := (Informal.TraversalIndex.Nodes.capturedData? state label).map fun data =>
     let visual := CodeSummary.blockStatusVisual data
     (visual.symbol, visual.classSuffix, visual.meaning)
-  { HoverRender.InlinePreviewTarget.withLookupKey id reference.title (toString key) with
+  { lookupKey := toString key
+    title := reference.title
     headerLabel? := some (Data.Label.publicString label)
     headerHref? := reference.href
     status? }

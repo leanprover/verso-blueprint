@@ -34,11 +34,8 @@ private def setInlinePreviewHost (panel trigger : @& Element) : DomM Unit := do
     removeAttr panel "data-bp-inline-host"
 
 private def resolveInlineTrigger (ev : @& Event) : DomM (Option Element) := do
-  match ← eventTarget? ev with
-  | none => return none
-  | some target =>
-    if ← matchesSel target inlineTriggerSelector then return some target
-    closestEl target inlineTriggerSelector
+  let some target ← eventTarget? ev | return none
+  closestEl target inlineTriggerSelector
 
 private def isPanelHoverOrFocus (panel : @& Element) : DomM Bool := do
   if ← matchesSel panel ":hover" then return true
