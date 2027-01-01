@@ -265,6 +265,33 @@ reviews and dependency selections. The render model publishes the resulting
 judgments. Temporary bindings from the render callback must stay local to that
 evaluation.
 
+For standalone assessment, use `set_option trace.blueprint.capture true`
+where you call `Assessment.run`. For `lake exe vbp build`, enable the trace
+on the library that owns the site. The generated capture command runs in a
+separate module and does not inherit options set inside `Blueprint.lean`.
+In `lakefile.toml`, add the setting to that library's options table, creating
+the table if needed.
+
+```toml
+[lean_lib.leanOptions]
+weak.trace.blueprint.capture = true
+```
+
+A successful assessment reports elapsed milliseconds for four stages.
+
+| Stage | Work measured |
+| --- | --- |
+| `resolveInventory` | Resolve automatic dependencies against the complete node inventory. |
+| `configuredPolicies` | Select the policies for that inventory. |
+| `collect` | Plan, observe and replay source facts, including computing the required native fingerprints. |
+| `elaborate` | Assess the collected facts under the selected policies. |
+
+These intervals exclude the Lake build and rendering. A diagnostic returned
+by either of the first two stages produces a `success: false` timing and
+stops assessment. If collection fails before returning facts, neither
+`collect` nor `elaborate` is logged. An interruption can also leave a stage
+without a timing.
+
 For bounded performance diagnosis, `set_option trace.blueprint.capture.semantic true`
 reports each fingerprint request's roots, content scope, elapsed time, raw heartbeat delta and
 committed cache sizes, with progress after the first and every 1,024 collected

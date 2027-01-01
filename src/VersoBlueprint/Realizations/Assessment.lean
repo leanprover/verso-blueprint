@@ -24,13 +24,19 @@ def evaluate (p : Plan) (observations : Observations) : Except (Array Diagnostic
 
 initialize registerTraceClass `blueprint.capture
 
+private def configuredStep (name : String) (action : CoreM (Except Diagnostic α)) :
+    CaptureM α := do
+  let started ← IO.monoMsNow
+  let result ← action
+  let finished ← IO.monoMsNow
+  trace[blueprint.capture] "{name}: {finished - started} ms (success: {result.isOk})"
+  match result with
+  | .ok value => return value
+  | .error issue => throwThe (Array Diagnostic) #[issue]
+
 private def configured : CaptureM (Raw × Array TranslationPolicy) := do
-  let state ← match ← Environment.resolveInventory.run with
-    | .ok state => pure state
-    | .error issue => throwThe (Array Diagnostic) #[issue]
-  let policies ← match ← Environment.configuredPolicies state with
-    | .ok selected => pure selected
-    | .error issue => throwThe (Array Diagnostic) #[issue]
+  let state ← configuredStep "resolveInventory" Environment.resolveInventory.run
+  let policies ← configuredStep "configuredPolicies" (Environment.configuredPolicies state)
   return (Raw.ofState state, policies)
 
 private def assess (started : Nat) (facts : Facts) (policies : Array TranslationPolicy) :
