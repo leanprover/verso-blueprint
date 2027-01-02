@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import shlex
 import re
 import subprocess
 import sys
 import tempfile
+import time
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 
@@ -57,8 +60,29 @@ CASES = (
 )
 
 
-def run(command: list[str], *, cwd: Path, expect: int | None = 0) -> subprocess.CompletedProcess[str]:
-    print(f"[math-lint-smoke] $ {shlex.join(command)}", flush=True)
+def resolve_worker_count(num_cases: int) -> int:
+    default_jobs = min(num_cases, max(1, os.cpu_count() or 1))
+    for var in ("VBP_INTEGRATION_SUBJOBS", "VBP_INTEGRATION_JOBS"):
+        raw = os.environ.get(var)
+        if raw is not None and raw.strip():
+            try:
+                value = int(raw)
+            except ValueError as err:
+                raise SystemExit(f"[math-lint-smoke] invalid {var}={raw!r}: expected positive integer") from err
+            if value < 1:
+                raise SystemExit(f"[math-lint-smoke] invalid {var}={raw!r}: expected >= 1")
+            return min(num_cases, value)
+    return default_jobs
+
+
+def run(
+    command: list[str],
+    *,
+    cwd: Path,
+    expect: int | None = 0,
+    prefix: str = "[math-lint-smoke]",
+) -> subprocess.CompletedProcess[str]:
+    print(f"{prefix} $ {shlex.join(command)}", flush=True)
     result = subprocess.run(
         command,
         cwd=cwd,
@@ -68,7 +92,7 @@ def run(command: list[str], *, cwd: Path, expect: int | None = 0) -> subprocess.
     )
     if expect is not None and result.returncode != expect:
         raise SystemExit(
-            f"[math-lint-smoke] expected exit code {expect}, got {result.returncode}\n"
+            f"{prefix} expected exit code {expect}, got {result.returncode}\n"
             f"stdout:\n{result.stdout}\n"
             f"stderr:\n{result.stderr}"
         )
@@ -182,9 +206,11 @@ def expected_packages_root(project_dir: Path, case: Case) -> Path:
 
 
 def run_case(project_dir: Path, case: Case) -> None:
+    prefix = f"[math-lint-smoke:{case.name}]"
     update = run(
         lean_low_priority_command(PACKAGE_ROOT, "lake", "update", "VersoBlueprint"),
         cwd=project_dir,
+        prefix=prefix,
     )
     require_substring(update, "VersoBlueprint", context=f"{case.name} lake update")
 
@@ -196,7 +222,11 @@ def run_case(project_dir: Path, case: Case) -> None:
     if case.packages_dir is not None and default_blueprint_dep.exists():
         raise SystemExit("[math-lint-smoke] alternate packagesDir case still populated `.lake/packages`")
 
-    build = run(lean_low_priority_command(PACKAGE_ROOT, "lake", "build", "Smoke"), cwd=project_dir)
+    build = run(
+        lean_low_priority_command(PACKAGE_ROOT, "lake", "build", "Smoke"),
+        cwd=project_dir,
+        prefix=prefix,
+    )
     require_substring(build, "KaTeX rejected blueprint math", context=f"{case.name} plain build")
     require_substring(
         build,
@@ -213,6 +243,7 @@ def run_case(project_dir: Path, case: Case) -> None:
         lean_low_priority_command(PACKAGE_ROOT, "lake", "--wfail", "build", "Smoke"),
         cwd=project_dir,
         expect=1,
+        prefix=prefix,
     )
     require_substring(wfail, "KaTeX rejected blueprint math", context=f"{case.name} wfail build")
     require_substring(wfail, "error: build failed", context=f"{case.name} wfail build")
@@ -234,19 +265,57 @@ def main() -> int:
     lean_toolchain = current_lean_toolchain()
     verso_require_line = current_verso_require_line()
 
+    jobs = resolve_worker_count(len(CASES))
+    t_total_start = time.monotonic()
+
     with tempfile.TemporaryDirectory(prefix="verso-blueprint-math-lint-smoke-") as tmp:
         workspace = Path(tmp)
-        for case in CASES:
-            print(f"[math-lint-smoke] case={case.name}", flush=True)
-            project_dir = materialize_case(
-                workspace,
-                case,
-                lean_toolchain=lean_toolchain,
-                verso_require_line=verso_require_line,
-                blueprint_repo_url=blueprint_repo_url,
-                blueprint_ref=blueprint_ref,
-            )
-            run_case(project_dir, case)
+
+        def execute(case: Case) -> tuple[str, float, str | None]:
+            t0 = time.monotonic()
+            try:
+                project_dir = materialize_case(
+                    workspace,
+                    case,
+                    lean_toolchain=lean_toolchain,
+                    verso_require_line=verso_require_line,
+                    blueprint_repo_url=blueprint_repo_url,
+                    blueprint_ref=blueprint_ref,
+                )
+                run_case(project_dir, case)
+            except BaseException as err:
+                return case.name, time.monotonic() - t0, str(err) or repr(err)
+            return case.name, time.monotonic() - t0, None
+
+        failures: list[tuple[str, float, str]] = []
+        if jobs == 1:
+            for case in CASES:
+                name, elapsed, err = execute(case)
+                if err is None:
+                    print(f"[math-lint-smoke] PASS ({elapsed:6.2f}s) {name}", flush=True)
+                else:
+                    print(f"[math-lint-smoke] FAIL ({elapsed:6.2f}s) {name}", flush=True)
+                    failures.append((name, elapsed, err))
+        else:
+            with ThreadPoolExecutor(max_workers=jobs) as executor:
+                futures = [executor.submit(execute, case) for case in CASES]
+                for future in as_completed(futures):
+                    name, elapsed, err = future.result()
+                    if err is None:
+                        print(f"[math-lint-smoke] PASS ({elapsed:6.2f}s) {name}", flush=True)
+                    else:
+                        print(f"[math-lint-smoke] FAIL ({elapsed:6.2f}s) {name}", flush=True)
+                        failures.append((name, elapsed, err))
+
+        total_elapsed = time.monotonic() - t_total_start
+        print(
+            f"[math-lint-smoke] completed {len(CASES)} cases in {total_elapsed:.2f}s (jobs={jobs}, failed={len(failures)})",
+            flush=True,
+        )
+        if failures:
+            for name, elapsed, err in failures:
+                print(f"\n=== FAIL: {name} ({elapsed:.2f}s) ===\n{err}", file=sys.stderr)
+            return 1
 
     return 0
 
