@@ -1389,10 +1389,13 @@ recomputing but should not be serialized into `Informal.Environment.State` or
 Verso traversal domains.
 
 For source links, it caches Git roots and repository metadata, the active
-toolchain and custom Lake build directories. Git and toolchain facts assume
-a stable checkout and installation for the life of a build. Long-lived callers
-can call `RuntimeCache.clear` between builds. Layout entries are checked
-against the modification times and sizes of configuration inputs.
+toolchain and custom Lake build directories. Automatic file links compare
+the working bytes with the pinned Git blob, independently of the staging area.
+References to the same canonical path share the result until the file size or
+modification time changes. Git and toolchain facts assume a stable checkout
+and installation for the life of a build. Long-lived callers can call
+`RuntimeCache.clear` between builds. Layout entries are checked against the
+modification times and sizes of configuration inputs.
 
 ### Portable Source Locations
 

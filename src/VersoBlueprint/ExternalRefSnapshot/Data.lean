@@ -25,8 +25,8 @@ open Lean
 Template used to build source links for external declarations.
 Supported placeholders are: path, relpath, repoRelpath, module, line, column, endLine, endColumn.
 
-Empty template uses automatic GitHub source link generation when the source file
-belongs to a Git checkout with a GitHub `origin` remote.
+With an empty template, automatic GitHub links require a GitHub `origin` and
+a working file whose bytes match the pinned commit.
 -/
 register_option verso.blueprint.externalCode.sourceLinkTemplate : String := {
   defValue := ""
@@ -42,22 +42,13 @@ private def instantiateSourceLinkTemplate (template : String) (vars : Array (Str
   vars.foldl (init := template) fun acc kv =>
     acc.replace ("{" ++ kv.1 ++ "}") kv.2
 
-private def sourceLineFragment? (range? : Option Lean.Lsp.Range) : Option String := do
-  let range ← range?
-  let startLine := range.start.line + 1
-  let endLine := range.end.line + 1
-  if endLine > startLine then
-    some s!"#L{startLine}-L{endLine}"
-  else
-    some s!"#L{startLine}"
-
 private def gitRootForSource? (sourcePath : System.FilePath) : IO (Option System.FilePath) := do
   let sourceDir := sourcePath.parent.getD sourcePath
   RuntimeCache.cachedGitRoot? sourceDir (Git.toplevelAt? sourceDir)
 
 private def gitHubSourceHref? (workspaceRoot sourcePath : System.FilePath)
     (range? : Option Lean.Lsp.Range) : IO (Option String) := do
-  let fragment := sourceLineFragment? range? |>.getD ""
+  let fragment := range?.map (fun r => Git.lineFragment r.start.line r.end.line) |>.getD ""
   return (← RuntimeCache.pinnedUrl? (workspaceRoot / sourcePath)).map (· ++ fragment)
 
 def sourceLinkHref? (opts : Lean.Options) (workspaceRoot : System.FilePath)

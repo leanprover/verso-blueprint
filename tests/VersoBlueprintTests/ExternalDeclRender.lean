@@ -556,6 +556,9 @@ private def canonicalDefiningNamespaceTest : MetaM Unit := do
 
 #eval canonicalDefiningNamespaceTest
 
+private def gitIn (dir : System.FilePath) (args : Array String) : IO Unit := do
+  discard <| IO.Process.run { cmd := "git", args := #["-C", dir.toString] ++ args }
+
 /-- Capture-time path relativization keeps workspace files, shared-Git-repo sibling
 packages (`../...`), and `.lake/packages/...` portable while dropping host-only paths
 outside the repo (such as toolchains or `/tmp/...`). -/
@@ -595,8 +598,8 @@ private def capturePathRelativizationTest : IO Bool := do
     IO.FS.writeFile consumerNote ""
     let lnOut ← IO.Process.output { cmd := "ln", args := #["-s", producerSub.toString, symlinkAlias.toString] }
     let lnDepOut ← IO.Process.output { cmd := "ln", args := #["-s", sharedDepDir.toString, symlinkedLakeDep.toString] }
-    let gitInit ← IO.Process.output { cmd := "git", args := #["-C", repoRoot.toString, "init", "-q"] }
-    if gitInit.exitCode != 0 || lnOut.exitCode != 0 || lnDepOut.exitCode != 0 then
+    gitIn repoRoot #["init", "-q"]
+    if lnOut.exitCode != 0 || lnDepOut.exitCode != 0 then
       return false
     let inWs ← Informal.SourcePath.relativizeWorkspacePath? wsDir wsFile
     let sibling ← Informal.SourcePath.relativizeWorkspacePath? wsDir siblingFile
@@ -660,14 +663,11 @@ private def capturePathRelativizationTest : IO Bool := do
 #eval capturePathRelativizationTest
 
 private def initConsumerShadowRepo (repoDir : System.FilePath)
-    (shadowRelPath : System.FilePath) (shadowContents : String) : CoreM Unit := do
+    (shadowRelPath : System.FilePath) (shadowContents : String) : IO Unit := do
   let shadowPath := repoDir / shadowRelPath
   IO.FS.createDirAll (shadowPath.parent.getD repoDir)
   IO.FS.writeFile shadowPath shadowContents
-  let runGit (args : Array String) : CoreM Unit := do
-    let out ← IO.Process.output { cmd := "git", args := #["-C", repoDir.toString] ++ args }
-    unless out.exitCode == 0 do
-      throwError "git {args} failed in {repoDir}: {out.stderr}"
+  let runGit := gitIn repoDir
   runGit #["init", "-q"]
   runGit #["config", "user.email", "test@example.invalid"]
   runGit #["config", "user.name", "Test"]
@@ -727,5 +727,51 @@ private def initConsumerShadowRepo (repoDir : System.FilePath)
   let toolchain ← moduleLink recursor
   unless toolchain.sourceHref?.isSome && (← refresh toolchain).sourceHref?.isNone do
     throwError "toolchain module links must not expose host paths"
+
+-- The ranges come from the working file. Neither Git's index nor an unrelated edit
+-- tells us whether those lines exist in the pinned commit.
+#eval IO.FS.withTempDir fun root => do
+  let src := root / "Src"
+  let file := src / "Example.lean"
+  let text := "def exampleValue := 1\n"
+  try
+    initConsumerShadowRepo root ("Src" / "Example.lean") text
+    let some commit ← Informal.Git.fullCommitAt? root | throw <| IO.userError "missing commit"
+    let base := s!"https://github.com/consumer-org/consumer-repo/blob/{commit}/Src"
+    let check := fun (name : String) (line : Nat) (expected : Option String) => do
+      let range : Lsp.Range := ⟨⟨line, 0⟩, ⟨line, 21⟩⟩
+      let actual ← Informal.sourceLinkHref? {} root none (some ("Src" / name)) (some range)
+      unless actual == expected do
+        throw <| IO.userError s!"{name}: expected {expected}, got {actual}"
+    let clean := some (base ++ "/Example.lean#L1")
+    check "Example.lean" 0 clean
+    unless Informal.Git.lineFragment 1 4 == "#L2-L5" do
+      throw <| IO.userError "expected one-based inclusive GitHub lines"
+    IO.FS.writeFile (src / "New.lean") text
+    check "New.lean" 0 none
+    gitIn root #["add", "Src/New.lean"]
+    Informal.RuntimeCache.clear
+    check "New.lean" 0 none
+    check "Example.lean" 0 clean
+    IO.FS.writeFile file (text.replace "1" "2")
+    Informal.RuntimeCache.clear
+    check "Example.lean" 0 none
+    IO.FS.writeFile file ("\n\n" ++ text)
+    check "Example.lean" 2 none
+    gitIn root #["add", "Src/Example.lean"]
+    Informal.RuntimeCache.clear
+    check "Example.lean" 2 none
+    let opts := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate "custom/{relpath}"
+    unless (← Informal.sourceLinkHref? opts root none (some "Src/Example.lean") none) ==
+        some "custom/Src/Example.lean" do
+      throw <| IO.userError "Git check suppressed an explicit template"
+    unless (← Informal.RuntimeCache.pinnedUrl? src) == some base do
+      throw <| IO.userError "Git check suppressed a directory link"
+    IO.FS.writeFile file text
+    check "Example.lean" 0 clean
+    IO.FS.removeFile file
+    check "Example.lean" 0 none
+  finally
+    Informal.RuntimeCache.clear
 
 end Verso.VersoBlueprintTests.ExternalDeclRender

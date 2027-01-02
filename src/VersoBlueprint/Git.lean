@@ -82,4 +82,17 @@ def repositoryInfoAtRoot? (gitRoot : System.FilePath) : IO (Option RepositoryInf
     commit
   }
 
+/-- Compare the UTF-8 source on disk with the pinned blob. Leading blank lines
+matter for ranges. Reading the blob directly avoids the index and checkout filters. -/
+def RepositoryInfo.matchesSource (repo : RepositoryInfo) (relative : String) : IO Bool := do
+  let some blob ← Process.runBytes? "git" #["-C", repo.root.toString,
+    "--no-replace-objects", "-c", "protocol.allow=never", "cat-file", "blob",
+    s!"{repo.commit}:{relative}"] | return false
+  let .ok bytes ← (IO.FS.readBinFile (repo.root / relative)).toBaseIO | return false
+  return bytes == blob
+
+/-- GitHub uses one-based line numbers. The input lines use Lean's zero-based offsets. -/
+def lineFragment (startLine endLine : Nat) : String :=
+  if endLine > startLine then s!"#L{startLine + 1}-L{endLine + 1}" else s!"#L{startLine + 1}"
+
 end Informal.Git

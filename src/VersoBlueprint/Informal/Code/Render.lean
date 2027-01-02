@@ -56,7 +56,7 @@ private def inlineCodeOrigin (decls : LiterateDeclarations) :
   let some first := locations[0]? | return .empty
   let startLine := locations.foldl (fun line loc => min line loc.range.start.line) first.range.start.line
   let endLine := locations.foldl (fun line loc => max line loc.range.end.line) first.range.end.line
-  let fragment := if endLine > startLine then s!"#L{startLine + 1}-L{endLine + 1}" else s!"#L{startLine + 1}"
+  let fragment := Git.lineFragment startLine endLine
   let href? := (← RuntimeCache.pinnedUrl? ((← IO.currentDir) / first.path)).map (· ++ fragment)
   let source : VersoBlueprint.DeclSnippet.DeclHeaderOrigin := { text := first.path, href? }
   return source.render (htmlMarkup (m := Id))

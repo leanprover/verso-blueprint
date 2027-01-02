@@ -17,8 +17,8 @@ namespace Informal.Process
    See https://github.com/libuv/libuv/pull/5390. Only skip definite misses.
    Let the normal launcher handle uncertain lookups and unusable files. -/
 private def metadataOutput? (cmd : String) (args : Array String) :
-    IO (Option IO.Process.Output) := do
-  let run := fun name => IO.Process.output { cmd := name, args }
+    IO (Option IO.Process.BinOutput) := do
+  let run := fun name => IO.Process.binOutput { cmd := name, args }
   if System.Platform.isWindows || cmd.contains '/' then
     return some (← run cmd)
   let some path ← IO.getEnv "PATH" | return some (← run cmd)
@@ -37,25 +37,20 @@ private def metadataOutput? (cmd : String) (args : Array String) :
         | err => throw err
   return none
 
-/--
-Run a command and return trimmed stdout when the command succeeds and produces
-non-empty output.
-
-Callers use this for best-effort metadata probes, so failures and missing
-commands are represented as `none`.
--/
-def runTrimmedCommand? (cmd : String) (args : Array String) : IO (Option String) := do
+/-- Best-effort stdout, preserving whitespace and empty output. A missing command
+or a nonzero exit status yields `none`. -/
+def runBytes? (cmd : String) (args : Array String) : IO (Option ByteArray) := do
   try
     let some out ← metadataOutput? cmd args | return none
-    if out.exitCode == 0 then
-      let text := out.stdout.trimAscii.toString
-      if text.isEmpty then
-        pure none
-      else
-        pure (some text)
-    else
-      pure none
+    return if out.exitCode == 0 then some out.stdout else none
   catch _ =>
-    pure none
+    return none
+
+/-- Best-effort metadata probes require nonempty, trimmed stdout. -/
+def runTrimmedCommand? (cmd : String) (args : Array String) : IO (Option String) := do
+  let some bytes ← runBytes? cmd args | return none
+  let some out := String.fromUTF8? bytes | return none
+  let text := out.trimAscii.toString
+  return if text.isEmpty then none else some text
 
 end Informal.Process
