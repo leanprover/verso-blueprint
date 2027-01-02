@@ -12,6 +12,9 @@ require rosetta from git "https://github.com/ejgallego/rosetta"@"dd5ef57d3e07938
 require «verso-rosetta» from git "https://github.com/ejgallego/rosetta"@"dd5ef57d3e07938c8d90d50a5a23cf4ffab733bf" / "verso"
 
 package VersoBlueprint where
+  -- C compilation is a large part of a clean build. `-O1` is cheaper than Lake's default
+  -- `-O3` and costs elaboration and site generation less than 1%. `-O0` slows both.
+  moreLeancArgs := #["-O1"]
   leanOptions := #[⟨`experimental.module, true⟩]
 
 input_file widgetHostJs where
