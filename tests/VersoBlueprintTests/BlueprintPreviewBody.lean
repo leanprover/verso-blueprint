@@ -408,18 +408,37 @@ private def openingTag (attrs : Array (String × String)) : String :=
       { Inline.tech with data := .arr #[.str "widget", .null, .str "other-site"] }] : Array Genre.Manual.Inline) do
     if (PreviewBody.prepare state #[.para #[.other ext #[]]]).isOk then
       throw <| IO.userError s!"Admitted an unusable {ext.name}"
-  -- Cast does not decode the payload Verso writes for code from an external module.
-  if (PreviewBody.prepare state #[.other (Verso.Genre.Manual.Block.lean code {}) #[]]).isOk then
-    throw <| IO.userError "Admitted an external Lean block"
   IO.println "ok"
 
--- Verso may store the raw source under the highlighter, but arbitrary children need native rendering.
-#guard Id.run do
-  let ext : Verso.Genre.Manual.Block := { name := ``Verso.Genre.Manual.Block.lean }
-  return LeanCodePreview.supportsCast #[.other ext #[]] &&
-    LeanCodePreview.supportsCast #[.other ext #[.code "x"]] &&
-    !LeanCodePreview.supportsCast #[.other ext #[.para #[.text "retain this"]]] &&
-    !LeanCodePreview.supportsCast #[]
+-- Relocating a source block cannot change a chunk revision. Panels and prose must
+-- agree on the replay payload as well as which kinds of blocks Cast understands.
+/-- info: ok -/
+#guard_msgs in
+#eval show IO Unit from do
+  let code := SubVerso.Highlighting.Highlighted.text "example : True := trivial"
+  let (id, state) := (freshId : StateM TraverseState Verso.Multi.InternalId).run (TraverseState.initialize {})
+  let source (file : String) (line : Nat) : Genre.Manual.Block :=
+    { InlineLean.Block.lean code (some ⟨file⟩) (some ⟨⟨line, 0⟩, ⟨line + 1, 0⟩⟩) with id := some id }
+  let first := source "/workspace/first.lean" 5
+  let pack := fun blocks => (PreviewBody.pack #[("code", blocks)]).1
+  let expected := pack #[.other { InlineLean.Block.lean code with id := some id } #[]]
+  for ext in #[first, source "/another/second.lean" 42] do
+    for children in #[#[], #[Verso.Doc.Block.code "raw"]] do
+      let blocks := #[Verso.Doc.Block.other ext children]
+      let prose ← IO.ofExcept (PreviewBody.prepare state blocks)
+      let some panel := PreviewBody.prepareCodePanel? blocks
+        | throw <| IO.userError "Rejected a standalone Lean block"
+      unless pack (prose.finish fun _ => false) == expected && pack panel == expected do
+        throw <| IO.userError "Published traversal metadata or repeated source in a Lean preview"
+  let unsupported : Array PreviewSource.ManualBlock := #[
+    .other (Verso.Genre.Manual.Block.lean code {}) #[],
+    .other { first with data := .null } #[],
+    .other first #[.para #[.text "retain this"]]]
+  for block in unsupported do
+    if (PreviewBody.prepare state #[block]).isOk || (PreviewBody.prepareCodePanel? #[block]).isSome then
+      throw <| IO.userError "Accepted an unsupported Lean block"
+  if (PreviewBody.prepareCodePanel? #[]).isSome then throw <| IO.userError "Accepted an empty panel"
+  IO.println "ok"
 
 -- Check the actual records and locators without adding another reader to the generator.
 private def checkBodyLocators (files : PreviewManifest.Files) : IO Unit := do

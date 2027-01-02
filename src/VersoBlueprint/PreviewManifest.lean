@@ -1694,8 +1694,8 @@ private def buildLeanCodeEntries
       let fragment? ← match panel.preview.source with
         | .externalDecl .. => pure none
         | .inlineBlocks _ blocks =>
-          if LeanCodePreview.supportsCast blocks then
-            inlineBodies := inlineBodies.push (key, blocks)
+          if let some prepared := PreviewBody.prepareCodePanel? blocks then
+            inlineBodies := inlineBodies.push (key, prepared)
             pure none
           else
             some <$> renderManualBlocksHtmlWithStateAndHovers blocks impls state

@@ -20,25 +20,12 @@ namespace Informal.LeanCodePreview
 
 open Lean
 
-/-- Only these Manual extensions support native replay from a Cast block payload
-without the original traversal state. Use the same registry for admission and replay. -/
-def leanBlockImpls : Verso.Genre.Manual.ExtensionImpls :=
-  .fromLists [] [
-    (``Verso.Genre.Manual.InlineLean.Block.lean, Verso.Genre.Manual.InlineLean.Block.lean.descr),
-    (``Verso.Genre.Manual.Block.lean, Verso.Genre.Manual.Block.lean.descr)]
-
+/-- Capture both kinds of Lean blocks intact, including those that need native rendering. -/
 def isLeanBlock (container : Verso.Genre.Manual.Block) : Bool :=
-  (leanBlockImpls.getBlock? container.name).isSome
+  container.name == ``Verso.Genre.Manual.InlineLean.Block.lean ||
+    container.name == ``Verso.Genre.Manual.Block.lean
 
 abbrev ManualBlock := Verso.Doc.Block Verso.Genre.Manual
-
-/-- Cast reads highlighted Lean from the extension payload. Verso may also
-supply the raw source as one code child. Preserve any richer content by
-leaving that panel to the native renderer. -/
-def supportsCast (blocks : Array ManualBlock) : Bool :=
-  !blocks.isEmpty && blocks.all fun
-    | .other ext #[] | .other ext #[.code _] => isLeanBlock ext
-    | _ => false
 
 /--
 Dedicated traversal domain for Lean code previews emitted as preview data.

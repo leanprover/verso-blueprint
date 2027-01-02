@@ -528,8 +528,11 @@ carries a label, an optional destination and an independently selected
 preview. The preview has a lookup key and can supply a heading with a
 title and Lean status. The heading inherits the reference label unless
 its public spelling differs. Native HTML and Cast derive the same trigger
-attributes from this data. Citations and resolved Verso section references
-are ordinary links.
+attributes from this data. Citations, resolved Verso section references and local glossary terms
+become ordinary links. Only the original page owns a term's definition anchor.
+Prose and code panels replay highlighted Lean without the source path, range
+or a second copy of the source text. A prose token that links into the site
+keeps the excerpt native so its destination survives.
 Manual index entries and cross-references in the index belong to the
 original page. Excerpts omit them. A paragraph containing only these directives
 and whitespace supplies no preview body. Its ordinary destination remains a

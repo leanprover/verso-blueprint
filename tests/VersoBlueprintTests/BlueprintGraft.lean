@@ -406,9 +406,9 @@ private def renderAuditNode
     let rendered := renderedHtml.render
     let logs ← logs.get
     pure <|
-      hasSubstr rendered "Blueprint HTML cache entry not found" &&
+      hasSubstr rendered "Blueprint preview unavailable" &&
         hasSubstr rendered node.key &&
-        logs.any (fun msg => hasSubstr msg "Blueprint HTML cache: missing rendered body") &&
+        logs.any (fun msg => hasSubstr msg "missing typed body") &&
         logs.any (fun msg => hasSubstr msg node.key)
 
 -- A required selected facet cannot degrade into a plausible metadata shell when

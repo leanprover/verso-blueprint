@@ -195,12 +195,39 @@ private def inlineCodeImpls : List (Name × InlineDescr) := [
   (``Verso.Genre.Manual.leanFromMarkdown, Verso.Genre.Manual.leanFromMarkdown.inlinedescr),
   (``Verso.Genre.Manual.tacticInline, Verso.Genre.Manual.tacticInline.descr)]
 
-private def inlineCode (ext : Genre.Manual.Inline) :
-    Except String SubVerso.Highlighting.Highlighted := do
+/-- Traversal already registered definitions. Replay only needs the highlighted tokens. -/
+private def prepareInlineCode (state : TraverseState) (ext : Genre.Manual.Inline) :
+    Except String Genre.Manual.Inline := do
   if ext.name == ``Verso.Genre.Manual.InlineLean.Inline.lean then
     let .arr #[code, _] := ext.data | throw "Malformed inline Lean"
-    fromJson? code
-  else fromJson? ext.data
+    requireUnlinkedCode state (← fromJson? code)
+    return { ext with data := .arr #[code, .arr #[]] }
+  requireUnlinkedCode state (← fromJson? ext.data)
+  return ext
+
+/-- Prose and code panels replay the same Manual block. Retain the dispatch ID, but
+never export the traversal definitions, source file, range or raw code child.
+The external-module block has a different payload that Cast cannot yet decode. -/
+private def prepareLeanBlock (ext : Genre.Manual.Block) (children : Array PreviewSource.ManualBlock)
+    (check : SubVerso.Highlighting.Highlighted → Except String Unit) :
+    Except String Genre.Manual.Block := do
+  unless ext.name == ``Verso.Genre.Manual.InlineLean.Block.lean do
+    throw "Unsupported Lean block"
+  match children with
+  | #[] | #[.code _] => pure ()
+  | _ => throw "Lean block has rich children"
+  let .arr #[code, _, _, _] := ext.data | throw "Malformed Lean block"
+  check (← fromJson? code)
+  return { ext with data := .arr #[code, .arr #[], .null, .null] }
+
+/-- Code panels show standalone highlighted examples. Keep a rich panel native as a whole. -/
+def prepareCodePanel? (blocks : Array PreviewSource.ManualBlock) :
+    Option (Array PreviewSource.ManualBlock) := do
+  guard (!blocks.isEmpty)
+  blocks.mapM fun block => do
+    let .other ext children := block | none
+    let prepared ← (prepareLeanBlock ext children (fun _ => pure ())).toOption
+    return .other prepared #[]
 
 /-- Manual extensions that Cast can render and native consumers can replay
 without the original traversal. The registry admits and renders the same set. -/
@@ -235,9 +262,7 @@ def prepare (state : TraverseState) (blocks : Array PreviewSource.ManualBlock) :
       -- The page owns the term's anchor. Only a link target styles the term.
       if ext.name == ``Verso.Genre.Manual.deftech then return .concat body
       if inlineCodeImpls.any (·.1 == ext.name) then
-        requireUnlinkedCode state (← inlineCode ext)
-        -- Both renderers ignore the raw source that Verso stores as a child.
-        return .other (.inl ext) #[]
+        return .other (.inl (← prepareInlineCode state ext)) #[]
       unless (excerptImpls.getInline? ext.name).isSome do
         throw s!"inline extension `{ext.name}` has no typed rendering"
       return .other (.inl ext) body)
@@ -245,9 +270,7 @@ def prepare (state : TraverseState) (blocks : Array PreviewSource.ManualBlock) :
       unless (excerptImpls.getBlock? ext.name).isSome do
         throw s!"block extension `{ext.name}` has no typed rendering"
       if ext.name == ``Verso.Genre.Manual.InlineLean.Block.lean then
-        let .arr #[code, _, _, _] := ext.data | throw "Malformed Lean block"
-        requireUnlinkedCode state (← fromJson? code)
-        return .other ext #[]
+        return .other (← prepareLeanBlock ext children (requireUnlinkedCode state)) #[]
       let data ← if ext.name == ``Verso.Genre.Manual.Block.table then
           excerptTableData ext.data children
         else do
