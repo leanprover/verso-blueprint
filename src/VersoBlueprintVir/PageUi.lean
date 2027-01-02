@@ -153,7 +153,7 @@ def PageController.createSurface (ctrl : PageController) (opts : Js.Any) : DomM 
     let current ← s.beginRequest
     let skip : DomM Unit := do
       if ← isHidden panel then s.dismissal.remove
-    ctrl.typed.resolve key current (panelKey := "surface") (onBodyless? := some skip) fun body target => do
+    ctrl.typed.resolve key current (onBodyless? := some skip) fun body target => do
       let label := target.headerLabel?.getD ""
       let title := target.titleOr (if label.isEmpty then key else label)
       s.showResolved title body anchor? (target.headerHref?.getD "") (if label == title then "" else label)

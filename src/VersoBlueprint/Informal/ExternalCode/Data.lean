@@ -71,7 +71,7 @@ def withResolvedRenderError (hasSnippet : Name → Bool)
 
 /-- Compute the declaration header status badge for one external reference
 occurrence (shared by live page/panel rendering and native grafts). -/
-def headerBadgeForDecl (decl : Data.ExternalRef) : ExternalDeclHeaderBadge :=
+def headerBadgeForDecl (decl : Data.ExternalRef) : VersoBlueprint.DeclSnippet.DeclHeaderBadge :=
   Data.declarationBadge decl.provedStatus decl.present
 
 /-- Resolve an occurrence once, using a locator for the manifest or a decoded

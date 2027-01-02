@@ -224,7 +224,6 @@ def TypedPreviews.resolve
     (lookupKey : String)
     (isCurrent : DomM Bool)
     (display : PreviewContent → InlinePreviewTarget → DomM Unit)
-    (panelKey : String := "main")
     (onBodyless? : Option (DomM Unit) := none)
     (onCommitted : DomM Unit := pure ()) : DomM Unit := do
   let page := previews.toPreviewData
@@ -259,7 +258,7 @@ def TypedPreviews.resolve
       if !items.isEmpty then
         return ← whenReactHostReady bridge isCurrent (onFail := unavailable) do
           withRequests bridge isCurrent (← items.mapM (requestRow page)) fun
-            | some rows => render fun cast => renderDeclList cast rows panelKey
+            | some rows => render fun cast => renderDeclList cast rows
             | none => unavailable
       if let some loc ← decodeTypedBody? entry then
         return ← whenReactHostReady bridge isCurrent (onFail := unavailable) do

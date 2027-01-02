@@ -307,6 +307,17 @@ private def substringsInOrder (text : String) : List String → Bool
       versoDocstringData.globalCount == some 3 &&
       sharedData.globalCount == some 4
 
+/-- Compare the statement and declaration bodies directly. Self-contained
+signatures also carry a hidden docstring per distinct layout in the hover. -/
+private def renderBodies (doc : Doc.VersoDoc Genre.Manual) (model : Informal.RenderModel) :
+    IO (String × TraverseState) := do
+  let (html, state) ← renderManualDocHtmlAndState manualImpls doc model
+  let bodies := Id.run <| html.rewritePostM fun
+    | .element "span" attrs children => pure <|
+      if attrs.contains ("class", "hover-info") then .empty else .element "span" attrs children
+    | other => pure other
+  return (bodies.render, state)
+
 /- Persisted Manual bodies, Verso docstrings, flattened extension children, and
    repeated labels share the module path. -/
 /-- info: true -/
@@ -314,7 +325,7 @@ private def substringsInOrder (text : String) : List String → Bool
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
     let model ← Informal.captureRenderModel none
-    let (html, state) ← renderManualDocHtmlStringAndState manualImpls includedHybridAttributeModuleDoc (model := model)
+    let (html, state) ← renderBodies includedHybridAttributeModuleDoc model
     let labels := #[
       "attr.hybrid.body",
       "attr.hybrid.verso_docstring",
@@ -337,8 +348,7 @@ private def substringsInOrder (text : String) : List String → Bool
       hasSubstr html "First persisted Manual list item." &&
       hasSubstr html "Second persisted Manual list item." &&
       hasSubstr html "<strong>structurally emphasized Verso docstring body</strong>" &&
-      -- Verso also renders the docstring into the code hovers.
-      countSubstr html "<code>Nat.succ</code>" == 4 &&
+      countSubstr html "<code>Nat.succ</code>" == 2 &&
       hasSubstr html "First imported docstring list item." &&
       hasSubstr html "Second imported docstring list item." &&
       3 ≤ (html.splitOn "<ul>").length &&
@@ -350,7 +360,7 @@ private def substringsInOrder (text : String) : List String → Bool
         "A later declaration docstring stays in its Lean panel" &&
       hasSubstr html "hybridLateDocstringFirst" &&
       hasSubstr html "hybridLateDocstringSecond" &&
-      firstBodyMarkerCount == laterBodyMarkerCount + 1 &&
+      firstBodyMarkerCount == 2 && laterBodyMarkerCount == 1 &&
       hasSubstr html "hybridFirstBody" &&
       hasSubstr html "hybridLaterBody" &&
       bodyData.statementUses.map (·.label) ==
@@ -388,25 +398,23 @@ private def substringsInOrder (text : String) : List String → Bool
     let label := Name.mkSimple
       "Verso.VersoBlueprintTests.BlueprintAttribute.DefaultLabelProvider.qualifiedDefaultLabel"
     let (placedHtml, placedState) ←
-      renderManualDocHtmlStringAndState manualImpls placedDefaultLabelDoc (model := model)
+      renderBodies placedDefaultLabelDoc model
     let (moduleHtml, moduleState) ←
-      renderManualDocHtmlStringAndState manualImpls includedDefaultLabelModuleDoc (model := model)
+      renderBodies includedDefaultLabelModuleDoc model
     let key := Informal.PreviewCache.statementKey label
-    -- Verso also renders each docstring into the code hovers. The hover copy keeps
-    -- links, emphasis and quotations, but not Blueprint math classes or subsection titles.
     let renderedAsExpected (html : String) : Bool :=
-      countSubstr html "<strong>qualified default-label theorem</strong>" == 4 &&
+      countSubstr html "<strong>qualified default-label theorem</strong>" == 2 &&
       countSubstr html "<code class=\"bp_math inline\">3 + 4 = 7</code>" == 1 &&
       countSubstr html "<code class=\"bp_math inline\" data-bp-tex-prelude-id=\"default\">3 + 4 = 7</code>" == 1 &&
       countSubstr html "<code class=\"bp_math display\">3 + 5 = 8</code>" == 1 &&
       countSubstr html "<code class=\"bp_math display\" data-bp-tex-prelude-id=\"default\">3 + 5 = 8</code>" == 1 &&
       countSubstr html
-          "href=\"https://example.com/qualified-docstring\"" == 4 &&
-      countSubstr html "<blockquote>" == 4 &&
-      2 ≤ countSubstr html "First qualified-label list item." &&
+          "href=\"https://example.com/qualified-docstring\"" == 2 &&
+      countSubstr html "<blockquote>" == 2 &&
+      countSubstr html "First qualified-label list item." == 2 &&
       countSubstr html "<strong>Qualified structural subsection</strong>" == 2 &&
-      2 ≤ countSubstr html
-          "Subsection content remains part of the imported statement." &&
+      countSubstr html
+          "Subsection content remains part of the imported statement." == 2 &&
       hasSubstr html "class=\"bp_code_block bp_code_panel\"" &&
       hasSubstr html "qualifiedDefaultLabel" &&
       !hasSubstr html "open=\"open\""

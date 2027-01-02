@@ -12,6 +12,7 @@ public import VersoCast.Renderer
 public import Vir.React
 public import Vir.ProofWidgets.Jsx
 public import VersoBlueprintRuntime.PreviewBody
+public import VersoBlueprintRuntime.DeclLayout
 
 /-! Cast renderers shared by the Infoview and document consumers. -/
 
@@ -29,17 +30,19 @@ private def mathModeOfJson? (j : Lean.Json) : Option Lean.Doc.MathMode :=
   | _ => none
 
 
-/-- All Cast references use the same trigger attributes as native HTML.
-React spells `class` as `className`. -/
-private def renderReference (key : String) (reference : ResolvedReference) (content : Array Node) :
-    ReactM (Option Node) := do
-  let element (tag : String) (attrs : Array (String × String)) (nodes : Array Node) := do
+/-- React's element constructor and its spelling of HTML classes. -/
+def markup : VersoBlueprint.Markup ReactM Node where
+  text value := do Node.text (← JsValue.ofString value)
+  element key tag attrs children := do
     let props ← js%{ "key" := (← JsValue.ofString key) }
     for (name, value) in attrs do
       let name := if name == "class" then "className" else name
       Js.Object.set props (← JsValue.ofString name) (← JsValue.ofString value)
-    Node.createElement (← ElementType.tag (← JsValue.ofString tag)) props (← Js.Array.ofArray nodes)
-  return some (← reference.render element content)
+    Node.createElement (← ElementType.tag (← JsValue.ofString tag)) props (← Js.Array.ofArray children)
+
+private def renderReference (key : String) (reference : ResolvedReference) (content : Array Node) :
+    ReactM (Option Node) := do
+  return some (← reference.render (markup.element key) content)
 
 /-- Extend `VersoCast.Manual.createRenderers` with Blueprint inline
 extensions (`bpMath`, `bpExternalImage`, `Informal.Inline.informal`, and generator-resolved

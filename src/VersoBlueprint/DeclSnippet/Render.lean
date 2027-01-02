@@ -102,87 +102,12 @@ private partial def renderManualDocstringBlock :
   | .blockquote xs => .element "blockquote" #[] (.seq (xs.map renderManualDocstringBlock))
   | .concat xs | .other _ xs => .seq (xs.map renderManualDocstringBlock)
 
-/-- Render captured Manual docstring blocks into `<div class="docstring">...</div>`
-(or `.empty` when absent/empty), using project-wide `data-bp-tex-prelude-id="default"`. -/
+private def docstringContent (blocks : Array (Verso.Doc.Block Verso.Genre.Manual)) : Html :=
+  .seq (blocks.map renderManualDocstringBlock)
+
+/-- Render a captured docstring without a surrounding declaration. -/
 def renderDocstringBlocksHtml (blocks? : Option (Array (Verso.Doc.Block Verso.Genre.Manual))) : Html :=
-  match blocks? with
-  | none => .empty
-  | some blocks =>
-    if blocks.isEmpty then .empty
-    else .element "div" #[("class", "docstring")] (.seq (blocks.map renderManualDocstringBlock))
-
-private def renderSignatureVariant [Monad m] [MonadStateOf (Verso.Code.Hover.State Html) m]
-    (exports : DenseSubVersoExport) (declName : Name) (keywordText : String) (codeRoot : Nat) :
-    m Html := do
-  let raw ← highlightedRootToHtml exports codeRoot
-  let signatureHtml := Informal.muteSignatureNamespace declName raw
-  pure <| .element "pre" #[("class", "bp_external_decl_signature signature hl lean block")] <|
-    .seq #[
-      .element "span" #[("class", "keyword token")] (.text keywordText),
-      .text " ",
-      signatureHtml
-    ]
-
-private def renderSignatureHtml [Monad m] [MonadStateOf (Verso.Code.Hover.State Html) m]
-    (exports : DenseSubVersoExport) (declName : Name) (keywordText : String)
-    (snippet : ManualDeclSnippet) : m Html := do
-  let wide ← renderSignatureVariant exports declName keywordText snippet.signatureWide
-  let narrow ← renderSignatureVariant exports declName keywordText
-    (snippet.signatureNarrow?.getD snippet.signatureWide)
-  pure <| .element "div" #[("class", "bp_external_decl_signature_wrap")] <|
-    .seq #[
-      .element "div" #[("class", "wide-only")] wide,
-      .element "div" #[("class", "narrow-only")] narrow
-    ]
-
-private def renderMemberHtml [Monad m] [MonadStateOf (Verso.Code.Hover.State Html) m]
-    (exports : DenseSubVersoExport) (kind : DeclSectionKind) (member : ManualDeclMember) : m Html := do
-  let sigHtml ← highlightedRootToHtml exports member.signature
-  let docs : Html := .element "div" #[("class", "docs")] (renderDocstringBlocksHtml member.docstring?)
-  match kind with
-  | .constructors =>
-    pure <| .element "div" #[("class", "constructor")] <|
-      .seq #[
-        .element "pre" #[("class", "name-and-type hl lean")] sigHtml,
-        docs
-      ]
-  | _ =>
-    let visHtml : Html := match member.visibility with
-      | .«private» => .seq #[.element "span" #[("class", "keyword")] (.text "private"), .text " "]
-      | .«public» | .«protected» => .empty
-    let inheritedInfo : Html :=
-      if member.inheritedFrom.isEmpty then
-        .empty
-      else
-        let rows : Array Html := member.inheritedFrom.map fun parent =>
-          .element "li" #[] (.element "code" #[] (.text parent))
-        .element "div" #[("class", "inheritance docs")] <|
-          .seq #[.text "Inherited from ", .element "ol" #[] (.seq rows)]
-    pure <| .element "section" #[("class", "subdocs")] <|
-      .seq #[
-        .element "pre" #[("class", "name-and-type hl lean")] (.seq #[visHtml, sigHtml]),
-        inheritedInfo,
-        docs
-      ]
-
-private def renderSectionHtml? [Monad m] [MonadStateOf (Verso.Code.Hover.State Html) m]
-    (exports : DenseSubVersoExport) (declName : Name) (sec : ManualDeclSection) :
-    m (Option Html) := do
-  let labelId := Informal.externalDeclSectionLabelId declName sec.label
-  let heading : Html :=
-    .element "p" #[("class", "bp_external_decl_section_label"), ("id", labelId)] (.text sec.label)
-  let groupAttrs := #[("class", "bp_external_decl_section"), ("role", "group"), ("aria-labelledby", labelId)]
-  if !sec.parents.isEmpty then
-    let rows ← sec.parents.mapM fun rootId => do
-      let parentHtml ← highlightedRootToHtml exports rootId
-      pure <| .element "li" #[] (.element "code" #[("class", "hl lean inline")] parentHtml)
-    pure <| some <| .element "div" groupAttrs <|
-      .seq #[heading, .element "ul" #[("class", "extends")] (.seq rows)]
-  else if sec.members.isEmpty then
-    pure none
-  else
-    let rows ← sec.members.mapM (renderMemberHtml exports sec.kind)
-    pure <| some <| .element "div" groupAttrs <| .seq (#[heading] ++ rows)
+  (renderDocstring (htmlMarkup (m := Id)) docstringContent blocks?).getD .empty
 
 /-- Render a captured `(DenseSubVersoExport, ManualDeclSnippet)` directly into static HTML,
 registering highlighted-code hovers straight into the destination `Verso.Code.Hover.State`
@@ -190,35 +115,18 @@ registering highlighted-code hovers straight into the destination `Verso.Code.Ho
 def renderDeclSnippetHtmlWithHovers [Monad m] [MonadStateOf (Verso.Code.Hover.State Html) m]
     (exports : DenseSubVersoExport)
     (snippet : ManualDeclSnippet)
-    (badge? : Option Informal.ExternalDeclHeaderBadge := none)
-    (origin? : Option Informal.ExternalDeclHeaderSource := none) : m Html := do
-  let declName := snippet.decl.toName
-  let pres := snippet.presentation
-  let signatureHtml ← renderSignatureHtml exports declName pres.keywordText snippet
-  let docstring := renderDocstringBlocksHtml snippet.docstring?
-  let mut sections : Array Html := #[]
-  for sec in snippet.sections do
-    if let some secHtml ← renderSectionHtml? exports declName sec then
-      sections := sections.push secHtml
-  let badgeHtml : Html := match badge? with
-    | some badge => badge.renderHtml
-    | none => .empty
-  let originHtml : Html := match origin? with
-    | some src => Informal.codeOriginHtml src.origin src.text src.href?
-    | none => .empty
-  let body : Html :=
-    if sections.isEmpty then docstring else .seq (#[docstring] ++ sections)
-  pure <| .element "div" #[
-      ("class", s!"declaration decl {pres.kindClass}"),
-      ("data-decl", snippet.decl),
-      ("data-kind", pres.kindMarker)
-    ] <| .seq #[
-      .element "div" #[("class", "bp_external_decl_line")] <| .seq #[
-        signatureHtml,
-        .element "span" #[("class", "bp_external_decl_end")] (.seq #[badgeHtml, originHtml])
-      ],
-      .element "div" #[("class", "bp_external_decl_body")] body
-    ]
+    (badge? : Option DeclHeaderBadge := none)
+    (origin? : Option DeclHeaderOrigin := none) : m Html := do
+  let renderer : Renderer m Html (Verso.Doc.Block Verso.Genre.Manual) := {
+    toMarkup := htmlMarkup
+    signature := fun root => do
+      return muteSignatureNamespace snippet.decl.toName (← highlightedRootToHtml exports root)
+    parent := fun root => do
+      return .element "code" #[("class", "hl lean inline")] (← highlightedRootToHtml exports root)
+    member := fun member => highlightedRootToHtml exports member.signature
+    blocks := fun blocks => pure (docstringContent blocks)
+  }
+  renderer.render snippet badge? origin?
 
 /-- Inline hover payloads directly into an `Output.Html` tree for isolated callers that have
 no surrounding page or cache hover table. -/
@@ -245,8 +153,8 @@ with inlined `<span class="hover-info">` tooltips (for isolated previews without
 def renderDeclSnippetSelfContained
     (exports : DenseSubVersoExport)
     (snippet : ManualDeclSnippet)
-    (badge? : Option Informal.ExternalDeclHeaderBadge := none)
-    (origin? : Option Informal.ExternalDeclHeaderSource := none) : Html :=
+    (badge? : Option DeclHeaderBadge := none)
+    (origin? : Option DeclHeaderOrigin := none) : Html :=
   let (html, hoverState) :=
     (renderDeclSnippetHtmlWithHovers (m := StateM (Verso.Code.Hover.State Html))
       exports snippet badge? origin?).run {}

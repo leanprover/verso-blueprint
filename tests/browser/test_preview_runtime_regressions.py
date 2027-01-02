@@ -274,13 +274,13 @@ class TestPreviewRuntimeRegressions:
         expect(doc_def).to_have_attribute("data-kind", "def")
         expect(doc_def.locator(".bp_external_decl_header_status").first).to_have_attribute("title", re.compile(r"^complete: "))
         # The signature mutes the declaration's namespace; its own name stays plain.
-        name_token = doc_def.locator(".wide-only .bp_external_decl_signature .const.token").first
+        name_token = doc_def.locator(".bp_external_decl_signature .const.token").first
         expect(name_token.locator(".bp_decl_namespace")).to_have_text("PreviewRuntimeShowcase.CodePanelDecls.")
         expect(name_token).to_have_text("PreviewRuntimeShowcase.CodePanelDecls.previewDocstringedDefinition")
         # The first line is the signature; nothing above it restates the kind.
         expect(doc_def.locator(".bp_external_decl_kicker")).to_have_count(0)
         doc_def_line = doc_def.locator(".bp_external_decl_line").first
-        expect(doc_def_line.locator(".wide-only .keyword.token").first).to_have_text("def")
+        expect(doc_def_line.locator(".bp_external_decl_signature .keyword.token").first).to_have_text("def")
         expect(doc_def_line.locator(".bp_external_decl_end .bp_code_origin")).to_have_text("source")
         expect(doc_def.locator(".bp_external_decl_body > div.docstring").first).to_contain_text(
             "The first documented preview definition"
@@ -290,7 +290,9 @@ class TestPreviewRuntimeRegressions:
             '[data-decl="PreviewRuntimeShowcase.CodePanelDecls.previewExternalUnsafeDefinition"]'
         ).first
         expect(unsafe_def).to_have_attribute("data-kind", "def")
-        expect(unsafe_def.locator(".wide-only .keyword.token").first).to_have_text("unsafe def")
+        # No distinct narrow signature was captured, so one line serves both widths.
+        expect(unsafe_def.locator(".bp_external_decl_signature")).to_have_count(1)
+        expect(unsafe_def.locator(".bp_external_decl_signature > .keyword.token")).to_have_text("unsafe def")
 
         doc_fun = page.locator(
             '[data-decl="PreviewRuntimeShowcase.CodePanelDecls.previewDocstringedFunction"]'
@@ -344,7 +346,7 @@ class TestPreviewRuntimeRegressions:
         stage = page.locator('[data-decl="PreviewRuntimeShowcase.CodePanelDecls.PreviewStage"]').first
         expect(stage).to_have_attribute("data-kind", "inductive")
         expect(stage.locator(".bp_external_decl_header_status").first).to_have_attribute("title", re.compile(r"^complete: "))
-        expect(stage.locator(".wide-only .keyword.token").first).to_have_text("inductive")
+        expect(stage.locator(".bp_external_decl_signature .keyword.token").first).to_have_text("inductive")
         expect(stage.locator(".bp_external_decl_body").first).to_contain_text("Constructors")
         expect(stage.locator(".bp_external_decl_body").first).to_contain_text("The initial stage")
         # Constructors are named relative to their type, on one line each.
@@ -360,7 +362,7 @@ class TestPreviewRuntimeRegressions:
         cls = page.locator('[data-decl="PreviewRuntimeShowcase.CodePanelDecls.PreviewFold"]').first
         expect(cls).to_have_attribute("data-kind", "class")
         expect(cls.locator(".bp_external_decl_header_status").first).to_have_attribute("title", re.compile(r"^complete: "))
-        expect(cls.locator(".wide-only .keyword.token").first).to_have_text("class")
+        expect(cls.locator(".bp_external_decl_signature .keyword.token").first).to_have_text("class")
 
         # An open panel lists its declarations, so its header gives their count instead.
         multi = page.locator("details.bp_code_panel", has=doc_def).first
@@ -390,8 +392,21 @@ class TestPreviewRuntimeRegressions:
         labels = {label.strip() for label in section_labels.all_text_contents()}
         assert {"Fields", "Methods", "Constructors", "Extends"} <= labels
 
-        groups = page.locator(".bp_external_decl_section[role='group'][aria-labelledby]")
+        groups = page.locator(".bp_external_decl_section[role='group']")
         expect(groups).to_have_count(section_labels.count())
+        for group in groups.all():
+            label = group.locator(":scope > .bp_external_decl_section_label")
+            expect(group).to_have_accessible_name(label.text_content().strip())
+
+    def test_repeated_declaration_sections_keep_local_names(self, server: str, page: Page):
+        page.goto(f"{server}/Code-Panels/")
+        # The same declaration occurs in a code panel and a separate example.
+        # Neither group should share a label ID with the other one.
+        stages = page.locator('[data-decl="PreviewRuntimeShowcase.CodePanelDecls.PreviewStage"]')
+        assert stages.count() >= 2
+        for stage in stages.all():
+            expect(stage.locator(".bp_external_decl_section")).to_have_accessible_name("Constructors")
+        expect(page.locator(".bp_external_decl_section_label[id]")).to_have_count(0)
 
     def test_inline_docstringed_constructs_showcase(self, server: str, page: Page):
         errors = record_runtime_errors(page)

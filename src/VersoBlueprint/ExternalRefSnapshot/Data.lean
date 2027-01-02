@@ -161,7 +161,8 @@ private def externalDeclOriginFromParts (inWorkspace : Bool) (moduleName? : Opti
 
 /-- Derive header origin display metadata purely from an `ExternalRef`'s captured
 provenance and project-resolved `sourceHref?`. -/
-def externalDeclHeaderSourceOfRef? (ref : Data.ExternalRef) : Option ExternalDeclHeaderSource :=
+def externalDeclHeaderSourceOfRef? (ref : Data.ExternalRef) :
+    Option VersoBlueprint.DeclSnippet.DeclHeaderOrigin :=
   if !ref.present then
     none
   else

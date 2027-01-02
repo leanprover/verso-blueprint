@@ -97,7 +97,7 @@ abbrev DeclSnippetLookup :=
 
 private abbrev RenderSnippet (m : Type → Type) :=
   VersoBlueprint.DeclSnippet.DenseSubVersoExport → VersoBlueprint.DeclSnippet.ManualDeclSnippet →
-    Option ExternalDeclHeaderBadge → Option ExternalDeclHeaderSource → m Output.Html
+    Option VersoBlueprint.DeclSnippet.DeclHeaderBadge → Option VersoBlueprint.DeclSnippet.DeclHeaderOrigin → m Output.Html
 
 private def renderWithHovers [Monad m] [MonadStateOf (Verso.Code.Hover.State Output.Html) m] :
     RenderSnippet m :=

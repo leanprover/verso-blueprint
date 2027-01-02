@@ -225,7 +225,7 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
   let some previewKey := row.previewKey | do
     ctx.fitHeight v
     return ()
-  ctx.typed.resolve previewKey isCurrent (panelKey := "relation")
+  ctx.typed.resolve previewKey isCurrent
     (onCommitted := ctx.fitHeight v)
     fun content target => v.surface.replace (target.titleOr row.title) content
 
