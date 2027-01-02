@@ -187,7 +187,8 @@ as they run on rendered fragments: Slides, for example, point its links at the
 Blueprint site. The math hydrator targets Blueprint markers in rich members.
 Cast renders its own formula leaves without those markers. -/
 private def withPreviewHydrators (bridge : HostBridge) (isCurrent : DomM Bool)
-    (node : Lean.Vir.React.ReactM Lean.Vir.React.Node) (onCommitted : DomM Unit) :
+    (renderer : Lean.Vir.React.ReactM CastRenderState)
+    (view : CastRenderState → Lean.Vir.React.ReactM Lean.Vir.React.Node) (onCommitted : DomM Unit) :
     DomM (Lean.Vir.React.ReactM Lean.Vir.React.Node) := do
   let onCommit ← DomM.domCallback fun (element : Js.Any) => do
     -- React passes `null` when it detaches the element.
@@ -198,8 +199,9 @@ private def withPreviewHydrators (bridge : HostBridge) (isCurrent : DomM Bool)
       if ← isCurrent then onCommitted
   return do
     let props ← js%{ "ref" := onCommit }
-    let inner ← node
-    jsx%{<div @props={props}>{pure inner}</div>}
+    -- One sheet for the whole popup, including bare blocks and token hovers.
+    let cast ← renderer
+    jsx%{<div @props={props}>{cast.stylesheet}{view cast}</div>}
 
 /-- The diagnostic for a preview whose content could not be loaded. -/
 private def unavailablePreviewHtml (lookupKey : String) : String :=
@@ -249,9 +251,8 @@ def TypedPreviews.resolve
       let render (view : CastRenderState → Lean.Vir.React.ReactM Lean.Vir.React.Node) : DomM Unit := do
         if !(← isCurrent) then return ()
         let mathFn ← resolveMathComponent bridge
-        let node := do
-          view (← previews.renderer mathFn)
-        display (.react (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge isCurrent node onCommitted))) target
+        let node ← withPreviewHydrators bridge isCurrent (previews.renderer mathFn) view onCommitted
+        display (.react (← Lean.Vir.React.ReactM.run node)) target
       let group ← jsBoolField entry "codeOnlyPreview"
       let some items ← (if group then groupPanels? entries entry else readRows entry)
         | return ← unavailable

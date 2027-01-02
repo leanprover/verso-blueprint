@@ -81,7 +81,7 @@ def resolveDeclRow (lookup : Name → Option α) (decl : Data.ExternalRef) (Inli
   if !decl.present then .missing decl.written.toString else
   match resolvePresentSnippet lookup decl with
   | .error err => .renderError decl.written.toString err.message decl.sourceHref?
-  | .ok snippet => .snippet snippet (some (headerBadgeForDecl decl)) (externalDeclHeaderSourceOfRef? decl)
+  | .ok snippet => .snippet snippet (some (headerBadgeForDecl decl)) (externalDeclHeaderOriginOfRef? decl)
 
 end ExternalCode
 end Informal

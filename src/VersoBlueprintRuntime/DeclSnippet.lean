@@ -238,6 +238,15 @@ def headerText : DeclHeaderBadge → String
   | .sorryDetected => "sorry detected"
   | .unverified => "unverified"
 
+/-- Short label on the declaration summary or a missing declaration row.
+A native summary also adds the location of any known sorry. -/
+def summaryText (badge : DeclHeaderBadge) : String :=
+  match badge with
+  | .missing => "missing declaration"
+  | .axiomLike => "axiom-like (no body)"
+  | .containsSorry => "sorry"
+  | _ => badge.headerText
+
 def title (badge : DeclHeaderBadge) : String :=
   let mark := badge.mark
   if mark == .warning then s!"{mark.meaning} ({badge.headerText})" else mark.meaning

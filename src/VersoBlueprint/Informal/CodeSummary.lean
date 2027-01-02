@@ -378,7 +378,7 @@ private def panelStatusNode (items : Array DeclSummaryItem) : Output.Html :=
       if counts.missingDecls > 0 then (.missing, s!"{counts.missingDecls} of {items.size} missing")
       else if counts.incompleteDecls > 0 then (.warning, s!"{counts.incompleteDecls} of {items.size} unfinished")
       else if counts.awaitingCapture > 0 then (.awaiting, s!"{counts.awaitingCapture} of {items.size} awaiting capture")
-      else (.proved, "complete")
+      else (.proved, VersoBlueprint.DeclSnippet.DeclHeaderBadge.proved.summaryText)
   let shown := items.toList.take 3
   let names : Array Output.Html := (shown.map fun item =>
     (html%{<code>{.text s!"{item.displayName}"}</code>} : Output.Html)).toArray

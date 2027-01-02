@@ -147,15 +147,13 @@
   font-size: 0.94em;
 }
 
-.bp_slide_node .bp_code_link_status_proved,
-.bp_slide_node .bp_external_status_ok {
+.bp_slide_node .bp_code_link_status_proved {
   border-color: rgba(22, 163, 74, 0.26);
   background: rgba(22, 163, 74, 0.08);
   color: #166534;
 }
 
-.bp_slide_node .bp_code_status_symbol,
-.bp_slide_node .bp_external_status_icon {
+.bp_slide_node .bp_code_status_symbol {
   color: #16a34a;
   font-weight: 900;
 }

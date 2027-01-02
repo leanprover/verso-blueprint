@@ -167,13 +167,15 @@ small visual vocabulary from being reconstructed independently by each renderer.
 structure ProvedStatusPresentation where
   /-- Bracketed status text used in compact declaration-summary rows. -/
   summaryText : String
-  /-- Status text used in expanded external-code panel rows. -/
-  externalPanelText : String
   /-- Occurrence status for the native and Cast declaration headers. -/
   badge : VersoBlueprint.DeclSnippet.DeclHeaderBadge
-  /-- CSS class used by compact declaration-summary rows. -/
-  codeDeclClass : String
 deriving Repr, Inhabited
+
+/-- CSS class used by compact declaration-summary rows. -/
+def ProvedStatusPresentation.codeDeclClass (view : ProvedStatusPresentation) : String :=
+  let mark := view.badge.mark
+  let suffix := if mark == .proved then "ok" else mark.classSuffix
+  s!"bp_code_decl_status_{suffix}"
 
 /--
 Declaration-level status presentation.
@@ -184,42 +186,11 @@ stored semantic status has not already been normalized to `.missing`.
 def ProvedStatus.presentation (status : ProvedStatus) (present : Bool := true) :
     ProvedStatusPresentation :=
   let badge := declarationBadge status present
-  let missingView : ProvedStatusPresentation := {
-    summaryText := "missing declaration"
-    externalPanelText := "missing declaration"
-    badge
-    codeDeclClass := "bp_code_decl_status_missing"
-  }
-  if !present || status.isMissing then
-    missingView
-  else
-    match status with
-    | .proved =>
-      {
-        summaryText := "complete"
-        externalPanelText := "complete"
-        badge
-        codeDeclClass := "bp_code_decl_status_ok"
-      }
-    | .missing =>
-      missingView
-    | .axiomLike =>
-      {
-        summaryText := "axiom-like (no body)"
-        externalPanelText := "axiom-like (no body)"
-        badge
-        codeDeclClass := "bp_code_decl_status_axiom"
-      }
-    | .incomplete _ =>
-      let locationText := status.sorryLocationText
-      let direct := status.containsExplicitSorry
-      let compact := if direct then "sorry" else badge.headerText
-      {
-        summaryText := if status.isUnverified then "unverified" else s!"{compact} {locationText}"
-        externalPanelText := if status.isUnverified then "unverified" else s!"{badge.headerText} {locationText}"
-        badge
-        codeDeclClass := "bp_code_decl_status_warning"
-      }
+  let summaryText :=
+    if present && status.hasKnownSorry then
+      s!"{badge.summaryText} {status.sorryLocationText}"
+    else badge.summaryText
+  { badge, summaryText }
 
 /-- Aggregate observed per-axis source counts. Zero alone never certifies absence. -/
 def ProvedStatus.sorryRefCounts (status : ProvedStatus) : Nat × Nat :=

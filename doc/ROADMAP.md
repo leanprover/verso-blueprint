@@ -125,7 +125,6 @@ Update or remove each row when the second implementation disappears (see
 
 | Remaining overlap | Where it lives | Removal criterion |
 | --- | --- | --- |
-| Declaration rows | Native `Informal.ExternalCode.renderExternalDeclRowsWith` and VIR `DeclSnippet.renderDeclList` now share the [declaration layout](DESIGN_RATIONALE.md#shared-rendering-plan). | Share the remaining success and error rows. Keep permanent anchors on the page and hover state at the destination. |
 | Declaration docstring content | Native `renderManualDocstringInline` and `renderManualDocstringBlock` in `DeclSnippet/Render.lean`, Cast Manual with `createBlueprintManualRenderers` | Share Blueprint extension decoding and fallback decisions. Preserve lists, emphasis, math modes, links and preview buttons in both destinations. Leave the host's highlighting and math nodes local. |
 | Rich extensions separate delivery path | `PreviewManifest` fragments, `PreviewSurface.renderContent`, `DeclSnippet.renderDeclList`, `Graft.RenderContext` | Add typed renderers for remaining kinds; remove the HTML store and insertion paths together. |
 

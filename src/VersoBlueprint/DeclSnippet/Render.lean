@@ -115,8 +115,8 @@ registering highlighted-code hovers straight into the destination `Verso.Code.Ho
 def renderDeclSnippetHtmlWithHovers [Monad m] [MonadStateOf (Verso.Code.Hover.State Html) m]
     (exports : DenseSubVersoExport)
     (snippet : ManualDeclSnippet)
-    (badge? : Option DeclHeaderBadge := none)
-    (origin? : Option DeclHeaderOrigin := none) : m Html := do
+    (badge? : Option DeclHeaderBadge)
+    (origin? : Option DeclHeaderOrigin) : m Html := do
   let renderer : Renderer m Html (Verso.Doc.Block Verso.Genre.Manual) := {
     toMarkup := htmlMarkup
     signature := fun root => do

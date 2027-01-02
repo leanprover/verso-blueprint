@@ -82,8 +82,8 @@ def test_declaration_popup_load_failure_shows_diagnostic_without_cache(page, dec
     assert not any("blueprint-html-cache.json" in url for url in requests), requests
 
 
-@pytest.mark.parametrize("with_snippet", [False, True])
-def test_declaration_popup_preserves_diagnostic_rows(page, declaration_trigger, with_snippet):
+@pytest.mark.parametrize("with_snippet, href", [(False, "#source"), (True, "#source"), (True, None), (False, "")])
+def test_declaration_popup_preserves_diagnostic_rows(page, declaration_trigger, with_snippet, href):
     key = declaration_trigger.get_attribute("data-bp-preview-key")
     requests = []
     page.on("request", lambda request: requests.append(request.url))
@@ -97,7 +97,7 @@ def test_declaration_popup_preserves_diagnostic_rows(page, declaration_trigger, 
             *snippets,
             {"kind": "renderError", "fields": {
                 "written": "BrokenDecl", "message": "module unavailable",
-                "sourceHref": {"kind": "some", "value": "#source"},
+                "sourceHref": {"kind": "some", "value": href} if href is not None else {"kind": "none"},
             }},
         ]
         route.fulfill(json=manifest)
@@ -111,8 +111,12 @@ def test_declaration_popup_preserves_diagnostic_rows(page, declaration_trigger, 
         expect(rows.nth(1)).to_contain_text("previewExternalTheorem")
         expect(rows.nth(1).locator("[data-verso-token]").first).to_be_visible()
     expect(rows.last).to_contain_text("BrokenDecl")
-    expect(rows.last).to_contain_text("module unavailable")
-    expect(rows.last.locator("a")).to_have_attribute("href", "#source")
+    expect(rows.last.locator(".bp_external_decl_render_error")).to_have_text("Render failed: module unavailable")
+    assert rows.last.inner_text().lower().count("render failed") == 1
+    if href:
+        expect(rows.last.get_by_role("link", name="open source")).to_have_attribute("href", href)
+    else:
+        expect(rows.last.locator("a")).to_have_count(0)
     assert any("/snippets/" in url for url in requests) == with_snippet
     assert not any("blueprint-html-cache.json" in url for url in requests)
 

@@ -648,6 +648,20 @@ def test_cast_declarations_match_the_page_without_javascript(browser, page, exte
                 page.keyboard.press("Escape")
                 expect(popup).to_be_hidden()
                 page.mouse.move(2, 2)
+
+            # A missing declaration has no snippet to load. Its name on the
+            # page can be an anchor, but its diagnosis is the same in Cast.
+            missing = "PreviewRuntimeShowcase.CodePanelDecls.previewExternalMissing"
+            trigger = summary_declaration_link(page, missing)
+            trigger.evaluate("el => el.scrollIntoView({block: 'center'})")
+            trigger.hover()
+            row = ".bp_external_decl_item:has(.bp_external_decl_missing)"
+            expected = native.locator(row).filter(has_text=missing).first
+            popup = page.locator("#bp-inline-preview-panel").locator(row)
+            expect(popup).to_be_visible(timeout=15000)
+            expect(popup.locator("code")).to_have_text(missing)
+            for part in (".bp_external_decl_missing", ".bp_external_decl_stmt"):
+                expect(popup.locator(part)).to_have_text(expected.locator(part).text_content())
         finally:
             context.close()
 
