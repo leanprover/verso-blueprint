@@ -35,6 +35,16 @@ Open work:
 - [ ] **Measure repeated walks through unavailable imports:** exercise many
   declarations sharing a hidden dependency; confirm per-declaration source
   diagnostics and that failed walks never seed cached entries.
+- [ ] **Avoid scanning helper types twice** ([#787](https://github.com/leanprover/verso-blueprint/pull/787)).
+  For constructors and recursors, the automatic dependency search reads the
+  same type for both the type and body of a helper. Measure a single scan
+  and compare exact inferred uses, including owner and reached declaration.
+  Keep the statement and body separate when the declaration is a search root.
+- [ ] **Measure retained helper references** ([#787](https://github.com/leanprover/verso-blueprint/pull/787)).
+  Once the resolver proves that a helper reaches no attachment, later walks
+  skip its children. Count the arrays retained for these helpers on FIR and
+  on disjoint chains. Compare peak memory and CPU time before deciding
+  whether to discard the arrays. Check that interrupted walks can be retried.
 
 ### Verification of Accepted Blueprint Data
 

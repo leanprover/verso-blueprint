@@ -105,11 +105,24 @@ private structure Search where
   env : Environment
   attachmentsFor : Name → Array RealizationBase
   empty : IO.Ref (Std.HashSet Name)
+  children : IO.Ref (Std.HashMap Name (Array Name))
 
 private def startSearch (env : Environment) (attachmentsFor : Name → Array RealizationBase) :
     CoreM Search := do
   -- Inspect locally available bodies even inside a public command.
-  return ⟨env.setExporting false, attachmentsFor, ← IO.mkRef {}⟩
+  return ⟨env.setExporting false, attachmentsFor, ← IO.mkRef {}, ← IO.mkRef {}⟩
+
+/-- Only the immediate references of a helper are independent of the current
+walk. Keep them for this resolver. Roots still use `rootConstants` to separate
+the statement from the body and to handle mutual inductives. -/
+private def Search.helperConstants (search : Search) (decl : Name) : CoreM (Array Name) := do
+  if let some children := (← search.children.get)[decl]? then return children
+  match search.env.find? decl with
+  | none | some (.axiomInfo _) | some (.quotInfo _) => return #[]
+  | some info =>
+    let children := info.type.getUsedConstants ++ bodyConstants info
+    search.children.modify (·.insert decl children)
+    return children
 
 /--
 The Blueprint frontier of a declaration graph, following LeanArchitect's
@@ -141,14 +154,11 @@ private def Search.frontierAttachments (search : Search)
       for base in associated do attachments := attachments.insert (decl, base)
       continue
     if !expandHelpers then continue
-    match search.env.find? decl with
-    | none | some (.axiomInfo _) | some (.quotInfo _) => pure ()
-    | some info =>
-      for child in info.type.getUsedConstants ++ bodyConstants info do
-        if empty.contains child then continue
-        -- A second path matters even if the forward search saw the child earlier.
-        parents := parents.alter child fun ps => some ((ps.getD #[]).push decl)
-        pending := pending.push child
+    for child in ← search.helperConstants decl do
+      if empty.contains child then continue
+      -- A second path matters even if the forward search saw the child earlier.
+      parents := parents.alter child fun ps => some ((ps.getD #[]).push decl)
+      pending := pending.push child
   if expandHelpers then
     -- A path to the reserved root was cut short. It is just as inconclusive
     -- for later searches as a path to an attachment, even through a cycle.
