@@ -291,8 +291,11 @@ prefixes with document-order block counts.
     runtime are embedded in imported Lean artifacts, and linting is silently
     skipped if Node cannot start or the worker protocol fails
   - set this option to `false` to disable elaboration-time math linting
-- `verso.blueprint.externalCode.strictResolve` (`Bool`, default `false`)
-  - upgrades unresolved or ambiguous external Lean names from warnings to errors
+- `verso.blueprint.externalCode.strictResolve` (`Bool`, default `true`)
+  - treats unresolved or ambiguous external Lean names in `(lean := "...")` as
+    elaboration errors by default; set to `false` to downgrade them to warnings
+    when staging planned or forward declarations. Empty or malformed entries reject the
+    whole list in both modes. Omit `lean` when there are no declarations.
 - `verso.blueprint.externalCode.sourceLinkTemplate` (`String`, default `""`,
   automatic GitHub links when the source file belongs to a Git checkout with a
   GitHub `origin` remote)

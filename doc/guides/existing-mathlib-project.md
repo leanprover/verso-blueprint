@@ -52,8 +52,7 @@ package MyProject where
   leanOptions := #[
     ⟨`pp.unicode.fun, true⟩,
     ⟨`autoImplicit, false⟩,
-    ⟨`weak.verso.blueprint.project, "MyProject"⟩,
-    ⟨`weak.verso.blueprint.externalCode.strictResolve, true⟩
+    ⟨`weak.verso.blueprint.project, "MyProject"⟩
   ]
 
 @[default_target]
@@ -71,9 +70,11 @@ lean_lib Blueprint where
 ```
 
 > [!TIP]
-> Setting `weak.verso.blueprint.externalCode.strictResolve` to `true` turns
-> unresolved or ambiguous `(lean := "...")` references into build errors instead
-> of warnings, catching renamed Lean declarations automatically in CI.
+> `verso.blueprint.externalCode.strictResolve` is enabled by default, turning
+> unresolved or ambiguous `(lean := "...")` references into build errors so
+> renamed Lean declarations are caught automatically in CI (opt out with
+> `set_option verso.blueprint.externalCode.strictResolve false` only where you
+> intentionally stage forward declarations).
 
 ### 3. Build with `vbp` (optional `Blueprint/Site.lean`)
 
@@ -140,8 +141,7 @@ package Blueprint where
   -- so Mathlib is not downloaded twice:
   -- packagesDir := "../.lake/packages"
   leanOptions := #[
-    ⟨`weak.verso.blueprint.project, "MyProject"⟩,
-    ⟨`weak.verso.blueprint.externalCode.strictResolve, true⟩
+    ⟨`weak.verso.blueprint.project, "MyProject"⟩
   ]
 
 @[default_target]
@@ -184,6 +184,6 @@ If you use Option B (nested `blueprint/`), run `scripts/ci-pages.sh` from
 | `lake exe cache get` misses Mathlib oleans or rebuilds Mathlib in CI | Transitive pin clash (`ProofWidgets4` / `Plausible`) or cache step skipped | Put `require mathlib` last in `lakefile.lean`, re-run `lake update`, and ensure `warm_dependency_cache` is not set to `false` in `pages.yml`. |
 | Mathlib linter errors inside Verso `.lean` chapters | Package-wide `linter.mathlibStandardSet` or style linters apply to `Blueprint` | Disable those linters on `lean_lib Blueprint` (Option A) or move the blueprint into `blueprint/` (Option B). |
 | `doc-gen4` fails or indexes Verso chapter internals | `doc-gen4` and `VersoBlueprint` share the same root package | Keep `doc-gen4` in a separate `docbuild/` subpackage (standard Mathlib layout) or use Option B. |
-| Renamed Lean theorem silently stays linked as a warning | `verso.blueprint.externalCode.strictResolve` defaults to `false` | Add `⟨\`weak.verso.blueprint.externalCode.strictResolve, true⟩` to `leanOptions` so unresolved/ambiguous `(lean := ...)` names fail the build. |
+| Renamed Lean theorem fails Blueprint elaboration with an unresolved external name | `verso.blueprint.externalCode.strictResolve` defaults to `true` | Update the `(lean := "...")` name to match the renamed declaration (or set `verso.blueprint.externalCode.strictResolve` to `false` locally only when staging planned/forward names). |
 | `lake exe vbp build` cannot find the site or Blueprint document | Missing `<Lib>/Blueprint.lean` (and no `<Lib>/Site.lean`) in any root `lean_lib` | Add `<Lib>/Blueprint.lean` with a `#doc (Manual)` document, or add `<Lib>/Site.lean` exporting `def <Lib>.site : Informal.SiteBuild` (pass `--site <Lib>` / `--site <Module>:<decl>` if multiple sites exist). |
 | `experimental.module` warnings when mixing module and non-module files | Different `module` settings across libraries | Keep `Blueprint` on matching `lean-toolchain` (`v4.37.0`+ has `VersoBlueprint` migrated to `module`), or isolate in Option B if your library cannot enable `experimental.module`. |

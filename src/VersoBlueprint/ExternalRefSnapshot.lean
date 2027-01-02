@@ -18,6 +18,11 @@ open Lean
 
 namespace Informal
 
+/-- Without a unique binding even a declaration matching the spelling is ineligible. -/
+def Data.ExternalRef.missing (ref : Data.ExternalRef) : Data.ExternalRef :=
+  { ref with present := false, provedStatus := some .missing
+             renderError? := some (.moduleUnavailable ref.canonical) }
+
 /-- Register source and presentation information for a native attachment.
 Canonical structured declaration snippets are stored once per declaration in
 `externalDeclSnippetExt`; current proof inspection belongs to capture. -/
@@ -25,14 +30,7 @@ def registerExternalRef (ref : Data.ExternalRef) : Lean.CoreM Data.ExternalRef :
   let env ← getEnv
   let canonical := ref.canonical.eraseMacroScopes
   match env.find? canonical with
-  | none =>
-    pure {
-      ref with
-      canonical
-      present := false
-      provedStatus := some .missing
-      renderError? := some (.moduleUnavailable canonical)
-    }
+  | none => pure (Data.ExternalRef.missing { ref with canonical })
   | some cinfo =>
     unless (Informal.Data.ConstantInfo.externalBlueprintNodeKind? env cinfo .definition).isSome do
       throwError m!"Unsupported external Lean reference '{ref.written}' (canonical '{canonical}') with kind '{Informal.Data.ConstantInfo.blueprintKindText cinfo}'. Only definition-like declarations, theorems, and axiom-like placeholders are currently supported."

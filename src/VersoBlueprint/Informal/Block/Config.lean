@@ -68,10 +68,8 @@ structure Config where
   invalidMetadataUseOrigin : Option String := none
   /-- Invalid block-level dependency intent string, when present. -/
   invalidMetadataUseIntent : Option String := none
-  /-- Parsed external-code references from `(lean := ...)`. -/
-  externalCode : Array Data.ExternalRef := #[]
-  /-- Malformed external-code reference strings ignored during resolution. -/
-  invalidExternalCode : Array String := #[]
+  /-- Authored declaration list, parsed as a unit at directive resolution. -/
+  externalCode : Option String := none
 --  hide : Bool := false
 
 private def normalizePriority? (raw : String) : Option String :=
@@ -100,7 +98,6 @@ variable [Monad m] [MonadInfoTree m] [MonadResolveName m] [MonadLiftT CoreM m] [
 def Config.parse : ArgParse m Config :=
   (fun (labelArg : Verso.ArgParse.WithSyntax String) lean leanDocstring autoDeps parent priority owner tags effort prUrl
       issueUrl uses usesOrigin usesIntent optOuts =>
-    let (externalCode, invalidExternalCode) := ExternalCode.parseExternalCodeList lean
     let parsedLabel := LabelArg.parse labelArg
     let useMetadata := UseConfig.parseMetadata usesOrigin usesIntent
     {
@@ -119,8 +116,7 @@ def Config.parse : ArgParse m Config :=
       metadataUses := UseConfig.refsForLabels (UseConfig.parseLabels uses) useMetadata
       invalidMetadataUseOrigin := useMetadata.invalidOrigin
       invalidMetadataUseIntent := useMetadata.invalidIntent
-      externalCode := externalCode
-      invalidExternalCode := invalidExternalCode
+      externalCode := lean
     }) <$> .positional `label (.withSyntax .string) <*> .named `lean .string true
         <*> .named `leanDocstring .string true <*> .named' `autoDeps true
         <*> .named `parent .string true <*> .named `priority .string true <*> .named `owner .string true
@@ -251,13 +247,13 @@ def Config.resolveForDirective {m}
     [Monad m] [MonadResolveName m] [MonadOptions m] [MonadLiftT CoreM m] [MonadEnv m]
     [MonadLog m] [AddMessageContext m] [MonadFileMap m] [MonadError m]
     (cfg : Config) (kind : Data.NodeKind) (isProof hasAuthoredBody : Bool) : m Environment.DirectiveDraft := do
-  let resolvedExternalCode ←
-    ExternalCode.resolveExternalCodeList cfg.label cfg.labelSyntax cfg.externalCode
+  let names ← match ExternalCode.parseExternalCodeList cfg.externalCode with
+    | .error msg => throwErrorAt cfg.labelSyntax m!"Label {cfg.label}: invalid '(lean := ...)' list: {msg}"
+    | .ok names => pure names
+  let resolvedExternalCode ← ExternalCode.resolveExternalCodeList cfg.label cfg.labelSyntax names
   let adoption ← cfg.leanDocstring.mapM fun name =>
     liftM <| docstringSelection resolvedExternalCode name isProof
   let hasExternalRaw := !resolvedExternalCode.isEmpty
-  if !cfg.invalidExternalCode.isEmpty then
-    logWarningAt cfg.labelSyntax m!"Label {cfg.label}: ignoring malformed names in '(lean := ...)' ({String.intercalate ", " cfg.invalidExternalCode.toList})"
   if let some raw := cfg.invalidMetadataUseOrigin then
     logErrorAt cfg.labelSyntax m!"Label {cfg.label} has invalid '(uses_origin := \"{raw}\")'; expected one of {UseConfig.allowedOriginValues}"
   if let some raw := cfg.invalidMetadataUseIntent then

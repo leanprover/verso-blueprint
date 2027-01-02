@@ -61,22 +61,21 @@ lake exe vbp query work-queue
 
 Open [project_template/lakefile.lean](../project_template/lakefile.lean). It
 defines `package ProjectTemplate` and `lean_lib ProjectTemplate` (no separate
-generator `lean_exe` target is needed) and sets two Blueprint options in
-`leanOptions` (shown below renamed to `MyProject`):
+generator `lean_exe` target is needed) and sets `weak.verso.blueprint.project`
+in `leanOptions` (shown below renamed to `MyProject`):
 
 ```lean
 leanOptions := #[
   ⟨`experimental.module, true⟩,
-  ⟨`weak.verso.blueprint.project, "MyProject"⟩,
-  ⟨`weak.verso.blueprint.externalCode.strictResolve, true⟩
+  ⟨`weak.verso.blueprint.project, "MyProject"⟩
 ]
 ```
 
 - `weak.verso.blueprint.project` sets the canonical logical project name shared
   across all chapters and the site build.
-- `weak.verso.blueprint.externalCode.strictResolve` turns unresolved or
-  ambiguous `(lean := "...")` references into elaboration errors instead of
-  warnings, catching renamed declarations early in CI.
+- Unresolved or ambiguous `(lean := "...")` references fail elaboration by
+  default (`verso.blueprint.externalCode.strictResolve := true`), catching
+  renamed declarations early in CI.
 
 By default, Blueprint requests Lean counterparts for Verso statements in this
 project. See [Translation policies](guides/lean-integration.md#translation-policies)

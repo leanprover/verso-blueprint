@@ -1998,6 +1998,7 @@ Unrendered theorem whose statement is complete while its proof uses sorry.
 :::::::
 
 open Verso Genre Manual Informal in
+set_option verso.blueprint.externalCode.strictResolve false in
 #docs (Manual) liveAuditRenderedDoc "Rendered audit chapter" :=
 :::::::
 :::theorem "live-audit-editions"
@@ -4946,6 +4947,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
   Verso.VersoBlueprintTests.Blueprint.Support.stageSameSpelledProofReviews (label "query-reviews")
   Verso.VersoBlueprintTests.Blueprint.Support.stageProofCoverageReview (label "query-quarantined")
 
+set_option verso.blueprint.externalCode.strictResolve false in
 open Verso Genre Manual Informal in
 #docs (Manual) nativeEvidenceDoc "Persisted native evidence" :=
 :::::::

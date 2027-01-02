@@ -117,7 +117,7 @@ theorem dependentAttachedResult : True := True.intro
     throw <| IO.userError "Inline provider inventory discarded external lookup evidence"
 
 /--
-warning: Label «proof.attachments.mixed»: external Lean name 'No.Such.AttachedResult' could not be resolved in current namespace/open declarations; keeping parsed name
+warning: Label «proof.attachments.mixed»: external Lean name 'No.Such.AttachedResult' could not be resolved in current namespace/open declarations; reference remains unresolved
 -/
 #guard_msgs in
 set_option verso.blueprint.externalCode.strictResolve false in
@@ -491,7 +491,6 @@ Proof.
 error: Label «proof.missing»: external Lean name 'No.Such.ProofHelper' could not be resolved in current namespace/open declarations
 -/
 #guard_msgs in
-set_option verso.blueprint.externalCode.strictResolve true in
 #docs (Manual) missingProofRef "Missing proof ref" :=
 :::::::
 :::lemma_ "proof.missing"

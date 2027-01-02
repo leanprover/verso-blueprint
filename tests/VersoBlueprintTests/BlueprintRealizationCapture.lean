@@ -1549,9 +1549,10 @@ run_cmd liftTermElabM do
 -- Mix a genuinely statement-only proposition definition with a missing
 -- proof attachment. There is no successfully classified body to mask the gap.
 /--
-warning: Label «capture.statementWithMissingProof»: external Lean name 'RealizationCaptureFixture.absentProof' could not be resolved in current namespace/open declarations; keeping parsed name
+warning: Label «capture.statementWithMissingProof»: external Lean name 'RealizationCaptureFixture.absentProof' could not be resolved in current namespace/open declarations; reference remains unresolved
 -/
 #guard_msgs in
+set_option verso.blueprint.externalCode.strictResolve false in
 #docs (Verso.Genre.Manual) missingBodyDoc "Missing native proof" :=
 :::::::
 :::definition "capture.statementWithMissingProof" (lean := "RealizationCaptureFixture.propositionOnly")
@@ -1571,9 +1572,10 @@ def badType : Fin ((sorry : Nat) + 1) := ⟨0, Nat.zero_lt_succ _⟩
 
 -- A parsed name retained by a directive is not a resolved registration.
 /--
-warning: Label «capture.forwardNative»: external Lean name 'RealizationCaptureFixture.declaredLater' could not be resolved in current namespace/open declarations; keeping parsed name
+warning: Label «capture.forwardNative»: external Lean name 'RealizationCaptureFixture.declaredLater' could not be resolved in current namespace/open declarations; reference remains unresolved
 -/
 #guard_msgs in
+set_option verso.blueprint.externalCode.strictResolve false in
 #docs (Verso.Genre.Manual) forwardDoc "Forward native name" :=
 :::::::
 :::theorem "capture.forwardNative" (lean := "RealizationCaptureFixture.declaredLater")
@@ -1653,6 +1655,8 @@ run_cmd liftTermElabM do
   ensure (reference.canonical == ``declaredLater && !reference.present && reference.observedStatus == some .missing &&
     rendered.statementExternalChecks == #[(``declaredLater, some .missing)])
     "The forward-reference panel must agree with the declaration index and capture"
+  let (_, targets) ← Informal.Widget.documentView env "file:///Forward.lean" forwardDoc.toPart (some snapshot) false
+  ensure (targets == #[none]) "The editor cannot reveal a later declaration for a missing reference"
   let model ← RenderModel.ofSnapshot none snapshot
   let html ← Verso.VersoBlueprintTests.Blueprint.Support.renderManualBlocksHtml
     extension_impls% forwardDoc.toPart.content model

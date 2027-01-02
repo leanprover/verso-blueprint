@@ -463,9 +463,10 @@ set_option verso.blueprint.project "iris_v1" in
 def lateImpl : Nat := 37
 
 set_option verso.blueprint.project "iris_v2" in
+set_option verso.blueprint.externalCode.strictResolve false in
 open Verso Verso.Genre.Manual in
 /--
-warning: Label «n1b.forward»: external Lean name 'N1bOrigins.laterHere' could not be resolved in current namespace/open declarations; keeping parsed name
+warning: Label «n1b.forward»: external Lean name 'N1bOrigins.laterHere' could not be resolved in current namespace/open declarations; reference remains unresolved
 -/
 #guard_msgs in
 #docs (Genre.Manual) forwardFixture "Placement before declaration" :=

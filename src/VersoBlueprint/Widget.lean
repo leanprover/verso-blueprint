@@ -761,7 +761,7 @@ private def declarationLinks (env : Lean.Environment) (uri : Lsp.DocumentUri)
   let mut decls : Array StatementDecl := #[]
   let mut targets : Array (Option Target) := #[]
   for decl in refs do
-    let target? ← declTarget? env uri decl.canonical
+    let target? ← if decl.present then declTarget? env uri decl.canonical else pure none
     let status := checks.findSome? fun (name, status) =>
       if name == decl.canonical then status else none
     let badge := if hasErrors then none else

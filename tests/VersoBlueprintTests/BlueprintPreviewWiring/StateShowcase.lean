@@ -22,9 +22,10 @@ def manualImpls : ExtensionImpls := extension_impls%
 def previewShowcaseLeanOnly : Nat := 11
 
 /--
-warning: Label «def:showcase.external_missing»: external Lean name 'Nat.nope' could not be resolved in current namespace/open declarations; keeping parsed name
+warning: Label «def:showcase.external_missing»: external Lean name 'Nat.nope' could not be resolved in current namespace/open declarations; reference remains unresolved
 -/
 #guard_msgs in
+set_option verso.blueprint.externalCode.strictResolve false in
 #docs (Genre.Manual) stateShowcaseDoc "Blueprint Graph State Showcase" :=
 :::::::
 :::definition "def:showcase.base"
