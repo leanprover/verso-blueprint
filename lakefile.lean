@@ -178,6 +178,13 @@ lean_exe «vir-client-example» where
   root := `VirClientExampleMain
   needs := #[externalMarkupExampleAssets, externalMarkupSelectionCases]
 
+-- Settings shared by the precompiled libraries below:
+-- * `precompileLibrary` loads one native library per Lake library outside it.
+--   `precompileModules` would also add the shared object of every imported module
+--   of the same library to each rebuild key, so any body edit rebuilds all importers.
+-- * `platformIndependent` keeps native libraries out of rebuild keys. Lean artifacts
+--   and the IR of `meta` imports still track every change that elaboration can see.
+
 -- Default user chapter facade (`import VersoBlueprint` = Authoring + Widget).
 -- Declared before the split libraries so Lake's reverse-order lookup assigns
 -- every `VersoBlueprint.*` submodule to its owning library while `VersoBlueprint`
@@ -187,7 +194,8 @@ lean_lib VersoBlueprint where
   srcDir := "src"
   roots := #[`VersoBlueprint]
   globs := #[.one `VersoBlueprint]
-  precompileModules := true
+  precompileLibrary := true
+  platformIndependent := some true
 
 -- Blueprint authoring and shared-data library (directives, attributes, AST
 -- constructors, expanders, Lean code blocks, macros, math linting, and
@@ -314,7 +322,8 @@ lean_lib VersoBlueprintAuthoring where
     .one `VersoBlueprint.Validation.Lean,
     .one `VersoBlueprint.Validation.Semantic
   ]
-  precompileModules := true
+  precompileLibrary := true
+  platformIndependent := some true
   needs := #[mathLintWorkerJs, lakeConfigReader]
 
 -- Proof-only law modules: kept outside all `@[default_target]` production
@@ -346,7 +355,8 @@ lean_lib VersoBlueprintWidget where
   libName := "VersoBlueprint_VersoBlueprint_Widget"
   roots := #[`VersoBlueprint.Widget]
   globs := #[.andSubmodules `VersoBlueprint.Widget]
-  precompileModules := true
+  precompileLibrary := true
+  platformIndependent := some true
   needs := #[widgetHostJs]
 
 -- Shared CLI, output-transaction, and package-target helpers used by
@@ -364,7 +374,8 @@ lean_lib VersoBlueprintCliSupport where
     .one `VersoBlueprint.Rosetta.PackageTarget,
     .one `VersoBlueprint.Informal.ExternalMarkupRender.Config
   ]
-  precompileModules := true
+  precompileLibrary := true
+  platformIndependent := some true
 
 -- Site generation library: HTML/TeX extension descriptors, manifest/cache
 -- emission, inline site JS/CSS renderers, and `#blueprint_build`. Imported only
@@ -440,7 +451,8 @@ lean_lib VersoBlueprintSite where
     .one `VersoBlueprint.Lib.PreviewSource,
     .one `VersoBlueprint.Rosetta
   ]
-  precompileModules := true
+  precompileLibrary := true
+  platformIndependent := some true
 
 -- Narrow embedded-asset carrier for page/slide `.mjs`/`.css`/`.txt` files and
 -- `static-web/math.js`. Declared after `VersoBlueprintSite` so Lake's
@@ -457,7 +469,8 @@ lean_lib VersoBlueprintSiteAssets where
     .one `VersoBlueprint.Site.EmbeddedAssets,
     .one `VersoBlueprint.Commands.GraphvizBundle
   ]
-  precompileModules := true
+  precompileLibrary := true
+  platformIndependent := some true
   needs := #[embeddedBlueprintAssets, blueprintMathJs]
 
 -- Lake resolves overlapping module roots in reverse declaration order. Keep
