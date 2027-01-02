@@ -146,7 +146,8 @@ def buildMetadataHtmlAssets : HtmlAssets :=
   { extraCss := [buildMetadataCss] }
 
 def blueprintBlockHtmlAssets : HtmlAssets :=
-  { extraCss := Informal.Block.Assets.blockCssAssets }
+  { extraCss := Informal.Block.Assets.blockCssAssets
+    extraJs := Informal.Block.Assets.blockJsAssets }
 
 def blueprintHtmlAssets : HtmlAssets :=
   Verso.Genre.Manual.highlightAssets

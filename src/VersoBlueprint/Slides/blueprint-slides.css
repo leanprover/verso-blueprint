@@ -411,9 +411,7 @@
   max-width: 100%;
 }
 
-.bp_slide_side_by_side .bp_code_summary_indicator .bp_code_summary_preview_root,
-.bp_slide_side_by_side .bp_code_summary_indicator .bp_code_summary_preview_wrap {
-  display: block;
+.bp_slide_side_by_side .bp_code_summary_indicator .bp_code_panel_summary {
   width: 100%;
   max-width: 100%;
 }
