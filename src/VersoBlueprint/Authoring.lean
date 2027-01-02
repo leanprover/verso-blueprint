@@ -45,6 +45,7 @@ public import VersoBlueprint.Informal.LeanCodePreviewKey
 public import VersoBlueprint.Informal.GroupData
 public import VersoBlueprint.Informal.Group
 public import VersoBlueprint.Informal.Author
+public import VersoBlueprint.Informal.Tag
 public import VersoBlueprint.Informal.Uses
 public import VersoBlueprint.ExternalDeclRender
 public import VersoBlueprint.DeclSnippet

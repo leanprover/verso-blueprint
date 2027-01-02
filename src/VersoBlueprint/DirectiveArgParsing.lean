@@ -22,4 +22,15 @@ def splitCommaSeparatedList (s : String) : Array String :=
   |>.map (·.trimAscii.toString)
   |>.filter (fun p => !p.isEmpty)
 
+/-- Canonical tag normalization shared by `:::tag`, node directives, live prose
+filters, and CLI queries. -/
+def normalizeTag (raw : String) : String :=
+  raw.trimAscii.toString.toLower
+
+/-- Split a comma-separated tag list into unique normalized tags in source order. -/
+def normalizeTagList (raw : String) : Array String :=
+  splitCommaSeparatedList raw
+  |>.map normalizeTag
+  |>.foldl (init := #[]) fun acc tag => if acc.contains tag then acc else acc.push tag
+
 end Informal.DirectiveArgParsing

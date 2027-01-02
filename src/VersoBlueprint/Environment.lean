@@ -9,6 +9,7 @@ module
 public import Lean.CoreM
 public import Lean.EnvExtension
 public import VersoManual
+public import VersoBlueprint.DirectiveArgParsing
 public import VersoBlueprint.Data
 public import VersoBlueprint.DependencyAnalysis.Core
 public import VersoBlueprint.NodeAssembly
@@ -70,6 +71,7 @@ inductive ImportedConflictKind where
   | node
   | group
   | author
+  | tag
 deriving Inhabited, Repr, DecidableEq
 
 structure ImportedConflict where
@@ -230,6 +232,8 @@ structure State where
   localGroups : NameMap String := {}
   authors : NameMap AuthorInfo := {}
   localAuthors : NameMap AuthorInfo := {}
+  tags : Std.TreeMap String TagInfo := {}
+  localTags : Std.TreeMap String TagInfo := {}
   leanNameLabels : NameMap (Array Realizations.RealizationBase) := {}
   importedConflicts : Array ImportedConflict := #[]
   importedConflictsReported : Bool := false
@@ -245,12 +249,14 @@ private def ImportedConflictKind.rank : ImportedConflictKind → Nat
   | .node => 0
   | .group => 1
   | .author => 2
+  | .tag => 3
 
 def ImportedConflict.message (conflict : ImportedConflict) : String :=
   let heading := match conflict.kind with
     | .node => s!"Conflicting imported blueprint contributions for label '{conflict.label}'"
     | .group => s!"Duplicate imported blueprint group label '{conflict.label}'"
     | .author => s!"Duplicate imported blueprint author id '{conflict.label}'"
+    | .tag => s!"Duplicate imported blueprint tag '{Data.Label.publicString conflict.label}'"
   let reasons := conflict.reasons.foldl (fun message reason => message ++ "\n" ++ reason) heading
   if conflict.modules.isEmpty then reasons else
     reasons ++ "\nContributing modules: " ++ String.intercalate ", " (conflict.modules.toList.map toString)
@@ -283,6 +289,7 @@ inductive Entry where
   | blueprintAttributeLabel (moduleName : Name) (label : Label)
   | group (label : Name) (header : String)
   | author (label : Name) (info : AuthorInfo)
+  | tag (id : String) (info : TagInfo)
   | authoring (record : AuthoringRecord)
 deriving Inhabited, Repr
 
@@ -303,6 +310,10 @@ def addLeanDeclAttachment (index : LeanAttachmentIndex) (decl : Name)
 /-- Look up a resolved Lean constant with its macro scopes intact. -/
 def State.attachmentsForLeanDecl (state : State) (decl : Name) : Array Realizations.RealizationBase :=
   state.leanNameLabels.getD decl #[]
+
+/-- Declared tags in canonical sorted ID order (`Std.TreeMap` order). -/
+def State.declaredTags (state : State) : Array TagDeclaration :=
+  state.tags.toArray.map fun (id, info) => { toTagInfo := info, id }
 
 /-- Pure accepted-attachment index transition, public for admission law proofs. -/
 def addNodeLeanDeclAttachments (index : LeanAttachmentIndex) (node : NodeInventory) :
@@ -395,6 +406,11 @@ def State.collectImportedEntry (state : State) : Entry → State
       { state with importedConflicts := pushImportedConflict state.importedConflicts .author label }
     else
       { state with authors := state.authors.insert label info }
+  | .tag id info =>
+    if state.tags.contains id then
+      { state with importedConflicts := pushImportedConflict state.importedConflicts .tag (Name.mkSimple id) }
+    else
+      { state with tags := state.tags.insert id info }
 
 /-- Pure, total export of current-module entries, retaining each label's owner module. -/
 def State.exportEntries (mainModule : Name) (state : State) : Array Entry :=
@@ -410,7 +426,9 @@ def State.exportEntries (mainModule : Name) (state : State) : Array Entry :=
     Entry.group label header
   let authorEntries := state.localAuthors.toArray.map fun (label, info) =>
     Entry.author label info
-  nodeEntries ++ attributeLabelEntries ++ groupEntries ++ authorEntries ++
+  let tagEntries := state.localTags.toArray.map fun (id, info) =>
+    Entry.tag id info
+  nodeEntries ++ attributeLabelEntries ++ groupEntries ++ authorEntries ++ tagEntries ++
     state.localAuthoringRecords.map Entry.authoring
 
 initialize informalExt : PersistentEnvExtension Entry Empty State ←
@@ -871,6 +889,38 @@ def registerAuthor (label : AuthorId) (info : AuthorInfo) : m Unit := do
         logWarning m!"Author {label} is declared multiple times with the same metadata; keeping '{currentInfo.displayName}'"
       else
         logError m!"Author {label} has conflicting metadata definitions"
+      return state
+
+def getTag? (rawId : String) : m (Option TagInfo) := do
+  let id := DirectiveArgParsing.normalizeTag rawId
+  return (informalExt.getState (← getEnv)).tags.get? id
+
+def registerTag (rawId : String) (info : TagInfo) (errRef : Syntax := Syntax.missing) : m Unit := do
+  reportImportedConflicts
+  let id := DirectiveArgParsing.normalizeTag rawId
+  if id.isEmpty then
+    logErrorAt errRef m!"Tag id cannot be empty"
+    return
+  if id.contains ',' then
+    logErrorAt errRef m!"Tag id '{rawId}' cannot contain ','"
+    return
+  let description := info.description.bind fun raw =>
+    let trimmed := raw.trimAscii.toString
+    if trimmed.isEmpty then none else some trimmed
+  let info : TagInfo := { description }
+  modifyM fun state => do
+    match state.tags.get? id with
+    | none =>
+      return {
+        state with
+        tags := state.tags.insert id info
+        localTags := state.localTags.insert id info
+      }
+    | some currentInfo =>
+      if currentInfo = info then
+        logWarningAt errRef m!"Tag '{id}' is declared multiple times with the same description; keeping the first declaration"
+      else
+        logErrorAt errRef m!"Tag '{id}' has conflicting descriptions"
       return state
 
 end EnvOps

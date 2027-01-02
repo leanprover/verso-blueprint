@@ -24,6 +24,16 @@ Blocks that show each kind and header slot.
 :::author "inspection_author" (name := "Inspection Author")
 :::
 
+:::tag "inspection"
+Visual inspection fixture tag.
+:::
+
+:::tag "metadata"
+:::
+
+:::tag "long tag list"
+:::
+
 # Kinds
 
 :::definition "anatomy_definition" (parent := "anatomy_group")

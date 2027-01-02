@@ -23,6 +23,13 @@ private def manualImpls : ExtensionImpls := extension_impls%
 :::author "alice" (name := "Alice Example") (url := "https://example.com/alice") (image_url := "https://example.com/alice.png")
 :::
 
+:::tag "analysis"
+Real and complex analysis prerequisites.
+:::
+
+:::tag "critical"
+:::
+
 :::definition "def:meta.panel" (owner := "alice") (tags := "analysis, critical") (effort := "small") (priority := "high") (pr_url := "https://github.com/example/repo/pull/7") (issue_url := "https://github.com/example/repo/issues/109")
 Metadata panel body.
 :::
@@ -67,6 +74,7 @@ Query text is escaped in the rendered link.
       hasSubstr out "class=\"bp_metadata_avatar\"" &&
       hasSubstr out "https://example.com/alice.png" &&
       hasSubstr out "analysis" &&
+      hasSubstr out "title=\"Real and complex analysis prerequisites.\"" &&
       hasSubstr out "critical" &&
       hasSubstr out "Effort" &&
       hasSubstr out "small" &&

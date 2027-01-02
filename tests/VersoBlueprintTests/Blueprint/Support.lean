@@ -227,8 +227,10 @@ verifying fallback rendering when realization capture fails. -/
 def unassessedRenderModel : Lean.Elab.Term.TermElabM Informal.RenderModel := do
   let env ← Lean.getEnv
   let state ← liftM Informal.Environment.resolvedState
+  let tags : Array Informal.Data.TagDeclaration := state.declaredTags
   return {
     nodes := Informal.RenderNode.capture state none
+    tags
     projectTexPreludeChunks := Informal.Macros.texPreludeChunksOfEnv env
   }
 

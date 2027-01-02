@@ -23,6 +23,7 @@ def RenderModel.install (model : RenderModel) (state : TraverseState) : Traverse
   let state := TraversalIndex.installRenderSources state model.nodes model.docstringBlocks
     model.projectTexPreludeChunks model.externalDeclSnippets
   let state := Informal.Math.installProjectPreludeAssets state model.projectTexPreludeChunks
+  let state := TraversalIndex.RenderOverviews.saveData state `tags model.tags
   let state := TraversalIndex.RenderOverviews.saveData state `graph model.graph
   let state := TraversalIndex.RenderOverviews.saveData state `summary model.summary
   let state := TraversalIndex.RenderOverviews.saveData state `completion model.summary.completion

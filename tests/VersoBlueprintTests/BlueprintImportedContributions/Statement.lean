@@ -26,6 +26,9 @@ Split statement and proof
 :::author "split_author" (name := "Split Author")
 :::
 
+:::tag "statement"
+:::
+
 :::definition "statement_dep" (lean := "ImportedContributions.statementDependency")
 A statement dependency.
 :::

@@ -545,7 +545,8 @@ private def renderOwnerMetadataItem (data : BlockData) : Verso.Output.Html :=
     renderMetadataItem "Owner" (.seq #[avatar, renderMetadataCodeValue owner]) "bp_metadata_owner"
   | _, _, _ => .empty
 
-private def renderStatementMetadataPanel (data : BlockData) : Verso.Output.Html :=
+private def renderStatementMetadataPanel (data : BlockData)
+    (tagDescription? : String → Option String := fun _ => none) : Verso.Output.Html :=
   let metadata := data.metadataPresentation
   let ownerItem := renderOwnerMetadataItem data
   let effortNode : Verso.Output.Html :=
@@ -570,7 +571,10 @@ private def renderStatementMetadataPanel (data : BlockData) : Verso.Output.Html 
     else
       renderMetadataItem "Tags" html%{
         <span class="bp_metadata_tags">
-          {metadata.tags.map (fun tag => html%{<span class="bp_metadata_tag">{.text tag}</span>})}
+          {metadata.tags.map fun tag =>
+            match tagDescription? tag with
+            | some desc => html%{<span class="bp_metadata_tag" title={desc}>{.text tag}</span>}
+            | none => html%{<span class="bp_metadata_tag">{.text tag}</span>}}
         </span>
       }
   if metadata.hasAny then
@@ -603,6 +607,8 @@ structure InformalBlockRenderContext where
   sourceRefs : Array Source.Ref := #[]
   /-- The source documents these refs name, for their registered titles. -/
   sourceDocuments : Array Source.Document := #[]
+  /-- Optional hover description for a declared tag chip in the metadata panel. -/
+  tagDescription? : String → Option String := fun _ => none
   folded : Bool := false
 
 /--
@@ -620,6 +626,7 @@ def InformalBlockRenderContext.forBlock
     (headerExtras : HeaderExtras := {})
     (sourceRefs : Array Source.Ref := #[])
     (sourceDocuments : Array Source.Document := #[])
+    (tagDescription? : String → Option String := fun _ => none)
     (folded : Bool := false) :
     InformalBlockRenderContext :=
   let proofOf? := if data.isProof then proofOf? else none
@@ -638,6 +645,7 @@ def InformalBlockRenderContext.forBlock
     headerExtras
     sourceRefs
     sourceDocuments
+    tagDescription?
     folded
   }
 
@@ -756,7 +764,7 @@ def renderInformalBlockHtml (data : BlockData) (ctx : InformalBlockRenderContext
   let metadataPanel : Verso.Output.Html :=
     match data.isProof with
     | true => .empty
-    | false => renderStatementMetadataPanel data
+    | false => renderStatementMetadataPanel data ctx.tagDescription?
   let headerExtras := ctx.headerExtras.withSourceRefs ctx.sourceRefs ctx.sourceDocuments
   renderInformalBlockShell
     {

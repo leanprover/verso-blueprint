@@ -3,6 +3,7 @@ module
 public import Verso
 public import VersoManual
 public import VersoBlueprint
+public import ProjectTemplate.Declarations
 
 open Verso.Genre
 open Verso.Genre.Manual

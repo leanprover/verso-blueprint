@@ -27,6 +27,7 @@ project_template/
   ProjectTemplate.lean
   ProjectTemplate/
     Blueprint.lean
+    Declarations.lean
     Chapters/
       Addition.lean
       Multiplication.lean
@@ -46,6 +47,8 @@ Key files:
 - `lake-manifest.json`: checked-in lockfile using a local `..` path pin for
   in-repo CI; run `lake update` once after copying this folder into a
   standalone repository.
+- `ProjectTemplate/Declarations.lean`: shared `:::tag` declarations imported by
+  sibling chapters so each tag has a single project-wide declaration.
 - `ProjectTemplate/Chapters/Addition.lean`, `Multiplication.lean`,
   `Collatz.lean`: starter Verso Manual chapters.
 - `ProjectTemplate/Formalization/Addition.lean`: ordinary Lean module whose

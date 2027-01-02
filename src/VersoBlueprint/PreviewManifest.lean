@@ -1931,12 +1931,15 @@ def buildPreviewDataFiles (lakeSources? : Option SourceResolution.LakeSources)
     throw (IO.userError "Blueprint render model is missing selected realization documents")
   let (documentChunks, realizationDocuments) ← IO.ofExcept <|
     (RealizationDocuments.pack payloads).mapError (s!"Blueprint manifest: {·}")
+  let tags : Array Informal.Data.TagDeclaration ←
+    IO.ofExcept (TraversalIndex.RenderOverviews.required state `tags)
   let manifest : File := {
     completion := ← overview `completion none
     frontier
     nodes, previews, sourceDocuments, realizationDocuments
     texPrelude := (Informal.Math.projectPrelude? state).getD ""
     groups := siteGroups state siteNodes
+    tags
     offsiteOrder := offsiteOrder state siteNodes included }
   let defaultKeys := siteNodes.foldl (init := ({} : Lean.NameMap PreviewKey)) fun keys node =>
     match node.defaultKey? with

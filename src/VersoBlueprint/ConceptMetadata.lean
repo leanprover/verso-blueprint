@@ -254,6 +254,17 @@ structure AuthorInfo where
   imageUrl : Option String := none
 deriving Repr, Inhabited, DecidableEq, ToJson, FromJson, Quote
 
+/-- Metadata attached to a declared Blueprint tag (`:::tag`). -/
+structure TagInfo where
+  description : Option String := none
+deriving Repr, Inhabited, DecidableEq, ToJson, FromJson, Quote
+
+/-- Exported declared tag record shared by the render model, traversal render
+overviews, and preview manifest. -/
+structure TagDeclaration extends TagInfo where
+  id : String
+deriving Repr, Inhabited, DecidableEq, ToJson, FromJson, Quote
+
 inductive NodeKind where
   | definition
   | proposition

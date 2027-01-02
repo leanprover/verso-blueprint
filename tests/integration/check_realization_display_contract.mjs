@@ -22,7 +22,7 @@ const missing = { status: "pending", codes: ["witness-unavailable"], blockedBy: 
 const manifest = {
   vbpInternalSchemaVersion: Number(schemaVersion), offsiteOrder: [],
   completion: { blueprint: { satisfied: 1, total: 3 }, nodes: { satisfied: 0, total: 1 }, unassessedNodes: 0 },
-  groups: [], previews: [], realizationDocuments: [], sourceDocuments: [], texPrelude: "",
+  groups: [], tags: [], previews: [], realizationDocuments: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [], actions: [], sourceDiagnostics: [],
     realizations: [{

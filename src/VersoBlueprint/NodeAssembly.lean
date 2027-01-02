@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprint.Contributions
+public import VersoBlueprint.DirectiveArgParsing
 
 public section
 
@@ -94,7 +95,9 @@ def mergeContribution (label : Label) (node : NodeInventory)
     kind, kindIsExplicit
     count := if node.count == 0 then incoming.count else node.count
     sources, authoredUses, autoDeps, planning, parent, owner, effort, prUrl, issueUrl
-    tags := incoming.tags.foldl pushUnique node.tags
+    tags := incoming.tags.foldl (init := node.tags) fun acc raw =>
+      let tag := DirectiveArgParsing.normalizeTag raw
+      if tag.isEmpty then acc else pushUnique acc tag
     policyOptOuts := Realizations.canonical (node.policyOptOuts ++ incoming.policyOptOuts) }
 
 /-- Raw well-formedness only. Destination membership is checked after complete

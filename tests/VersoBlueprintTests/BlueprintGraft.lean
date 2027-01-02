@@ -96,6 +96,11 @@ theorem graftFacetCodeWitness : True := by
 
 #docs (Genre.Manual) manualMultiNodeGraftDoc "Manual Multi-Node Blueprint Graft" :=
 :::::::
+:::tag "graft"
+:::
+:::tag "source"
+:::
+
 :::definition "def:graft.manual.left" (tags := "graft, source") (effort := "small") (lean := "graftManualLeftValue")
 Manual left graft body with inline math $`x + y = y + x` and an attached Lean preview.
 :::

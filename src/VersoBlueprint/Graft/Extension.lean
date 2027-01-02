@@ -170,9 +170,16 @@ private def renderManualGraftNode
           links := .of state id preview.label preview.facet
           openWork := .of state path id preview.label preview.facet
         }
+        let declaredTags : Array Informal.Data.TagDeclaration ←
+          if entry.tags.isEmpty then pure #[]
+          else
+            match Informal.TraversalIndex.RenderOverviews.required state `tags with
+            | .ok tags => pure tags
+            | .error message => Verso.reportError message; pure #[]
         pure <| Informal.Graft.renderNodeWithContent
           { blockRenderConfig := { manualBlockRenderConfig with
-              sourceDocuments := Informal.TraversalIndex.SourceDocuments.forRefs state entry.sources }
+              sourceDocuments := Informal.TraversalIndex.SourceDocuments.forRefs state entry.sources
+              tags := declaredTags }
             nodeAttrs := fun node => state.htmlId id ++ manualNodeAttrs node }
           node
           entry

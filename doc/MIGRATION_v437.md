@@ -252,6 +252,15 @@ that review. A review of the unchanged proof alone stays current.
 - **`missing-realization` / `planned-realization` / `unavailable-native-contract`:**
   a Lean-backed node depending on a prose-only node remains incomplete until
   formalized (or changed to `{bpref}` if expository).
+- **Declared tags (`:::tag`):** tags referenced via `(tags := ...)` on nodes
+  (or added via `Environment.contribute`) must now be declared first with
+  `:::tag "<id>"` (with an optional plain-text description body shown on tag
+  chip hover). Tag IDs are trimmed and lowercased, cannot be empty or contain
+  commas, and follow the same single-declaration rule as `:::author`: sibling
+  chapters sharing tags should import one shared declarations module (see
+  `project_template/ProjectTemplate/Declarations.lean`). `vbp query tags` now
+  lists all declared project tags from the manifest, including declared tags
+  with zero entries.
 - **Adopted docstrings (`leanDocstring`):** tracks a declaration's own direct
   compiled docstring under format `docstring` or `versodocstring` (not
   `@[inherit_doc]`) in the attaching module's logical `verso.blueprint.project`.

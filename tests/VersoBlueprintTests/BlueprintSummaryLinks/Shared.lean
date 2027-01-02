@@ -92,6 +92,17 @@ theorem summaryBlockerSorry : True := by
 Triage group heading.
 :::
 
+:::tag "foundation"
+:::
+:::tag "local"
+:::
+:::tag "critical"
+:::
+:::tag "quick-win"
+:::
+:::tag "leaf-quick-win"
+:::
+
 :::definition "def:triage.01" (parent := "triage.group") (owner := "alice") (tags := "foundation, local") (effort := "small") (priority := "low") (pr_url := "https://example.com/pr/1")
 Definition 01.
 :::
