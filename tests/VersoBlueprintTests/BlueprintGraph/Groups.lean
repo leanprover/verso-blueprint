@@ -28,6 +28,7 @@ def groupedGraphInput : Array Informal.Graph.NodeData := #[
   },
   {
     label := `ga_proof
+    previewKey := Informal.PreviewKey.ofString? "informal:ga_proof:proof"
     title := "ga_proof"
     displayLabel := "ga_proof"
     proofUses := #[{ label := `gb_source }]
@@ -91,6 +92,11 @@ def groupedGraphData : Informal.Graph.GraphData :=
 
 def groupedVariants : Array Informal.Graph.GraphRenderVariant :=
   groupedGraphData.variants
+
+-- Only the full view and the containing group offer this node's proof preview.
+#guard groupedVariants.map (fun view => (view.key, view.previewKeyByNodeId)) ==
+  let proof := #[(graphNodeSvgId `ga_proof, "informal:ga_proof:proof")]
+  #[("full", proof), (groupVariantKey, #[]), ("parent:group_alpha", proof), ("parent:group_beta", #[])]
 
 /-- info: true -/
 #guard_msgs in

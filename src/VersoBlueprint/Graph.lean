@@ -120,7 +120,7 @@ One rendered graph view.
 The bundled renderer uses variants for the full graph, the synthetic group
 overview, and per-group subgraphs. The `selectOnNodeId` and `hoverOnNodeId`
 arrays describe variant transitions keyed by SVG node id, and
-`previewKeyByNodeId` maps SVG nodes to manifest/cache-backed preview keys.
+`previewKeyByNodeId` maps SVG nodes to manifest preview keys.
 -/
 structure GraphRenderVariant where
   /-- Stable key used by the graph view selector and variant links. -/
@@ -135,7 +135,7 @@ structure GraphRenderVariant where
   selectOnNodeId : Array (String × String) := #[]
   /-- Node ids that preview another variant on hover. -/
   hoverOnNodeId : Array (String × String) := #[]
-  /-- Node ids that open manifest/cache-backed previews; nodes without such previews are omitted. -/
+  /-- Node ids that open manifest previews; nodes without such previews are omitted. -/
   previewKeyByNodeId : Array (String × String) := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson
 
@@ -190,7 +190,7 @@ structure NodeData where
   kind : Option Data.NodeKind := none
   parent : Option Name := none
   href : Option String := none
-  /-- Selected manifest/cache-backed preview key for this node, if available. -/
+  /-- Selected manifest preview key for this node, if available. -/
   previewKey : Option PreviewKey := none
   /-- Deduplicated statement-axis topology; exact captured scopes and selectors live in `manifest.frontier.uses`. -/
   statementUses : Array Data.UseRef := #[]
@@ -1273,27 +1273,20 @@ graphs additionally produce a synthetic group overview and one focused subgraph
 per parent group.
 -/
 private def mkGraphVariants (nodes : Array NodeData) (parents : Array Name) (options : GraphOptions)
-    (groupTitles : Lean.NameMap String)
-    (previewKeyForLabel : Name → Option PreviewKey := fun _ => none) :
-    Array GraphRenderVariant :=
-  let previewKeyByNodeId (nodes : Array NodeData) : Array (String × String) :=
-    nodes.filterMap fun node =>
-      previewKeyForLabel node.label |>.map fun previewKey =>
-        (graphNodeSvgId node.label, toString previewKey)
-  let resolveGroupTitle : Name → Option String := fun group =>
-    groupTitles.get? group
-  let parents := parents.qsort (fun a b => groupTitle groupTitles a < groupTitle groupTitles b)
+    (groupTitles : Lean.NameMap String) : Array GraphRenderVariant :=
+  let nodeVariant (key label : String) (visible : Array NodeData) : GraphRenderVariant := {
+    key
+    label
+    dot := nodesToDot visible options (resolveGroupTitle := groupTitles.get?)
+    options
+    previewKeyByNodeId := visible.filterMap fun node =>
+      node.previewKey.map fun previewKey => (graphNodeSvgId node.label, toString previewKey)
+  }
+  let fullVariant := nodeVariant "full" "Full Graph" nodes
   if parents.isEmpty then
-    #[{
-      key := "full"
-      label := "Full Graph"
-      dot := nodesToDot nodes options (resolveGroupTitle := resolveGroupTitle)
-      options
-      selectOnNodeId := #[]
-      hoverOnNodeId := #[]
-      previewKeyByNodeId := previewKeyByNodeId nodes
-    }]
+    #[fullVariant]
   else
+    let parents := parents.qsort (fun a b => groupTitle groupTitles a < groupTitle groupTitles b)
     let parentVariantRefs := parents.map (fun parent => (graphNodeSvgId parent, parentVariantKey parent))
     let groupVariant : GraphRenderVariant := {
       key := groupVariantKey
@@ -1302,29 +1295,10 @@ private def mkGraphVariants (nodes : Array NodeData) (parents : Array Name) (opt
       options
       selectOnNodeId := parentVariantRefs
       hoverOnNodeId := parentVariantRefs
-      previewKeyByNodeId := #[]
-    }
-    let fullVariant : GraphRenderVariant := {
-      key := "full"
-      label := "Full Graph"
-      dot := nodesToDot nodes options (resolveGroupTitle := resolveGroupTitle)
-      options
-      selectOnNodeId := #[]
-      hoverOnNodeId := #[]
-      previewKeyByNodeId := previewKeyByNodeId nodes
     }
     let parentVariants := parents.map fun parent =>
-      let parentSubgraph := subgraphForParent nodes parent
-      let title := groupTitle groupTitles parent
-      {
-        key := parentVariantKey parent
-        label := title
-        dot := nodesToDot parentSubgraph options (resolveGroupTitle := resolveGroupTitle)
-        options
-        selectOnNodeId := #[]
-        hoverOnNodeId := #[]
-        previewKeyByNodeId := previewKeyByNodeId parentSubgraph
-      }
+      nodeVariant (parentVariantKey parent) (groupTitle groupTitles parent)
+        (subgraphForParent nodes parent)
     #[fullVariant, groupVariant] ++ parentVariants
 
 /-- Finish a semantic model by materializing every public projection and render
@@ -1335,12 +1309,8 @@ def GraphModel.finish (model : GraphModel) (key : String) (options : GraphOption
   let groups := groupDataForGraphFromMetadata nodes model.groupMetadata
   let groupTitles := groups.foldl (init := ({} : Lean.NameMap String)) fun acc group =>
     acc.insert group.label group.title
-  let previewKeys := nodes.foldl (init := ({} : Lean.NameMap PreviewKey)) fun acc node =>
-    match node.previewKey with
-    | some key => acc.insert node.label key
-    | none => acc
   let parents := groupViewParents nodes
-  let variants := mkGraphVariants nodes parents options groupTitles previewKeys.get?
+  let variants := mkGraphVariants nodes parents options groupTitles
   let legends := GraphModel.legendsFor !parents.isEmpty
   {
     schemaVersion := graphDataSchemaVersion
