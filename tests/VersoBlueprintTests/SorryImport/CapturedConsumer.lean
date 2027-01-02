@@ -25,7 +25,7 @@ open Verso.VersoBlueprintTests.SorryImport.Captured
     let some capturedRef := code.displayExternalDecls[0]? | return false
     let some assessment := captured.assessment | return false
     let some graphNode := model.graph.nodes.find? (·.label == label) | return false
-    let some (_, some status) := captured.statementExternalChecks.find? (·.1 == ref.canonical) | return false
+    let some (_, some status) := captured.statementExternalChecks.find? (·.1 == ref.requestName) | return false
     let expectedStatuses := Graph.statusesForAssessment assessment graphNode.actionableStage
     let stageMap := model.frontier.actionableStageMap
     return ref.present && ref.provedStatus.isNone && capturedRef.provedStatus == some status &&

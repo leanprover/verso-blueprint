@@ -77,20 +77,17 @@ always use the canonical name, and do not let one occurrence's explicit render e
 poison the shared hover when a canonical snippet payload is available in `state`. -/
 def canonicalExternalDeclRef (state : Verso.Genre.Manual.TraverseState)
     (decl : Informal.Data.ExternalRef) : Informal.Data.ExternalRef :=
-  let hasStoredSnippet := Informal.TraversalIndex.ExternalDeclSnippets.hasSnippet state decl.canonical
-  { decl with
-    written := decl.canonical
-    renderError? := if decl.present && hasStoredSnippet then none else decl.renderError? }
+  match decl.binding? with
+  | none => decl
+  | some b =>
+    let hasSnippet := Informal.TraversalIndex.ExternalDeclSnippets.hasSnippet state b.canonical
+    { decl with written := b.canonical, binding? := some { b with
+        renderError? := if hasSnippet then none else b.renderError? } }
 
-/-- True when `incoming` strictly improves an existing stored canonical preview
-(absent -> present, or errored -> error-free). -/
-def shouldUpgradeExternalDecl (existing? : Option Informal.Data.ExternalRef)
-    (incoming : Informal.Data.ExternalRef) : Bool :=
-  match existing? with
-  | none => true
-  | some existing =>
-    (!existing.present && incoming.present) ||
-    (existing.present && incoming.present && existing.renderError?.isSome && incoming.renderError?.isNone)
+/-- Only replace a failed preview with a usable one for the same declaration. -/
+def shouldUpgradeExternalDecl (existing incoming : Informal.Data.ExternalRef) : Bool :=
+  existing.renderError?.isSome && incoming.renderError?.isNone &&
+    existing.boundName? == incoming.boundName?
 
 def title (decl : Name) : String :=
   s!"Lean declaration {decl}"

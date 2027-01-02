@@ -36,7 +36,7 @@ public meta import VersoBlueprint.Lib.PreviewSource.Env
 public meta import VersoBlueprint.Macros.Data
 public meta import VersoBlueprint.Widget.Codec
 public meta import VersoBlueprintVir.Widget.Resources
-public meta import Vir.Resources.Validate
+public meta import Vir.Resources.Members
 
 public meta section
 
@@ -761,12 +761,16 @@ private def declarationLinks (env : Lean.Environment) (uri : Lsp.DocumentUri)
   let mut decls : Array StatementDecl := #[]
   let mut targets : Array (Option Target) := #[]
   for decl in refs do
-    let target? ← declTarget? env uri decl.canonical
-    let status := checks.findSome? fun (name, status) =>
-      if name == decl.canonical then status else none
+    let target? ← match decl.boundName? with
+      | some name => declTarget? env uri name
+      | none => pure none
+    let status := match decl.boundName? with
+      | none => some Data.ProvedStatus.missing
+      | some target => checks.findSome? fun (name, status) =>
+        if name == target then status else none
     let badge := if hasErrors then none else
-      status.map fun checked => ExternalCode.headerBadgeForDecl { decl with provedStatus := some checked }
-    decls := decls.push { name := decl.canonical.toString, badge, canReveal := target?.isSome }
+      status.map fun checked => ExternalCode.headerBadgeForDecl (decl.withStatus (some checked))
+    decls := decls.push { name := decl.requestName.toString, badge, canReveal := target?.isSome }
     targets := targets.push target?
   return (decls, targets)
 
@@ -979,34 +983,15 @@ def virWidgetManifestOf (res : Vir.Resources.ResourceSet) : Except String VirWid
 
 /-- Encode the WASM and ordered IR packages only when the host requests the bundle. -/
 def buildVirWidgetBundleOf (res : Vir.Resources.ResourceSet) : Except String VirWidgetBundle := do
-  let runtime := res.runtime
-  let some wasmPath := runtime.entryPath? "wasm"
-    | throw "Embedded VIR runtime bundle is missing the 'wasm' role"
-  let some wasmFile := runtime.file? wasmPath
-    | throw s!"Embedded VIR runtime bundle is missing payload '{wasmPath}'"
+  let runtime ← res.runtime.runtimePayload
   let program ← widgetProgram res
-  let some setPath := program.entryPath? "programSet"
-    | throw "Embedded VIR widget program bundle is missing the 'programSet' role"
-  let some setFile := program.file? setPath
-    | throw s!"Embedded VIR widget program bundle is missing payload '{setPath}'"
-  let some setText := String.fromUTF8? setFile.bytes
-    | throw s!"Invalid UTF-8 in '{setPath}'"
-  let setJson ← Json.parse setText
-  let packages ← (← setJson.getObjVal? "packages").getArr?
-  let mut irPackagesBase64 : Array String := Array.mkEmpty packages.size
-  for pkg in packages do
-    let path ← pkg.getObjValAs? String "path"
-    let some memberFile := program.file? path
-      | throw s!"Embedded VIR widget program bundle is missing member '{path}'"
-    irPackagesBase64 := irPackagesBase64.push (Verso.Base64.encode memberFile.bytes)
-  let some descriptorText := String.fromUTF8? (Vir.Resources.encodeDescriptor runtime.descriptor)
-    | throw "Invalid UTF-8 in the embedded VIR runtime descriptor"
+  let members ← program.programMembers
   return {
     runtimeContentId := runtime.contentId
-    runtimeDescriptor := ← Json.parse descriptorText
-    wasmBase64 := Verso.Base64.encode wasmFile.bytes
+    runtimeDescriptor := runtime.descriptor
+    wasmBase64 := Verso.Base64.encode runtime.wasm.bytes
     programContentId := program.contentId
-    irPackagesBase64
+    irPackagesBase64 := members.map fun file => Verso.Base64.encode file.bytes
   }
 
 /-- Request-time accessor for the embedded Blueprint widget VIR manifest. -/

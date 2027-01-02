@@ -6,7 +6,7 @@ Author: Emilio J. Gallego Arias
 
 module
 
-public import Lean
+public import VersoBlueprint.SourcePayload
 
 public section
 
@@ -33,6 +33,13 @@ def targetName (decl : Name) : Name :=
 
 def lookupKey (decl : Name) : String :=
   (targetName decl).toString
+
+/-- Unresolved rows cannot share a declaration panel even when their spelling
+matches the canonical name of a resolved reference elsewhere on the site. -/
+def externalKey (decl : Informal.Data.ExternalRef) : String :=
+  match decl.boundName? with
+  | some name => lookupKey name
+  | none => "Informal.MissingLeanCodePreview." ++ decl.written.toString
 
 def inlineTargetName (blockId : Name) : Name :=
   appendName inlineNamespaceRoot blockId.eraseMacroScopes

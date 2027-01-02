@@ -352,7 +352,7 @@ run_cmd liftTermElabM do
   isolated do
     Environment.modify fun state => { state with inventory := state.inventory.modify Owner.node fun node =>
       { node with nativeAssociations := node.nativeAssociations.map fun association =>
-        { association with reference := { association.reference with canonical := `Wrong.subject } } } }
+        { association with reference := association.reference.mapBinding fun b => { b with canonical := `Wrong.subject } } } }
     -- The expectation cannot borrow the original theorem after its accepted
     -- source association changes: exact proof selection fails before admission.
     let issues ← rejected "ambiguous-native-expectation" (← query)
@@ -387,8 +387,8 @@ private def rollbackInput (label : Name) : CoreM (Contributions.Record × Source
     moduleName, producer := `blueprint.attribute
     subject := `VersoBlueprintTests.BlueprintRealizationAuthoring.rollbackDeclaration, site := 8001, slot := 0 }
   let reference : Data.ExternalRef := {
-    canonical := `VersoBlueprintTests.BlueprintRealizationAuthoring.rollbackDeclaration
-    written := `rollbackDeclaration, present := true, origin := .blueprintAttr, kind := .thm }
+    written := `rollbackDeclaration, origin := .blueprintAttr
+    binding? := some { canonical := `VersoBlueprintTests.BlueprintRealizationAuthoring.rollbackDeclaration, kind := .thm } }
   return ({ id, label, nativeAssociations := BlueprintNativeFixture.associations label `statement #[reference] Owner.projectName, priority := none, source := none },
     { count := state.nextCount + 100, tags := #["synthetic candidate"]
       sources := #[BlueprintNativeFixture.source label `blueprintFixtures (some `statement) `verso

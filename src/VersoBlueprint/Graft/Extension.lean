@@ -86,12 +86,12 @@ private def renderLeanCodePreviewBody?
     | .externalDecl decl =>
       let facetDecl :=
         (resolved.data.codeData.bind fun code =>
-          code.displayExternalDecls.find? (·.canonical == decl.canonical)).getD decl
+          code.displayExternalDecls.find? (·.snapshotKey == decl.snapshotKey)).getD decl
       let facetDecl := Informal.ExternalCode.withResolvedRenderError hasSnippet facetDecl
       let body := Informal.ExternalCode.renderPreviewHtml #[facetDecl]
         lookupSnippet
         (Informal.Resolve.resolveInformalDeclHref? state resolved.preview.label)
-        (fun d => Informal.TraversalIndex.ExternalDeclAnchors.htmlIdAttrs state id d.canonical)
+        (fun d => (d.boundName?.map (Informal.TraversalIndex.ExternalDeclAnchors.htmlIdAttrs state id)).getD #[])
         resolved.data.shownAdoptedDocstring?
       pure (body, { externalDecls := #[facetDecl] })
   pure <| some (body, facts)

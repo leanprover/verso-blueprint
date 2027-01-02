@@ -49,8 +49,29 @@ internals. Regenerate site artifacts and update callers together when changing
   interfaces (discover live selectors via `lake exe vbp query selectors`).
 - **Private site format:** `-verso-data/` files (`blueprint-manifest.json`,
   `blueprint-html-cache.json`, `bodies/`, `snippets/`, `documents/`, `blueprint-page-runtime.mjs`)
-  are private to one `verso-blueprint` revision (currently manifest schema 47,
-  graph schema 12, validation binding `vbp-binding-sha256-v6`).
+  are private to one `verso-blueprint` revision. Their schema versions are
+  `PreviewManifest.manifestInternalSchemaVersion` and
+  `Graph.graphDataSchemaVersion`. The validation binding is
+  `vbp-binding-sha256-v6`.
+
+### External Lean requests
+
+Chapter elaboration records the spelling and origin in `Informal.Data.ExternalRef`.
+Its optional `binding?` contains the selected declaration, provenance and any
+evidence. Use `boundName?` for declaration lookup and navigation. Use
+`snapshotKey` for merging requests. The display name `requestName` falls back
+to the spelling, which may also name an unrelated declaration in a later scope.
+
+An unresolved external reference has no `binding`. It stays
+missing in capture, has no declaration link and uses a separate preview key.
+CLI declaration rows report a null `kind` in this case. A selected declaration
+can still await checking or lack a renderable snippet.
+
+At capture, `Realization.unresolved` records distinct unbound spellings for
+that role. Only a selected declaration gets a native object and check. For
+example, an unresolved proof blocks a complete-base dependency while a
+checked statement remains available to statement-only dependencies. An
+inferred use of a specific declaration selects only the objects it reached.
 
 ## Reference Guide Map
 

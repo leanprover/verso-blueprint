@@ -164,13 +164,14 @@ private def nodeLeanSummary (snapshot : Realizations.Assessment.Snapshot)
         isTheorem := checked.kind.any (·.isTheoremLike)
         status := checked.status
       }
-  let missingLeanDecls : List MissingLeanDeclItem := ((declarations.filter missing).map fun declaration =>
-    { label, kind := toString node.kind
-      written := declaration.object.native.toName, canonical := declaration.object.native.toName }).toList
+  let missingNames := realizations.flatMap (·.unresolved) ++
+    (declarations.filter missing).map (·.object.native.toName)
+  let missingLeanDecls : List MissingLeanDeclItem := missingNames.toList.eraseDups.map fun written =>
+    { label, kind := toString node.kind, written }
   return {
     leanDecls := declarations.size
     incompleteDecls := incompleteDecls.size
-    leanObjects := declarations.foldl (init := #[]) (fun names declaration =>
+    leanObjects := (declarations.filter (fun d => !missing d)).foldl (init := #[]) (fun names declaration =>
       pushUnique names declaration.object.native.toName) |>.toList
     incompleteDetails := incompleteDetails.toList
     missingLeanDecls
@@ -189,15 +190,16 @@ private def nodeRenderFailures (factAssociations : Array SourceData.NativeAssoci
       association.context == realization.context &&
         association.keyFor realization.key.role == realization.key &&
         realization.declarations.any (fun declaration =>
-          declaration.object.native == Realizations.ObjectKey.leanSpelling association.reference.canonical)
+          association.reference.boundName?.any fun name =>
+            declaration.object.native == Realizations.ObjectKey.leanSpelling name)
     if !selected then continue
     if let some failure := Informal.externalRenderFailure? association.reference then
-      if !failures.any (·.canonical == failure.decl.canonical) then
+      if !failures.any (·.canonical == failure.decl.requestName) then
         failures := failures.push {
           label
           kind := toString node.kind
           written := failure.decl.written
-          canonical := failure.decl.canonical
+          canonical := failure.decl.requestName
           message := failure.message
         }
   return failures.toList

@@ -14,44 +14,36 @@ open Informal.Data
 open Verso.VersoBlueprintTests.Blueprint.Support
 
 private def provedExternalRef (name : Lean.Name) (kind : Data.DeclarationKind := .defn) : Data.ExternalRef :=
-  {
-    (Data.ExternalRef.ofName name) with
+  { written := name, binding? := some {
+      canonical := name
       provedStatus := some .proved
-      present := true
       kind
-  }
+  } }
 
 private def sorryExternalRef (name : Lean.Name) (kind : Data.DeclarationKind := .thm) : Data.ExternalRef :=
-  {
-    (Data.ExternalRef.ofName name) with
-      present := true
+  { written := name, binding? := some {
+      canonical := name
       kind
       provedStatus := some (.incomplete { knownSorry := #[{ location := .proof, refs? := some 1 }] })
-  }
+  } }
 
 private def axiomExternalRef (name : Lean.Name) (kind : Data.DeclarationKind := .thm) : Data.ExternalRef :=
-  {
-    (Data.ExternalRef.ofName name) with
-      present := true
+  { written := name, binding? := some {
+      canonical := name
       kind
       provedStatus := some .axiomLike
-  }
+  } }
 
-private def missingExternalRef (name : Lean.Name) (kind : Data.DeclarationKind := .defn) : Data.ExternalRef :=
-  {
-    (Data.ExternalRef.ofName name) with
-      present := false
-      kind
-  }
+private def missingExternalRef (name : Lean.Name) : Data.ExternalRef :=
+  Data.ExternalRef.missing name
 
 private def renderFailedExternalRef (name : Lean.Name) (kind : Data.DeclarationKind := .thm) : Data.ExternalRef :=
-  {
-    (Data.ExternalRef.ofName name) with
-      present := true
+  { written := name, binding? := some {
+      canonical := name
       kind
       provedStatus := some .proved
       renderError? := some (.exception name "synthetic render failure")
-  }
+  } }
 
 private def statementData (label : Name) (kind : Data.NodeKind) (source : Option BlockCodeData) : BlockData :=
   {
@@ -152,7 +144,7 @@ private def panelIndicatorHtml (label : Name) (source : BlockCodeData) : String 
 #eval!
   let externalOkHtml := panelIndicatorHtml `external.ok { externalDecls := #[provedExternalRef `Ext.ok .defn] }
   let externalSorryHtml := panelIndicatorHtml `external.sorry { externalDecls := #[sorryExternalRef `Ext.sorry .thm] }
-  let externalMissingHtml := panelIndicatorHtml `external.missing { externalDecls := #[missingExternalRef `Ext.missing .defn] }
+  let externalMissingHtml := panelIndicatorHtml `external.missing { externalDecls := #[missingExternalRef `Ext.missing] }
   let externalAxiomHtml := panelIndicatorHtml `external.axiom { externalDecls := #[axiomExternalRef `Ext.axiom .thm] }
   let externalRenderFailHtml := panelIndicatorHtml `external.render_fail { externalDecls := #[renderFailedExternalRef `Ext.renderFail .thm] }
   hasSubstr externalOkHtml "bp_code_panel_status bp_code_link_status_proved" &&
@@ -173,8 +165,7 @@ private def panelIndicatorHtml (label : Name) (source : BlockCodeData) : String 
       source.literateDeclarations.declarations.all (fun decl => hasSubstr html decl.name.toString) do
     throw <| IO.userError "Mixed associations lost a declaration or hid its incomplete status"
 
--- The inline and external declaration snapshots still merge for display, but
--- their old status payload cannot complete the heading without a capture.
+-- A missing spelling and a selected inline declaration keep independent rows.
 #eval show IO Unit from do
   let decls := inlineCode .proved
   let declaration := decls.declarations[0]!
@@ -184,7 +175,7 @@ private def panelIndicatorHtml (label : Name) (source : BlockCodeData) : String 
   let inlineStatus? := summary.definedDefs[0]?.map (·.provedStatus)
   let heading := codeEntryHtml `missing.snapshot .definition (some source)
   let panel := panelIndicatorHtml `missing.snapshot source
-  unless inlineStatus? == some .missing &&
+  unless inlineStatus? == some .proved && source.summaryExternalDecls == #[external] &&
       hasSubstr heading "Validation unavailable" && hasSubstr heading ">missing declaration</span>" &&
       hasSubstr panel "bp_code_panel_status bp_code_link_status_missing" do
     throw <| IO.userError "Source snapshots did not stay display-only while the captured heading stayed unavailable"

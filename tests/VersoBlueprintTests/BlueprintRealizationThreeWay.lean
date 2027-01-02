@@ -62,7 +62,7 @@ run_cmd liftTermElabM do
   let some node := before | throwError "Missing accepted Flag node"
   let #[association] := node.nativeAssociations | throwError "Expected one accepted Flag declaration"
   let project := association.context.project
-  let witness : ObjectKey := ⟨association.context, association.reference.canonical.toString⟩
+  let witness : ObjectKey := ⟨association.context, association.reference.requestName.toString⟩
   let env ← getEnv
   let nativeRegistry ← try
     Authoring.configureProject project

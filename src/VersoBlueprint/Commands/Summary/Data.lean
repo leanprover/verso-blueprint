@@ -30,7 +30,6 @@ structure MissingLeanDeclItem where
   label : Name
   kind : String
   written : Name
-  canonical : Name
 deriving Inhabited, FromJson, ToJson
 
 structure RenderFailureItem where

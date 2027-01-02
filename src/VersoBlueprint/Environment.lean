@@ -485,6 +485,10 @@ def sourceProject : CoreM Name := do
     | throwError "Blueprint sources require an explicit canonical 'verso.blueprint.project' option; set 'leanOptions := #[⟨`weak.verso.blueprint.project, \"<ProjectName>\"⟩]' in 'lakefile.lean' (or 'set_option verso.blueprint.project \"<ProjectName>\"')"
   return project
 
+private def defaultNativeOwner (label : Name) : CoreM (Realizations.RealizationBase × Realizations.Context) := do
+  let project ← sourceProject
+  return (⟨label, project, `lean⟩, Realizations.Context.forSystem `lean project)
+
 /-- Reuse a producer's native contract and object namespace (`@[blueprint]` or
 compiled inline Lean fence); new directive attachments belong to `sourceProject`. -/
 def nativeOwner (label declaration : Name) : CoreM (Realizations.RealizationBase × Realizations.Context) := do
@@ -493,8 +497,8 @@ def nativeOwner (label declaration : Name) : CoreM (Realizations.RealizationBase
   let owners : Array (Realizations.RealizationBase × Realizations.Context) :=
     node.toArray.flatMap fun node =>
       let attrs := node.nativeAssociations.filterMap fun association =>
-        if association.reference.present && association.reference.origin == .blueprintAttr &&
-            association.reference.canonical == declaration then
+        if association.reference.origin == .blueprintAttr &&
+            association.reference.boundName? == some declaration then
           some (association.realization, association.context)
         else none
       let inline := node.sources.filterMap fun source =>
@@ -507,9 +511,7 @@ def nativeOwner (label declaration : Name) : CoreM (Realizations.RealizationBase
       attrs ++ inline
   match owners.toList.eraseDups with
   | [(base, context)] => return (base, context)
-  | [] =>
-    let project ← sourceProject
-    return (⟨label, project, `lean⟩, Realizations.Context.forSystem `lean project)
+  | [] => defaultNativeOwner label
   | _ => throwError "Label {label} has several native owners for '{declaration}'"
 
 /-- Capture the owning source identity at production time. Missing ranges stay
@@ -736,7 +738,9 @@ private def DirectiveDraft.selectedFact? (current : DirectiveDraft) (ref : Synta
     | throwError "Blueprint selected contributions require a stable source position"
   let source ← Data.SourceLocation.ofSyntax? ref
   let associations ← externalRefs.mapM fun reference => do
-    let (realization, context) ← nativeOwner current.label reference.canonical
+    let (realization, context) ← match reference.boundName? with
+      | some name => nativeOwner current.label name
+      | none => defaultNativeOwner current.label
     return { realization, context, placement := current.role, reference : SourceData.NativeAssociation }
   return some {
     id := {

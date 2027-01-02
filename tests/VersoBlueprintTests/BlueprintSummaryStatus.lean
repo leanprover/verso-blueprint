@@ -149,9 +149,10 @@ run_cmd liftTermElabM do
     "The summary bucket must count unfinished ordinary native requirements"
 
 /--
-warning: Label «summary.forwardAxiom»: external Lean name 'Verso.VersoBlueprintTests.BlueprintSummaryStatus.declaredLaterAxiom' could not be resolved in current namespace/open declarations; keeping parsed name
+warning: Label «summary.forwardAxiom»: external Lean name 'Verso.VersoBlueprintTests.BlueprintSummaryStatus.declaredLaterAxiom' could not be resolved in current namespace/open declarations; reference remains unresolved
 -/
 #guard_msgs in
+set_option verso.blueprint.externalCode.strictResolve false in
 #docs (Verso.Genre.Manual) forwardAxiomDoc "Forward axiom attachment" :=
 :::::::
 :::theorem "summary.forwardAxiom" (lean := "Verso.VersoBlueprintTests.BlueprintSummaryStatus.declaredLaterAxiom")
@@ -174,7 +175,7 @@ run_cmd liftTermElabM do
   let declaration := ``declaredLaterAxiom
   let state := Environment.informalExt.getState (← getEnv)
   let attached (label : Name) (present : Bool) := (state.inventory.get? label).any fun node =>
-    (node.nativeRefsOn `statement).any fun ref => ref.canonical == declaration && ref.present == present
+    (node.nativeRefsOn `statement).any fun ref => ref.requestName == declaration && ref.present == present
   ensure (attached forward false && attached resolved true)
     "The two attachment controls must share a canonical name but differ in registration-time resolution"
 
@@ -188,7 +189,7 @@ run_cmd liftTermElabM do
     "The forward attachment borrowed the resolved attachment's axiom status"
   let summary ← liftM (m := CoreM) (Commands.buildSummary snapshot)
   ensure ((summary.axiomIndex.filter (·.leanObjects.contains declaration)).map (·.label) == [resolved] &&
-      summary.missingLeanDecls.any (fun item => item.label == forward && item.canonical == declaration))
+      summary.missingLeanDecls.any (fun item => item.label == forward && item.written == declaration))
     "The summary must list the resolved axiom once and report the unresolved attachment as missing"
 
 -- A resolved attachment keeps its checked axiom status when its owning source
@@ -202,8 +203,8 @@ run_cmd liftTermElabM do
   let #[association] := node.nativeAssociations | throwError "Expected one resolved axiom attachment"
   let some range := association.reference.range? | throwError "Expected a recorded declaration range"
   -- A stale recorded range fails source preparation, never the native check.
-  let stale := { association with reference := { association.reference with
-    range? := some { range with start.character := range.start.character + 1 } } }
+  let stale := { association with reference := (association.reference.mapBinding fun b => { b with
+    range? := some { range with start.character := range.start.character + 1 } }) }
   let plan := Capture.plan { raw with nodes := raw.nodes.map fun (label, accepted) =>
     (label, if label == resolved then { accepted with nativeAssociations := #[stale] } else accepted) }
   let snapshot ← obtain (Assessment.evaluate plan (← obtain (← Capture.observe plan)))
@@ -222,7 +223,7 @@ run_cmd liftTermElabM do
   -- lend its accepted check's axiom status to the disagreeing label.
   let siblingAssociation := { association with
     realization := ⟨forward, `blueprintFixtures, `lean⟩
-    reference := { association.reference with selectionRange? := none } }
+    reference := (association.reference.mapBinding fun b => { b with selectionRange? := none }) }
   let siblingPlan := Capture.plan { raw with nodes := raw.nodes.map fun (label, accepted) =>
     (label, if label == forward then { accepted with nativeAssociations := #[siblingAssociation] } else accepted) }
   let siblingObs ← obtain (← Capture.observe siblingPlan)

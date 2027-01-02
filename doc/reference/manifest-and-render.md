@@ -234,9 +234,10 @@ selected body to its realization key (`holder`) and document selection ID
 placement or adopted docstring can have a visible body with no such reference.
 Check `hasRenderedBody` for blocks and the emitted manifest for a typed body.
 
-External declaration rows are keyed by `(statement occurrence, canonical declaration)`;
-canonical declaration links resolve through the selected statement's row. Repeated
-statements therefore have distinct DOM IDs even on the same page.
+External declaration links use the selected statement occurrence and canonical
+declaration. Repeated statements have distinct DOM IDs even on the same page.
+Unresolved rows have a separate preview key and no declaration anchor, including
+when a selected declaration on the same statement has the same spelling.
 
 Literate code is represented by `InlineCodeBlocks`, an ordered collection of
 `InlineCodeData` records. Each record has its own `blockId`, derived from the source
@@ -496,8 +497,8 @@ When neither facet has a resource, `primaryKey` is null and `bodyless` supplies
 the occurrence metadata and canonical link. The node still participates in
 status, counts and the work queue.
 
-The internal manifest schema is version 46. Lean/VBP manifest readers check the
-`vbpInternalSchemaVersion` marker. Rebuild generated sites with
+Lean/VBP manifest readers check the `vbpInternalSchemaVersion` marker against
+`PreviewManifest.manifestInternalSchemaVersion`. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 
 A canonical Lean panel owns its `declPopupItems` row. Groups carry an empty

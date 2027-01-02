@@ -1,8 +1,8 @@
 # Migrating from v4.36 to v4.37 (Realizations)
 
 This guide covers upgrading an existing Verso Blueprint project from `v4.36.0`
-to the `v4.37.0` release line (Lean `v4.37.1`, internal manifest schema **46**,
-graph schema **12**, validation binding **`vbp-binding-sha256-v6`**).
+to the `v4.37.0` release line (Lean `v4.37.1`, validation binding
+**`vbp-binding-sha256-v6`**).
 
 ## 1. Preflight on `v4.36.0` and Safe Rollback
 
@@ -212,6 +212,17 @@ non-module file in your repository:
   hover was only a docstring) until full module-system server hover support
   lands (the starter `project_template` has four such labelled blocks).
 
+### H. Strict `(lean := "...")` Resolution by Default
+
+`verso.blueprint.externalCode.strictResolve` now defaults to `true`, so
+unresolved or ambiguous external Lean names in `(lean := "...")` fail chapter
+elaboration instead of emitting a warning and keeping an unverified parsed name.
+Fix misspelled or renamed declarations in your chapters, or set
+`set_option verso.blueprint.externalCode.strictResolve false` locally where a
+chapter intentionally references a planned or forward-declared Lean name. Even in permissive mode, an empty
+or malformed name rejects the entire list. Remove empty entries and omit the
+argument if the node has no Lean declarations.
+
 ## 3. Dependency Axes, Diagnostics, and `vbp query` Changes
 
 ### Dependency Axes (`uses` vs `:::proof` vs `bpref`)
@@ -342,10 +353,10 @@ count before display-level deduplication.
   `-verso-data/snippets/` and `-verso-data/bodies/` and never fall back to the
   HTML cache (prose with extensions outside the Cast subset, such as margin
   notes and Lean code that links into the site, intentionally keeps rendered fragments in `blueprint-html-cache.json`).
-- **Declaration kinds & `Lsp.Range`:** `externalDecls[].kind` reports the
-  Lean environment's actual declaration kind (`"theorem"`, `"definition"`,
-  `"structure"`, ...). External declaration ranges use zero-based `Lsp.Range`
-  (UTF-16 column units; source-link templates keep 1-based line numbers).
+- **External declarations and ranges.** Rebuild the site for manifest schema 48.
+  Read the selected declaration's kind and ranges under `externalDecls[].binding`.
+  Unresolved requests omit `binding`. External declaration ranges use zero-based
+  `Lsp.Range` with UTF-16 column units. Source-link templates keep 1-based line numbers.
 - **Updated CSS hooks:** declaration rows use `.bp_external_decl_end`,
   `.bp_external_decl_header_status`, `.bp_code_status_symbol`,
   `.bp_code_origin`, `.bp_inline_code_end`, and `.bp_inline_code_body` (old

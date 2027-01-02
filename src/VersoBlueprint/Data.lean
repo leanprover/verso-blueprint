@@ -192,10 +192,8 @@ def NodeInventory.associatedExternalRefs (node : NodeInventory) : Array External
 /-- Positively identified Lean declarations with their producer identities. -/
 def NodeInventory.leanAttachments (node : NodeInventory) :
     Array (Name × Realizations.RealizationBase × Realizations.Context) :=
-  let external := node.nativeAssociations.filterMap fun association =>
-    if association.reference.present then
-      some (association.reference.canonical, association.realization, association.context)
-    else none
+  let external := node.nativeAssociations.filterMap fun association => do
+    return (← association.reference.boundName?, association.realization, association.context)
   external ++ node.sources.flatMap fun source =>
     match source.payload with
     | .leanInline code => code.definedDeclNames.map (·, source.destination.realization, source.context)

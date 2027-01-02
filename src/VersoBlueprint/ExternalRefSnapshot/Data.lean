@@ -228,8 +228,8 @@ def makeExternalRefRefresher (opts : Lean.Options) (workspaceRoot : System.FileP
   let ranges ← IO.mkRef ({} : Std.HashMap Lean.Name (Option Lean.DeclarationRanges))
   let links ← IO.mkRef ({} : Std.HashMap SourceRequest (Data.ExternalDeclProvenance × Option String))
   return fun ref => do
-    if !ref.present then return { ref with sourceHref? := none }
-    let canonical := ref.canonical.eraseMacroScopes
+    let some binding := ref.binding? | return ref
+    let canonical := binding.canonical
     let ranges? ← match (← ranges.get)[canonical]? with
       | some cached => pure cached
       | none =>
@@ -245,7 +245,7 @@ def makeExternalRefRefresher (opts : Lean.Options) (workspaceRoot : System.FileP
         let resolved ← sources.finalize opts request
         links.modify (·.insert request resolved)
         pure resolved
-    return { ref with range?, selectionRange?, provenance, sourceHref? }
+    return { ref with binding? := some { binding with range?, selectionRange?, provenance, sourceHref? } }
 
 structure ExternalDeclSnippetConflict where
   decl : Name

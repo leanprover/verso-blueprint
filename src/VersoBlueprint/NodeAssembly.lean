@@ -34,7 +34,7 @@ private def mergeMetadata [BEq α] [ToString α] (label : Label) (field : String
     return current
 
 private def inferredNodeKind (external : Array ExternalRef) (literate : Array Code) : NodeKind :=
-  if external.any (·.kind == .thm) || literate.any (! ·.definedTheorems.isEmpty) then .theorem
+  if external.any (fun ref => ref.binding?.any (·.kind == .thm)) || literate.any (! ·.definedTheorems.isEmpty) then .theorem
   else if !external.isEmpty || literate.any (! ·.definedDefs.isEmpty) then .definition else .lemma
 
 private def occupiesProseOrText : SourceData.ProviderPayload → Bool
@@ -138,9 +138,9 @@ open Lean Informal.Data Informal.Contributions
 private def recordMessage (record : Record) : String :=
   let statement := (record.nativeAssociations.filter (·.placement == `statement)).map (·.reference)
   let proof := (record.nativeAssociations.filter (·.placement == `proof)).map (·.reference)
-  let refs := String.intercalate ", " (statement.toList.map fun ref => ref.canonical.toString)
+  let refs := String.intercalate ", " (statement.toList.map fun ref => ref.requestName.toString)
   let proofRefs := if proof.isEmpty then "" else
-    s!" proofRefs=[{String.intercalate ", " (proof.toList.map fun ref => ref.canonical.toString)}]"
+    s!" proofRefs=[{String.intercalate ", " (proof.toList.map fun ref => ref.requestName.toString)}]"
   s!"{record.id.moduleName}.{record.id.producer}:{record.id.subject}@{record.id.site}/{record.id.slot} label={record.label} refs=[{refs}]{proofRefs} priority={record.priority}"
 
 private def externalOriginMessage : ExternalOrigin → String
@@ -182,7 +182,7 @@ private def collisionDifferenceMessage (first record : Record) : String := Id.ru
   if first.nativeAssociations.map (fun association => (association.realization, association.context, association.placement)) !=
       record.nativeAssociations.map (fun association => (association.realization, association.context, association.placement)) then
     differences := differences.push "native destinations"
-  if first.allReferences.map (·.canonical) != record.allReferences.map (·.canonical) then
+  if first.allReferences.map (·.requestName) != record.allReferences.map (·.requestName) then
     differences := differences.push "native associations"
   if first.allReferences.map (·.origin) != record.allReferences.map (·.origin) then
     let origins := referenceFieldMessage first.allReferences (externalOriginMessage ·.origin)
@@ -213,7 +213,7 @@ private def diagnosticMessages (label : Label) (diagnostics : Diagnostics) : Arr
   let priorities := diagnostics.priorityConflict.toArray.qsort fun a b => a.1 < b.1
   let supportKey := fun record : Record =>
     s!"{idKey record.id}/{record.label.toString}/" ++
-      String.intercalate "," (record.allReferences.toList.map fun ref => ref.canonical.toString) ++
+      String.intercalate "," (record.allReferences.toList.map fun ref => ref.requestName.toString) ++
       s!"/{record.priority}"
   let keyedSupports := fun (supports : List Record) => supports.toArray.map fun record =>
     (supportKey record, reprStr record, record)
@@ -304,7 +304,7 @@ def contextIssues (label : Label) (sources : Array SourceData.SourceSelection)
   return issues
 
 /-- Raw keyed destination checks shared by local planning and complete import
-reassembly. They do not establish composed membership or native-name stability. -/
+reassembly. They do not establish composed membership or public-name admission. -/
 def sourceDestinationIssues (label : Label) (payloads : Array SourceData.Registration)
     (records : List Record) (_complete : Bool := true) : Array String := Id.run do
   let records := (recordsFor label records).toArray
@@ -314,13 +314,12 @@ def sourceDestinationIssues (label : Label) (payloads : Array SourceData.Registr
         s!"Label {label}: {issue.code}: {issue.message} ({issue.subject})"
   return issues ++ contextIssues label (payloads.flatMap (·.sources)) (payloads.flatMap (·.planning)) records
 
-/-- Check every selected name without rewriting retained source evidence.
-A second erasure must not move the declaration key normalized by display/indexing. -/
+/-- Reject hidden names at assembly, including imported observations. -/
 def referenceNameErrors (label : Label) (records : List Record) : Array String :=
   ((recordsFor label records).flatMap fun record =>
     record.allReferences.toList.filterMap fun ref =>
-      if ref.canonical.eraseMacroScopes.eraseMacroScopes == ref.canonical.eraseMacroScopes then none
-      else some s!"Label {label} has external Lean reference '{ref.written}' with unstable canonical name '{ref.canonical}': erasing macro scopes again changes the declaration key").toArray
+      if !ref.requestName.hasMacroScopes then none
+      else some s!"Label {label} has external Lean reference '{ref.written}' with hidden Lean name '{ref.requestName}': give the declaration an explicit name").toArray
 
 /-- Both structural and selected-name errors remain visible, in that order.
 Payload and resolver conflicts still precede this final admission check. -/

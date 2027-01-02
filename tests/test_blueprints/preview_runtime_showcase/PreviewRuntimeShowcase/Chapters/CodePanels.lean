@@ -6,6 +6,9 @@ open Verso.Genre
 open Verso.Genre.Manual
 open Informal
 
+-- Intentionally includes missing `(lean := "...previewExternalMissing")` blocks to showcase missing-declaration code panels.
+set_option verso.blueprint.externalCode.strictResolve false
+
 namespace PreviewRuntimeShowcase.CodePanelDecls
 
 @[blueprint "panel_docstring_target"]

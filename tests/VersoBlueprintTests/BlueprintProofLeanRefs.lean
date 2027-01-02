@@ -18,19 +18,19 @@ namespace Verso.VersoBlueprintTests.BlueprintProofLeanRefs
 
 -- Two occurrences share a declaration, but can carry different evidence.
 #guard Id.run do
-  let ref : Data.ExternalRef := { written := `Nat.add, canonical := `Nat.add }
-  let proved := { ref with provedStatus := some .proved }
-  let hole := { ref with provedStatus := some (.incomplete {
-    knownSorry := #[{ location := .proof, origin := .direct }] }) }
+  let ref : Data.ExternalRef := { written := `Nat.add, binding? := some { canonical := `Nat.add } }
+  let proved := (ref.withStatus (some .proved))
+  let hole := (ref.withStatus (some (.incomplete {
+    knownSorry := #[{ location := .proof, origin := .direct }] })))
   let badge := ExternalCode.headerBadgeForDecl
   return badge proved == .proved && badge hole == .containsSorry &&
     (badge hole).title == s!"{StatusKeyEntry.warning.meaning} (contains sorry)" &&
     (declarationStatusPresentation hole.provedStatus true).summaryText == "sorry in proof" &&
-    badge ref == .awaiting && badge { proved with present := false } == .missing &&
-    badge { ref with provedStatus := some (.incomplete {}) } == .unverified &&
-    badge { ref with provedStatus := some .axiomLike } == .axiomLike &&
-    badge { ref with provedStatus := some (.incomplete {
-      knownSorry := #[{ location := .statement, origin := .dependency }] }) } == .dependsOnSorry
+    badge ref == .awaiting && badge { proved with binding? := none } == .missing &&
+    badge (ref.withStatus (some (.incomplete {}))) == .unverified &&
+    badge (ref.withStatus (some .axiomLike)) == .axiomLike &&
+    badge (ref.withStatus (some (.incomplete {
+      knownSorry := #[{ location := .statement, origin := .dependency }] }))) == .dependsOnSorry
 
 
 @[blueprint "proof.inferred.dep"]
@@ -46,15 +46,16 @@ theorem dependentAttachedResult : True := True.intro
 -- of the classifier. Neither facet, input order, batching nor exact replay may
 -- discard the original provider inventory.
 #eval show IO Unit from do
-  let good : Data.ExternalRef := { Data.ExternalRef.ofName `Example.repeated with
-    present := true, kind := .thm, provedStatus := some .proved }
+  let good : Data.ExternalRef := {
+    written := `Example.repeated
+    binding? := some { canonical := `Example.repeated, kind := .thm, provedStatus := some .proved } }
   let known : Data.ProvedStatus := .incomplete { knownSorry := #[{
     location := .proof, origin := .dependency, refs? := some 2 }] }
   let unverified : Data.ProvedStatus := .incomplete { unverified := #[{
-    location := .proof, declaration := good.canonical, reason := .bodyUnavailable }] }
+    location := .proof, declaration := good.requestName, reason := .bodyUnavailable }] }
   for isProof in #[false, true] do
     for status in #[known, unverified] do
-      let gap := { good with provedStatus := some status }
+      let gap := (good.withStatus (some status))
       for refs in #[#[good, gap], #[gap, good]] do
         -- Keep producer identities fixed across batching and exact replay.
         -- Both facets enter the identified slice and retain their authored side.
@@ -79,14 +80,14 @@ theorem dependentAttachedResult : True := True.intro
           | throw <| IO.userError "Replayed associations were rejected"
         for node in #[batched, incremental, replayed] do
           let refs := node.associatedExternalRefs
-          unless refs.size == 1 && refs[0]!.provedStatus == some status &&
-              node.leanDecls == #[good.canonical] do
+          unless refs.size == 1 && refs[0]!.observedStatus == some status &&
+              node.leanDecls == #[good.requestName] do
             throw <| IO.userError "Same-facet deduplication discarded status evidence"
   for status in #[known, unverified, Data.ProvedStatus.incomplete {}, .missing, .axiomLike] do
-    let ref := { good with provedStatus := some status, present := status != .missing }
+    let ref := if status == .missing then { good with binding? := none } else good.withStatus (some status)
     let code : Data.Code := { definedTheorems := #[{
       kind := .thm
-      name := good.canonical, provedStatus := .proved }] }
+      name := good.requestName, provedStatus := .proved }] }
     let node : Data.NodeInventory := {
       kind := .theorem
       nativeAssociations := BlueprintNativeFixture.associations `providerSnapshot `proof #[ref]
@@ -94,9 +95,10 @@ theorem dependentAttachedResult : True := True.intro
     let source : BlockCodeData := {
       externalDecls := node.associatedExternalRefs
       literateDeclarations := (RenderNode.ofNode `overlap node).literateDeclarations }
-    unless source.summaryExternalDecls.isEmpty && source.externalDecls.size == 1 &&
-        source.externalDecls[0]!.provedStatus == some status &&
-        source.summaryLiterateDeclarations.declarations[0]!.provedStatus.reportJson == status.reportJson do
+    let expected := if ref.present then status else Data.ProvedStatus.proved
+    unless source.summaryExternalDecls.isEmpty == ref.present && source.externalDecls.size == 1 &&
+        source.externalDecls[0]!.observedStatus == some status &&
+        source.summaryLiterateDeclarations.declarations[0]!.provedStatus.reportJson == expected.reportJson do
       throw <| IO.userError "Panel display precedence discarded external status evidence"
     let data : BlockData := { label := `overlap, kind := .theorem, count := 1, codeData := some source }
     let rendered := CodeSummary.renderParts data { source := some source } (fun _ => none)
@@ -105,19 +107,19 @@ theorem dependentAttachedResult : True := True.intro
       throw <| IO.userError "Provider display status supplied a missing realization assessment"
   let code : Data.Code := { definedTheorems := #[{
     kind := .thm
-    name := good.canonical, provedStatus := .proved }] }
+    name := good.requestName, provedStatus := .proved }] }
   let node : Data.NodeInventory := {
     kind := .theorem
     nativeAssociations := BlueprintNativeFixture.associations `providerSnapshot `proof #[good]
     sources := #[BlueprintNativeFixture.source `providerSnapshot `blueprintFixtures none `lean (.leanInline code)] }
-  let external := { good with provedStatus := some unverified }
+  let external := (good.withStatus (some unverified))
   let observed := { node with
     nativeAssociations := BlueprintNativeFixture.associations `providerSnapshot `proof #[external] }
   unless observed.associatedExternalRefs[0]!.provedStatus == some unverified do
     throw <| IO.userError "Inline provider inventory discarded external lookup evidence"
 
 /--
-warning: Label «proof.attachments.mixed»: external Lean name 'No.Such.AttachedResult' could not be resolved in current namespace/open declarations; keeping parsed name
+warning: Label «proof.attachments.mixed»: external Lean name 'No.Such.AttachedResult' could not be resolved in current namespace/open declarations; reference remains unresolved
 -/
 #guard_msgs in
 set_option verso.blueprint.externalCode.strictResolve false in
@@ -175,8 +177,8 @@ This imported statement association also has a proof-facet occurrence.
   let state ← Environment.resolvedState
   let some node := state.inventory.get? (Name.mkSimple "proof.references")
     | throwError "Missing proof-reference node"
-  unless (node.nativeRefsOn `statement).map (·.canonical) == #[`Nat.add_assoc] &&
-      (node.nativeRefsOn `proof).map (·.canonical) == #[`Nat.add_comm, `Nat.add_left_comm] do
+  unless (node.nativeRefsOn `statement).map (·.requestName) == #[`Nat.add_assoc] &&
+      (node.nativeRefsOn `proof).map (·.requestName) == #[`Nat.add_comm, `Nat.add_left_comm] do
     throwError "A declaration lost its authored facet"
   unless node.leanDecls == #[`Nat.add_assoc, `Nat.add_comm, `Nat.add_left_comm] do
     throwError "Proof declarations were excluded from node membership"
@@ -189,7 +191,7 @@ This imported statement association also has a proof-facet occurrence.
   let some proofOnly := state.inventory.get? (Name.mkSimple "proof.attachments.only")
     | throwError "Missing proof-only association node"
   unless proofOnly.hasAssociatedCode && proofOnly.leanDecls == #[``attachedResult] &&
-      (proofOnly.nativeRefsOn `proof).map (·.canonical) == #[``attachedResult] &&
+      (proofOnly.nativeRefsOn `proof).map (·.requestName) == #[``attachedResult] &&
       (proofOnly.usesOn `proof).map (·.label) == #[Name.mkSimple "proof.inferred.dep"] &&
       (proofOnly.usesOn `statement).isEmpty do
     throwError "Proof association did not contribute membership or inferred proof dependencies"
@@ -202,10 +204,10 @@ This imported statement association also has a proof-facet occurrence.
   let refs := mixed.nativeRefsOn `proof
   let env ← getEnv
   let lookupSnippet := Informal.externalDeclSnippetPairLookup? env
-  unless refs.map (·.provedStatus) == #[none, none, some .missing] &&
-      (refs.extract 0 2).all (fun ref => ref.present && ref.kind == .thm &&
+  unless refs.map (·.observedStatus) == #[none, none, some .missing] &&
+      (refs.extract 0 2).all (fun ref => ref.present && ref.binding?.any (·.kind == .thm) &&
         ref.range?.isSome && ref.selectionRange?.isSome &&
-        ref.renderError?.isNone && (lookupSnippet ref.canonical).isSome) do
+        ref.renderError?.isNone && (lookupSnippet ref.requestName).isSome) do
     throwError "Registration lost source facts or inspected a proof body"
   let preview := (ExternalCode.renderPreviewHtml refs lookupSnippet).render
   -- Both uncaptured rows show the awaiting mark, whose tooltip says so.
@@ -215,7 +217,7 @@ This imported statement association also has a proof-facet occurrence.
     throwError "Uncaptured display confused waiting, missing and unverified declarations"
   let name := ``attachedResult
   let some association := mixed.nativeAssociations.find? (fun association =>
-    association.placement == `proof && association.reference.canonical == name)
+    association.placement == `proof && association.reference.requestName == name)
     | throwError "Missing proof association for the project isolation control"
   let checks : Std.HashMap (Realizations.RealizationKey × Realizations.ObjectKey) Data.ProvedStatus := {}
   let checks := checks.insert (association.realization.keyFor `proof, ⟨⟨some `lean, `otherProject⟩, name.toString⟩) .proved
@@ -231,7 +233,7 @@ This imported statement association also has a proof-facet occurrence.
   let crossFacetGap : Data.NodeInventory := { both with
     nativeAssociations := both.nativeAssociations.map fun association =>
       if association.placement == `proof then
-        { association with reference := { association.reference with provedStatus := some proofGap } }
+        { association with reference := (association.reference.withStatus (some proofGap)) }
       else association }
   unless (crossFacetGap.nativeRefsOn `proof)[0]!.provedStatus == some proofGap do
     throwError "Canonical deduplication erased proof-facet provider evidence"
@@ -239,9 +241,9 @@ This imported statement association also has a proof-facet occurrence.
       proofGap, .incomplete { knownSorry := #[{ location := .unknown, origin := .unknown }] },
       .incomplete { unverified := #[{ location := .proof, reason := .bodyUnavailable }] }] do
     let associations := proofOnly.nativeAssociations.map fun association =>
-      { association with reference := { association.reference with provedStatus := some status, present := status != .missing } }
+      { association with reference := if status == .missing then { association.reference with binding? := none } else association.reference.withStatus (some status) }
     let changed := { proofOnly with nativeAssociations := associations }
-    unless (changed.nativeRefsOn `proof)[0]!.provedStatus == some status &&
+    unless (changed.nativeRefsOn `proof)[0]!.observedStatus == some status &&
         (changed.nativeRefsOn `proof)[0]!.present == (status != .missing) do
       throwError "Proof association provider facts did not survive projection"
 
@@ -271,8 +273,8 @@ run_meta do
 run_meta do
   let ref ← registerExternalRef
     (Data.ExternalRef.ofName ``Provider.admittedProof)
-  let ref := { ref with provedStatus := some (← Data.analyzeDeclaration ref.canonical) }
-  let neutral := { ref with provedStatus := some .proved }
+  let ref := (ref.withStatus (some (← Data.analyzeDeclaration ref.requestName)))
+  let neutral := (ref.withStatus (some .proved))
   let some _ ← contributeProofReferences (Name.mkSimple "proof.imported.repeated") #[neutral, ref]
     | throwError "Could not repeat the imported proof association"
   let some node ← Environment.getNodeInventory? (Name.mkSimple "proof.imported.repeated")
@@ -288,7 +290,7 @@ run_meta do
   withEnv (← getEnv) do
     let ref ← registerExternalRef
       (Data.ExternalRef.ofName ``Provider.admittedProof)
-    let ref := { ref with provedStatus := some (← Data.analyzeDeclaration ref.canonical) }
+    let ref := (ref.withStatus (some (← Data.analyzeDeclaration ref.requestName)))
     let code : Data.Code := { definedTheorems := #[{
       kind := .thm
       name := ``Provider.admittedProof, provedStatus := .proved }] }
@@ -301,7 +303,7 @@ run_meta do
       externalDecls := node.associatedExternalRefs
       literateDeclarations := (RenderNode.ofNode (Name.mkSimple "proof.inline.overlap") node).literateDeclarations }
     unless source.externalDecls.size == 1 &&
-        source.externalDecls[0]!.provedStatus.any (·.isIncomplete) &&
+        source.externalDecls[0]!.observedStatus.any (·.isIncomplete) &&
         node.inlineCodes[0]!.definedTheorems[0]!.provedStatus == .proved &&
         source.summaryExternalDecls.isEmpty &&
         source.summaryLiterateDeclarations.definedTheorems[0]!.provedStatus.isIncomplete do
@@ -321,8 +323,8 @@ run_meta do
     | throw <| IO.userError "Missing statement facet"
   let some proof := files.manifest.findEntry? (PreviewCache.proofKey label)
     | throw <| IO.userError "Missing proof facet"
-  unless statement.codeData.any (·.externalDecls.map (·.canonical) == #[`Nat.add_assoc]) &&
-      proof.codeData.any (·.externalDecls.map (·.canonical) == #[`Nat.add_comm, `Nat.add_left_comm]) &&
+  unless statement.codeData.any (·.externalDecls.map (·.requestName) == #[`Nat.add_assoc]) &&
+      proof.codeData.any (·.externalDecls.map (·.requestName) == #[`Nat.add_comm, `Nat.add_left_comm]) &&
       proof.leanCodePreviewKeys.size == 2 do
     throw <| IO.userError "Manifest borrowed declarations from the other facet"
   -- Rendered HTML bodies of external declarations belong in `htmlCache`, not `manifest.previews`.
@@ -442,12 +444,16 @@ run_meta do
   unless declarations.map (verdict "sourceSnapshotStatus") ==
       #[some "awaiting-capture", some "awaiting-capture", some "missing"] do
     throw <| IO.userError "Mixed proof query rewrote registration statuses with fresh checks"
+  unless (declarations[2]?.bind fun row => (row.getObjVal? "kind").toOption) == some Json.null &&
+      (declarations.extract 0 2).all (fun row =>
+        (row.getObjVal? "kind").toOption == some (toJson Data.DeclarationKind.thm)) do
+    throw <| IO.userError "Missing references must not be reported as definitions"
   let .ok currentChecks := validation.getObjValAs? (Array Json) "externalDeclarationChecks"
     | throw <| IO.userError "Mixed proof query omitted current external checks"
   let verdictFor (decl : Name) := currentChecks.findSome? fun row =>
     if (row.getObjValAs? String "name").toOption == some decl.toString then verdict "status" row else none
   unless verdictFor ``attachedResult == some "complete" && verdictFor ``admittedAttachedResult == some "incomplete" &&
-      verdictFor `No.Such.AttachedResult == some "missing" &&
+      verdictFor `No.Such.AttachedResult == none && currentChecks.size == 2 &&
       currentChecks.all (fun row => (row.getObjValAs? String "facet").toOption == some "proof") do
     throw <| IO.userError "Mixed proof query lost the different captured outcomes or their facet"
 
@@ -491,7 +497,6 @@ Proof.
 error: Label «proof.missing»: external Lean name 'No.Such.ProofHelper' could not be resolved in current namespace/open declarations
 -/
 #guard_msgs in
-set_option verso.blueprint.externalCode.strictResolve true in
 #docs (Manual) missingProofRef "Missing proof ref" :=
 :::::::
 :::lemma_ "proof.missing"
@@ -503,3 +508,43 @@ Proof.
 :::::::
 
 end Verso.VersoBlueprintTests.BlueprintProofLeanRefs
+
+-- Lean has two different declarations here. A label's readable spelling would
+-- collapse them, leaving consumers unable to attribute the incomplete check.
+theorem «IdentityFixture.witness» : True := trivial
+theorem IdentityFixture.witness : True := by sorry
+
+#docs (Manual) identityFixture "Structural declaration names" :=
+:::::::
+:::theorem "declNames" (lean := "«IdentityFixture.witness», IdentityFixture.witness")
+A flat name and a hierarchical name.
+:::
+:::::::
+
+open Lean Elab Command in
+run_cmd liftTermElabM do
+  let model ← captureRenderModel none
+  let files ← buildManualPreviewDataFiles extension_impls% identityFixture (model := model)
+    (logError := fun msg => throw (IO.userError msg))
+  let index := files.manifest.index
+  let query (selector : String) : TermElabM Json := do
+    let .ok (some plan) := VersoBlueprint.Vbp.parseQueryPlan [selector, "declNames"]
+      | throwError "could not parse {selector}"
+    let .ok result ← liftM (plan.run (m := IO) index) | throwError "unknown label"
+    return result
+  let status ← query "status"
+  let .ok rows := status.getObjVal? "validation" >>= (·.getObjValAs? (Array Json) "externalDeclarationChecks")
+    | throwError "missing checks"
+  let flat := Name.mkSimple "IdentityFixture.witness"
+  let nested := `IdentityFixture.witness
+  let resultFor (name : Name) := rows.findSome? fun row => do
+    guard ((row.getObjValAs? Name "name").toOption == some name)
+    (row.getObjVal? "status" >>= (·.getObjValAs? String "verdict")).toOption
+  unless rows.size == 2 && resultFor flat == some "complete" && resultFor nested == some "incomplete" do
+    throwError "check was assigned to the wrong declaration"
+  let .ok target := (← query "frontier").getObjVal? "target" | throwError "missing target"
+  for (obj, field) in #[(status, "sourceDeclarationSnapshots"),
+      (← query "node-compact", "declarations"), (target, "declarations")] do
+    let .ok decls := obj.getObjValAs? (Array Json) field | throwError "missing {field}"
+    unless decls.filterMap (fun d => (d.getObjValAs? Name "name").toOption) == #[flat, nested] do
+      throwError "lossy Lean names in {field}"

@@ -188,15 +188,24 @@ private def UseIndex.resolveNative (index : UseIndex) (base : RealizationBase) (
   let predicted := if demand == .statement then `statement else
     if kind.isTheoremLike then `proof else `implementation
   let predicted := base.keyFor predicted
+  let mut targets := #[]
+  let mut diagnostics := #[]
+  -- A whole-base use asks for all members of the demanded roles. An inferred
+  -- use selects only reached objects, which an unbound spelling cannot name.
+  if reached.isNone then
+    for role in NativeLean.NativeRole.all do
+      if demand == .statement && role != .statement then continue
+      let key := base.keyFor role.toName
+      if let some issue := index.models[key]?.bind (fun m => m.unresolvedIssues[0]?) then
+        targets := targets.push key
+        diagnostics := diagnostics.push issue
   let objects := index.native[base]?.getD {}
-  if objects.isEmpty then
+  if objects.isEmpty && targets.isEmpty then
     let diagnostic := match index.resolveExact predicted with
       | .error issue => issue
       | .ok _ => endpointFailure DiagnosticCode.unavailableNativeContract predicted "Dependency has no ordinary native declarations"
     return { edge with targets := #[predicted], diagnostic := some diagnostic }
-  let mut targets := #[]
   let mut requirements := #[]
-  let mut diagnostics := #[]
   -- Ordinary capture agrees on one context per base. Index by the native
   -- part of ObjectKey and check that agreement before selecting any object.
   let names := match reached with
@@ -264,6 +273,8 @@ private def UseIndex.resolve (index : UseIndex) (edge : SelectedUse) : SelectedU
     | .error issue => return { edge with diagnostic := some issue }
     | .ok target =>
       if system != some `lean then return edge
+      if let some issue := target.unresolvedIssues[0]? then
+        return { edge with diagnostic := some issue }
       if target.context.system != system || target.declarations.isEmpty then
         return { edge with diagnostic := some (endpointFailure DiagnosticCode.unavailableNativeContract key
           "Exact native dependency has no Lean declaration to check") }

@@ -85,7 +85,10 @@ When a macro applies `@[blueprint]`, take the declaration name from the
 caller (for example, `name:ident` and `theorem $name` in the expansion).
 Lean gives a name introduced inside the quotation a hidden macro scope.
 Blueprint rejects the attribute on such a declaration, even with an explicit
-string label or an ordinary declaration of the same spelling.
+string label or an ordinary declaration of the same spelling. A public
+alias can also point to a hidden declaration. A `(lean := "...")` attachment
+rejects that target even in permissive mode. Give the underlying declaration
+an explicit name instead.
 
 An attribute may also contribute its declaration's docstring as the node's
 `docstring` statement realization, coexisting with any authored `verso`
@@ -455,7 +458,11 @@ leaves an existing site's `autoDeps := false` setting intact. A declaration
 exclusion such as `-helper` removes each associated Blueprint base on that
 axis, including hits on other declarations at the same label and origin.
 It has no effect if the declaration never receives a Blueprint association.
-Positive declaration references still require an association when authored.
+A positive identifier in `uses` or `proofUses` selects the attachments visible
+when Lean elaborates the attribute. It requires an association at that point.
+Adding another label to the declaration later does not expand that manual
+selection. Use a quoted label to request one specific target, even when its
+provider comes later.
 
 These rules use the exact Lean declaration, including its macro scopes.
 With helper expansion enabled, inference follows a hidden helper through its
@@ -673,11 +680,22 @@ location.
 Notes:
 
 - `(lean := "Nat.add_assoc")` points at Lean-owned declaration names
-- `(lean := "Nat.add, Nat.succ")` supports comma-separated declaration lists
-- enable `set_option verso.blueprint.externalCode.strictResolve true` (or add
-  `⟨\`weak.verso.blueprint.externalCode.strictResolve, true⟩` to `leanOptions`
-  in `lakefile.lean`, as in `project_template/`) to turn unresolved or
-  ambiguous `(lean := "...")` names from warnings into errors
+- `(lean := "Nat.add, Nat.succ")` supports comma-separated declaration lists.
+  Every comma separates entries, including inside guillemets. A list rejects
+  repeated names, including an unresolved spelling paired with a qualified
+  selection of that same name.
+- unresolved or ambiguous `(lean := "...")` names fail elaboration by default
+  (`verso.blueprint.externalCode.strictResolve` defaults to `true`); set
+  `set_option verso.blueprint.externalCode.strictResolve false` (or add
+  `⟨\`weak.verso.blueprint.externalCode.strictResolve, false⟩` to `leanOptions`)
+  only if you intentionally stage forward or not-yet-declared names as warnings.
+  A warning leaves the reference missing. Capture never retries the spelling,
+  even if a candidate has that exact name. An unresolved proof stays missing
+  when a later attribute attaches a proved theorem. Its checked statement
+  remains available and the theorem stays in the index.
+  Qualify an ambiguous name or make
+  the declaration visible before elaborating the directive. Empty or malformed entries reject the
+  whole list in both modes. Omit `lean` when there are no declarations.
 - `@[blueprint "addition_assoc_compiled"]` registers a
   compiled-declaration-backed Blueprint node
 - bare `@[blueprint]` uses the qualified declaration name as its Blueprint

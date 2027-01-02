@@ -90,7 +90,7 @@ private def informalBlockToHtml
         let getDeclHref (decl : Name) : Option String :=
           Resolve.resolveInformalDeclHref? s data.label decl
         let getDeclAnchorAttrs (decl : Data.ExternalRef) : Array (String × String) :=
-          Informal.TraversalIndex.ExternalDeclAnchors.htmlIdAttrs s id decl.canonical
+          (decl.boundName?.map (Informal.TraversalIndex.ExternalDeclAnchors.htmlIdAttrs s id)).getD #[]
         let facet : PreviewCache.Facet := if data.isProof then .proof else .statement
         let openWork := OpenWork.CardList.of s ctxt.path id data.label facet
         let links := CardLinks.CardList.of s id data.label facet

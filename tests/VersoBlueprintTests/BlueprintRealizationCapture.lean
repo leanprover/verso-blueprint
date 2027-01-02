@@ -713,7 +713,8 @@ run_cmd liftTermElabM do
     for (label, moduleName) in labels do
       let view := snapshot.assessmentFor (Name.mkSimple label)
       let issue := snapshot.sourceDiagnostics.nodes.any fun (node, diagnostic) =>
-        node == Name.mkSimple label && diagnostic.code == "source-association-unavailable" &&
+        node == Name.mkSimple label &&
+          diagnostic.code == (if moduleName.isAnonymous then "invalid-source-request" else "source-association-unavailable") &&
           diagnostic.subject == native.toString
       let accepted := moduleName == owner
       ensure (issue == !accepted && view.isComplete == accepted &&
@@ -906,8 +907,8 @@ run_cmd liftTermElabM do
     sources := #[], authoredUses := #[], inferredUses := #[]
     nativeAssociations := registered.nativeAssociations.map fun association => { association with
       realization := { association.realization with node := mirror }
-      reference := { association.reference with
-        provenance := .inWorkspace `WrongMirrorOwner "definitely-missing.lean" } } }
+      reference := (association.reference.mapBinding fun b => { b with
+        provenance := .inWorkspace `WrongMirrorOwner "definitely-missing.lean" }) } }
   let duplicate := Capture.plan { raw with
     nodes := raw.nodes.push (mirror, mirrorNode), registered := raw.registered.insert mirror }
   let duplicateObservations ← obtain (← Capture.observe duplicate)
@@ -926,20 +927,22 @@ run_cmd liftTermElabM do
   let label := Name.mkSimple "storage.native"
   let owner := `VersoBlueprintTests.BlueprintCanonicalSourcePersistence.Owner
   let .some registered := state.inventory.get? label | throwError "Missing imported plain native fixture"
-  let associations := registered.nativeAssociations.map fun association => { association with
-    reference := { association.reference with provenance := .outWorkspace owner none } }
-  ensure (!associations.isEmpty && associations.all (·.reference.provenance.sourcePath?.isNone))
-    "The control must record no owning source path"
-  let raw : Capture.Raw := {
-    nodes := #[(label, { registered with sources := #[], authoredUses := #[], inferredUses := #[], nativeAssociations := associations })]
-    registered := ({} : NameSet).insert label, facts := [], authored := #[], initialIssues := #[] }
-  let plan := Capture.plan raw
-  let observations ← obtain (← Capture.observe plan fun _ => throw (IO.userError "Unexpected source read"))
-  let snapshot ← obtain (Assessment.evaluate plan observations)
-  let implementation := (⟨label, `blueprintFixtures, `lean, `implementation⟩ : RealizationKey)
-  ensure (observations.native.all (·.result.isOk) && snapshot.diagnostics.isEmpty &&
-    (snapshot.registry.resultFor (.realization implementation)).complete)
-    "A plain native declaration must complete without a source read"
+  for provenance in [Informal.Data.ExternalDeclProvenance.outWorkspace owner none, .unknown] do
+    let associations := registered.nativeAssociations.map fun association => { association with
+      reference := (association.reference.mapBinding fun b => { b with provenance := provenance }) }
+    ensure (!associations.isEmpty && associations.all (·.reference.provenance.sourcePath?.isNone))
+      "The control must record no owning source path"
+    let raw : Capture.Raw := {
+      nodes := #[(label, { registered with sources := #[], authoredUses := #[], inferredUses := #[], nativeAssociations := associations })]
+      registered := ({} : NameSet).insert label, facts := [], authored := #[], initialIssues := #[] }
+    let plan := Capture.plan raw
+    let observations ← obtain (← Capture.observe plan fun _ => throw (IO.userError "Unexpected source read"))
+    let snapshot ← obtain (Assessment.evaluate plan observations)
+    let implementation := (⟨label, `blueprintFixtures, `lean, `implementation⟩ : RealizationKey)
+    ensure (!observations.native.isEmpty && observations.native.all (fun entry =>
+      entry.request.moduleName? == provenance.moduleName? && entry.result.toOption.any (·.moduleName == owner)) && snapshot.diagnostics.isEmpty &&
+      (snapshot.registry.resultFor (.realization implementation)).complete)
+      "A plain native declaration must complete without a source read"
 
 -- Docstrings from Lean fences and incremental documents come from the same
 -- compiled metadata as top-level declarations.
@@ -1214,10 +1217,10 @@ run_cmd liftTermElabM do
 
 private def withDifferentRange (association : SourceData.NativeAssociation) :
     TermElabM SourceData.NativeAssociation := do
-  let some ranges ← findDeclarationRanges? association.reference.canonical
+  let some ranges ← findDeclarationRanges? association.reference.requestName
     | throwError "Missing compiled ranges for replay control"
   let range? := if association.reference.range?.isSome then none else some ranges.range.toLspRange
-  return { association with reference := { association.reference with range? } }
+  return { association with reference := association.reference.mapBinding fun b => { b with range? } }
 
 -- Two distinct range snapshots of one declaration must agree when both prepare.
 run_cmd liftTermElabM do
@@ -1226,7 +1229,7 @@ run_cmd liftTermElabM do
   let some (_, node) := raw.nodes.find? (·.1 == target) | throwError "Missing native source control"
   let #[association] := node.nativeAssociations | throwError "Expected one registered native source"
   let alternate ← withDifferentRange association
-  let alternateRequest := Capture.NativeRequest.ofAssociation alternate.context alternate
+  let some alternateRequest := Capture.NativeRequest.ofAssociation? alternate | throwError "Expected bound control"
   let planFor (associations : Array SourceData.NativeAssociation) :=
     Capture.plan { raw with nodes := #[(target, { node with nativeAssociations := associations })], authored := #[] }
   let plan := planFor #[association, alternate]
@@ -1347,7 +1350,7 @@ run_cmd liftTermElabM do
   let observations ← obtain (← Capture.observe (Capture.plan raw))
   let absent := { association with
     placement := `unexpected
-    reference := { Data.ExternalRef.ofName `RealizationCaptureFixture.unclassified with present := false } }
+    reference := Data.ExternalRef.missing `RealizationCaptureFixture.unclassified }
   let plan := Capture.plan { raw with nodes := #[(label, {
     node with sources := #[], authoredUses := #[], inferredUses := #[], nativeAssociations := #[association, absent] })] }
   let rejectsUnknownRole {α : Type} (result : Except (Array Diagnostic) α) : TermElabM Unit := do
@@ -1355,15 +1358,9 @@ run_cmd liftTermElabM do
     ensure (issue.code == "unknown-native-role" && issue.subject == (absent.keyFor `unexpected).address)
       s!"Wrong native role rejection: {repr issue}"
   rejectsUnknownRole (← Capture.observe plan)
-  let some request := plan.native.find? (! ·.present)
-    | throwError "Missing the unresolved native request"
-  let replay := { observations with native := observations.native.push {
-    request
-    result := .error {
-      code := DiagnosticCode.missingDeclaration
-      subject := request.name.toString
-      message := "Unresolved attachment" } } }
-  rejectsUnknownRole (Assessment.evaluate plan replay)
+  ensure (plan.native.all (·.name != absent.reference.written))
+    "Unresolved work must never reach the native source provider"
+  rejectsUnknownRole (Assessment.evaluate plan observations)
 
 -- A proposition definition genuinely has one statement contract.
 @[blueprint "capture.propositionOnly"]
@@ -1409,8 +1406,8 @@ run_cmd liftTermElabM do
       Environment.modify fun state => Id.run do
         let some node := state.inventory.get? target | return state
         let associations := node.nativeAssociations.map fun association =>
-          if association.reference.canonical == replaced then
-            { association with placement, reference := { association.reference with canonical := absentName } }
+          if association.reference.requestName == replaced then
+            { association with placement, reference := association.reference.mapBinding fun b => { b with canonical := absentName } }
           else association
         return { state with inventory := state.inventory.insert target { node with nativeAssociations := associations } }
       let snapshot ← obtain (← Assessment.run)
@@ -1549,9 +1546,10 @@ run_cmd liftTermElabM do
 -- Mix a genuinely statement-only proposition definition with a missing
 -- proof attachment. There is no successfully classified body to mask the gap.
 /--
-warning: Label «capture.statementWithMissingProof»: external Lean name 'RealizationCaptureFixture.absentProof' could not be resolved in current namespace/open declarations; keeping parsed name
+warning: Label «capture.statementWithMissingProof»: external Lean name 'RealizationCaptureFixture.absentProof' could not be resolved in current namespace/open declarations; reference remains unresolved
 -/
 #guard_msgs in
+set_option verso.blueprint.externalCode.strictResolve false in
 #docs (Verso.Genre.Manual) missingBodyDoc "Missing native proof" :=
 :::::::
 :::definition "capture.statementWithMissingProof" (lean := "RealizationCaptureFixture.propositionOnly")
@@ -1571,9 +1569,10 @@ def badType : Fin ((sorry : Nat) + 1) := ⟨0, Nat.zero_lt_succ _⟩
 
 -- A parsed name retained by a directive is not a resolved registration.
 /--
-warning: Label «capture.forwardNative»: external Lean name 'RealizationCaptureFixture.declaredLater' could not be resolved in current namespace/open declarations; keeping parsed name
+warning: Label «capture.forwardNative»: external Lean name 'RealizationCaptureFixture.declaredLater' could not be resolved in current namespace/open declarations; reference remains unresolved
 -/
 #guard_msgs in
+set_option verso.blueprint.externalCode.strictResolve false in
 #docs (Verso.Genre.Manual) forwardDoc "Forward native name" :=
 :::::::
 :::theorem "capture.forwardNative" (lean := "RealizationCaptureFixture.declaredLater")
@@ -1595,8 +1594,7 @@ run_cmd liftTermElabM do
   let context : Realizations.Context := ⟨some `lean, `blueprintFixtures⟩
   let statement := (⟨mixedLabel, `blueprintFixtures, `lean, `statement⟩ : RealizationKey)
   let propositionKey : RequirementKey := .named (.declaration statement ⟨context, toString ``propositionOnly⟩) `statement
-  let absentProof := key "capture.statementWithMissingProof" `RealizationCaptureFixture.absentProof
-  let missingProof := snapshot.registry.resultFor absentProof.subject
+  let missingProof := snapshot.registry.resultFor (.realization (statement.base.keyFor `proof))
   let mixed := snapshot.assessmentFor mixedLabel
   ensure ((snapshot.registry.localResult propositionKey).complete &&
     missingProof.status == .blocked && missingProof.diagnostics.any (·.code == "missing-declaration"))
@@ -1640,9 +1638,10 @@ run_cmd liftTermElabM do
   ensure ((env.checked.get.find? ``declaredLater).isSome &&
     (← Environment.attachmentsForLeanDecl ``declaredLater).isEmpty)
     "Control must have a current declaration and an unresolved registration"
-  let forwardResult := snapshot.registry.resultFor (.declaration forwardStatement forwardObject)
+  let forwardResult := snapshot.registry.resultFor (.realization forwardStatement)
   ensure (!observations.checks.any (·.request.witness == forwardObject) &&
     !snapshot.nativeChecks.any (·.declaration == forwardObject) &&
+    !snapshot.registry.hasSubject (.declaration forwardStatement forwardObject) &&
     forwardResult.status == .blocked && forwardResult.diagnostics.any (·.code == "missing-declaration") &&
     forwardView.statement == some .missing && !forwardView.isComplete)
     "A forward-only registration cannot acquire fresh native evidence from its parsed name"
@@ -1650,9 +1649,11 @@ run_cmd liftTermElabM do
     | throwError "Missing captured forward-reference panel"
   let some code := rendered.toBlockData.codeData | throwError "Missing forward-reference code panel"
   let #[reference] := code.displayExternalDecls | throwError "Expected one forward-reference panel entry"
-  ensure (reference.canonical == ``declaredLater && !reference.present && reference.observedStatus == some .missing &&
-    rendered.statementExternalChecks == #[(``declaredLater, some .missing)])
+  ensure (reference.requestName == ``declaredLater && !reference.present && reference.observedStatus == some .missing &&
+    rendered.statementExternalChecks.isEmpty)
     "The forward-reference panel must agree with the declaration index and capture"
+  let (_, targets) ← Informal.Widget.documentView env "file:///Forward.lean" forwardDoc.toPart (some snapshot) false
+  ensure (targets == #[none]) "The editor cannot reveal a later declaration for a missing reference"
   let model ← RenderModel.ofSnapshot none snapshot
   let html ← Verso.VersoBlueprintTests.Blueprint.Support.renderManualBlocksHtml
     extension_impls% forwardDoc.toPart.content model
@@ -1673,8 +1674,8 @@ run_cmd liftTermElabM do
   ensure ((← Environment.attachmentsForLeanDecl ``declaredLater).map (·.node) == #[resolved] &&
     (snapshot.assessmentFor resolved).isComplete && !(snapshot.assessmentFor missing).isComplete &&
     checks resolved == some #[(``declaredLater, some .proved)] &&
-    checks missing == some #[(``declaredLater, some .missing)] &&
-    summary.missingLeanDecls.any (fun row => row.label == missing && row.canonical == ``declaredLater) &&
+    checks missing == some #[] &&
+    summary.missingLeanDecls.any (fun row => row.label == missing && row.written == ``declaredLater) &&
     !summary.missingLeanDecls.any (·.label == resolved))
     "A resolved sibling must not supply its registration, panel status or summary to a forward reference"
 
@@ -1690,8 +1691,7 @@ run_cmd liftTermElabM do
   let alternate ← (passedNode.nativeAssociations ++ incompleteNode.nativeAssociations).mapM fun association => do
     let association ← withDifferentRange association
     return { association with realization := { association.realization with node := disagreed } }
-  let alternateRequests := alternate.map fun association =>
-    Capture.NativeRequest.ofAssociation association.context association
+  let alternateRequests := alternate.filterMap Capture.NativeRequest.ofAssociation?
   let disagreedNode := { passedNode with sources := #[], nativeAssociations := alternate }
   let plan := Capture.plan { raw with
     nodes := #[(passed, passedNode), (incomplete, incompleteNode), (disagreed, disagreedNode)]
@@ -1734,7 +1734,7 @@ run_cmd liftTermElabM do
   let alternate ← withDifferentRange { original with
     realization := { original.realization with origin := `alternate }
     placement := `proof }
-  let alternateRequest := Capture.NativeRequest.ofAssociation alternate.context alternate
+  let some alternateRequest := Capture.NativeRequest.ofAssociation? alternate | throwError "Expected bound control"
   let node := { registered with sources := #[], authoredUses := #[], inferredUses := #[], nativeAssociations := #[original, alternate] }
   let plan := Capture.plan { raw with nodes := #[(label, node)], authored := #[] }
   let observations ← obtain (← Capture.observe plan)
@@ -1745,7 +1745,7 @@ run_cmd liftTermElabM do
     if answer.request != alternateRequest then answer else
       { answer with result := answer.result.map fun prepared => { prepared with roles := #[`statement] } } }
   let snapshot ← obtain (Assessment.evaluate plan changed)
-  let name := original.reference.canonical
+  let name := original.reference.requestName
   let object : ObjectKey := ⟨original.context, name.toString⟩
   let accepted : RequirementKey := .named (.declaration (original.realization.keyFor `implementation) object) `implementation
   let rejected : RequirementKey := .named (.declaration (alternate.realization.keyFor `statement) object) `statement

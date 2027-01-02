@@ -28,12 +28,12 @@ def withFacetExternalChecks (facts : Informal.BlockCodeData)
     (facet : Option Informal.BlockCodeData) : Informal.BlockCodeData :=
   let facetData := facet.getD {}
   let externalDecls := facts.externalDecls.map fun decl =>
-    match facetData.externalDecls.find? (·.canonical == decl.canonical) with
+    match facetData.externalDecls.find? (·.snapshotKey == decl.snapshotKey) with
     | some facetDecl =>
-      { facetDecl with renderError? := facetDecl.renderError? <|> decl.renderError? }
+      facetDecl.mapBinding fun b => { b with renderError? := b.renderError? <|> decl.renderError? }
     | none => decl
   let checks := facetData.externalChecks.filter fun (name, _) =>
-    externalDecls.any (·.canonical == name)
+    externalDecls.any (·.boundName? == some name)
   { facts with externalDecls, externalChecks := checks }
 
 public structure RenderContext where

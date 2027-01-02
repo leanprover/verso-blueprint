@@ -31,7 +31,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
   let refs (name placement : Name) := records.toArray.flatMap fun record =>
     record.referencesAt ⟨label, name, `lean⟩ context placement
   unless (refs `blueprintFixtures `statement).size == 2 && (refs `blueprintFixtures `proof).isEmpty &&
-      (refs `alternative `statement).map (·.canonical) == #[``additional] &&
+      (refs `alternative `statement).map (·.requestName) == #[``additional] &&
       (refs `alternative `proof).isEmpty &&
       (refs `pending `proof).size == 1 && !(refs `pending `proof)[0]!.present do
     throwError "Exact native realization/placement selection borrowed or dropped a source"
@@ -78,7 +78,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
         | throwError "An arbitrary named native facet was rejected"
     let retained := accepted.nativeAssociations.any fun item =>
       item.realization == selected && item.context == context && item.placement == `body &&
-        item.reference.canonical == `Nat.add_assoc && item.reference.present
+        item.reference.requestName == `Nat.add_assoc && item.reference.present
     let newLabels := (← Environment.attachmentsForLeanDecl `Nat.add_assoc).map (·.node)
     unless retained && accepted.leanDecls.contains `Nat.add_assoc && newLabels.contains label do
       throwError "Accepted arbitrary-facet association was lost from the node or native-name index"

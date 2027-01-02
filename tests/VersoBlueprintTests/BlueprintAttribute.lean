@@ -35,8 +35,8 @@ private def isBlueprintAttrRef (expectedDecl : Name) (expectedKind : Informal.Da
     ref.origin == .blueprintAttr &&
       ref.present &&
       ref.written == expectedDecl &&
-      ref.canonical == expectedDecl &&
-      ref.kind == expectedKind
+      ref.requestName == expectedDecl &&
+      ref.binding?.any (·.kind == expectedKind)
   | _ => false
 
 /-- info: true -/

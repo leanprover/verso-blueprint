@@ -138,6 +138,11 @@ structure CiteItem where
   citation : Citable
 deriving FromJson, ToJson
 
+/-- Use the registry's exact constant even when the chapter shadows its name. -/
+meta def CiteItem.mkTerm [Monad m] [MonadQuotation m] (label : String) (decl : Name) :
+    m (TSyntax `term) :=
+  `(Informal.Cite.CiteItem.mk $(quote label) $(mkCIdent decl))
+
 /--
 Serialized payload for one bibliography citation inline.
 

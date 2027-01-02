@@ -73,12 +73,12 @@ run_cmd do
     for present in #[false, true] do
       let before := Environment.informalExt.getState (← getEnv)
       let bad : Data.ExternalRef := {
-        written := malformedCanonical, canonical := malformedCanonical, present }
+        written := malformedCanonical, binding? := if present then some { canonical := malformedCanonical } else none }
       let fact := testFact `checked_local_bad 20 bad facet
       let .error errors := NodeAssembly.assemble `checked_local_bad
           #[{ tags := #["must-not-leak"] }] [fact]
         | return false
-      unless errors.any (·.contains "unstable canonical name") do return false
+      unless errors.any (·.contains "hidden Lean name") do return false
       let accepted ← Environment.contributeRecord fact { tags := #["must-not-leak"] }
       let after := Environment.informalExt.getState (← getEnv)
       unless accepted.isNone && after.factRecords == before.factRecords &&
@@ -91,24 +91,24 @@ run_cmd do
 -- A colliding malformed variant must retain the existing identity diagnostics,
 -- rather than being dropped or preempted by the later name check.
 #guard
-  let bad : Data.ExternalRef := { written := malformedCanonical, canonical := malformedCanonical }
+  let bad : Data.ExternalRef := { written := malformedCanonical, binding? := some { canonical := malformedCanonical } }
   let fact := testFact `checked_collision 30 bad
   match NodeAssembly.assemble `checked_collision #[] [fact, { fact with priority := some "changed" }] with
   | .ok _ => false
   | .error errors => errors.any (·.contains "conflicting contribution identity") &&
-      !errors.any (·.contains "unstable canonical name")
+      !errors.any (·.contains "hidden Lean name")
 
 -- Destination and name diagnostics are both retained, with destination errors
 -- first. Neither check changes collision/priority rejection precedence above.
 #guard
-  let bad : Data.ExternalRef := { written := malformedCanonical, canonical := malformedCanonical }
+  let bad : Data.ExternalRef := { written := malformedCanonical, binding? := some { canonical := malformedCanonical } }
   let fact := testFact `checked_both_invalid 35 bad `implementation
   let fact := { fact with nativeAssociations := fact.nativeAssociations.map fun association =>
     { association with context := ⟨some `rust, `blueprintFixtures⟩ } }
   match NodeAssembly.assemble `checked_both_invalid #[] [fact] with
   | .ok _ => false
   | .error errors => errors[0]?.any (·.contains "wrong-native-context") &&
-      errors.any (·.contains "unstable canonical name")
+      errors.any (·.contains "hidden Lean name")
 
 -- Simulate raw evidence exported by an external/older producer. This deliberate
 -- test-only state injection bypasses local registration so the import boundary
@@ -118,9 +118,19 @@ run_cmd do
   let some _ ← Environment.contributeRecord good { tags := #["exported"] }
     | throwError "Valid import fixture seed was rejected"
   let bad := testFact `checked_imported_bad 41 {
-    written := malformedCanonical, canonical := malformedCanonical, present := false } `implementation
+    written := malformedCanonical, binding? := none } `implementation
   Environment.modify fun state => { state with
     factRecords := Contributions.collector.insert bad state.factRecords
     localFactRecords := Contributions.collector.insert bad state.localFactRecords }
 
 end Verso.VersoBlueprintTests.ReferenceNameAdmission
+
+-- Even a raw Lean caller bypassing authoring cannot silently relabel
+-- the scoped declaration or borrow its status for the public one.
+#guard
+  let hiddenName := Lean.addMacroScope `M `exampleName 42
+  let a := (Data.ExternalRef.ofName hiddenName).withStatus (some (.incomplete {}))
+  let b := (Data.ExternalRef.ofName `exampleName).withStatus (some .proved)
+  let refs := Data.ExternalRef.mergeSnapshots #[a] #[b]
+  refs.map (·.boundName?) == #[some hiddenName, some `exampleName] &&
+    refs.map (·.provedStatus) == #[a.provedStatus, b.provedStatus]

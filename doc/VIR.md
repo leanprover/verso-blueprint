@@ -17,6 +17,12 @@ creation with `requireHostBindings`. The page checks bindings on first
 use because its React provider loads on demand. Rebuild the page and widget
 programs and both JavaScript hosts together when updating VIR or Cast.
 
+The [widget RPC](../src/VersoBlueprint/Widget.lean) announces content IDs
+before sending payloads. When the editor requests a bundle, VIR's
+`Bundle.runtimePayload` supplies the descriptor and Wasm, and
+`Bundle.programMembers` returns the IR files in load order. Blueprint selects
+the graph or preview program and encodes the files for transport.
+
 A JavaScript callback can throw any value. Live page callbacks preserve that
 value through the native promise chain. The widget boundary and preview
 stores convert it to readable text only when reporting a failure.

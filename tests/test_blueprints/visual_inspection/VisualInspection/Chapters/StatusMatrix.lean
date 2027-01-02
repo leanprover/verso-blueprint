@@ -7,6 +7,9 @@ open Verso.Genre
 open Verso.Genre.Manual
 open Informal
 
+-- Intentionally includes a missing `(lean := "Nat.doesNotExist")` block to showcase the missing-declaration status card.
+set_option verso.blueprint.externalCode.strictResolve false
+
 #doc (Manual) "Status Matrix" =>
 
 One block per formalization status. Each block states the condition it

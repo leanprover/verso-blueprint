@@ -788,7 +788,7 @@ class BlueprintHarnessProjectsTests(unittest.TestCase):
         )
         self.assertIn("has_mathlib()", root_workflow)
         template_lakefile = (PACKAGE_ROOT / "project_template" / "lakefile.lean").read_text(encoding="utf-8")
-        self.assertIn("weak.verso.blueprint.externalCode.strictResolve, true", template_lakefile)
+        self.assertNotIn("strictResolve", template_lakefile)
 
     def test_push_to_a_catalog_release_with_pages_disabled_emits_no_deployment(self) -> None:
         published = "v4.33.0"

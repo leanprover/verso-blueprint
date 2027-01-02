@@ -139,8 +139,8 @@ private def renderExternalRenderFailureItems (failures : Array ExternalRenderFai
       match href with
       | some href =>
         Informal.LeanCodeLink.renderResolved
-          failure.decl.canonical txt "" (some href)
-          (previewTitle := s!"{failure.decl.canonical}")
+          failure.decl.requestName txt "" (some href)
+          (previewTitle := s!"{failure.decl.requestName}")
       | none => txt
     codeHoverListItem html%{
       <span>{declNode}: {.text failure.message}</span>
@@ -173,7 +173,7 @@ private def incompleteSummaryItems (items : Array DeclSummaryItem) : Array DeclS
   items.filter fun item => !item.present || item.status.any (·.isIncomplete)
 
 def externalDeclKindText? (decl : Data.ExternalRef) : Option String :=
-  if decl.present then some decl.kind.text else none
+  decl.binding?.map (·.kind.text)
 
 
 private def externalDeclSummaryItems (decls : Array Data.ExternalRef)
@@ -181,7 +181,7 @@ private def externalDeclSummaryItems (decls : Array Data.ExternalRef)
   decls.map fun decl =>
     {
       displayName := decl.written
-      previewName := decl.canonical
+      previewName := decl.requestName
       href := decl.href? hrefOf
       kindText := (externalDeclKindText? decl).getD ""
       status := decl.provedStatus
@@ -432,10 +432,8 @@ private def renderInlinePanelIndicator (label : Data.Label) (cdata : ComputedDat
   }
 
 private def countExternalStatuses (decls : Array Data.ExternalRef) : StatusCounts :=
-  let statuses := decls.foldl (init := ({} : Lean.NameMap (Option Data.ProvedStatus))) fun statuses decl =>
-    let name := decl.canonical.eraseMacroScopes
-    statuses.insert name (Data.ExternalRef.mergeStatus (statuses.getD name none) decl.observedStatus)
-  statuses.foldl (init := {}) fun counts _ status => counts.add status
+  (Data.ExternalRef.mergeSnapshots #[] decls).foldl (init := {}) fun counts decl =>
+    counts.add decl.observedStatus
 
 private def renderExternalPanelIndicator (decls : Array Data.ExternalRef)
     (label : Data.Label) (hrefOf : Name → Option String) : PanelIndicatorParts :=

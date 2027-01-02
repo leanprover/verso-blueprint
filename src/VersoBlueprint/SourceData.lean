@@ -424,11 +424,15 @@ def SourceSelection.issues (source : SourceSelection) (node : Name) (model : Rea
     issues := issues.push (issue "source-document-membership" subject "Composed realization must retain its selected source document")
   return issues
 
-/-- Full typed native union before resolution or presentation selection. Missing
-references and inline definitions/theorems all remain inputs. This enumeration
-does not erase macro scopes, parse a foreign name or certify native admission. -/
+/-- Missing work is keyed by placement and spelling within the native base.
+Only the request at that placement is blocked. -/
+def unresolvedFor (associations : Array NativeAssociation) (role : Name) : Array Name :=
+  canonical <| associations.filterMap fun a =>
+    if a.placement == role && !a.reference.present then some a.reference.written else none
+
+/-- Only selected declarations and inline definitions enter native verification. -/
 def nativeNames (associations : Array NativeAssociation) (sources : Array SourceSelection) : Array Name := Id.run do
-  let external := associations.map (·.reference.canonical)
+  let external := associations.filterMap (·.reference.boundName?)
   let inline := sources.flatMap fun source => match source.payload with
     | .leanInline code => code.definedDefs.map (·.name) ++ code.definedTheorems.map (·.name)
     | _ => #[]
@@ -448,7 +452,7 @@ kind it was elaborated as, so an unresolved declaration stays visible. -/
 def declarationRoles (associations : Array NativeAssociation) (sources : Array SourceSelection)
     (classified : Array Name) (name : Name) : Array Name := Id.run do
   unless classified.isEmpty do return canonical classified
-  let mut fallback := (associations.filter (·.reference.canonical == name)).map (·.placement)
+  let mut fallback := (associations.filter (·.reference.boundName? == some name)).map (·.placement)
   for source in sources do
     if let .leanInline code := source.payload then
       if code.definedDeclNames.contains name then
@@ -476,7 +480,10 @@ def nativeMembershipIssues (node : Name) (model : Realization)
   let mut issues := destinationIssues node model.key model.context model
   issues := issues ++ associations.flatMap fun association => Id.run do
     let mut found := association.rawIssues node ++ destinationIssues node model.key association.context model
-    if (rolesFor association.reference.canonical).contains model.key.role && !belongsHere association.realization then
+    let roles := match association.reference.boundName? with
+      | some name => rolesFor name
+      | none => #[association.placement]
+    if roles.contains model.key.role && !belongsHere association.realization then
       found := found.push (issue "source-destination-mismatch" (.realization model.key)
         "Native association does not belong to this direct realization")
     return found
@@ -502,6 +509,9 @@ def nativeMembershipIssues (node : Name) (model : Realization)
         "Each native declaration projection must agree with its direct realization role")
   -- Keep the typed Name through collection; only a lossless supported spelling
   -- may cross the present pure model's ObjectKey boundary.
+  if model.unresolved != unresolvedFor associations model.key.role then
+    issues := issues.push (issue "native-role-membership" subject
+      "Unresolved attachments must stay at their authored placement")
   let names := nativeNames associations sources
   for name in names do
     if name.isAnonymous || (ObjectKey.leanSpelling name).toName != name then

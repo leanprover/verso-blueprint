@@ -39,15 +39,15 @@ private def renderExternalDeclList [Monad m] (lookupSnippet : DeclSnippetLookup)
     (adoptedDocstring? : Option Name) : m Output.Html := do
   if decls.isEmpty then return .empty
   let rows ← decls.mapM fun decl => do
-    let linkName (name : Output.Html) := match decl.href? getDeclHref with
-      | none => name
-      | some href =>
-        LeanCodeLink.renderResolved decl.canonical name "" (some href)
-          (previewTitle := s!"{decl.canonical}")
+    let linkName (name : Output.Html) := match decl.boundName?, decl.href? getDeclHref with
+      | some selected, some href =>
+        LeanCodeLink.renderResolved selected name "" (some href)
+          (previewTitle := s!"{selected}")
+      | _, _ => name
     (resolveDeclRow lookupSnippet decl).render htmlMarkup ""
       (fun (exports, snippet) => renderSnippet exports snippet)
       (fun impossible => nomatch impossible)
-      { anchors := getDeclAnchorAttrs decl, linkName, adopted := adoptedDocstring? == some decl.canonical }
+      { anchors := getDeclAnchorAttrs decl, linkName, adopted := decl.boundName?.any (adoptedDocstring? == some ·) }
   VersoBlueprint.DeclSnippet.DeclRow.renderList htmlMarkup rows
 
 /--

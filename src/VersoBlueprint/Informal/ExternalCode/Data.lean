@@ -24,11 +24,12 @@ informal block via `(lean := "...")`. HTML panel rendering lives in
 namespace Informal
 
 /--
-If enabled, unresolved or ambiguous external Lean names in `(lean := "...")` are treated as
-errors instead of warnings.
+If enabled (the default), unresolved or ambiguous external Lean names in `(lean := "...")`
+are treated as errors instead of warnings. Set to `false` to downgrade them to warnings
+when intentionally staging planned or forward declarations.
 -/
 register_option verso.blueprint.externalCode.strictResolve : Bool := {
-  defValue := false
+  defValue := true
   descr := "Treat unresolved or ambiguous `(lean := ...)` external references as errors"
 }
 
@@ -36,29 +37,18 @@ namespace ExternalCode
 
 open Lean
 
-/--
-Parse and normalize `(lean := "a,b,c")` directive values into canonical external refs.
-
-Returns `(refs, invalidEntries)` where invalid entries keep the original token plus parse error.
--/
-def parseExternalCodeList (lean : Option String) :
-    Array Data.ExternalRef × Array String :=
-  match lean with
-  | none => (#[], #[])
-  | some s =>
-    (DirectiveArgParsing.splitCommaSeparatedList s).foldl (init := (#[], #[])) fun (acc, invalid) ref =>
-      match LeanNameParsing.parseE ref with
-      | .ok name =>
-        let extRef := Data.ExternalRef.ofName name .directiveLean
-        (acc.push extRef, invalid)
-      | .error err =>
-        (acc, invalid.push s!"{ref} ({err})")
+/-- Parse the entire list before resolving any names. Omitting the option is
+different from supplying an empty or malformed declaration. -/
+def parseExternalCodeList (lean : Option String) : Except String (Array Name) := do
+  let some text := lean | return #[]
+  (text.splitOn ",").toArray.mapM LeanNameParsing.parseE
 
 /-- An explicit capture failure takes precedence over any available payload. -/
 private def resolvePresentSnippet (lookup : Name → Option α) (decl : Data.ExternalRef) :
     Except ExternalDeclRenderError α := do
   if let some err := decl.renderError? then throw err
-  let some snippet := lookup decl.canonical | throw (.moduleUnavailable decl.canonical)
+  let some name := decl.boundName? | throw (.moduleUnavailable decl.written)
+  let some snippet := lookup name | throw (.moduleUnavailable name)
   return snippet
 
 /-- Headings and folded panels need the same failure decision as individual rows. -/
@@ -67,7 +57,7 @@ def withResolvedRenderError (hasSnippet : Name → Bool)
   if !decl.present then decl else
   match resolvePresentSnippet (fun name => guard (hasSnippet name)) decl with
   | .ok _ => decl
-  | .error err => { decl with renderError? := some err }
+  | .error err => decl.mapBinding fun b => { b with renderError? := some err }
 
 /-- Compute the declaration header status badge for one external reference
 occurrence (shared by live page/panel rendering and native grafts). -/

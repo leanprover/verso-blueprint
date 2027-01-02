@@ -196,7 +196,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   let some statement := statements.get? formalLabel
     | throwError "Missing statement for the local @[blueprint] declaration"
   unless statement.checked && !statement.blocks.isEmpty &&
-      statement.node.externalRefs.any (·.canonical == ``formalWidgetTest) do
+      statement.node.externalRefs.any (·.requestName == ``formalWidgetTest) do
     throwError "Expected the verified docstring and its canonical declaration"
   if (statements.get? informalLabel).isSome then
     throwError "An informal directive should not create a declaration preview"

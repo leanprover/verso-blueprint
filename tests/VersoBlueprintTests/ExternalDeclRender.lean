@@ -253,7 +253,7 @@ private def htmlTestContext :
   show Lean.CoreM Bool from do
     let ref ← Informal.registerExternalRef (Informal.Data.ExternalRef.ofName `Nat.add)
     let lookupSnippet := Informal.externalDeclSnippetPairLookup? (← Lean.getEnv)
-    let some (exports, snippet) := lookupSnippet ref.canonical
+    let some (exports, snippet) := lookupSnippet ref.requestName
       | return false
     let (_, singleHoverState) :=
       (Informal.DeclSnippet.renderDeclSnippetHtmlWithHovers
@@ -279,12 +279,13 @@ private def htmlTestContext :
     let hoverState := result.snd
     let pageHtml := result.fst.render
     let failedRef : Informal.Data.ExternalRef := {
-      (Informal.Data.ExternalRef.ofName `Ext.external.strategy_render_fail) with
-        present := true
+      written := `Ext.external.strategy_render_fail
+      binding? := some {
+        canonical := `Ext.external.strategy_render_fail
         kind := .thm
         provedStatus := some .proved
         sourceHref? := some "https://example.invalid/Lean.lean#L7"
-        renderError? := some (.exception `Ext.external.strategy_render_fail "synthetic render failure")
+        renderError? := some (.exception `Ext.external.strategy_render_fail "synthetic render failure") }
     }
     let expectedError :=
       "Render failed: Ext.external.strategy_render_fail: synthetic render failure"
@@ -297,7 +298,8 @@ private def htmlTestContext :
       Id.run <| (renderPage #[failedRef] htmlTestContext).run {}
     let pageErrorHtml := pageErrorHtml.render
     let withoutSource := #[none, some ""].all fun href =>
-      let html := (Informal.ExternalCode.renderPreviewHtml #[{ failedRef with sourceHref? := href }] lookupSnippet).render
+      let ref := failedRef.mapBinding fun b => { b with sourceHref? := href }
+      let html := (Informal.ExternalCode.renderPreviewHtml #[ref] lookupSnippet).render
       html.contains expectedError && !html.contains "open source"
     pure <|
       payloadCount > 0 &&
@@ -337,25 +339,25 @@ private def htmlTestContext :
       (Informal.Data.ExternalRef.ofName `No.Such.Declaration)
     let envAfter ← Lean.getEnv
     let hasStored (ref : Informal.Data.ExternalRef) : Bool :=
-      ref.renderError?.isNone && (Informal.externalDeclSnippetLookup? envAfter ref.canonical).isSome
+      ref.renderError?.isNone && (Informal.externalDeclSnippetLookup? envAfter ref.requestName).isSome
     pure <|
       sameDef.present &&
       hasStored sameDef &&
       sameAbbrev.present &&
-      sameAbbrev.kind == .defn &&
+      sameAbbrev.binding?.any (·.kind == .defn) &&
       hasStored sameAbbrev &&
       sameUnsafeDef.present &&
-      sameUnsafeDef.kind == .defn &&
+      sameUnsafeDef.binding?.any (·.kind == .defn) &&
       hasStored sameUnsafeDef &&
       sameUnsafeAbbrev.present &&
-      sameUnsafeAbbrev.kind == .defn &&
+      sameUnsafeAbbrev.binding?.any (·.kind == .defn) &&
       hasStored sameUnsafeAbbrev &&
       importedDef.present &&
       hasStored importedDef &&
       importedThm.present &&
       hasStored importedThm &&
       !missing.present &&
-      missing.renderError?.isSome
+      missing.binding?.isNone && missing.renderError?.isNone && missing.observedStatus == some .missing
 
 -- Each call observes a new workspace state. Session reuse is tested separately below.
 private def providerSources (root : System.FilePath) : Informal.SourceResolution.LakeSources :=
@@ -487,10 +489,10 @@ private def projectSourceLinkAndOccurrencePrecedenceTest : CoreM Bool := do
   let refreshed ← refreshOnce optsProject workspace ref
   let lookupSnippet := Informal.externalDeclSnippetPairLookup? (← getEnv)
   let rendered := (Informal.ExternalCode.renderPreviewHtml #[refreshed] lookupSnippet).render
-  let missingOccurrence := { refreshed with present := false }
+  let missingOccurrence := { refreshed with binding? := none }
   let missingHtml := (Informal.ExternalCode.renderPreviewHtml #[missingOccurrence] lookupSnippet).render
-  let erroredOccurrence := { refreshed with
-    renderError? := some (.exception refreshed.canonical "occurrence error") }
+  let erroredOccurrence := (refreshed.mapBinding fun b => { b with
+    renderError? := some (.exception refreshed.requestName "occurrence error") })
   let erroredHtml := (Informal.ExternalCode.renderPreviewHtml #[erroredOccurrence] lookupSnippet).render
   return ref.sourceHref?.isNone && ref.provenance.sourcePath?.isNone &&
     (refreshed.sourceHref?.any (·.contains "project.example.invalid")) &&
@@ -690,11 +692,11 @@ private def initConsumerShadowRepo (repoDir : System.FilePath)
   unless localRef.provenance == .inWorkspace provider relative &&
       localRef.sourceHref?.any (·.startsWith s!"https://source.example.invalid/{relative}#L") do
     throwError "expected project source link"
-  let stale ← refresh { registered with range? := some ⟨⟨30, 0⟩, ⟨31, 0⟩⟩ }
+  let stale ← refresh (registered.mapBinding fun b => { b with range? := some ⟨⟨30, 0⟩, ⟨31, 0⟩⟩ })
   unless stale.sourceHref? == localRef.sourceHref? && stale.range? == localRef.range? do
     throwError "live ranges must win"
   for prior in #[Informal.Data.ExternalDeclProvenance.unknown, .outWorkspace `Other none] do
-    let other ← refresh { localRef with provenance := prior }
+    let other ← refresh (localRef.mapBinding fun b => { b with provenance := prior })
     unless other.provenance == prior && other.sourceHref?.isNone do
       throwError "an absent or inconsistent recorded owner must not acquire a link"
   for missing in #[dirs.insert provider (tmp / "missing"), ({} : Informal.SourceResolution.LakeSources)] do

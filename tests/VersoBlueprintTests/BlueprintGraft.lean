@@ -574,7 +574,7 @@ private def exportInBothModes (state : TraverseState) :
     | throw <| IO.userError "Missing external graft code preview"
   let .externalDecl decl := preview.source
     | throw <| IO.userError "Expected an external declaration in the graft code preview"
-  let preview := { preview with source := .externalDecl { decl with provedStatus := none } }
+  let preview := { preview with source := .externalDecl (decl.withStatus none) }
   let state := TraversalIndex.LeanCodePreviews.saveData initial codeKey (Lean.toJson preview)
   let expectedChecks := #[(name, some Data.ProvedStatus.proved)]
   let panelStatus := "bp_code_panel_status bp_code_link_status_proved"
@@ -784,8 +784,8 @@ Qualified `List.map` reference.
       | throw <| IO.userError "Cache round trip failed"
     let context ← Informal.Graft.RenderContext.ofFiles files (htmlCache := cache)
     return (← Informal.Graft.renderNodeFromManifestCache {} context (graftNode label)).render
-  let failed ← exportFacet { shortDecl with
-    renderError? := some (.exception `List.map "facet-only render error"), sourceHref? := some "#failed" }
+  let failed ← exportFacet (shortDecl.mapBinding fun b => { b with
+    renderError? := some (.exception `List.map "facet-only render error"), sourceHref? := some "#failed" })
   let errGraftStr ← renderGraft failed "def:graft.list_map.short"
   unless hasSubstr errGraftStr "facet-only render error" &&
       hasSubstr errGraftStr "#failed" && hasSubstr errGraftStr "bp_external_decl_render_error" &&
@@ -794,15 +794,15 @@ Qualified `List.map` reference.
   -- In both orders (errored-first vs ok-first), the shared canonical preview
   -- keeps the available canonical body rather than being poisoned by one errored ref.
   let okDecl := (qualEntry.codeData.bind (·.externalDecls[0]?)).getD (Data.ExternalRef.ofName `List.map)
-  let errDecl := { okDecl with renderError? := some (.exception `List.map "occurrence-only error") }
+  let errDecl := (okDecl.mapBinding fun b => { b with renderError? := some (.exception `List.map "occurrence-only error") })
   let canonFromErr := LeanCodePreview.canonicalExternalDeclRef state errDecl
   let canonFromOk := LeanCodePreview.canonicalExternalDeclRef state okDecl
   unless canonFromErr.renderError?.isNone && canonFromOk.renderError?.isNone &&
       canonFromErr.written == `List.map && canonFromOk.written == `List.map &&
-      LeanCodePreview.shouldUpgradeExternalDecl (some errDecl) okDecl &&
-      !LeanCodePreview.shouldUpgradeExternalDecl (some okDecl) errDecl do
+      LeanCodePreview.shouldUpgradeExternalDecl errDecl okDecl &&
+      !LeanCodePreview.shouldUpgradeExternalDecl okDecl errDecl do
     throw <| IO.userError "Errored occurrence poisoned or prevented upgrading the canonical external preview"
-  let unchecked ← exportFacet { shortDecl with provedStatus := none, sourceHref? := some "#short" }
+  let unchecked ← exportFacet (shortDecl.mapBinding fun b => { b with provedStatus := none, sourceHref? := some "#short" })
   let checkedGraftStr ← renderGraft unchecked "def:graft.list_map.qualified"
   let uncheckedGraftStr ← renderGraft unchecked "def:graft.list_map.short"
   unless hasSubstr checkedGraftStr "bp_external_decl_header_status bp_external_decl_ok bp_code_link_status_proved" &&
@@ -833,10 +833,9 @@ Qualified `List.map` reference.
     throw <| IO.userError "Same-document graft lost missing-fragment warning in folded panel title"
   -- Check emitted occurrence overrides against native cache lookup. The live
   -- VIR client exercises composition and failure cases in test_vir_client.py.
-  let missing ← exportFacet { shortDecl with present := false }
-  let unavailable ← exportFacet { shortDecl with renderError? := some (.moduleUnavailable `List.map) }
+  let unavailable ← exportFacet (shortDecl.mapBinding fun b => { b with renderError? := some (.moduleUnavailable `List.map) })
   for (output, expected) in #[
-      (unchecked, "bp_code_link_status_awaiting"), (missing, "declaration not found"),
+      (unchecked, "bp_code_link_status_awaiting"),
       (unavailable, "module unavailable for List.map"), (failed, "facet-only render error")] do
     let some preview := output.manifest.findEntry? shortKey
       | throw <| IO.userError "Missing code-only preview"

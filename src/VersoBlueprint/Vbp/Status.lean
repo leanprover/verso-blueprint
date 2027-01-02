@@ -139,13 +139,13 @@ def compactDeclarationsJson (manifest : ManifestFile) (label : String) : Array J
     let code := facet.codeData.getD {}
     for decl in code.externalDecls do
       declarations := declarations.push <| Json.mkObj [
-        ("name", nameJson decl.canonical),
-        ("written", nameJson decl.written),
+        ("name", toJson decl.requestName),
+        ("written", toJson decl.written),
         ("facet", toJson facet.facet),
         ("association", Json.str "external"),
-        ("kind", toJson decl.kind),
+        ("kind", toJson (decl.binding?.map (·.kind))),
         ("present", Json.bool decl.present),
-        ("moduleName", optionNameJson decl.provenance.moduleName?),
+        ("moduleName", toJson decl.provenance.moduleName?),
         ("sourcePath", optionStringJson decl.provenance.sourcePath?),
         ("range", toJson decl.range?),
         ("selectionRange", toJson decl.selectionRange?),
@@ -153,7 +153,7 @@ def compactDeclarationsJson (manifest : ManifestFile) (label : String) : Array J
       ]
     for decl in code.literateDeclarations.declarations do
       declarations := declarations.push <| Json.mkObj [
-        ("name", nameJson decl.name),
+        ("name", toJson decl.name),
         ("facet", toJson facet.facet),
         ("association", Json.str "inline")
       ]

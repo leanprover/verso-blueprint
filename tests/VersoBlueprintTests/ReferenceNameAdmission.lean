@@ -19,9 +19,9 @@ open Verso.VersoBlueprintTests.ReferenceNameAdmission
   let selected := before.factRecords.filter (·.label == `checked_imported_bad)
   if before.inventory.contains `checked_imported_bad || selected.length != 2 then return false
   unless selected.any (fun record => record.nativeAssociations.any fun association =>
-      association.placement == `implementation && association.reference.canonical == malformedCanonical && !association.reference.present) do return false
+      association.placement == `implementation && association.reference.requestName == malformedCanonical && !association.reference.present) do return false
   unless before.importedConflicts.any (fun conflict => conflict.label == `checked_imported_bad &&
-      conflict.reasons.any (·.contains "unstable canonical name")) do return false
+      conflict.reasons.any (·.contains "hidden Lean name")) do return false
   unless before.leanNameLabels.toList.all (fun (_, labels) =>
       !labels.any (·.node == `checked_imported_bad)) do return false
   let some pendingBefore := before.nodeRegistrations.get? `checked_imported_bad

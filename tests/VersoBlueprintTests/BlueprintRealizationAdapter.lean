@@ -62,7 +62,7 @@ run_cmd liftTermElabM do
   let request : NativeSource.Request := {
     project := `adapterFixture
     canonical := `RealizationAdapterFixture.identityInvolutive
-    moduleName := `VersoBlueprintTests.BlueprintRealizationAdapter.Provider }
+    moduleName? := some `VersoBlueprintTests.BlueprintRealizationAdapter.Provider }
   ensure ((← Informal.Environment.attachmentsForLeanDecl request.canonical).isEmpty)
     "Direct source control must use an unenrolled declaration"
   let source ← obtain (← NativeSource.prepare request)
@@ -74,9 +74,12 @@ run_cmd liftTermElabM do
     "Query-site display/budget options cannot change the meaning of an already checked declaration"
   let some ranges ← findDeclarationRanges? request.canonical | throwError "Missing actual native ranges"
   ensure (source.canonical == request.canonical && source.declaration == witness request.canonical &&
-    source.moduleName == request.moduleName && source.ranges.range == ranges.range &&
+    some source.moduleName == request.moduleName? && source.ranges.range == ranges.range &&
     source.ranges.selectionRange == ranges.selectionRange && source.semanticContext.isSome)
     "Direct source must preserve typed identity, the environment's native ranges and current semantic inputs"
+  let inferred ← obtain (← NativeSource.identify { request with moduleName? := none })
+  ensure (inferred.moduleName == source.moduleName && inferred.declaration == source.declaration)
+    "An unrecorded owner must be recovered from the same checked declaration"
   let disagreeing ← NativeSource.prepare { request with selectionRange? := some {
     source.ranges.selectionRange.toLspRange with start.character := source.ranges.selectionRange.charUtf16 + 1 } }
   ensure (!disagreeing.isOk) "A recorded snapshot range disagreeing with the environment was accepted"
@@ -113,7 +116,8 @@ run_cmd liftTermElabM do
   for (bad, code) in #[
       ({ request with project := .anonymous }, "invalid-source-request"),
       ({ request with canonical := `RealizationAdapterFixture.notPresent }, "missing-declaration"),
-      ({ request with moduleName := `WrongOwner }, "source-association-unavailable"),
+      ({ request with moduleName? := some .anonymous }, "invalid-source-request"),
+      ({ request with moduleName? := some `WrongOwner }, "source-association-unavailable"),
       ({ request with canonical := Name.str `RealizationAdapterFixture "bad»name" }, "unsupported-identity"),
       ({ request with canonical := `RealizationAdapterFixture.syntheticDoc }, "source-association-unavailable"),
       ({ request with range? := some { source.ranges.range.toLspRange with start.character := source.ranges.range.charUtf16 + 1 } },
@@ -304,7 +308,7 @@ run_cmd liftTermElabM do
     "Regression must use a present checked theorem whose name cannot round-trip"
   let some accepted ← Informal.Environment.getNodeInventory? (Name.mkSimple "adapter.nonroundtrip")
     | throwError "Regression requires a real accepted attribute association"
-  ensure ((accepted.nativeRefsOn `statement).any (·.canonical == unusual)) "Accepted association retains original typed name"
+  ensure ((accepted.nativeRefsOn `statement).any (·.requestName == unusual)) "Accepted association retains original typed name"
   match ← RealizationAdapterFixture.prepareOwnDocstring `adapterFixture unusual with
   | .error diagnostic => ensure (diagnostic.code == "unsupported-identity") "Projection must diagnose identity loss"
   | .ok _ => throwError "Projection must not silently replace a typed Lean identity"
@@ -724,7 +728,7 @@ private structure UnknownDocstringData where
 run_cmd liftTermElabM do
   let select (canonical : Name) := NativeSource.prepareDocumented {
     project := `adapterFixture, canonical
-    moduleName := `VersoBlueprintTests.BlueprintRealizationAdapter.ParserSource }
+    moduleName? := some `VersoBlueprintTests.BlueprintRealizationAdapter.ParserSource }
   let nat ← obtain (← select ``RealizationParserFixture.versoLinkNat)
   let int ← obtain (← select ``RealizationParserFixture.versoLinkDirect)
   let natContent ← obtain nat.content

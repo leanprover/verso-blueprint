@@ -42,8 +42,7 @@ project_template/
 Key files:
 
 - `lakefile.lean`: package definition (`package ProjectTemplate`,
-  `lean_lib ProjectTemplate`) plus `weak.verso.blueprint.project` and
-  `weak.verso.blueprint.externalCode.strictResolve`.
+  `lean_lib ProjectTemplate`) plus `weak.verso.blueprint.project`.
 - `lake-manifest.json`: checked-in lockfile using a local `..` path pin for
   in-repo CI; run `lake update` once after copying this folder into a
   standalone repository.
