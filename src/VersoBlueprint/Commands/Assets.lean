@@ -308,6 +308,11 @@ button.bp_preview_only {
   background: none;
   color: inherit;
   font: inherit;
+  opacity: 1;
+  cursor: text;
+}
+
+button.bp_preview_only:enabled {
   cursor: pointer;
   text-decoration: underline dotted;
   text-underline-offset: .15em;

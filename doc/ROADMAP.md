@@ -145,6 +145,11 @@ Update or remove each row when the second implementation disappears (see
   - restore imported hover docstrings inside `module` chapters once the
     `vbp`-owned capture worker combines chapter highlighting and the full
     environment in one process
+  - pass a typed declaration lookup to native page panels and in-document
+    grafts through the rendering context. Reuse `DeclSnippet.Lookup.ofChunks`
+    over the finalized site chunks and retire their temporary JSON round trip
+    through `TraverseState`. Keep post-render consumers on the same lookup,
+    preserve standalone captures and test repeated statement and proof uses.
   - repeated traversal-store decoding and validation-message assembly
   - share the per-run memo lookup in `Realizations/Capture.lean`,
     `ExternalRefSnapshot/Data.lean` and `RenderModel.lean` through a common

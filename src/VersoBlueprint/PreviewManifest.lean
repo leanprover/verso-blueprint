@@ -655,7 +655,7 @@ def PreparedPreviewState.prepare (state : TraverseState) : PreparedPreviewState 
 /-- Paired, emission-ready preview-data outputs for a generated Blueprint site. -/
 structure Files where private mk ::
   /--
-  Semantic preview data. This is the public source of truth for labels, hrefs,
+  Revision-private preview data. The manifest owns labels, hrefs,
   relationship topology, Lean-code associations, external-markup metadata, and
   other facts that generated consumers need.
   -/
@@ -801,6 +801,23 @@ abbrev BlueprintExtraStep :=
 
 def emitBuildMetadata (metadata : BuildMetadata) : BlueprintExtraStep := fun prepared => do
   writeBuildMetadataHtml metadata (outDirForMode prepared.config.toConfig prepared.mode / "index.html")
+
+/-- The selected site's declaration rows point into the final chunks.
+Use their structured names, even when a declaration has several occurrences. -/
+def File.declarationLocators (manifest : File) : Array (Name × VersoBlueprint.ChunkLocator) :=
+  manifest.previews.filterMap fun entry => do
+    guard (entry.targetKind == .leanDecl)
+    let #[.snippet loc ..] := entry.declPopupItems | none
+    return (entry.label, loc)
+
+/-- Attach the selected output and its final declaration lookup together.
+Page panels, embedded grafts and post-render steps share this state. -/
+private def PreparedRendererState.withPreviewFiles (prepared : PreparedRendererState)
+    (files : Files) : PreparedRendererState :=
+  let state := TraversalIndex.ExternalDeclSnippets.install prepared.state {
+    locators := files.manifest.declarationLocators
+    chunks := files.declSnippetChunks }
+  { prepared with previewState := { prepared.previewState with state }, previewFiles? := some files }
 
 /-- Index the retained output pair once for page-rendering consumers. -/
 def PreviewArtifactIndex.ofFiles (files : Files) : PreviewArtifactIndex :=
@@ -2111,7 +2128,7 @@ private def emitBlueprintHtml
       let logger ← readThe (Verso.Logger IO)
       let files ← buildPreviewDataFiles lakeSources? (← read) logger.reportError
         prepared.previewState previewConfig cfg.verbose
-      pure { prepared with previewFiles? := some files }
+      pure (prepared.withPreviewFiles files)
   if let some files := prepared.previewFiles? then
     if let .error err := files.manifest.validateNodes then
       let logger ← readThe (Verso.Logger IO)

@@ -84,14 +84,12 @@ private def loadTypedIndices (manifestIndex : Index) (cacheIndex : HtmlCache.Ind
   let mut seen : Std.HashSet String := {}
   for entry in manifest.previews do
     if let some loc := entry.typedBody then bodies := bodies.push loc
-    match entry.declPopupItems with
-    | #[.inlineCode loc] => bodies := bodies.push loc
-    | #[.snippet loc ..] =>
-      locators := locators.insert entry.label loc
-      unless seen.contains loc.chunkName do
-        chunks := chunks.push (← loadSnippet loc)
-        seen := seen.insert loc.chunkName
-    | _ => pure ()
+    if let #[.inlineCode loc] := entry.declPopupItems then bodies := bodies.push loc
+  for (name, loc) in manifest.declarationLocators do
+    locators := locators.insert name loc
+    unless seen.contains loc.chunkName do
+      chunks := chunks.push (← loadSnippet loc)
+      seen := seen.insert loc.chunkName
   let typedBodies ← PreviewBody.loadBodies bodies loadBody
   let snippets := DeclSnippet.Lookup.ofChunks locators.find? chunks
   let hovers ← IO.mkRef cache.hoverState

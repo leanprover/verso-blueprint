@@ -10,6 +10,13 @@ import { createPreviewHydration, pageTexPrelude, projectTexPrelude } from "./pre
 
 let pageOwner = null;
 
+// Native preview-only actions start disabled. Real links never need the host.
+function setPreviewButtonsEnabled(root, enabled) {
+  for (const button of root.querySelectorAll("button.bp_preview_only")) {
+    button.disabled = !enabled;
+  }
+}
+
 function openHashDetails() {
   if (typeof document === "undefined" || typeof window === "undefined") return;
   const raw = window.location?.hash || "";
@@ -82,6 +89,7 @@ export function createPagePreview(options = {}) {
     return page.controller;
   };
   const { hydrate, registerPreviewHydrator } = createPreviewHydration(dataApi);
+  registerPreviewHydrator("previewButtons", root => setPreviewButtonsEnabled(root, true));
   const preview = Object.freeze({
     dataApi,
     pageSignal: () => owner().lifetime.signal,
@@ -129,6 +137,7 @@ function mountPageUi(page) {
         controller.dispose();
         return null;
       }
+      if (!page.bootstrap) setPreviewButtonsEnabled(document, true);
       page.controller = controller;
       page.bootstrap?.abort();
       // Consumers can observe or await the mount. Only its document can dispose it.
@@ -243,6 +252,7 @@ function installLazyBootstrap(page) {
   document.addEventListener("mouseover", onPointerOrFocus, { signal });
   document.addEventListener("focusin", onPointerOrFocus, { signal });
   document.addEventListener("click", onClick, { signal });
+  setPreviewButtonsEnabled(document, true);
 }
 
 export function startPageUi(preview, onReady) {
@@ -266,7 +276,10 @@ export function disposePageUi() {
   // Abort listeners can synchronously claim a replacement. Finish tearing down
   // only the detached page, even if the replacement wraps the same site.
   pageOwner = null;
-  if (typeof document !== "undefined") document.body?.removeAttribute("data-bp-inline-preview-bound");
+  if (typeof document !== "undefined") {
+    document.body?.removeAttribute("data-bp-inline-preview-bound");
+    setPreviewButtonsEnabled(document, false);
+  }
   page.lifetime.abort();
   try { page.controller?.dispose(); } catch (error) {
     previewDebug("pageUi.disposeFailed", { error: failureMessage(error) });

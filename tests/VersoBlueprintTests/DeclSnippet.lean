@@ -422,6 +422,13 @@ open Informal
 Uses $\DeclSnipMacro$.
 :::
 
+:::lemma_ "decl_snippet_repeat"
+A second statement.
+:::
+:::proof "decl_snippet_repeat" (lean := "declSnippetManifestThm, Nat.add_comm")
+Reuse the linked declaration and a proof-only helper.
+:::
+
 :::::::
 
 end ManifestDoc
@@ -447,7 +454,7 @@ end ManifestDoc
     throw <| IO.userError s!"unexpected snippet locator: {repr loc}"
   let blockEntries := files.manifest.previews.filter (·.targetKind == .block)
   unless !blockEntries.isEmpty && blockEntries.all (fun e => e.codeOnlyPreview || e.declPopupItems.isEmpty) do
-    throw <| IO.userError "expected prose blocks to use HTML previews"
+    throw <| IO.userError "expected ordinary prose entries to have no declaration rows"
   let some emittedChunk := files.declSnippetChunks.find? (·.chunkName == loc.chunkName)
     | throw <| IO.userError s!"missing emitted chunk {loc.chunkName} in files.declSnippetChunks"
   let some capture := Informal.TraversalIndex.ExternalDeclSnippets.lookupLocator? state ``declSnippetManifestThm
@@ -459,8 +466,7 @@ end ManifestDoc
     throw <| IO.userError "emitted chunk revision mismatch"
   unless (Json.parse emittedChunk.json).isOk && (emittedChunk.json.splitOn expectedDecl).length > 1 do
     throw <| IO.userError s!"emitted chunk JSON missing {expectedDecl}"
-  let snippets := Informal.DeclSnippet.Lookup.ofChunks
-    (fun name => if name == declEntry.label then some loc else none) files.declSnippetChunks
+  let snippets := (← Informal.Graft.RenderContext.ofFiles files).snippets
   let some (exports, linked) := snippets.snippet? declEntry.label
     | throw <| IO.userError "Native lookup lost the re-keyed declaration"
   let label := Name.mkSimple "decl_snippet_manifest_thm"
@@ -527,5 +533,49 @@ end ManifestDoc
     throw <| IO.userError "a popup row refers to a missing snippet chunk"
   unless files.declSnippetChunks.all (fun c => referencedNames.contains c.chunkName) do
     throw <| IO.userError "unreferenced snippet chunk was emitted"
+
+
+-- A page and its post-render steps must agree on every displayed declaration.
+-- Split the two captures so only the one containing a site reference changes.
+open Informal.TraversalIndex.ExternalDeclSnippets
+open Verso.VersoBlueprintTests.Blueprint.Support (withCapturedModel countSubstr)
+#eval withCapturedModel fun model => IO.FS.withTempDir fun root => do
+  let linked := ``declSnippetManifestThm
+  let expected := #[(linked, 2), (``Nat.add_comm, 1)]
+  let captured := model.externalDeclSnippets
+  let lookup := Informal.DeclSnippet.Lookup.ofChunks (Std.HashMap.ofArray captured.locators).get? captured.chunks
+  let payloads ← expected.mapM fun (name, _) => do
+    let some (exports, snippet) := lookup.snippet? name
+      | throw <| IO.userError s!"Missing capture for {name}"
+    return (name, ({ exports, snippet } : ManualDeclPayload))
+  let store ← IO.ofExcept <| Informal.DeclSnippet.RenderExternalDeclSnippets.ofPayloads payloads 1
+  let checked ← IO.mkRef false
+  let step : Informal.PreviewManifest.BlueprintExtraStep := fun prepared => do
+    let some files := prepared.previewFiles? | throw <| IO.userError "Missing site files"
+    let graft := (← Informal.Graft.RenderContext.ofFiles files).snippets
+    let html ← IO.FS.readFile (prepared.config.destination / "html-single" / "index.html")
+    for (name, occurrences) in expected do
+      unless countSubstr html s!"data-decl=\"{name}\"" == occurrences do
+        throw <| IO.userError s!"Expected {occurrences} rendered occurrences of {name}"
+      let some original := List.lookup name store.locators.toList
+        | throw <| IO.userError s!"Missing input locator for {name}"
+      let some finalLoc := graft.locator? name
+        | throw <| IO.userError s!"Missing published locator for {name}"
+      unless (original.revision != finalLoc.revision) == (name == linked) do
+        throw <| IO.userError s!"Unexpected revision for {name}"
+      unless hasSnippet prepared.state name && lookupLocator? prepared.state name == some finalLoc do
+        throw <| IO.userError s!"Post-render lookup disagrees with the published locator for {name}"
+      let some pageSnippet := lookupSnippet? prepared.state name
+        | throw <| IO.userError s!"Missing post-render snippet for {name}"
+      unless graft.snippet? name == some pageSnippet do
+        throw <| IO.userError s!"Page and graft snippets differ for {name}"
+    checked.set true
+  let (messages, code) ← IO.FS.withIsolatedStreams <|
+    Informal.buildSite (.standalone { model with externalDeclSnippets := store })
+      declSnippetManifestDoc.toPart [] (config := {
+        features := {}, destination := root / "site", emitHtmlSingle := .immediately, emitHtmlMulti := .no })
+      (extraSteps := [step])
+  unless code == 0 && (← checked.get) do
+    throw <| IO.userError s!"Declaration site check failed: {messages}"
 
 end Verso.VersoBlueprintTests.DeclSnippet
