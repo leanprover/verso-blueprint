@@ -47,6 +47,28 @@ def stagesForActions (actions : Array ActionRow) : NameMap String := Id.run do
 def Layout.Work.actionableStageMap (snapshot : Layout.Work α) : NameMap String :=
   stagesForActions snapshot.actions
 
+/-- Ready native declaration contract actions in canonical action order.
+Returns each ready `(requirement, realization, stage)` without collapsing
+multiple actionable requirements on the same node. -/
+def Layout.Work.readyNativeActions (snapshot : Layout.Work α)
+    (includeNode : Name → Bool := fun _ => true) :
+    Array (RequirementKey × RealizationKey × String) :=
+  snapshot.actions.filterMap fun row => do
+    let .finishNative key := row.action | none
+    let .named (.declaration realization _) name := key | none
+    let stage := name.toString
+    guard (actionableStages.contains stage && includeNode realization.node)
+    return (key, realization, stage)
+
+/-- Ready Lean formalization creation targets in canonical order.
+Shared by site census, `prose-backlog`, `work-queue`, and progress rollups. -/
+def Layout.Work.readyLeanCreationTargets (snapshot : Layout.Work α)
+    (includeNode : Name → Bool := fun _ => true) : Array RealizationKey :=
+  canonical <| snapshot.actions.filterMap fun row => do
+    let .createTarget target := row.action | none
+    guard (target.format == `lean && includeNode target.node)
+    return target
+
 /-- Join actions to pending ordinary declaration rows and their exact anchors,
 including off-site rows. The registry has already evaluated prerequisite closure
 when assigning each status. -/

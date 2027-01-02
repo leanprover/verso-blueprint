@@ -97,8 +97,9 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         for key in ("byCompletionState", "byNativeState", "validation.completion", "validation.nativeState"):
             self.assertIn(key, skill)
             self.assertIn(key, text)
-        self.assertIn("actionableCount", text)
-        self.assertIn("readyProseCount", text)
+        self.assertIn("ready.nodes", text)
+        self.assertIn("ready.finishNative", text)
+        self.assertIn("ready.createTarget", text)
         self.assertIn("validation.sourceDiagnostics", text)
         self.assertIn("why-not-complete <label>", text)
         for role in ("statement", "implementation", "proof"):

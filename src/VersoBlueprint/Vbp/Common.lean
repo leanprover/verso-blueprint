@@ -9,6 +9,7 @@ module
 public import Lean
 public import Std.Data.HashMap
 public import VersoBlueprint.PreviewManifest.Index
+public import VersoBlueprint.Progress
 
 public section
 
@@ -68,11 +69,6 @@ def htmlCachePathForSite (site : FilePath) : IO FilePath := do
 
 namespace Internal
 
-/-- Only included nodes with captured assessments enter the native work queue. -/
-def workQueueAssessment? (stageMap : NameMap String) (row : NodeRow) :
-    Option (Informal.Validation.NodeAssessment × String) := do
-  return (← row.assessment, ← stageMap.get? row.label)
-
 def nameJson (name : Name) : Json :=
   Json.str (Informal.PreviewManifest.labelString name)
 
@@ -98,20 +94,50 @@ def countsJson (counts : Std.HashMap String Nat) : Json :=
   let pairs := counts.toArray.qsort (fun a b => a.1 < b.1)
   Json.mkObj (pairs.toList.map fun (key, count) => (key, Json.num count))
 
-def kindString : Option Informal.Data.NodeKind → String
-  | none => "unknown"
-  | some kind => (toString kind).toLower
+def kindString : Option Informal.Data.NodeKind → String :=
+  Informal.Progress.kindStringOf
 
-def allNodeKinds : List Informal.Data.NodeKind := [
-  .definition, .proposition, .lemma, .theorem, .corollary
-]
-
-private theorem allNodeKinds_complete (kind : Informal.Data.NodeKind) :
-    kind ∈ allNodeKinds := by
-  cases kind <;> decide
+def allNodeKinds : List Informal.Data.NodeKind :=
+  Informal.Progress.allNodeKinds
 
 def validNodeKinds : List String :=
-  allNodeKinds.map (fun kind => kindString (some kind)) ++ [kindString none]
+  Informal.Progress.validNodeKinds
+
+def progressCountsMapJson (counts : Std.HashMap String Informal.Progress.ProgressCounts) : Json :=
+  let pairs := counts.toArray.qsort (fun a b => a.1 < b.1)
+  Json.mkObj (pairs.toList.map fun (key, value) => (key, toJson value))
+
+def nameProgressCountsMapJson (counts : NameMap Informal.Progress.ProgressCounts) : Json :=
+  let pairs := counts.toArray.map fun (id, value) => (Informal.PreviewManifest.labelString id, value)
+  let sorted := pairs.qsort (fun a b => a.1 < b.1)
+  Json.mkObj (sorted.toList.map fun (key, value) => (key, toJson value))
+
+def progressEntryOf (index : ManifestIndex) (resolved : ResolvedNode) : Informal.Progress.Entry :=
+  let row := resolved.row
+  let node := resolved.node
+  {
+    label := row.label
+    href := node.href
+    kind := node.kind
+    owner := node.owner
+    ownerDisplayName := node.ownerDisplayName
+    parent := node.parent
+    parentTitle := index.parentTitle? node
+    tags := node.tags
+    completion := row.completion
+    assessment := row.assessment
+    prUrl := node.prUrl
+    priority := node.priority
+    effort := node.effort
+  }
+
+def manifestKnownCatalog (index : ManifestIndex) (entries : Array Informal.Progress.Entry) :
+    Informal.Progress.KnownCatalog :=
+  let extraGroups := index.file.groups.map fun g =>
+    let trimmed := g.title.trimAscii.toString
+    (g.label, if trimmed.isEmpty then none else some trimmed)
+  Informal.Progress.KnownCatalog.ofEntries entries
+    (declaredTags := index.file.tags) (extraGroups := extraGroups)
 
 def useRefJson (useRef : Informal.Data.UseRef) : Json :=
   Json.mkObj [

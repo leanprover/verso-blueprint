@@ -275,11 +275,20 @@ that review. A review of the unchanged proof alone stays current.
   work, or `labels --native-state`, `validation.nativeState`, and
   `stats.byNativeState` for Lean checks. Diagnostic fields `sourceState` /
   `targetState` are now `sourceNativeState` / `targetNativeState`.
-- **Work queue (`vbp query work-queue`):** omits prose-only nodes, blocked
-  native nodes, and missing external declarations (surfaced in
-  `vbp query diagnostics`). `entries[].nextStep` now includes
-  `"implementation"` alongside `"statement"` and `"proof"` (priority order:
-  `statement`, `implementation`, `proof`).
+- **Work queue and stats (`vbp query work-queue`, `vbp query stats`):**
+  `work-queue` is now a unified ready-action queue covering both ready native
+  (`finish-native`, carrying each exact `requirement` key, `realization`, and
+  `stage`) and ready prose (`create-target`, carrying each exact `target`)
+  obligations by default, emitting one row per entry with an `actions` array
+  and accepting `--action <finish-native|create-target>` alongside the shared
+  node filter options (`--completion`, `--native-state`, `--owner`, `--group`,
+  `--tag`, `--exclude-tag`, `--kind`, resolving `--owner` / `--group` by
+  canonical ID first and unique alias only). Blocked nodes and missing external
+  declarations are omitted (surfaced in `vbp query diagnostics`). `stats.ready`
+  reports `{ nodes, finishNative, createTarget }` (with `nodes` matching the
+  unfiltered `work-queue` length), and `stats.byTag`, `stats.byOwner` (keyed by
+  canonical owner ID), and `stats.byKind` each map to uniform progress counts
+  `{ total, complete, incomplete, unassessed, uncaptured, ready }`.
 - **Status (`vbp query status <label>`):** read `validation.standing`
   (`statement`, `implementation`, `proof` nullable roles) and
   `validation.axiomLike`. Use `vbp query realizations <label>` (add `--full`

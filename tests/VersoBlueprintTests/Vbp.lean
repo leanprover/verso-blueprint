@@ -552,7 +552,7 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
     let duplicateResource := withNodeRows { fixture with previews := fixture.previews.push duplicate } metadataAssessment
     let queue (file : ManifestFile) := (executeQuery file ["work-queue"]).toOption
     let entries := queue fixture >>= (jsonArrayField? · "entries")
-    let count := (executeQuery fixture ["stats"]).toOption >>= (jsonNatField? · "actionableCount")
+    let count := (executeQuery fixture ["stats"]).toOption >>= (jsonField? · "ready") >>= (jsonNatField? · "nodes")
     queue fixture == queue duplicateResource &&
       duplicateResource.nodeEntries.size == fixture.nodeEntries.size &&
       entries.any (fun rows => rows.size == 2) && count == some 2
@@ -672,7 +672,7 @@ private def writeManifestOnlySite (site : System.FilePath) (manifest : ManifestF
 
 private def queryExamples : List (String × List String) := [
   ("selectors", ["selectors"]),
-  ("labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]", ["labels"]),
+  ("labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--group <group>] [--tag <tag>] [--exclude-tag <tag>] [--kind <kind>]", ["labels"]),
   ("node <label>", ["node", "addition_assoc"]),
   ("node-compact <label>", ["node-compact", "addition_assoc"]),
   ("status <label>", ["status", "addition_assoc"]),
@@ -685,7 +685,7 @@ private def queryExamples : List (String × List String) := [
   ("group <label>", ["group", "addition_assoc"]),
   ("owners", ["owners"]),
   ("tags", ["tags"]),
-  ("work-queue", ["work-queue"]),
+  ("work-queue [--action <kind>] [--completion <state>] [--native-state <state>] [--owner <owner>] [--group <group>] [--tag <tag>] [--exclude-tag <tag>] [--kind <kind>]", ["work-queue"]),
   ("prose-backlog [--ready-only] [--full]", ["prose-backlog"]),
   ("diagnostics [--full]", ["diagnostics"]),
   ("metadata", ["metadata"]),
@@ -744,7 +744,7 @@ private def queryExamples : List (String × List String) := [
               jsonArrayContainsString selectors "selectors" &&
               jsonArrayContainsString selectors "node <label>" &&
               !jsonArrayContainsString selectors "all <label>" &&
-              jsonArrayContainsString selectors "work-queue" &&
+              jsonArrayContainsString selectors "work-queue [--action <kind>] [--completion <state>] [--native-state <state>] [--owner <owner>] [--group <group>] [--tag <tag>] [--exclude-tag <tag>] [--kind <kind>]" &&
               jsonArrayContainsString selectors "metadata" &&
               jsonArrayContainsString selectors "search <text>"
         | none => false
@@ -762,17 +762,30 @@ private def queryExamples : List (String × List String) := [
               entries.find? (fun entry => jsonStringField? entry "label" == some "zeta_statement"),
               entries.find? (fun entry => jsonStringField? entry "label" == some "proof_statement") with
             | some statementEntry, some proofEntry =>
+                let firstAction (entry : Json) := (jsonArrayField? entry "actions").bind (·[0]?)
                 entries.size == 2 &&
                   jsonHasApiStability json &&
-                  jsonStringField? statementEntry "nextStep" == some "statement" &&
                   jsonStringField? statementEntry "statementStatus" == some "ready to formalize" &&
                   jsonStringField? statementEntry "proofStatus" == some "no proof status" &&
+                  (firstAction statementEntry).any (fun action =>
+                    jsonStringField? action "kind" == some "finish-native" &&
+                    jsonStringField? action "stage" == some "statement" &&
+                    (jsonField? action "requirement").isSome &&
+                    (jsonField? action "realization").isSome &&
+                    (jsonField? action "statementStatus").isNone &&
+                    (jsonField? action "proofStatus").isNone) &&
                   (jsonField? statementEntry "key").isNone &&
                   (jsonField? statementEntry "href").isNone &&
                   (jsonField? statementEntry "leanCodePreviewKeys").isNone &&
-                  jsonStringField? proofEntry "nextStep" == some "proof" &&
                   jsonStringField? proofEntry "statementStatus" == some "formalized" &&
                   jsonStringField? proofEntry "proofStatus" == some "Lean code incomplete" &&
+                  (firstAction proofEntry).any (fun action =>
+                    jsonStringField? action "kind" == some "finish-native" &&
+                    jsonStringField? action "stage" == some "proof" &&
+                    (jsonField? action "requirement").isSome &&
+                    (jsonField? action "realization").isSome &&
+                    (jsonField? action "statementStatus").isNone &&
+                    (jsonField? action "proofStatus").isNone) &&
                   (jsonField? proofEntry "owner").isNone &&
                   (jsonField? proofEntry "tags").isNone
             | _, _ => false
@@ -1159,9 +1172,9 @@ private def queryExamples : List (String × List String) := [
         | some byKind, some byTag =>
             jsonHasApiStability json &&
               jsonNatField? json "statements" == some 2 &&
-              jsonNatField? byKind "definition" == some 1 &&
-              jsonNatField? byKind "theorem" == some 1 &&
-              jsonNatField? byTag "starter" == some 2
+              (jsonField? byKind "definition" >>= (jsonNatField? · "total")) == some 1 &&
+              (jsonField? byKind "theorem" >>= (jsonNatField? · "total")) == some 1 &&
+              (jsonField? byTag "starter" >>= (jsonNatField? · "total")) == some 2
         | _, _ => false
     | .error _ => false
 
@@ -1175,8 +1188,8 @@ private def queryExamples : List (String × List String) := [
         | some byKind, some byTag =>
             jsonHasApiStability json &&
               jsonNatField? json "statements" == some 3 &&
-              jsonNatField? byKind "corollary" == some 1 &&
-              jsonNatField? byTag "external-source" == some 1
+              (jsonField? byKind "corollary" >>= (jsonNatField? · "total")) == some 1 &&
+              (jsonField? byTag "external-source" >>= (jsonNatField? · "total")) == some 1
         | _, _ => false
     | .error _ => false
 
@@ -1833,8 +1846,14 @@ open Verso Genre Manual VersoBlueprintTests.Blueprint.Support in
         (jsonField? status "validation").any (fun validation => jsonBoolField? validation "captured" == some true) do
       throw <| IO.userError s!"Included occurrence is missing from stats, node details, or captured status: {stats} {node} {status}"
     unless items.any (fun item => jsonStringField? item "label" == some "query-actionable" &&
-        jsonStringField? item "nextStep" == some "implementation" &&
-        jsonStringField? item "proofStatus" == some "no proof status") do
+        jsonStringField? item "proofStatus" == some "no proof status" &&
+        (jsonArrayField? item "actions").any (fun actions =>
+          actions.any (fun action =>
+            jsonStringField? action "kind" == some "finish-native" &&
+            jsonStringField? action "stage" == some "implementation" &&
+            (jsonField? action "requirement").isSome &&
+            (jsonField? action "statementStatus").isNone &&
+            (jsonField? action "proofStatus").isNone))) do
       throw <| IO.userError s!"Captured implementation is absent from the queue: {queue}"
     unless jsonStringField? backlog "asOf" == some "captured-build" &&
         jsonNatField? backlog "uncapturedNodeCount" == some 0 &&
@@ -3463,7 +3482,7 @@ run_cmd liftTermElabM do
     ((← typedActions result) == #[.createTarget target])
   expect "Formalization backlog and census both exclude reverse policy work"
     (jsonArrayField? backlog "entries" == some #[] && jsonNatField? backlog "readyCount" == some 0 &&
-      jsonNatField? stats "readyProseCount" == jsonNatField? backlog "readyCount")
+      (jsonField? stats "ready" >>= (jsonNatField? · "createTarget")) == jsonNatField? backlog "readyCount")
 
 #eval show IO Unit from do
   let leafNode : Name := Name.mkSimple "lemma.inner"
@@ -3530,7 +3549,7 @@ run_cmd liftTermElabM do
       !blockedOutstanding.isEmpty &&
       readyTargets.all (blockedOutstanding.contains ·) &&
       readyTargets.contains (Json.arr #[Json.str "«lemma.inner»", Json.str "P", Json.str "lean", Json.str "statement"]) &&
-      jsonNatField? stats "readyProseCount" == some 1 &&
+      (jsonField? stats "ready" >>= (jsonNatField? · "createTarget")) == some 1 &&
       jsonNatField? stats "unresolvedReferenceCount" == some 1)
   expect "prose-backlog --ready-only filters entries to ready items and omits unresolvedReferences while preserving site counts"
     (jsonBoolField? ready "readyOnly" == some true &&
@@ -4006,14 +4025,14 @@ end TypedFrontier
   let serveHelp := VersoBlueprint.Vbp.Main.serveHelpText
   let queryHelp := VersoBlueprint.Vbp.Main.queryHelpText
   unless mainHelp.contains "lake exe vbp serve [--site <dir>] [--port <n>]" &&
-      mainHelp.contains "labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]" &&
+      mainHelp.contains "labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--group <group>] [--tag <tag>] [--exclude-tag <tag>] [--kind <kind>]" &&
       discoverHelp.contains "lake exe vbp discover" &&
       serveHelp.contains "lake exe vbp serve [--site <dir>] [--port <n>]" &&
       serveHelp.contains "--site <dir>" &&
       serveHelp.contains "--port <n>" &&
       queryHelp.contains "lake exe vbp query [--site <dir>] <selector>" &&
       queryHelp.contains "Query selectors:" &&
-      queryHelp.contains "labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]" do
+      queryHelp.contains "labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--group <group>] [--tag <tag>] [--exclude-tag <tag>] [--kind <kind>]" do
     throw <| IO.userError "Subcommand help texts missing expected usage lines"
   for (argv, expected) in [
     (["discover", "--help"], "lake exe vbp discover"),
@@ -4086,6 +4105,7 @@ end TypedFrontier
       | _ => ⟨0, 1⟩
   }
   let filteredLabelsManifest : ManifestFile := {
+    tags := #[{ id := "compiler" }, { id := "nat-add" }, { id := "unused-declared" }]
     nodes := #[
       mkRow "prose_owned" (some .theorem) (some {})
         (owner := some (label "alice")) (ownerDisplayName := some "Alice") (tags := #["nat-add", "compiler"]),
@@ -4130,11 +4150,23 @@ end TypedFrontier
       (← queryLabels ["--owner", "Alice"]) == #["prose_owned"] &&
       (← queryLabels ["--owner", "alice"]) == #["prose_owned"] &&
       (← queryLabels ["--tag", "nat-add", "--tag", "compiler"]) == #["prose_owned"] &&
-      (← queryLabels ["--tag", "nat-add", "--tag", "missing-tag"]).isEmpty &&
+      (← queryLabels ["--tag", "nat-add", "--tag", "unused-declared"]).isEmpty &&
+      (← queryLabels ["--exclude-tag", "unused-declared"]).size == 9 &&
       (← queryLabels ["--kind", "Lemma"]) == #["prose_lemma"] &&
       (← queryLabels ["--kind", "unknown"]) == #["bodyless_unknown_kind"] &&
       (← queryLabels ["--native-state", "prose-only", "--owner", "Alice", "--tag", "compiler", "--kind", "theorem"]) == #["prose_owned"] do
     throw <| IO.userError "Filtered labels query mismatch"
+  for unknownTagArgs in [
+    ["labels", "--tag", "missing-tag"],
+    ["labels", "--tag", "nat-add", "--tag", "missing-tag"],
+    ["labels", "--exclude-tag", "missing-tag"]
+  ] do
+    match executeQuery filteredLabelsManifest unknownTagArgs with
+    | .ok json =>
+      throw <| IO.userError s!"Expected unknown tag error for {unknownTagArgs}, got {json.compress}"
+    | .error err =>
+      unless err.contains "Unknown Blueprint tag 'missing-tag'" do
+        throw <| IO.userError s!"Unexpected error for {unknownTagArgs}: {err}"
   let .error migration := VersoBlueprint.Vbp.parseQueryPlan ["labels", "--state", "complete"]
     | throw <| IO.userError "The old state selector changed meaning silently"
   unless migration.contains "--completion" && migration.contains "--native-state" do
@@ -4211,7 +4243,10 @@ end TypedFrontier
           throw <| IO.userError s!"Unexpected parseQuerySiteOptions for {validBacklogSite}"
     | .error err =>
         throw <| IO.userError s!"parseQuerySiteOptions failed for {validBacklogSite}: {err}"
-  unless VersoBlueprint.Vbp.querySelectorValueOptions "labels" == ["--completion", "--native-state", "--owner", "--tag", "--kind"] &&
+  unless VersoBlueprint.Vbp.querySelectorValueOptions "labels" ==
+        ["--completion", "--native-state", "--owner", "--group", "--tag", "--exclude-tag", "--kind"] &&
+      VersoBlueprint.Vbp.querySelectorValueOptions "work-queue" ==
+        ["--action", "--completion", "--native-state", "--owner", "--group", "--tag", "--exclude-tag", "--kind"] &&
       (VersoBlueprint.Vbp.querySelectorValueOptions "prose-backlog").isEmpty &&
       (VersoBlueprint.Vbp.querySelectorValueOptions "stats").isEmpty do
     throw <| IO.userError "Unexpected querySelectorValueOptions metadata"
@@ -5383,5 +5418,366 @@ open System VersoBlueprint.LakeWorkspace
       throw <| IO.userError s!"Ambiguous custom lib dir must fail provenance closed as `some none`, got {repr ambig?}"
 
 end LakeLayoutDiscoveryContract
+
+section StatsAndWorkQueueFilters
+
+private def mkTrackedEntry (node : String) (kind : Informal.Data.NodeKind)
+    (tags : Array String) (owner? : Option (Name × String) := none)
+    (parent? : Option Name := none) : Informal.PreviewManifest.Entry := {
+  key := Informal.PreviewCache.statementKey (label node)
+  targetKind := .block
+  label := label node
+  facet := .statement
+  kind := some kind
+  title := s!"Title {node}"
+  owner := owner?.map Prod.fst
+  ownerDisplayName := owner?.map Prod.snd
+  parent := parent?
+  tags
+}
+
+private def mkTrackedRow (node : String)
+    (assessment : Option Informal.Validation.NodeAssessment)
+    (completion : Option Informal.Realizations.Assessment.Completion.Counts) :
+    Informal.PreviewManifest.NodeRow := {
+  label := label node
+  assessment
+  completion
+  primaryKey := some (Informal.PreviewCache.statementKey (label node))
+}
+
+#eval show IO Unit from do
+  -- Build a manifest exercising:
+  -- 1. `n_complete`: complete, tagged `count-steps` & `shared`, owner Alice, group grp_core
+  -- 2. `n_native`: native-actionable proof stub, tagged `Count-Steps` (mixed case), `shared`, dup `count-steps`, owner Alice, group grp_core
+  -- 3. `n_refuted`: native-actionable stub, tagged `count-steps` & `refuted`, owner Bob
+  -- 4. `n_prose_ready`: prose-only incomplete node with ready Lean `createTarget`, tagged `count-steps` & `count-passes`, owner Bob, group grp_core
+  -- 5. `n_prose_blocked`: prose-only incomplete node with NO ready `createTarget`, tagged `count-passes`
+  -- 6. `n_both`: BOTH native-actionable AND ready Lean `createTarget`, tagged `count-both`
+  -- 7. `n_unassessed`: unassessed node (`total = 0`), tagged `count-steps`
+  -- 8. `n_uncaptured`: uncaptured node (`completion = none`), tagged `count-uncaptured`
+  let completeAssessment : Informal.Validation.NodeAssessment := {
+    statement := some .complete, proof := some .complete }
+  let unfinishedProofAssessment : Informal.Validation.NodeAssessment := {
+    statement := some .complete, proof := some .unfinished }
+  let proseOnlyAssessment : Informal.Validation.NodeAssessment := {}
+  let nativeReq (node : String) (role : Name) : Informal.Realizations.RequirementKey :=
+    let rk : Informal.Realizations.RealizationKey := ⟨label node, `P, `lean, role⟩
+    .named (.declaration rk ⟨.forSystem `lean `P, s!"P.{node}"⟩) role
+  let proseTarget (node : String) (role : Name := `statement) : Informal.Realizations.RealizationKey :=
+    ⟨label node, `P, `lean, role⟩
+  let frontier := fixtureSnapshot {
+    requirements := #[
+      { key := nativeReq "n_native" `proof, prerequisites := #[], status := .pending, localStatus := .pending,
+        contract := .check "lean", ordinaryNative := true },
+      { key := nativeReq "n_refuted" `proof, prerequisites := #[], status := .pending, localStatus := .pending,
+        contract := .check "lean", ordinaryNative := true },
+      { key := nativeReq "n_both" `statement, prerequisites := #[], status := .pending, localStatus := .pending,
+        contract := .check "lean", ordinaryNative := true }
+    ]
+    actions := #[
+      { action := .finishNative (nativeReq "n_native" `proof),
+        anchors := #[⟨label "n_native", `P, `lean, `proof⟩] },
+      { action := .finishNative (nativeReq "n_refuted" `proof),
+        anchors := #[⟨label "n_refuted", `P, `lean, `proof⟩] },
+      { action := .finishNative (nativeReq "n_both" `statement),
+        anchors := #[⟨label "n_both", `P, `lean, `statement⟩] },
+      { action := .createTarget (proseTarget "n_prose_ready" `statement),
+        anchors := #[⟨label "n_prose_ready", `P, `verso, `statement⟩] },
+      { action := .createTarget (proseTarget "n_both" `proof),
+        anchors := #[⟨label "n_both", `P, `verso, `proof⟩] }
+    ]
+  }
+  let manifest : ManifestFile := {
+    frontier
+    tags := #[
+      { id := "count-both" },
+      { id := "count-passes" },
+      { id := "count-steps" },
+      { id := "count-uncaptured" },
+      { id := "deferred", description := some "Declared tag with zero nodes." },
+      { id := "refuted" },
+      { id := "shared" }
+    ]
+    groups := #[{ label := `grp_core, title := "Core Group", declared := true }]
+    previews := #[
+      mkTrackedEntry "n_complete" .theorem #["count-steps", "shared"] (some (`alice, "Alice")) (some `grp_core),
+      mkTrackedEntry "n_native" .theorem #["count-steps", "shared"] (some (`alice, "Alice")) (some `grp_core),
+      mkTrackedEntry "n_refuted" .theorem #["count-steps", "refuted"] (some (`bob, "Bob")),
+      mkTrackedEntry "n_prose_ready" .lemma #["count-steps", "count-passes"] (some (`bob, "Bob")) (some `grp_core),
+      mkTrackedEntry "n_prose_blocked" .lemma #["count-passes"],
+      mkTrackedEntry "n_both" .theorem #["count-both"],
+      mkTrackedEntry "n_unassessed" .definition #["count-steps"],
+      mkTrackedEntry "n_uncaptured" .definition #["count-uncaptured"]
+    ]
+    nodes := #[
+      mkTrackedRow "n_complete" (some completeAssessment) (some { satisfied := 1, total := 1 }),
+      mkTrackedRow "n_native" (some unfinishedProofAssessment) (some { satisfied := 0, total := 1 }),
+      mkTrackedRow "n_refuted" (some unfinishedProofAssessment) (some { satisfied := 0, total := 1 }),
+      mkTrackedRow "n_prose_ready" (some proseOnlyAssessment) (some { satisfied := 0, total := 1 }),
+      mkTrackedRow "n_prose_blocked" (some proseOnlyAssessment) (some { satisfied := 0, total := 1 }),
+      mkTrackedRow "n_both" (some { statement := some .unfinished }) (some { satisfied := 0, total := 2 }),
+      mkTrackedRow "n_unassessed" (some proseOnlyAssessment) (some { satisfied := 0, total := 0 }),
+      mkTrackedRow "n_uncaptured" none none
+    ]
+  }
+  let query (args : List String) : IO Json :=
+    match executeQuery manifest args with
+    | .ok json => pure json
+    | .error err => throw <| IO.userError s!"Query {args} failed: {err}"
+  let entryLabels (rows : Array Json) := rows.filterMap (jsonStringField? · "label")
+  let checkCounts (obj : Json) (key : String) (expected : Informal.Progress.ProgressCounts) : IO Unit := do
+    let some bucket := jsonField? obj key
+      | throw <| IO.userError s!"Missing bucket '{key}' in {obj.compress}"
+    match fromJson? (α := Informal.Progress.ProgressCounts) bucket with
+    | .ok actual =>
+      unless actual == expected do
+        throw <| IO.userError s!"Bucket '{key}' mismatch: expected {repr expected}, got {repr actual}"
+    | .error err =>
+      throw <| IO.userError s!"Malformed ProgressCounts for '{key}': {err}"
+  -- 1. `stats.ready` matches unified `work-queue` and `prose-backlog` without overlap bugs.
+  let stats ← query ["stats"]
+  let some readyJson := jsonField? stats "ready"
+    | throw <| IO.userError "stats missing ready"
+  unless (jsonField? stats "actionableCount").isNone &&
+      (jsonField? stats "readyProseCount").isNone &&
+      (jsonField? stats "incompleteByTag").isNone &&
+      jsonNatField? readyJson "nodes" == some 4 &&
+      jsonNatField? readyJson "finishNative" == some 3 &&
+      jsonNatField? readyJson "createTarget" == some 2 do
+    throw <| IO.userError s!"Unexpected stats.ready: {stats.compress}"
+  -- 2. `stats.byTag`, `stats.byOwner`, `stats.byKind` share uniform ProgressCounts and agree with `labels` & `work-queue`.
+  let some byTag := jsonField? stats "byTag" | throw <| IO.userError "stats missing byTag"
+  let some byOwner := jsonField? stats "byOwner" | throw <| IO.userError "stats missing byOwner"
+  let some byKind := jsonField? stats "byKind" | throw <| IO.userError "stats missing byKind"
+  checkCounts byTag "count-steps" { total := 5, complete := 1, incomplete := 3, unassessed := 1, uncaptured := 0, ready := 3 }
+  checkCounts byTag "shared" { total := 2, complete := 1, incomplete := 1, unassessed := 0, uncaptured := 0, ready := 1 }
+  checkCounts byTag "refuted" { total := 1, complete := 0, incomplete := 1, unassessed := 0, uncaptured := 0, ready := 1 }
+  checkCounts byTag "count-passes" { total := 2, complete := 0, incomplete := 2, unassessed := 0, uncaptured := 0, ready := 1 }
+  checkCounts byTag "count-both" { total := 1, complete := 0, incomplete := 1, unassessed := 0, uncaptured := 0, ready := 1 }
+  checkCounts byTag "count-uncaptured" { total := 1, complete := 0, incomplete := 0, unassessed := 0, uncaptured := 1, ready := 0 }
+  checkCounts byOwner "alice" { total := 2, complete := 1, incomplete := 1, unassessed := 0, uncaptured := 0, ready := 1 }
+  checkCounts byOwner "bob" { total := 2, complete := 0, incomplete := 2, unassessed := 0, uncaptured := 0, ready := 2 }
+  checkCounts byKind "theorem" { total := 4, complete := 1, incomplete := 3, unassessed := 0, uncaptured := 0, ready := 3 }
+  checkCounts byKind "lemma" { total := 2, complete := 0, incomplete := 2, unassessed := 0, uncaptured := 0, ready := 1 }
+  checkCounts byKind "definition" { total := 2, complete := 0, incomplete := 0, unassessed := 1, uncaptured := 1, ready := 0 }
+  for tag in #["count-steps", "shared", "refuted", "count-passes", "count-both", "count-uncaptured"] do
+    let some bucketJson := jsonField? byTag tag | throw <| IO.userError s!"Missing byTag[{tag}]"
+    let bucket ← IO.ofExcept (fromJson? (α := Informal.Progress.ProgressCounts) bucketJson)
+    let allTagRows := (jsonArrayField? (← query ["labels", "--tag", tag]) "labels").getD #[]
+    let openTagRows := (jsonArrayField? (← query ["labels", "--completion", "incomplete", "--tag", tag]) "labels").getD #[]
+    let readyTagRows := (jsonArrayField? (← query ["work-queue", "--tag", tag]) "entries").getD #[]
+    unless allTagRows.size == bucket.total && openTagRows.size == bucket.incomplete && readyTagRows.size == bucket.ready do
+      throw <| IO.userError s!"stats.byTag[{tag}] disagreed with labels/work-queue"
+  -- 3. Unified `work-queue` includes all ready native + prose work by default with an `actions` array.
+  let defaultQueue ← query ["work-queue"]
+  let defaultEntries := (jsonArrayField? defaultQueue "entries").getD #[]
+  unless entryLabels defaultEntries == #["n_native", "n_refuted", "n_prose_ready", "n_both"] &&
+      defaultEntries.size == 4 do
+    throw <| IO.userError s!"Unexpected unified work-queue: {defaultQueue.compress}"
+  let some proseEntry := defaultEntries.find? (fun row => jsonStringField? row "label" == some "n_prose_ready")
+    | throw <| IO.userError "Missing n_prose_ready in unified work-queue"
+  unless (jsonArrayField? proseEntry "actions").any (fun acts =>
+      acts.size == 1 && acts.all (fun a => jsonStringField? a "kind" == some "create-target")) do
+    throw <| IO.userError s!"Unexpected prose work-queue entry: {proseEntry.compress}"
+  -- Dual-action node appears once with BOTH actions in `actions`, carrying exact requirement keys.
+  let some bothEntry := defaultEntries.find? (fun row => jsonStringField? row "label" == some "n_both")
+    | throw <| IO.userError "Missing n_both in unified work-queue"
+  unless (jsonArrayField? bothEntry "actions").any (fun acts =>
+      acts.size == 2 &&
+      acts.any (fun a =>
+        jsonStringField? a "kind" == some "finish-native" &&
+        jsonStringField? a "stage" == some "statement" &&
+        jsonField? a "requirement" == some (toJson (nativeReq "n_both" `statement))) &&
+      acts.any (fun a => jsonStringField? a "kind" == some "create-target")) do
+    throw <| IO.userError s!"Unexpected dual-action work-queue entry: {bothEntry.compress}"
+  -- 4. `--action` filters both entries and their emitted `actions` array.
+  let nativeOnly := (jsonArrayField? (← query ["work-queue", "--action", "finish-native"]) "entries").getD #[]
+  let proseOnly := (jsonArrayField? (← query ["work-queue", "--action", "create-target"]) "entries").getD #[]
+  let readyBacklog := (jsonArrayField? (← query ["prose-backlog", "--ready-only"]) "entries").getD #[]
+  unless entryLabels nativeOnly == #["n_native", "n_refuted", "n_both"] &&
+      nativeOnly.all (fun row => (jsonArrayField? row "actions").any (fun acts => acts.all (jsonStringField? · "kind" == some "finish-native"))) &&
+      entryLabels proseOnly == #["n_prose_ready", "n_both"] &&
+      proseOnly.all (fun row => (jsonArrayField? row "actions").any (fun acts => acts.all (jsonStringField? · "kind" == some "create-target"))) &&
+      entryLabels proseOnly == entryLabels readyBacklog do
+    throw <| IO.userError s!"--action filtering disagreed with expected queue / prose-backlog"
+  -- 5. Shared filter across `labels` and `work-queue`: case-normalized tags, `--exclude-tag`, `--group`, `--owner`, `--kind`, repeated flags.
+  let filtered ← query ["work-queue", "--tag", "Count-Steps", "--exclude-tag", "REFUTED"]
+  unless entryLabels ((jsonArrayField? filtered "entries").getD #[]) == #["n_native", "n_prose_ready"] do
+    throw <| IO.userError s!"Case-normalized work-queue filter failed: {filtered.compress}"
+  let groupFiltered ← query ["work-queue", "--group", "Core Group", "--exclude-tag", "refuted"]
+  unless entryLabels ((jsonArrayField? groupFiltered "entries").getD #[]) == #["n_native", "n_prose_ready"] do
+    throw <| IO.userError s!"Group-filtered work-queue failed: {groupFiltered.compress}"
+  let labelsGroupExclude ← query ["labels", "--group", "grp_core", "--exclude-tag", "SHARED"]
+  unless entryLabels ((jsonArrayField? labelsGroupExclude "labels").getD #[]) == #["n_prose_ready"] do
+    throw <| IO.userError s!"Shared labels --group/--exclude-tag filter failed: {labelsGroupExclude.compress}"
+  let repeatedTag ← query ["work-queue", "--tag", "count-steps", "--tag", "shared"]
+  unless entryLabels ((jsonArrayField? repeatedTag "entries").getD #[]) == #["n_native"] do
+    throw <| IO.userError s!"Unexpected repeated --tag work-queue: {repeatedTag.compress}"
+  let repeatedExclude ← query ["work-queue", "--exclude-tag", "refuted", "--exclude-tag", "count-both"]
+  unless entryLabels ((jsonArrayField? repeatedExclude "entries").getD #[]) == #["n_native", "n_prose_ready"] do
+    throw <| IO.userError s!"Unexpected repeated --exclude-tag work-queue: {repeatedExclude.compress}"
+  -- Declared tag with zero nodes: listed in `vbp query tags`, yields 0 matches, and excludes nothing;
+  -- unknown tags fail in both `--tag` and `--exclude-tag` across `labels` and `work-queue`.
+  let declaredTagsJson ← query ["tags"]
+  let declaredTagNames := ((jsonArrayField? declaredTagsJson "tags").getD #[]).filterMap (·.getStr?.toOption)
+  unless declaredTagNames.contains "deferred" do
+    throw <| IO.userError s!"vbp query tags omitted 0-node declared tag 'deferred': {declaredTagsJson.compress}"
+  unless ((jsonArrayField? (← query ["labels", "--tag", "deferred"]) "labels").getD #[]).isEmpty &&
+      ((jsonArrayField? (← query ["work-queue", "--tag", "DEFERRED"]) "entries").getD #[]).isEmpty &&
+      entryLabels ((jsonArrayField? (← query ["work-queue", "--exclude-tag", "deferred"]) "entries").getD #[]) ==
+        entryLabels defaultEntries do
+    throw <| IO.userError "Declared 0-node tag 'deferred' did not return 0 / exclude nothing"
+  for unknownTagQuery in [
+    ["labels", "--tag", "no-such-tag"],
+    ["labels", "--exclude-tag", "no-such-tag"],
+    ["work-queue", "--tag", "no-such-tag"],
+    ["work-queue", "--exclude-tag", "no-such-tag"]
+  ] do
+    match executeQuery manifest unknownTagQuery with
+    | .ok json =>
+      throw <| IO.userError s!"Expected unknown tag error for {unknownTagQuery}, got {json.compress}"
+    | .error err =>
+      unless err.contains "Unknown Blueprint tag 'no-such-tag'" do
+        throw <| IO.userError s!"Unexpected unknown tag error for {unknownTagQuery}: {err}"
+  -- 6. CLI option validation and `--site` interop for shared filter + `--action`.
+  for badQuery in [
+    ["work-queue", "--include-prose"],
+    ["work-queue", "--action"],
+    ["work-queue", "--action", "bogus"],
+    ["work-queue", "--action", "finish-native", "--action", "create-target"],
+    ["labels", "--action", "finish-native"],
+    ["work-queue", "--tag"],
+    ["work-queue", "--tag", ""],
+    ["work-queue", "--tag", "--exclude-tag"],
+    ["work-queue", "--exclude-tag"],
+    ["work-queue", "--group"],
+    ["work-queue", "--group", "a", "--group", "b"],
+    ["work-queue", "--bogus"],
+    ["work-queue", "extra"]
+  ] do
+    if (VersoBlueprint.Vbp.parseQueryPlan badQuery).isOk then
+      throw <| IO.userError s!"Expected parseQueryPlan to reject {badQuery}"
+  for validSiteOrder in [
+    ["--site", "_out/custom", "work-queue", "--action", "create-target", "--exclude-tag", "refuted"],
+    ["work-queue", "--site", "_out/custom", "--action", "create-target", "--exclude-tag", "refuted"],
+    ["work-queue", "--action", "create-target", "--exclude-tag", "refuted", "--site", "_out/custom"]
+  ] do
+    match VersoBlueprint.Vbp.Main.parseQuerySiteOptions validSiteOrder {} with
+    | .ok opts =>
+        unless opts.site.toString == "_out/custom" &&
+            opts.rest == ["work-queue", "--action", "create-target", "--exclude-tag", "refuted"] do
+          throw <| IO.userError s!"Unexpected parseQuerySiteOptions for {validSiteOrder}"
+    | .error err =>
+        throw <| IO.userError s!"parseQuerySiteOptions failed for {validSiteOrder}: {err}"
+  for badWithSite in [
+    ["query", "work-queue", "--action", "--site", "_out/does-not-exist", "finish-native"],
+    ["query", "work-queue", "--tag", "--site", "_out/does-not-exist", "foo"],
+    ["query", "work-queue", "--exclude-tag", "--site", "_out/does-not-exist", "refuted"],
+    ["query", "labels", "--group", "--site", "_out/does-not-exist", "grp_core"]
+  ] do
+    let (out, code) ← IO.FS.withIsolatedStreams (VersoBlueprint.Vbp.Main.main badWithSite)
+    unless code == 2 && out.contains "got option '--site'" do
+      throw <| IO.userError s!"Expected exit 2 rejecting --site as filter value for {badWithSite}, got code={code}, out={out}"
+  -- 7. Canonical owner/group ID resolution (collisions & ambiguities) and multi-requirement native actions.
+  let declReq (node : String) (declName : String) (role : Name) : Informal.Realizations.RequirementKey :=
+    let rk : Informal.Realizations.RealizationKey := ⟨label node, `P, `lean, role⟩
+    .named (.declaration rk ⟨.forSystem `lean `P, declName⟩) role
+  let reqTwoProofA := declReq "n_two_proofs" "P.proofA" `proof
+  let reqTwoProofB := declReq "n_two_proofs" "P.proofB" `proof
+  let reqMixedImpl := declReq "n_def_and_thm" "P.defStub" `implementation
+  let reqMixedProof := declReq "n_def_and_thm" "P.thmStub" `proof
+  let collisionFrontier := fixtureSnapshot {
+    requirements := #[
+      { key := reqTwoProofA, prerequisites := #[], status := .pending, localStatus := .pending,
+        contract := .check "lean", ordinaryNative := true },
+      { key := reqTwoProofB, prerequisites := #[], status := .pending, localStatus := .pending,
+        contract := .check "lean", ordinaryNative := true },
+      { key := reqMixedImpl, prerequisites := #[], status := .pending, localStatus := .pending,
+        contract := .check "lean", ordinaryNative := true },
+      { key := reqMixedProof, prerequisites := #[], status := .pending, localStatus := .pending,
+        contract := .check "lean", ordinaryNative := true }
+    ]
+    actions := #[
+      { action := .finishNative reqTwoProofA, anchors := #[⟨label "n_two_proofs", `P, `lean, `proof⟩] },
+      { action := .finishNative reqTwoProofB, anchors := #[⟨label "n_two_proofs", `P, `lean, `proof⟩] },
+      { action := .finishNative reqMixedImpl, anchors := #[⟨label "n_def_and_thm", `P, `lean, `implementation⟩] },
+      { action := .finishNative reqMixedProof, anchors := #[⟨label "n_def_and_thm", `P, `lean, `proof⟩] }
+    ]
+  }
+  let collisionManifest : ManifestFile := {
+    frontier := collisionFrontier
+    tags := #[{ id := "t" }]
+    groups := #[
+      { label := `grp_a, title := "Shared Title", declared := true },
+      { label := `grp_b, title := "Shared Title", declared := true }
+    ]
+    previews := #[
+      mkTrackedEntry "n_alice" .theorem #["t"] (some (`alice, "Team")) (some `grp_a),
+      mkTrackedEntry "n_bob" .theorem #["t"] (some (`bob, "Team")) (some `grp_b),
+      mkTrackedEntry "n_guest_1" .theorem #["t"] (some (`guest, "alice")),
+      mkTrackedEntry "n_guest_2" .theorem #["t"] (some (`guest, "alice")),
+      mkTrackedEntry "n_two_proofs" .theorem #["t"] (some (`alice, "Team")),
+      mkTrackedEntry "n_def_and_thm" .theorem #["t"] (some (`bob, "Team"))
+    ]
+    nodes := #[
+      mkTrackedRow "n_alice" (some completeAssessment) (some { satisfied := 1, total := 1 }),
+      mkTrackedRow "n_bob" (some completeAssessment) (some { satisfied := 1, total := 1 }),
+      mkTrackedRow "n_guest_1" (some completeAssessment) (some { satisfied := 1, total := 1 }),
+      mkTrackedRow "n_guest_2" (some completeAssessment) (some { satisfied := 1, total := 1 }),
+      mkTrackedRow "n_two_proofs" (some unfinishedProofAssessment) (some { satisfied := 0, total := 2 }),
+      mkTrackedRow "n_def_and_thm" (some { implementation := some .unfinished, proof := some .unfinished })
+        (some { satisfied := 0, total := 2 })
+    ]
+  }
+  let queryCollision (args : List String) : IO Json :=
+    match executeQuery collisionManifest args with
+    | .ok json => pure json
+    | .error err => throw <| IO.userError s!"Collision query {args} failed: {err}"
+  let expectCollisionErr (args : List String) (expected : String) : IO Unit := do
+    match executeQuery collisionManifest args with
+    | .ok json => throw <| IO.userError s!"Expected {args} to fail with '{expected}', got {json.compress}"
+    | .error err =>
+      unless err.contains expected do
+        throw <| IO.userError s!"Expected '{expected}' for {args}, got '{err}'"
+  -- `stats.byOwner` keys by canonical owner ID (3 owners, not collapsed to 2 display names).
+  let cStats ← queryCollision ["stats"]
+  let some cByOwner := jsonField? cStats "byOwner" | throw <| IO.userError "collision stats missing byOwner"
+  checkCounts cByOwner "alice" { total := 2, complete := 1, incomplete := 1, unassessed := 0, uncaptured := 0, ready := 1 }
+  checkCounts cByOwner "bob" { total := 2, complete := 1, incomplete := 1, unassessed := 0, uncaptured := 0, ready := 1 }
+  checkCounts cByOwner "guest" { total := 2, complete := 2, incomplete := 0, unassessed := 0, uncaptured := 0, ready := 0 }
+  unless (jsonField? cByOwner "Team").isNone do
+    throw <| IO.userError s!"byOwner must be keyed by canonical ID, not display name: {cByOwner.compress}"
+  -- Exact ID `alice` matches ONLY `alice`, never `guest` whose display name is `alice`.
+  let aliceLabels := entryLabels ((jsonArrayField? (← queryCollision ["labels", "--owner", "alice"]) "labels").getD #[])
+  let guestLabels := entryLabels ((jsonArrayField? (← queryCollision ["labels", "--owner", "guest"]) "labels").getD #[])
+  let grpALabels := entryLabels ((jsonArrayField? (← queryCollision ["labels", "--group", "grp_a"]) "labels").getD #[])
+  unless aliceLabels == #["n_alice", "n_two_proofs"] &&
+      guestLabels == #["n_guest_1", "n_guest_2"] &&
+      grpALabels == #["n_alice"] do
+    throw <| IO.userError s!"Canonical ID selection failed: alice={aliceLabels}, guest={guestLabels}, grp_a={grpALabels}"
+  expectCollisionErr ["labels", "--owner", "Team"] "Ambiguous Blueprint owner 'Team'"
+  expectCollisionErr ["work-queue", "--owner", "Team"] "Ambiguous Blueprint owner 'Team'"
+  expectCollisionErr ["labels", "--owner", "nobody"] "No entry in this site has Blueprint owner 'nobody'"
+  expectCollisionErr ["labels", "--group", "Shared Title"] "Ambiguous Blueprint group 'Shared Title'"
+  expectCollisionErr ["labels", "--group", "no_such_group"] "Unknown Blueprint group 'no_such_group'"
+  -- Multi-requirement native actions: neither distinct proof requirements nor implementation+proof collapse.
+  let cQueue := (jsonArrayField? (← queryCollision ["work-queue"]) "entries").getD #[]
+  let some twoProofsRow := cQueue.find? (fun r => jsonStringField? r "label" == some "n_two_proofs")
+    | throw <| IO.userError s!"Missing n_two_proofs in work-queue: {cQueue}"
+  let some defThmRow := cQueue.find? (fun r => jsonStringField? r "label" == some "n_def_and_thm")
+    | throw <| IO.userError s!"Missing n_def_and_thm in work-queue: {cQueue}"
+  unless (jsonArrayField? twoProofsRow "actions").any (fun acts =>
+      acts.size == 2 &&
+      acts.any (fun a => jsonField? a "requirement" == some (toJson reqTwoProofA) && jsonStringField? a "stage" == some "proof") &&
+      acts.any (fun a => jsonField? a "requirement" == some (toJson reqTwoProofB) && jsonStringField? a "stage" == some "proof")) do
+    throw <| IO.userError s!"Expected both proof requirements in work-queue: {twoProofsRow.compress}"
+  unless (jsonArrayField? defThmRow "actions").any (fun acts =>
+      acts.size == 2 &&
+      acts.any (fun a => jsonField? a "requirement" == some (toJson reqMixedImpl) && jsonStringField? a "stage" == some "implementation") &&
+      acts.any (fun a => jsonField? a "requirement" == some (toJson reqMixedProof) && jsonStringField? a "stage" == some "proof")) do
+    throw <| IO.userError s!"Expected both implementation and proof actions in work-queue: {defThmRow.compress}"
+
+end StatsAndWorkQueueFilters
 
 end Verso.VersoBlueprintTests.Vbp
