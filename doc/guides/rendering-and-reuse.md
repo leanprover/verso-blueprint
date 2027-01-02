@@ -491,12 +491,11 @@ They use a private format shared by the Lean generator and its runtime.
   key.
 - `Preview manifest unavailable` in Slides means the deck generator did not pass
   `previewManifest?` to `slidesMainWithBlueprintPreviews`.
-- `Blueprint HTML cache entry not found` means the manifest entry was found, but
-  the matching rendered-fragment body was not in `blueprint-html-cache.json`.
-  Keep the manifest and cache from the same Blueprint render. For source-backed
-  external-markup entries generated with `--external-markup-render none`, a
-  semantic manifest entry without a cache body is expected; custom renderers
-  should treat those entries as metadata-only.
+- `Blueprint preview unavailable` identifies a missing or blank typed body
+  or HTML fragment. Keep the manifest, body chunks and HTML cache from the
+  same Blueprint render together. For source-backed external markup generated
+  with `--external-markup-render none`, custom renderers should treat entries
+  without a rendered body as metadata only.
 - `siteBase` only affects Slides link rewriting. Manual grafts resolve from the
   current document traversal state and do not need it.
 - `-header`, `+compact`, and `+boxed` are presentation options only. They do not

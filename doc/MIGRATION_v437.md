@@ -351,8 +351,8 @@ count before display-level deduplication.
   Lean/VIR runtime (`VersoBlueprintVir/PageUi/Surface.lean`, see [VIR.md](VIR.md)).
   Typed prose bodies and standard declaration/inline-code rows read
   `-verso-data/snippets/` and `-verso-data/bodies/` and never fall back to the
-  HTML cache (prose or rich inline extensions outside the Cast subset
-  intentionally keep rendered fragments in `blueprint-html-cache.json`).
+  HTML cache (prose with extensions outside the Cast subset, such as margin
+  notes and Lean code that links into the site, intentionally keeps rendered fragments in `blueprint-html-cache.json`).
 - **External declarations and ranges.** Rebuild the site for manifest schema 48.
   Read the selected declaration's kind and ranges under `externalDecls[].binding`.
   Unresolved requests omit `binding`. External declaration ranges use zero-based

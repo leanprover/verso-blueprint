@@ -242,6 +242,16 @@ def previewPanelCss : String := Informal.Stylesheet.mark Informal.Stylesheet.pan
   line-height: 1.5;
 }
 
+/* Typed excerpts use ordinary links to Manual's glossary anchors. */
+.bp_preview_panel_body a[href*="#--tech-term-"] {
+  color: inherit;
+  text-decoration: underline dotted;
+}
+
+.bp_preview_panel_body a[href*="#--tech-term-"]:hover {
+  text-decoration-style: solid;
+}
+
 /* Cast emits Manual's alignment class names but styles only the short names. */
 .bp_preview_panel_body table[data-verso-table-alignment="left-align"] {
   margin-left: 0;

@@ -53,12 +53,10 @@ namespace RenderContext
 public def ofPreviewIndices?
     (manifestIndex? : Option Informal.PreviewManifest.Index)
     (htmlCacheIndex : Informal.PreviewManifest.HtmlCache.Index := {})
-    (typedBodies : Std.HashMap String (Array Informal.PreviewSource.ManualBlock) := {})
     (logError : String → IO Unit := fun _ => pure ()) : RenderContext :=
   {
     manifestIndex?
     htmlCacheIndex
-    typedBodies
     hasTexPrelude := manifestIndex?.any (fun idx => !idx.file.texPrelude.trimAscii.isEmpty)
     logError
   }
@@ -66,9 +64,8 @@ public def ofPreviewIndices?
 public def ofPreviewData?
     (manifest? : Option Informal.PreviewManifest.File)
     (htmlCache? : Option Informal.PreviewManifest.HtmlCache.File := none)
-    (typedBodies : Std.HashMap String (Array Informal.PreviewSource.ManualBlock) := {})
     (logError : String → IO Unit := fun _ => pure ()) : RenderContext :=
-  ofPreviewIndices? (manifest?.map (·.index)) ((htmlCache?.getD {}).index) typedBodies logError
+  ofPreviewIndices? (manifest?.map (·.index)) ((htmlCache?.getD {}).index) logError
 
 open Informal.PreviewManifest
 
@@ -93,7 +90,8 @@ private def loadTypedIndices (manifestIndex : Index) (cacheIndex : HtmlCache.Ind
   let typedBodies ← PreviewBody.loadBodies bodies loadBody
   let snippets := DeclSnippet.Lookup.ofChunks locators.find? chunks
   let hovers ← IO.mkRef cache.hoverState
-  return { ofPreviewIndices? (some manifestIndex) cacheIndex typedBodies logError with snippets, hovers? := some hovers }
+  return { ofPreviewIndices? (some manifestIndex) cacheIndex logError with
+    typedBodies, snippets, hovers? := some hovers }
 
 private def loadTyped (manifest : File) (cache : HtmlCache.File)
     (loadBody : String → IO String)
@@ -139,22 +137,23 @@ public def ofFiles (files : Files) (manifest : File := files.manifest)
         | throw <| IO.userError s!"Missing Blueprint declaration chunk {loc.chunkName}"
       return chunk) logError
 
-private def panelHtml? (ctx : RenderContext) (facet panel : Entry) : IO (Option String) := do
-  if panel.declPopupItems.isEmpty then return ctx.htmlCacheIndex.findHtml? panel.key
+private def typedBodyHtml? (ctx : RenderContext) (key : String) : IO (Option String) := do
+  let some blocks := ctx.typedBodies[key]? | return none
   let some hovers := ctx.hovers? | return none
-  let state ← hovers.get
+  let rendered ← Informal.PreviewBody.renderHtml blocks ctx.hasTexPrelude (← hovers.get)
+  hovers.set rendered.hoverState
+  return some rendered.html.render
+
+private def panelHtml? (ctx : RenderContext) (facet panel : Entry) : IO (Option String) := do
   match panel.declPopupItems with
-  | #[.inlineCode loc] =>
-    let some blocks := ctx.typedBodies[loc.recordKey]? | return none
-    let rendered ← renderManualBlocksHtmlWithStateAndHovers blocks LeanCodePreview.leanBlockImpls
-      (Verso.Genre.Manual.TraverseState.initialize {}) (logError := ctx.logError) (hoverState := state)
-    hovers.set rendered.hoverState
-    return some rendered.html.render
+  | #[] => return ctx.htmlCacheIndex.findHtml? panel.key
+  | #[.inlineCode loc] => ctx.typedBodyHtml? loc.recordKey
   | _ =>
+    let some hovers := ctx.hovers? | return none
     let some decl := facet.declarationFor? panel <|> panel.declarationFor? panel | return none
     let adopted := if facet.codeOnlyPreview || facet.sourceBackedPreview then none
       else facet.codeData.bind (·.adoptedDocstring)
-    let (html, next) := ExternalCode.renderPreviewHtmlWithHovers #[decl] state
+    let (html, next) := ExternalCode.renderPreviewHtmlWithHovers #[decl] (← hovers.get)
       ctx.snippets.snippet? (adoptedDocstring? := adopted)
     hovers.set next
     return some html.render
@@ -180,8 +179,7 @@ public def bodyHtml? (ctx : RenderContext) (entry : Informal.PreviewManifest.Ent
     IO (Option String) := do
   if entry.isLeanCodePreview then return ← ctx.panelHtml? entry entry
   if entry.typedBody.isNone then return ctx.htmlCacheIndex.findHtml? entry.key
-  let some blocks := ctx.typedBodies[entry.key]? | return none
-  return some (← Informal.PreviewBody.renderHtml blocks ctx.hasTexPrelude).render
+  ctx.typedBodyHtml? entry.key
 
 private structure ContentDiagnostic where
   title : String
@@ -194,15 +192,14 @@ private def resolveRenderedContent
     IO (Except ContentDiagnostic Informal.PreviewManifest.BlockRender.RenderedContent) := do
   let mut body := Html.empty
   unless entry.codeOnlyPreview do
-    let some html ← ctx.bodyHtml? entry
-      | ctx.logError s!"Blueprint HTML cache: missing rendered body for {entry.key}"
-        return .error { title := "Blueprint HTML cache entry not found", detail := entry.key }
+    let html? ← ctx.bodyHtml? entry
+    let html := html?.getD ""
     if Informal.PreviewResources.textIsBlank html then
-      ctx.logError s!"Blueprint HTML cache: blank rendered body for {entry.key}"
-      return .error {
-        title := "Blueprint HTML cache entry not found"
-        detail := s!"{entry.key} (blank rendered body)"
-      }
+      let source := if entry.typedBody.isSome then "typed body" else "HTML fragment"
+      let problem := if html?.isNone then "missing" else "blank"
+      let detail := s!"{entry.key} ({problem} {source})"
+      ctx.logError s!"Blueprint preview unavailable: {detail}"
+      return .error { title := "Blueprint preview unavailable", detail }
     body := Informal.PreviewManifest.BlockRender.htmlFragment html
   let codeEntries ← if node.compact then pure (.ok #[]) else ctx.codeHtmlEntries entry
   let codeEntries ← match codeEntries with

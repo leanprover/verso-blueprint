@@ -36,6 +36,24 @@ open Verso.VersoBlueprintTests.BlueprintPreviewWiring.Shared
 {blueprint_node "def:code.preview" (siteBase := "blueprint")}
 :::::::
 
+#docs (Genre.Manual) leanHoverSourceDoc "Lean hovers in prose and code" :=
+:::::::
+:::definition "def:lean.hovers"
+The prose names {InlineLean.name}`Nat.succ`.
+:::
+
+```Informal.lean "def:lean.hovers"
+def leanHoverPanel : Nat := Nat.pred 3
+```
+:::::::
+
+#docs (Slides) leanHoverSlideFixture "Lean Hover Slide" :=
+:::::::
+# Lean Hovers
+
+{blueprint_node "def:lean.hovers" (siteBase := "blueprint")}
+:::::::
+
 #docs (Slides) sideBySideBlueprintNodeSlideFixture "Side-by-Side Blueprint Node Slide" :=
 :::::::
 # Side-by-Side Blueprint Nodes
@@ -671,5 +689,35 @@ private def writeSlidesPreviewDataFiles
         !hasSubstr index "SlideRendered}</script>" &&
         hasSubstr copiedManifest "slidemacro" &&
         !hasSubstr copiedCache "texPrelude"
+
+-- Typed prose and code panels share the deck's hover table, so each token opens its own text.
+/-- info: ok -/
+#guard_msgs in
+#eval withCapturedModel fun model => do
+    let files ← buildPreviewDataFor model leanHoverSourceDoc
+    let some entry := files.manifest.findEntry?
+        (Informal.PreviewCache.statementKey (Lean.Name.mkSimple "def:lean.hovers"))
+      | throw <| IO.userError "Missing the node"
+    unless entry.typedBody.isSome do throw <| IO.userError "The prose is not typed"
+    let root ← freshSlidesSmokeRoot
+    let outDir := root / "slides-lean-hovers"
+    let rc ← Informal.Slides.slidesMainWithBlueprintPreviews
+      { outputDir := outDir }
+      (previewManifest? := some (← writeSlidesPreviewDataFiles root files))
+      leanHoverSlideFixture.toPart
+      (quiet := true)
+    unless rc == 0 do throw <| IO.userError "The deck failed"
+    let index ← IO.FS.readFile (outDir / "index.html")
+    let docs ← IO.ofExcept <| Lean.Json.parse (← IO.FS.readFile (outDir / "-verso-docs.json"))
+    for name in ["Nat.succ", "Nat.pred"] do
+      let before :: _ :: _ := index.splitOn s!">{name}</span>"
+        | throw <| IO.userError s!"The deck does not show {name}"
+      let some tag := (before.splitOn "data-verso-hover=\"").getLast?
+        | throw <| IO.userError s!"{name} has no hover"
+      let id := (tag.splitOn "\"")[0]!
+      let text ← IO.ofExcept (docs.getObjValAs? String id)
+      unless hasSubstr text name do
+        throw <| IO.userError s!"{name} opens another hover: {text}"
+    IO.println "ok"
 
 end Verso.VersoBlueprintTests.BlueprintSlides

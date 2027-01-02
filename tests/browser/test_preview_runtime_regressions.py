@@ -1454,6 +1454,38 @@ class TestPreviewRuntimeRegressions:
         assert not any("blueprint-html-cache.json" in u for u in requests), requests
         assert_no_runtime_errors(errors)
 
+    def test_typed_prose_popup_renders_lean_and_terms(self, server: str, page: Page):
+        """Inline Lean keeps its hover and terms link to one definition, without cached HTML."""
+        errors = record_runtime_errors(page)
+        requests: list[str] = []
+        page.on("request", lambda req: requests.append(req.url))
+        page.goto(f"{server}/Inline-Hover-Previews/")
+        page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+        body = page.locator("#bp-inline-preview-panel .bp_preview_panel_body")
+
+        page.locator('.bp_inline_preview_ref[data-bp-preview-key="typed_lean_terms--statement"]').first.hover()
+        expect(body).to_contain_text("A typed widget extends Nat.succ by rfl.")
+        expect(body).not_to_contain_text("extension:")
+        expect(page.locator('[id="--tech-term-typed-widget"]')).to_have_count(1)
+        tooltip = page.locator("#bp-inline-preview-panel [data-verso-hover-popover]")
+        for token, description in [("Nat.succ", "successor"), ("rfl", "goal")]:
+            body.get_by_text(token, exact=True).hover()
+            expect(tooltip).to_contain_text(description)
+            page.keyboard.press("Escape")
+            expect(tooltip).to_have_count(0)
+        page.keyboard.press("Escape")
+
+        page.locator('.bp_inline_preview_ref[data-bp-preview-key="typed_term_use--statement"]').first.hover()
+        link = body.locator("a", has_text="typed widget")
+        expect(link).to_have_attribute("href", re.compile(r"#--tech-term-typed-widget$"))
+        expect(link).to_have_css("text-decoration-style", "dotted")
+        link.click()
+        expect(page).to_have_url(f"{server}/Inline-Hover-Previews/#--tech-term-typed-widget")
+        expect(page.locator('[id="--tech-term-typed-widget"]:target')).to_have_count(1)
+        assert any("/bodies/" in url for url in requests), requests
+        assert not any("blueprint-html-cache.json" in url for url in requests), requests
+        assert_no_runtime_errors(errors)
+
     def test_typed_prose_popup_keeps_verso_section_links(self, server: str, page: Page):
         """An ordinary Verso section reference stays a working link in a typed body."""
         errors = record_runtime_errors(page)
