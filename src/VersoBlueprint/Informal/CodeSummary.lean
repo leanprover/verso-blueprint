@@ -363,11 +363,14 @@ private def StatusCounts.add (counts : StatusCounts) (status : Option Data.Prove
     else { counts with incompleteDecls := counts.incompleteDecls + 1 }
 
 /--
-A code panel's summary: its declarations' names and one status for all of them.
+A code panel's summary: its declarations' names (linked to source when available)
+and one status chip for all of them. The status chip opens the panel's summary
+popup, keeping declaration links valid and directly clickable inside `<summary>`.
 This is the source snapshots' status, for display; the block's heading carries its
 validated status.
 -/
-private def panelStatusNode (items : Array DeclSummaryItem) : Output.Html :=
+private def renderPanelSummary (summaryTitle : String)
+    (items : Array DeclSummaryItem) (previewBody : Output.Html) : Output.Html :=
   let (mark, statusText) : StatusKeyEntry × String := match items with
     | #[item] =>
       let view := declarationStatusPresentation item.status item.present
@@ -381,7 +384,11 @@ private def panelStatusNode (items : Array DeclSummaryItem) : Output.Html :=
       else (.proved, VersoBlueprint.DeclSnippet.DeclHeaderBadge.proved.summaryText)
   let shown := items.toList.take 3
   let names : Array Output.Html := (shown.map fun item =>
-    (html%{<code>{.text s!"{item.displayName}"}</code>} : Output.Html)).toArray
+    let codeNode : Output.Html := html%{<code>{.text s!"{item.displayName}"}</code>}
+    match item.href with
+    | some href =>
+      (html%{<a class="bp_code_panel_decl_link" href={href}>{codeNode}</a>} : Output.Html)
+    | none => codeNode).toArray
   let names := (names.toList.intersperse (.text ", ")).toArray
   let more : Output.Html :=
     if items.size > shown.length then .text s!" and {items.size - shown.length} more" else .empty
@@ -389,27 +396,24 @@ private def panelStatusNode (items : Array DeclSummaryItem) : Output.Html :=
   let count : Output.Html :=
     if items.size > 1 then html%{<span class="bp_code_panel_count">{.text s!"{items.size} declarations"}</span>}
     else .empty
-  html%{
-    <span class="bp_code_panel_summary">
-      <span class="bp_code_panel_decls">{names}{more}</span>
-      {count}
-      <span class={s!"bp_code_panel_status bp_code_link_status_{mark.classSuffix}"}>
-        <span class="bp_code_status_symbol">{.text mark.symbol}</span>
-        {.text statusText}
-      </span>
+  let statusNode : Output.Html := html%{
+    <span class={s!"bp_code_panel_status bp_code_link_status_{mark.classSuffix}"}>
+      <span class="bp_code_status_symbol">{.text mark.symbol}</span>
+      {.text statusText}
     </span>
   }
-
-private def wrapPanelIndicator (summaryTitle : String)
-    (node previewBody : Output.Html) : Output.Html :=
   html%{
     <span class="bp_code_summary_indicator">
-      {renderCodeSummaryPreview
-        ""
-        node
-        previewBody
-        (focusable := true)
-        (ariaLabel? := some summaryTitle)}
+      <span class="bp_code_panel_summary">
+        <span class="bp_code_panel_decls">{names}{more}</span>
+        {count}
+        {renderCodeSummaryPreview
+          ""
+          statusNode
+          previewBody
+          (focusable := true)
+          (ariaLabel? := some summaryTitle)}
+      </span>
     </span>
   }
 
@@ -422,10 +426,15 @@ private def renderInlinePanelIndicator (label : Data.Label) (cdata : ComputedDat
   let summaryTitle := s!"Lean code for {label} (source snapshots, display only; not realization validation): " ++
     codeSummaryText label codeData.definedDefs codeData.definedTheorems
   let items := orderedDecls.map fun decl =>
-    ({ displayName := decl.name, previewName := decl.name, status := decl.provedStatus } : DeclSummaryItem)
+    ({
+      displayName := decl.name
+      previewName := decl.name
+      href := hrefOf decl.name
+      status := decl.provedStatus
+    } : DeclSummaryItem)
   let indicator : Output.Html :=
     if items.isEmpty then .empty else
-      wrapPanelIndicator summaryTitle (panelStatusNode items) previewBody
+      renderPanelSummary summaryTitle items previewBody
   {
     summaryTitle
     indicator
@@ -449,8 +458,8 @@ private def renderExternalPanelIndicator (decls : Array Data.ExternalRef)
       renderHealth
   {
     summaryTitle
-    indicator := wrapPanelIndicator summaryTitle
-      (panelStatusNode (externalDeclSummaryItems decls hrefOf)) previewBody
+    indicator := renderPanelSummary summaryTitle
+      (externalDeclSummaryItems decls hrefOf) previewBody
   }
 
 /--

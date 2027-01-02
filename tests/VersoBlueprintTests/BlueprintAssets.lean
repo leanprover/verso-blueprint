@@ -55,7 +55,14 @@ private def panelCss (extras : List String) : List String :=
 #eval
   Informal.Block.Assets.blockAssetBundle.css ==
       panelCss [Informal.Block.Assets.css, Verso.Genre.Manual.docstringStyle] &&
-    Informal.Block.Assets.blockAssetBundle.js == [Informal.PageBehavior.jsInteractive]
+    Informal.Block.Assets.blockAssetBundle.js == [Informal.PageBehavior.jsInteractive] &&
+    Informal.PreviewManifest.blueprintBlockHtmlAssets.extraJs ==
+      Informal.Block.Assets.blockJsAssets &&
+    Informal.PageBehavior.jsInteractive.contains "const enableTocToggle = true;" &&
+    Informal.PageBehavior.jsInteractive.contains "const enableAnchorLinks = true;" &&
+    Informal.PageBehavior.jsInteractive.contains "resolveHashTarget" &&
+    !(Informal.PageBehavior.js {}).contains "const enableTocToggle = true;" &&
+    !(Informal.PageBehavior.js {}).contains "const enableAnchorLinks = true;"
 
 /-- info: true -/
 #guard_msgs in

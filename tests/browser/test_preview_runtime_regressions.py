@@ -374,8 +374,53 @@ class TestPreviewRuntimeRegressions:
         multi.evaluate("d => { d.open = false; }")
         expect(multi.locator("summary .bp_code_panel_decls")).to_be_visible()
         expect(multi.locator("summary .bp_code_panel_count")).to_be_hidden()
+        decl_link = multi.locator("summary .bp_code_panel_decls a.bp_code_panel_decl_link").first
+        expect(decl_link).to_be_visible()
+        expect(decl_link).to_have_attribute("href", re.compile(r"^https://github\.com/|#"))
         expect(cls.locator(".bp_external_decl_body").first).to_contain_text("Methods")
         expect(cls.locator(".bp_external_decl_body").first).to_contain_text("The neutral preview value")
+
+    def test_desktop_toc_toggle_short_label_hash_and_copy_link(
+        self, server: str, page: Page
+    ):
+        page.set_viewport_size({"width": 1280, "height": 800})
+        page.goto(f"{server}/Code-Panels/")
+
+        # Desktop TOC toggle collapses #toc and persists across page reloads.
+        toggle = page.locator("header button.bp-toc-toggle")
+        expect(toggle).to_be_visible()
+        expect(toggle).to_have_attribute("aria-expanded", "true")
+        expect(page.locator("#toc")).to_be_visible()
+
+        toggle.click()
+        expect(page.locator("html")).to_have_class(re.compile(r"\bbp-toc-collapsed\b"))
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+        expect(page.locator("#toc")).to_be_hidden()
+
+        page.reload()
+        expect(page.locator("html")).to_have_class(re.compile(r"\bbp-toc-collapsed\b"))
+        expect(page.locator("#toc")).to_be_hidden()
+
+        page.locator("header button.bp-toc-toggle").click()
+        expect(page.locator("html")).not_to_have_class(re.compile(r"\bbp-toc-collapsed\b"))
+        expect(page.locator("#toc")).to_be_visible()
+
+        # Statement cards expose a copy-link anchor immune to `<base href>`.
+        card = page.locator('.bp_wrapper[id][data-bp-owner]:not(.bp_kind_proof_wrapper):not(.bp_code_panel_wrapper)').first
+        card_id = card.get_attribute("id")
+        card_owner = card.get_attribute("data-bp-owner")
+        assert card_id and card_owner
+        anchor = card.locator(":scope > .bp_heading .bp_anchor_link")
+        expect(anchor).to_have_count(1)
+        href = anchor.get_attribute("href")
+        assert href and href.endswith(f"/Code-Panels/#{card_id}")
+        anchor.click()
+        expect(anchor).to_have_attribute("data-bp-feedback", re.compile(r"Link copied|Copy from address bar"))
+        assert page.evaluate("window.location.hash") == f"#{card_id}"
+
+        # Short `#<label>` fragment alias resolves to the statement card via `data-bp-owner`.
+        page.goto(f"{server}/Code-Panels/#{card_owner}")
+        expect(card).to_have_class(re.compile(r"\bbp_decl_target\b"))
 
     def test_issue_130_showcase_labels_external_decl_subsections_without_h1(
         self, server: str, page: Page

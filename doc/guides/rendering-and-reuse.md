@@ -54,13 +54,23 @@ one another render as one card: the proof is then titled `Proof.` and the code
 panel `Lean`. A proof or code panel placed elsewhere keeps its own card and its
 full title, such as `Proof of Theorem 1.` or `Lean code for Theorem 1`.
 
+Each statement heading includes a subtle copy-link control whose URL resolves
+against the current page path (even on nested multi-page routes with
+`<base href>`). Short `#<label>` fragment links resolve to the matching
+statement card via `data-bp-owner`, opening any enclosing `<details>` blocks as
+needed. On desktop viewports, the page header also provides a collapsible
+table-of-contents toggle whose collapsed state persists across pages in
+`localStorage` while leaving Verso's mobile drawer unchanged.
+
 Inside a code panel, each declaration's first line is its code: the signature
 for a declaration from the Lean environment, or the source for code written in
 the Blueprint. The signature's own keyword gives the kind, so no label line
 repeats it. The end of that line says where the code comes from: `source ↗` for
 this project, linked to the pinned lines when the checkout has a GitHub remote,
 the package name for a dependency in `.lake/packages`, or `Lean core`. The path
-is in the tooltip. The panel header carries one status for the whole panel. A
+is in the tooltip. The panel header carries one status for the whole panel; when
+the panel is folded, its summary lists up to three declarations (linking each
+name directly to its source when available) alongside the status popup chip. A
 row repeats a status only in a panel with several declarations, and only when
 that declaration is not complete. It does so with the declaration's status mark,
 whose tooltip says what it means and where a `sorry` sits. Code written in the Blueprint has a single

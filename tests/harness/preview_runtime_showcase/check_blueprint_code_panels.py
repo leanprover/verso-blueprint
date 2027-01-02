@@ -149,14 +149,21 @@ def main() -> int:
     status_texts = {
         re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text)).strip()
         for text in re.findall(
-            r'<span class="bp_code_panel_status[^"]*">(.*?)</span>\s*</span>', code_panels, re.S
+            r'<span class="bp_code_panel_status[^"]*">(.*?)</span>\s*</button>', code_panels, re.S
         )
     }
     for expected in ("complete", "1 of 2 unfinished", "1 of 2 missing", "missing declaration"):
         if not any(text.endswith(expected) for text in status_texts):
             fail(f"missing code panel status text {expected!r}; found {sorted(status_texts)}")
-    if not re.search(r'<span class="bp_code_panel_decls"><code>[^<]+</code>, <code>[^<]+</code>', code_panels):
+    if not re.search(
+        r'<span class="bp_code_panel_decls">'
+        r'(?:<a class="bp_code_panel_decl_link" href="[^"]+">)?<code>[^<]+</code>(?:</a>)?, '
+        r'(?:<a class="bp_code_panel_decl_link" href="[^"]+">)?<code>[^<]+</code>(?:</a>)?',
+        code_panels,
+    ):
         fail("missing code panel summary that names two declarations")
+    if 'class="bp_code_panel_decl_link"' not in code_panels:
+        fail("missing clickable declaration links in code panel summary")
     if "bp-renderer-select" in code_panels:
         fail("stale external renderer switcher still present")
     if "bp_code_expand_hint" in code_panels:

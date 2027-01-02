@@ -210,4 +210,24 @@ def kindDefinition : Nat := 0
   [``KindPoint, ``KindShow, ``kindShowNat, ``kindTheorem, ``kindDefinition, ``KindPoint.mk].mapM
     fun name => do return (Data.DeclarationKind.ofConstantInfo env (← Lean.getConstInfo name)).text
 
+-- Code panel summaries link declaration names to source when `hrefOf` resolves them,
+-- keeping the links outside the status popup trigger button (valid HTML5) and leaving
+-- unresolved declarations as plain `<code>` elements.
+#eval show IO Unit from do
+  let hrefOf : Name → Option String
+    | `Ext.linked => some "https://example.org/Ext.lean#L10-L20"
+    | _ => none
+  let source : BlockCodeData := {
+    externalDecls := #[
+      provedExternalRef `Ext.linked .thm,
+      provedExternalRef `Ext.unlinked .defn
+    ]
+  }
+  let html := (CodeSummary.renderPanelIndicator `panel.links { source := some source } hrefOf).indicator.render
+  unless hasSubstr html
+      "<span class=\"bp_code_panel_decls\"><a class=\"bp_code_panel_decl_link\" href=\"https://example.org/Ext.lean#L10-L20\"><code>Ext.linked</code></a>, <code>Ext.unlinked</code></span>" do
+    throw <| IO.userError s!"Expected linked and unlinked declaration names in panel summary; got:\n{html}"
+  unless appearsBefore html "bp_code_panel_decl_link" "<button " do
+    throw <| IO.userError s!"Declaration link must sit outside the status popup trigger button; got:\n{html}"
+
 end Verso.VersoBlueprintTests.BlueprintCodeRenderMatrix
