@@ -71,8 +71,6 @@ widgets (see [Shared rendering plan](./DESIGN_RATIONALE.md#shared-rendering-plan
 
 Open work:
 
-- [ ] **Markdown in typed popups.** Align Markdown token hovers and links
-  with the [reference behavior in native HTML and Cast](./guides/rendering-and-reuse.md).
 - [ ] **Move beyond the [multi-block SSR fixture](./DESIGN_RATIONALE.md#shared-rendering-plan):**
   choose a build-time insertion point and handle folded blocks, custom
   headers and selective hydration. Compare build
@@ -126,6 +124,7 @@ Update or remove each row when the second implementation disappears (see
 | Remaining overlap | Where it lives | Removal criterion |
 | --- | --- | --- |
 | Declaration docstring content | Native `renderManualDocstringInline` and `renderManualDocstringBlock` in `DeclSnippet/Render.lean`, Cast Manual with `createBlueprintManualRenderers` | Share Blueprint extension decoding and fallback decisions. Preserve lists, emphasis, math modes, links and preview buttons in both destinations. Leave the host's highlighting and math nodes local. |
+| Token documentation | Native Verso code hovers and [Cast token tooltips](VIR.md#token-documentation) | Align supported Markdown and math across hosts, keeping interactive links in navigable content and inert labels in tooltips. A host needs a portal before it can show block content. |
 | Rich extensions separate delivery path | `PreviewManifest` fragments, `PreviewSurface.renderContent`, `DeclSnippet.renderDeclList`, `Graft.RenderContext` | Add typed renderers for remaining kinds; remove the HTML store and insertion paths together. |
 
 ### Data Model and Authoring Gaps

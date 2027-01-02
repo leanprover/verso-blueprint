@@ -574,13 +574,13 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
         if m == "Lean.Data.Json.Parser" or m.startswith("Std.Internal.Parsec")
     ]
     assert not forbidden, f"Production VIR program pulled forbidden JSON parser/Parsec modules: {forbidden}"
-    # Check the reachable modules as well as size. A second implementation
-    # can enter the program even when the compressed pack still fits.
-    assert info["memberCount"] <= 89, info
-    assert info["totalIrBytes"] <= 1_535_000, info
-    assert info["totalGzipBytes"] <= 570_000, info
-    assert info["packBytes"] <= 1_565_000, info
-    assert info["packGzipBytes"] <= 540_000, info
+    # Cast's portal hook adds 23 Markdown modules including Unicode tables
+    # and character references. Keep the JSON parser exclusion above.
+    assert info["memberCount"] <= 112, info
+    assert info["totalIrBytes"] <= 1_600_000, info
+    assert info["totalGzipBytes"] <= 615_000, info
+    assert info["packBytes"] <= 1_640_000, info
+    assert info["packGzipBytes"] <= 575_000, info
 
 
 def summary_declaration_link(page, full_name):

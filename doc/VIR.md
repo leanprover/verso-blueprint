@@ -70,6 +70,23 @@ browser host and standalone `static-web/math.js` script, and
 `npm run build:widget-host` for the editor. Static pages still render math
 without starting VIR or downloading React.
 
+## Token documentation
+
+In the main inline preview or its child, focus a highlighted token and press
+Enter to read its documentation. The first Escape closes the tooltip and
+keeps focus on the token. Another Escape dismisses the active preview.
+
+The highlighter for each of these portals uses `VersoCast.Highlighting.createMarkdownHover`
+with the page's math component. Cast parses the active token's Markdown, keeps
+a bounded cache of parsed blocks, and shows unsupported or oversized input
+verbatim. Links in a tooltip display their label and stay out of the tab order.
+Declaration bodies keep their own navigable links. Cast surfaces without a
+portal, including the relation panel, keep plain text because block elements
+require a separate container. Native code hovers use Verso's renderer.
+
+The popup supplies one Cast stylesheet for the whole tree. Nested Manual
+blocks and token documentation reuse it.
+
 ## Runtime regression
 
 The example exports `VersoBlueprintVirClientTests.Program.title : String → String`.

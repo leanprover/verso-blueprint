@@ -68,6 +68,12 @@ origin link for the whole block, and Lean's own `sorry` warning marks an
 unfinished declaration in it. An open panel's header gives the number of
 declarations instead of repeating their names.
 
+To read a Lean token's documentation in the main inline preview or its child,
+hover over the token or focus it and press Enter. Press Escape to return to the token.
+Links in the tooltip show their labels as text. Use the declaration body
+for navigation. If Cast cannot render a Markdown block, the tooltip shows
+the original text.
+
 Every popup has a one-line header that names what it shows: `Lean code` for a
 heading's Lean status, `Used by · 6` or `Statement uses · 2` for relations,
 `Group · Public results · 4 blocks` for a group, `Source · Lecture Notes` for
