@@ -127,3 +127,25 @@ def print_failure_summary(failures: list[StepFailure], *, prefix: str) -> int:
 
 def lean_low_priority_command(package_root: Path, *args: str) -> list[str]:
     return [str(package_root / "scripts" / "lean-low-priority"), *args]
+
+
+def resolve_integration_jobs(
+    num_tasks: int,
+    *,
+    label: str,
+    env_vars: tuple[str, ...] = ("VBP_INTEGRATION_SUBJOBS", "VBP_INTEGRATION_JOBS"),
+    default_cap: int = 4,
+) -> int:
+    """Resolve bounded concurrency for parallel integration checks."""
+    default_jobs = min(default_cap, max(1, os.cpu_count() or 1))
+    for var in env_vars:
+        raw = os.environ.get(var)
+        if raw is not None and raw.strip():
+            try:
+                value = int(raw)
+            except ValueError as err:
+                raise SystemExit(f"[{label}] invalid {var}={raw!r}: expected positive integer") from err
+            if value < 1:
+                raise SystemExit(f"[{label}] invalid {var}={raw!r}: expected >= 1")
+            return min(num_tasks, value)
+    return min(num_tasks, default_jobs)
