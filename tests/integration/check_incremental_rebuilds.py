@@ -16,6 +16,8 @@ Verifies on a warm workspace that:
    `vbp`, or user chapter modules.
 4. Editing an ordinary Blueprint chapter (`tests/VersoBlueprintTests/BlueprintNumbering/ChapterA.lean`)
    rebuilds only that chapter — zero library modules.
+5. Adding private code to an authoring module (`src/VersoBlueprint/Realizations/Capture.lean`)
+   leaves its ordinary, non-`meta` importers alone.
 """
 
 from __future__ import annotations
@@ -213,9 +215,36 @@ def main() -> int:
             f"[incremental-rebuilds] FAIL: ChapterA edit rebuilt unexpected modules: {chap_lean_mods}"
         )
 
+    run_build()
+
+    # 5. Private code in an authoring module: native code must not invalidate ordinary importers.
+    body_built, body_s = probe_edit(
+        "src/VersoBlueprint/Realizations/Capture.lean",
+        f"\nprivate def incrementalRebuildProbe : String := \"{nonce}\"\n",
+    )
+    body_roots = {strip_facet(t) for t in body_built}
+    body_lean_mods = sorted(
+        m for m in body_roots
+        if m.startswith("VersoBlueprint.") or m == "VersoBlueprint" or m.startswith("VersoBlueprintTests.")
+    )
+    print(
+        f"[incremental-rebuilds] Capture.lean body edit: {len(body_lean_mods)} Lean modules rebuilt in {body_s:.2f}s: {body_lean_mods}",
+        flush=True,
+    )
+    ordinary_importers = {
+        "VersoBlueprint.Realizations.Snapshot",
+        "VersoBlueprint.Graph",
+        "VersoBlueprint.TraversalIndex",
+    }
+    leaked_body = sorted(ordinary_importers & body_roots)
+    if leaked_body:
+        raise SystemExit(f"[incremental-rebuilds] FAIL: private code rebuilt ordinary importers: {leaked_body}")
+    if "VersoBlueprint.Realizations.Capture" not in body_roots:
+        raise SystemExit(f"[incremental-rebuilds] FAIL: Capture.lean edit did not rebuild Capture: {body_built}")
+
     # Restore clean warm build.
     run_build()
-    print("[incremental-rebuilds] ALL 4 INCREMENTAL REBUILD GUARDS PASSED.", flush=True)
+    print("[incremental-rebuilds] ALL 5 INCREMENTAL REBUILD GUARDS PASSED.", flush=True)
     return 0
 
 

@@ -19,7 +19,7 @@ rather than regex-parsing `lakefile.lean`:
    expected Lake library (`VersoBlueprint` facade owns only `VersoBlueprint`).
 2. Every production plugin library satisfies `lib.isPlugin`, `roots.size == 1`,
    `lib.libName == mkModuleInitializationStem lib.roots[0]! lib.pkg.id?`, and
-   `lib.precompileModules`.
+   `precompileLibrary` and `platformIndependent`, without `precompileModules`.
 3. Zero `*Laws` modules appear in any `@[default_target]` library; all `*Laws`
    modules live in non-default, non-precompiled `VersoBlueprintLaws`.
 4. Embedded asset `needs` stay isolated to their owning libraries
@@ -190,15 +190,18 @@ private def requireLib (pkg : Package) (libName : Name) : IO LeanLib := do
         s!"Plugin library `{libName}` libName `{lib.libName}` != expected stem `{expectedStem}`"
     unless lib.isPlugin do
       throw <| IO.userError s!"Library `{libName}` failed Lake `LeanLib.isPlugin`"
-    unless lib.precompileModules do
-      throw <| IO.userError s!"Plugin library `{libName}` must have `precompileModules := true`"
+    unless lib.shouldPrecompile do
+      throw <| IO.userError s!"Plugin library `{libName}` must have `precompileLibrary := true`"
+    if lib.precompileModules || lib.config.platformIndependent != some true then
+      throw <| IO.userError s!"Plugin library `{libName}` must keep native code out of rebuild keys: \
+        use `platformIndependent := some true` and leave `precompileModules` unset"
 
   -- 3. Verify zero `*Laws` modules in `@[default_target]` libraries and full isolation in `VersoBlueprintLaws`.
   let lawsLib ← requireLib pkg `VersoBlueprintLaws
   if pkg.defaultTargets.contains `VersoBlueprintLaws then
     throw <| IO.userError "`VersoBlueprintLaws` must not be a `@[default_target]`"
-  if lawsLib.precompileModules then
-    throw <| IO.userError "`VersoBlueprintLaws` must not enable `precompileModules`"
+  if lawsLib.shouldPrecompile then
+    throw <| IO.userError "`VersoBlueprintLaws` must not be precompiled"
   let diskLaws := diskMods.filter isLawModule
   unless diskLaws.size >= 12 do
     throw <| IO.userError s!"Expected at least 12 *Laws modules under src/VersoBlueprint, found {diskLaws.size}"

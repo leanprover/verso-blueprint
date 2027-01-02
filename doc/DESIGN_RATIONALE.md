@@ -168,6 +168,15 @@ disjoint asset `needs` and single-root plugin targets:
   depending on `VersoBlueprintAuthoring`, `VersoBlueprintCliSupport`, and `Lake`
   without pulling in `Widget` or `Site`
 
+The precompiled libraries set `precompileLibrary` and `platformIndependent`
+instead of `precompileModules`. Importers outside a library still load its native
+code, but native files are not part of any module's rebuild key. An edit to a
+function body rebuilds the modules that run it during elaboration through
+`meta import`, and leaves ordinary importers alone. Lake does not check
+`platformIndependent`, so code that runs during elaboration must be reachable
+through `meta import`. `VersoBlueprintTests` does not use the setting: most tests
+import whole libraries, so it would save few rebuilds.
+
 Because page assets live in `VersoBlueprintSiteAssets` and HTML/TeX descriptors
 plus inline page behavior live strictly in `VersoBlueprintSite`, editing browser
 JS/CSS assets or site renderers does not rebuild `VersoBlueprintAuthoring`,
