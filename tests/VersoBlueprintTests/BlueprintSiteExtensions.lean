@@ -39,6 +39,8 @@ private def expectedBlockExtensions : Array Name := sortedNames #[
   `Informal.Block.informal,
   `Informal.Block.informalCode,
   `Informal.Block.informalForeignCode,
+  `Informal.Block.informalForeignSource,
+  `Informal.Block.informalForeignSourceExcerpt,
   `Informal.Commands.Block.bibliography,
   `Informal.Commands.Block.graph,
   `Informal.Commands.Block.summary,

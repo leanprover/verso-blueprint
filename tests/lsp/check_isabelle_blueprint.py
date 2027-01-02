@@ -101,11 +101,17 @@ def check_rendered_html(out_dir: Path) -> None:
 
     assert "bp_code_panel" in baseline_html
     assert "bp_foreign_code" in baseline_html
-    assert 'data-rosetta-pending="true"' in baseline_html
+    assert "bp_foreign_source_fallback" in baseline_html
+    assert "bp_foreign_source_body" in baseline_html
+    assert "External Isabelle/HOL theorem excerpted" in baseline_html
     assert 'data-rosetta-location="' not in baseline_html
 
     for label, html in [("single", enriched_html), ("multi", enriched_multi)]:
         assert "bp_code_panel" in html, label
+        assert "bp_part_joined" in html, label
+        assert "bp_foreign_source_body" in html, label
+        assert "bp_foreign_source_fallback" not in html, label
+        assert "External Isabelle/HOL theorem excerpted" in html, label
         assert 'class="lsp-panel"' in html, label
         assert 'class="hl lsp lsp-reference"' in html, label
         assert 'data-rosetta-pending="true"' not in html, label
@@ -122,9 +128,13 @@ def check_rendered_html(out_dir: Path) -> None:
         assert "Nat.Suc" in html or "Suc" in html, label
         assert "isabelle.arith.step" in html, label
         assert "isabelle.arith.identity" in html, label
+        assert "isabelle.conditional.true" in html, label
 
-    assert "rosetta_step" in enriched_tex
-    assert "rosetta_identity" in enriched_tex
+    assert "\\begin{LeanVerbatim}" in enriched_tex
+    assert "\\end{verbatim}" not in enriched_tex
+    assert "rosetta\\symbol{95}step" in enriched_tex
+    assert "rosetta\\symbol{95}identity" in enriched_tex
+    assert "External Isabelle/HOL theorem excerpted" in enriched_tex
     assert "if_True" in enriched_tex or "if\\_True" in enriched_tex or "if\\symbol{95}True" in enriched_tex
     assert "HOL.if\\symbol{95}True" in enriched_tex or "HOL.if\\_True" in enriched_tex or "HOL.if_True" in enriched_tex
     assert "/home/" not in enriched_tex

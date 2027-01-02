@@ -8,8 +8,8 @@ require subverso from git "https://github.com/leanprover/subverso"@"verso-v4.37.
 require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.123"
 require lean_vir from git "https://github.com/leanprover/lean-vir"@"256b34f118e6175a70b42132b51875c322b14863"
 require «verso-cast» from git "https://github.com/ejgallego/verso-cast"@"744de1d77835e30470d288eb7811bfd866fd174b"
-require rosetta from git "https://github.com/ejgallego/rosetta"@"dd5ef57d3e07938c8d90d50a5a23cf4ffab733bf"
-require «verso-rosetta» from git "https://github.com/ejgallego/rosetta"@"dd5ef57d3e07938c8d90d50a5a23cf4ffab733bf" / "verso"
+require rosetta from git "https://github.com/ejgallego/rosetta"@"ab6fed43a0333faf2899a9cdb5afc6cad06885f2"
+require «verso-rosetta» from git "https://github.com/ejgallego/rosetta"@"ab6fed43a0333faf2899a9cdb5afc6cad06885f2" / "verso"
 
 package VersoBlueprint where
   leanOptions := #[⟨`experimental.module, true⟩]

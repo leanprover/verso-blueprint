@@ -22,6 +22,10 @@ open Verso.VersoBlueprintTests.ModuleUserBlueprint.Formalization
 Links to a theorem compiled in an imported `module` formalization.
 :::
 
+:::foreign_source "mod.user.ext_proved" (language := "isabelle") (origin := "isabelle2025_2") (definition := "HOL.if_True") (extraLines := 1)
+Companion external Isabelle/HOL source reference inside a `module` chapter.
+:::
+
 :::theorem "mod.user.ext_core" (lean := "Nat.add_assoc")
 Links to a Lean core theorem from a `module` chapter.
 :::
