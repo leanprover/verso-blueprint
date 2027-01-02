@@ -20,12 +20,6 @@ namespace Informal.ExternalCode
 open Verso Doc Elab
 open Lean Elab
 
-private def parsedExternalRef (ref : Data.ExternalRef) : Data.ExternalRef :=
-  { ref with canonical := ref.written.eraseMacroScopes }
-
-private def resolvedExternalRef (ref : Data.ExternalRef) (resolved : Name) : Data.ExternalRef :=
-  { ref with canonical := resolved.eraseMacroScopes }
-
 section
 variable {m : Type → Type} [Monad m]
 
@@ -53,7 +47,7 @@ private def pushExternalRefUnique [MonadError m]
 Resolve parsed external refs in the current namespace/open scope.
 
 Resolution keeps provenance snapshots and rejects duplicate canonical names as errors.
-When strict mode is disabled, unresolved/ambiguous names are kept as parsed and reported as warnings.
+When strict mode is disabled, unresolved/ambiguous names stay missing and produce warnings.
 -/
 def resolveExternalCodeList [MonadResolveName m] [MonadOptions m] [MonadLiftT CoreM m] [MonadEnv m]
     [MonadLog m] [AddMessageContext m] [MonadError m]
@@ -65,27 +59,19 @@ def resolveExternalCodeList [MonadResolveName m] [MonadOptions m] [MonadLiftT Co
       verso.blueprint.externalCode.strictResolve.defValue
   let resolvedRefs ← refs.foldlM (init := #[]) fun acc ref => do
     let candidates ← resolveExternalNameCandidates ref.written
-    match candidates.toList with
-    | [] =>
-      let msg := m!"Label {label}: external Lean name '{ref.written}' could not be resolved in current namespace/open declarations"
-      if strictResolve then
-        throwErrorAt labelSyntax msg
-      else
-        logWarningAt labelSyntax m!"{msg}; keeping parsed name"
-        let ref := parsedExternalRef ref
-        pushExternalRefUnique label labelSyntax acc ref
-    | [resolved] =>
-      let ref := resolvedExternalRef ref resolved
-      pushExternalRefUnique label labelSyntax acc ref
-    | many =>
-      let msg := m!"Label {label}: external Lean name '{ref.written}' is ambiguous ({String.intercalate ", " (many.map toString)})"
-      if strictResolve then
-        throwErrorAt labelSyntax msg
-      else
-        logWarningAt labelSyntax m!"{msg}; keeping parsed name"
-        let ref := parsedExternalRef ref
-        pushExternalRefUnique label labelSyntax acc ref
-  liftM <| resolvedRefs.mapM registerExternalRef
+    let selected ← match candidates.toList with
+      | [resolved] => pure { ref with canonical := resolved.eraseMacroScopes }
+      | others => do
+        let msg := if others.isEmpty then
+            m!"Label {label}: external Lean name '{ref.written}' could not be resolved in current namespace/open declarations"
+          else
+            m!"Label {label}: external Lean name '{ref.written}' is ambiguous ({String.intercalate ", " (others.map toString)})"
+        if strictResolve then throwErrorAt labelSyntax msg
+        logWarningAt labelSyntax m!"{msg}; reference remains unresolved"
+        pure ref.missing
+    pushExternalRefUnique label labelSyntax acc selected
+  liftM <| resolvedRefs.mapM fun ref =>
+    if ref.present then registerExternalRef ref else pure ref
 
 end
 

@@ -6,8 +6,7 @@ package ProjectTemplate where
   precompileModules := false
   leanOptions := #[
     ⟨`experimental.module, true⟩,
-    ⟨`weak.verso.blueprint.project, "ProjectTemplate"⟩,
-    ⟨`weak.verso.blueprint.externalCode.strictResolve, true⟩
+    ⟨`weak.verso.blueprint.project, "ProjectTemplate"⟩
   ]
 
 @[default_target]

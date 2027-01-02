@@ -149,9 +149,10 @@ run_cmd liftTermElabM do
     "The summary bucket must count unfinished ordinary native requirements"
 
 /--
-warning: Label «summary.forwardAxiom»: external Lean name 'Verso.VersoBlueprintTests.BlueprintSummaryStatus.declaredLaterAxiom' could not be resolved in current namespace/open declarations; keeping parsed name
+warning: Label «summary.forwardAxiom»: external Lean name 'Verso.VersoBlueprintTests.BlueprintSummaryStatus.declaredLaterAxiom' could not be resolved in current namespace/open declarations; reference remains unresolved
 -/
 #guard_msgs in
+set_option verso.blueprint.externalCode.strictResolve false in
 #docs (Verso.Genre.Manual) forwardAxiomDoc "Forward axiom attachment" :=
 :::::::
 :::theorem "summary.forwardAxiom" (lean := "Verso.VersoBlueprintTests.BlueprintSummaryStatus.declaredLaterAxiom")

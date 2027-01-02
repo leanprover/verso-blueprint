@@ -417,8 +417,8 @@ structure ExternalRef where
   canonical : Name
   origin : ExternalOrigin := .directiveLean
   /--
-  Whether this declaration was present in the Lean environment at the time the
-  reference was registered from blueprint markup.
+  Whether registration uniquely selected a declaration present in the Lean
+  environment. A missing reference retains its spelling for diagnostics only.
   -/
   present : Bool := true
   /--
@@ -475,9 +475,9 @@ def ProvedStatus.preserveDirectRefCounts (captured original : ProvedStatus) : Pr
     else .incomplete { knownSorry := SorryInfo.mergeEvidence origDirect }
   | other => other
 
-/-- Prefer the resolved declaration's link, then try the authored spelling. -/
+/-- Only the selected declaration can provide a link. -/
 def ExternalRef.href? (ref : ExternalRef) (lookup : Name → Option String) : Option String :=
-  if ref.present then lookup ref.canonical <|> lookup ref.written else lookup ref.written
+  if ref.present then lookup ref.canonical else none
 
 /-- A reference awaiting capture contributes no evidence to a source-status merge. -/
 def ExternalRef.mergeStatus (previous next : Option ProvedStatus) : Option ProvedStatus :=

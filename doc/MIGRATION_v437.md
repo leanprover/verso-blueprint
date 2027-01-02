@@ -212,6 +212,17 @@ non-module file in your repository:
   hover was only a docstring) until full module-system server hover support
   lands (the starter `project_template` has four such labelled blocks).
 
+### H. Strict `(lean := "...")` Resolution by Default
+
+`verso.blueprint.externalCode.strictResolve` now defaults to `true`, so
+unresolved or ambiguous external Lean names in `(lean := "...")` fail chapter
+elaboration instead of emitting a warning and keeping an unverified parsed name.
+Fix misspelled or renamed declarations in your chapters, or set
+`set_option verso.blueprint.externalCode.strictResolve false` locally where a
+chapter intentionally references a planned or forward-declared Lean name. Even in permissive mode, an empty
+or malformed name rejects the entire list. Remove empty entries and omit the
+argument if the node has no Lean declarations.
+
 ## 3. Dependency Axes, Diagnostics, and `vbp query` Changes
 
 ### Dependency Axes (`uses` vs `:::proof` vs `bpref`)

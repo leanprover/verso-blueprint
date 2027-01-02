@@ -205,10 +205,6 @@ Update or remove each row when the second implementation disappears (see
   when `SourceData.Registration` unifies producer provenance.
 - **Large-blueprint authoring & scaling gaps (FIR v2 empirical tracking, 152
   nodes / 615 decls on Lean `v4.37.1`):**
-  - Flip existing `verso.blueprint.externalCode.strictResolve`
-    (`src/VersoBlueprint/Informal/ExternalCode/Data.lean:35`) from
-    `defValue := false` to `true` so missing `(lean := "...")` references fail
-    at chapter elaboration rather than silently exiting 0.
   - Prominent CLI SCC reporting and deduplicated `requirement-cycle` codes in
     `openRealizations` when coarse multi-decl grouping creates a node-level
     cycle that blocks proved downstream nodes.

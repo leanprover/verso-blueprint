@@ -52,15 +52,106 @@ private def externalRefRejectedWithKind (decl : Name) (expectedKind : String) : 
   !(Informal.shouldWritePreviewDataByIds #[1, 2, 3] 7)
 
 /--
-warning: Label «bad.warning»: external Lean name 'No.Such.Decl' could not be resolved in current namespace/open declarations; keeping parsed name
+error: Label «bad.error»: external Lean name 'No.Such.Decl' could not be resolved in current namespace/open declarations
 -/
 #guard_msgs in
+#docs (Manual) malformedLeanRefDefaultError "Malformed Lean Ref Default Error" :=
+:::::::
+:::definition "bad.error" (lean := "No.Such.Decl")
+Simple body.
+:::
+:::::::
+
+/--
+warning: Label «bad.warning»: external Lean name 'No.Such.Decl' could not be resolved in current namespace/open declarations; reference remains unresolved
+-/
+#guard_msgs in
+set_option verso.blueprint.externalCode.strictResolve false in
 #docs (Manual) malformedLeanRef "Malformed Lean Ref" :=
 :::::::
 :::definition "bad.warning" (lean := "No.Such.Decl")
 Simple body.
 :::
 :::::::
+
+-- The written spelling is itself a valid candidate. It must not win a tie.
+def _root_.dupDecl : Nat := 0
+def AmbigA.dupDecl : Nat := 1
+def AmbigB.dupDecl : Nat := 2
+
+section AmbiguousExternalRef
+open AmbigA AmbigB
+
+/--
+error: Label «bad.ambiguous.error»: external Lean name 'dupDecl' is ambiguous (Verso.VersoBlueprintTests.BlueprintInformal.LeanRefs.AmbigA.dupDecl, Verso.VersoBlueprintTests.BlueprintInformal.LeanRefs.AmbigB.dupDecl, dupDecl)
+-/
+#guard_msgs in
+#docs (Manual) ambiguousLeanRefDefaultError "Ambiguous Lean Ref Default Error" :=
+:::::::
+:::definition "bad.ambiguous.error" (lean := "dupDecl")
+Simple body.
+:::
+:::::::
+
+/--
+warning: Label «bad.ambiguous.warning»: external Lean name 'dupDecl' is ambiguous (Verso.VersoBlueprintTests.BlueprintInformal.LeanRefs.AmbigA.dupDecl, Verso.VersoBlueprintTests.BlueprintInformal.LeanRefs.AmbigB.dupDecl, dupDecl); reference remains unresolved
+-/
+#guard_msgs in
+set_option verso.blueprint.externalCode.strictResolve false in
+#docs (Manual) ambiguousLeanRefOptOut "Ambiguous Lean Ref Opt Out" :=
+:::::::
+:::definition "bad.ambiguous.warning" (lean := "dupDecl")
+Simple body.
+:::
+:::::::
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let label := Name.mkSimple "bad.ambiguous.warning"
+  let some node := (← currentState).inventory.get? label | throwError "expected retained node"
+  let #[ref] := node.externalAssociationSnapshots | throwError "expected one reference"
+  unless !ref.present && ref.observedStatus == some .missing &&
+      (ref.href? fun _ => some "#wrong").isNone &&
+      (← Environment.attachmentsForLeanDecl `dupDecl).isEmpty do
+    throwError "an ambiguous spelling must not attach or link to its root namesake"
+  let .ok snapshot ← Realizations.Assessment.run | throwError "capture failed"
+  let view := snapshot.assessmentFor label
+  unless view.statement == some .missing && !view.isComplete do
+    throwError "an ambiguous reference must stay missing through capture"
+
+  let (doc, targets) ← Widget.documentView (← getEnv) "file:///LeanRefs.lean"
+    ambiguousLeanRefOptOut.toPart (some snapshot) false
+  let #[heading] := doc.headings | throwError "expected one heading"
+  let #[decl] := heading.decls | throwError "expected one missing row"
+  unless !decl.canReveal && targets == #[none] do
+    throwError "the editor must not reveal an ambiguous namesake"
+
+end AmbiguousExternalRef
+
+section
+def AmbigA.uniqueDecl : Nat := 3
+open AmbigA
+#docs (Manual) uniqueLeanRef "Unique binding" :=
+:::::::
+:::definition "unique.binding" (lean := "uniqueDecl")
+Simple body.
+:::
+:::::::
+end
+
+def _root_.uniqueDecl : Nat := 4
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let some node := (← currentState).inventory.get? (Name.mkSimple "unique.binding")
+    | throwError "expected unique node"
+  let #[ref] := node.externalAssociationSnapshots | throwError "expected one association"
+  unless ref.present && ref.canonical == ``AmbigA.uniqueDecl &&
+      (ref.href? fun name => if name == `uniqueDecl then some "#wrong" else none).isNone do
+    throwError "a later namesake must not supply a missing canonical link"
+  let (doc, targets) ← Widget.documentView (← getEnv) "file:///LeanRefs.lean" uniqueLeanRef.toPart none false
+  let some ranges ← findDeclarationRanges? ``AmbigA.uniqueDecl | throwError "missing ranges"
+  unless doc.headings.any (·.decls.any (·.canReveal)) &&
+      targets.map (·.map Prod.snd) == #[some ranges.selectionRange.toLspRange] do
+    throwError "the editor must navigate to the selected declaration"
 
 /--
 error: Label «bad.duplicate» has duplicate external Lean reference 'Nat.add' (canonical 'Nat.add'); previously declared as 'Nat.add'
@@ -180,25 +271,33 @@ Simple body.
 
 set_option verso.blueprint.trimTeXLabelPrefix true
 
-/--
-warning: Label «trim.external.name»: ignoring malformed names in '(lean := ...)' (thm:Nat.add (invalid Lean name 'thm:Nat.add'))
--/
+/-- error: Label «trim.external.name»: invalid '(lean := ...)' list: invalid Lean name 'thm:Nat.add' -/
 #guard_msgs in
 #docs (Manual) keepLeanExternalName "Keep Lean External Name" :=
 :::::::
-:::theorem "trim.external.name" (lean := "thm:Nat.add")
+:::theorem "trim.external.name" (lean := "Nat.add, thm:Nat.add")
 Simple body.
 :::
 :::::::
 
-/-- info: true -/
+/-- error: Label «bad.empty»: invalid '(lean := ...)' list: empty name -/
 #guard_msgs in
-#eval
-  show CoreM Bool from do
-    let state ← currentState
-    let some node := state.inventory.get? (Name.mkSimple "trim.external.name")
-      | pure false
-    pure !node.hasAssociatedCode
+set_option verso.blueprint.externalCode.strictResolve false in
+#docs (Manual) emptyLeanName "Empty entry" :=
+:::::::
+:::definition "bad.empty" (lean := "Nat.succ, , Nat.add")
+Simple body.
+:::
+:::::::
+
+run_cmd Lean.Elab.Command.liftCoreM do
+  let state ← currentState
+  for label in ["trim.external.name", "bad.empty"] do
+    if state.inventory.contains (Name.mkSimple label) then
+      throwError "a malformed list must reject the entire directive"
+  for text in ["", ", ", "Nat.add,", ",Nat.add", "Nat.add, thm:Nat.add"] do
+    if (ExternalCode.parseExternalCodeList (some text)).isOk then
+      throwError "unexpectedly accepted '{text}'"
 
 set_option verso.blueprint.trimTeXLabelPrefix false
 

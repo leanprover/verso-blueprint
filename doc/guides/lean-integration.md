@@ -674,10 +674,15 @@ Notes:
 
 - `(lean := "Nat.add_assoc")` points at Lean-owned declaration names
 - `(lean := "Nat.add, Nat.succ")` supports comma-separated declaration lists
-- enable `set_option verso.blueprint.externalCode.strictResolve true` (or add
-  `⟨\`weak.verso.blueprint.externalCode.strictResolve, true⟩` to `leanOptions`
-  in `lakefile.lean`, as in `project_template/`) to turn unresolved or
-  ambiguous `(lean := "...")` names from warnings into errors
+- unresolved or ambiguous `(lean := "...")` names fail elaboration by default
+  (`verso.blueprint.externalCode.strictResolve` defaults to `true`); set
+  `set_option verso.blueprint.externalCode.strictResolve false` (or add
+  `⟨\`weak.verso.blueprint.externalCode.strictResolve, false⟩` to `leanOptions`)
+  only if you intentionally stage forward or not-yet-declared names as warnings.
+  A warning leaves the reference missing. Capture never retries the spelling,
+  even if a candidate has that exact name. Qualify an ambiguous name or make
+  the declaration visible before elaborating the directive. Empty or malformed entries reject the
+  whole list in both modes. Omit `lean` when there are no declarations.
 - `@[blueprint "addition_assoc_compiled"]` registers a
   compiled-declaration-backed Blueprint node
 - bare `@[blueprint]` uses the qualified declaration name as its Blueprint

@@ -616,6 +616,7 @@ def check_default_diagnostics_and_rollback(proj: Path) -> None:
         '[[lean_lib]]\nname = "DiagLib"\n'
         "[lean_lib.leanOptions]\n"
         'weak.verso.blueprint.project = "DiagProject"\n'
+        "weak.verso.blueprint.externalCode.strictResolve = false\n"
     )
     (proj / "DiagLib").mkdir()
     (proj / "DiagLib/Chapter.lean").write_text(
