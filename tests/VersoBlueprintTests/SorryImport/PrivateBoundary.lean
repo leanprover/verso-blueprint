@@ -14,28 +14,29 @@ namespace Verso.VersoBlueprintTests.SorryImport.PrivateBoundary
 
 -- Reuse Lake's actual cache-in-place artifacts and explicitly select visibility;
 -- the surrounding legacy module must not accidentally grant import-all coverage.
-private unsafe def withPrivateProvider (importAll : Bool) (action : CoreM Bool) : CoreM Bool := do
-  liftM enableInitializersExecution
+private unsafe def loadPrivateProviderSetup : CoreM ModuleSetup := do
   let output ← liftM <| IO.Process.output {
     cmd := "./scripts/lean-low-priority"
     args := #["lake", "-q", "query", "-J", "+VersoBlueprintTests.SorryImport.PrivateBoundary:setup"]
   }
   unless output.exitCode == 0 do throwError "Private provider setup failed: {output.stderr}"
-  let setup : ModuleSetup ← ofExcept <| Json.parse output.stdout >>= fromJson?
+  ofExcept <| Json.parse output.stdout >>= fromJson?
+
+private unsafe def withPrivateProviderSetup (setup : ModuleSetup) (importAll : Bool)
+    (action : CoreM Bool) : CoreM Bool := do
+  -- `importModules` resets `runInitializersRef` in `withImporting`'s `finally`
+  -- block, so re-enable initializer execution before each dynamic import.
+  liftM enableInitializersExecution
   let env ← liftM <| importModules
     #[{ module := `VersoBlueprintTests.SorryImport.PrivateProvider, importAll }]
     {} (loadExts := true) (level := .exported) (arts := setup.importArts)
   withEnv env action
 
-/-- info: true -/
-#guard_msgs in
-#eval withPrivateProvider false do
+private def exportedHoleControl : CoreM Bool := do
   let status ← analyzeDeclaration `PrivateSorryBoundary.exposedHoleConsumer
   return !status.isProved && (status.hasKnownSorry || status.hasUnverifiedCoverage)
 
-/-- info: true -/
-#guard_msgs in
-#eval withPrivateProvider true do
+private def importAllHoleControl : CoreM Bool := do
   let hole ← analyzeDeclaration `PrivateSorryBoundary.exposedHoleConsumer
   let complete ← analyzeDeclaration `PrivateSorryBoundary.exposedCompleteConsumer
   return !hole.isProved && hole.hasKnownSorry && complete.isProved
@@ -58,9 +59,7 @@ private def rendersKind (ref : ExternalRef) (kind : String) : CoreM Bool := do
     signatures.all (fun s => s.trimAsciiStart.startsWith s!"<span class=\"keyword token\">{kind}</span>") &&
     (kind == "axiom" || !html.contains "data-kind=\"axiom\"")
 
-/-- info: true -/
-#guard_msgs in
-#eval withPrivateProvider false do
+private def exportedKindRecoveryControl : CoreM Bool := do
   -- In exported module imports, body-hidden theorems, definitions, and opaques
   -- appear as `.axiomInfo`; both `registerExternalRef` and rendered HTML must
   -- recover their original declaration kind, while genuine axioms stay axioms.
@@ -118,9 +117,7 @@ private def rendersKind (ref : ExternalRef) (kind : String) : CoreM Bool := do
     axRef.binding?.any (·.kind == .axiom) &&
     (← rendersKind axRef "axiom")
 
-/-- info: true -/
-#guard_msgs in
-#eval withPrivateProvider true do
+private def importAllOpaqueControl : CoreM Bool := do
   -- Under import-all, `hiddenOpaque` is visible directly as `.opaqueInfo` and
   -- must keep the same stored kind and rendered `opaque` presentation as the
   -- exported `.axiomInfo` view.
@@ -133,5 +130,21 @@ private def rendersKind (ref : ExternalRef) (kind : String) : CoreM Bool := do
     (match ConstantInfo.blueprintBodyAccess env opaqueInfo with | .available _ => true | _ => false) &&
     opaqueRef.binding?.any (·.kind == .opaque) &&
     (← rendersKind opaqueRef "opaque")
+
+-- Resolve the Lake artifact map once and reuse each imported visibility view
+-- across all read-only controls for that view.
+/-- info: true -/
+#guard_msgs in
+#eval show CoreM Bool from do
+  let setup ← loadPrivateProviderSetup
+  let exportedOk ← withPrivateProviderSetup setup false do
+    let holeOk ← exportedHoleControl
+    let kindsOk ← exportedKindRecoveryControl
+    return holeOk && kindsOk
+  let importAllOk ← withPrivateProviderSetup setup true do
+    let holeOk ← importAllHoleControl
+    let opaqueOk ← importAllOpaqueControl
+    return holeOk && opaqueOk
+  return exportedOk && importAllOk
 
 end Verso.VersoBlueprintTests.SorryImport.PrivateBoundary
