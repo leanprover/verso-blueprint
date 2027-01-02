@@ -12,9 +12,7 @@ open Lean Informal Informal.Data
 
 namespace Verso.VersoBlueprintTests.SorryImport.Classification
 
-private unsafe def withProvider (importAll : Bool) (action : CoreM Bool)
-    (loadExts : Bool := true) : CoreM Bool := do
-  liftM enableInitializersExecution
+private unsafe def loadProviderSetup : CoreM ModuleSetup := do
   -- Dynamic imports must use the same cache-in-place artifact map as normal
   -- elaboration. Lake's public setup interface resolves that map without
   -- materializing canonical oleans or changing the selected import visibility.
@@ -23,7 +21,14 @@ private unsafe def withProvider (importAll : Bool) (action : CoreM Bool)
     args := #["lake", "-q", "query", "-J", "+VersoBlueprintTests.SorryImport.Classification:setup"]
   }
   unless output.exitCode == 0 do throwError "Provider setup failed: {output.stderr}"
-  let setup : ModuleSetup ← ofExcept <| Json.parse output.stdout >>= fromJson?
+  ofExcept <| Json.parse output.stdout >>= fromJson?
+
+private unsafe def withProviderSetup (setup : ModuleSetup) (importAll : Bool)
+    (action : CoreM Bool) (loadExts : Bool := true) : CoreM Bool := do
+  -- `importModules` resets `runInitializersRef` in `withImporting`'s `finally`
+  -- block, so re-enable initializer execution before each dynamic import.
+  if loadExts then
+    liftM enableInitializersExecution
   let env ← liftM <| importModules
     #[{ module := `VersoBlueprintTests.SorryImport.Provider, importAll }]
     {} (loadExts := loadExts) (level := .exported) (arts := setup.importArts)
@@ -216,33 +221,25 @@ private def noExtsWithBodiesControl : CoreM Bool := do
     exposed.dependsOnSorry && !exposed.isProved &&
     axiomStatus.isAxiomLike && clean.isProved
 
--- Group the read-only controls by the exact import visibility pair so every
--- pair builds one environment and every check runs against that same snapshot.
+-- Resolve the Lake artifact map once and run every import-visibility /
+-- extension-loading configuration against that shared `ModuleSetup`.
 /-- info: true -/
 #guard_msgs in
-#eval withProvider false do
-  let typeOnly ← ordinaryTypeOnlyControl
-  let evidence ← ordinaryEvidenceControl
-  let hiddenBodies ← hiddenBodyCoverageControl
-  let batching ← batchingAndKindControl
-  let refs ← externalRefRenderingControl
-  return #[typeOnly, evidence, hiddenBodies, batching, refs].all id
-
-/-- info: true -/
-#guard_msgs in
-#eval withProvider true do
-  let evidence ← importAllEvidenceControl
-  let bodyCoverage ← importAllBodyCoverageControl
-  return #[evidence, bodyCoverage].all id
-
-/-- info: true -/
-#guard_msgs in
-#eval withProvider false (loadExts := false) do
-  noExtsWithoutBodiesControl
-
-/-- info: true -/
-#guard_msgs in
-#eval withProvider true (loadExts := false) do
-  noExtsWithBodiesControl
+#eval show CoreM Bool from do
+  let setup ← loadProviderSetup
+  let ordinary ← withProviderSetup setup false do
+    let typeOnly ← ordinaryTypeOnlyControl
+    let evidence ← ordinaryEvidenceControl
+    let hiddenBodies ← hiddenBodyCoverageControl
+    let batching ← batchingAndKindControl
+    let refs ← externalRefRenderingControl
+    return #[typeOnly, evidence, hiddenBodies, batching, refs].all id
+  let importAll ← withProviderSetup setup true do
+    let evidence ← importAllEvidenceControl
+    let bodyCoverage ← importAllBodyCoverageControl
+    return #[evidence, bodyCoverage].all id
+  let noExtsOrdinary ← withProviderSetup setup false (loadExts := false) noExtsWithoutBodiesControl
+  let noExtsImportAll ← withProviderSetup setup true (loadExts := false) noExtsWithBodiesControl
+  return #[ordinary, importAll, noExtsOrdinary, noExtsImportAll].all id
 
 end Verso.VersoBlueprintTests.SorryImport.Classification
