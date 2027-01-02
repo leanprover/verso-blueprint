@@ -598,6 +598,7 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.BlueprintPreviewPanels,
     `VersoBlueprintTests.BlueprintPreviewSchema,
     `VersoBlueprintTests.BlueprintPreviewSource,
+    `VersoBlueprintTests.BlueprintLakeLayout,
     `VersoBlueprintTests.BlueprintWidget,
     `VersoBlueprintTests.BlueprintWidgetDocument,
     `VersoBlueprintTests.BlueprintPreviewWiring,
