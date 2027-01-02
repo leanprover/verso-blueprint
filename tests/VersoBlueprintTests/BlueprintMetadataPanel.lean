@@ -62,6 +62,10 @@ Query text is escaped in the rendered link.
     let out ← renderManualDocHtmlString manualImpls metadataPanelDoc (model := model)
     pure (
       hasSubstr out "class=\"bp_metadata_panel\"" &&
+      hasSubstr out "data-bp-tags=\"analysis critical\"" &&
+      countSubstr out "data-bp-tags=" == 1 &&
+      hasSubstr Informal.Block.Assets.css ".bp_wrapper {\n  scroll-margin-top: 5rem;" &&
+      hasSubstr Informal.Block.Assets.css ".bp_external_decl_item {\n  scroll-margin-top: 5rem;" &&
       hasSubstr out "Alice Example" &&
       hasSubstr out "https://example.com/alice" &&
       hasSubstr out "class=\"bp_metadata_avatar\"" &&
@@ -137,7 +141,7 @@ Query text is escaped in the rendered link.
   let render (entry : PreviewManifest.Entry) :=
     (PreviewManifest.BlockRender.renderWithRenderedContent {} entry { body := .empty }).render
   let html := render entry
-  for expected in #["Owner Name", "https://example.com/owner", "https://example.com/avatar.png",
+  for expected in #["data-bp-tags=\"first second\"", "Owner Name", "https://example.com/owner", "https://example.com/avatar.png",
       "https://example.com/pull/1", "https://example.com/issues/42\">#42</a>"] do
     unless hasSubstr html expected do
       throw <| IO.userError s!"Manifest-backed shell lost {expected}"
@@ -153,5 +157,75 @@ Query text is escaped in the rendered link.
   unless hasSubstr issueOnlyHtml "class=\"bp_metadata_panel\"" &&
       hasSubstr issueOnlyHtml "https://example.com/issues/only\">link</a>" do
     throw <| IO.userError "An issue-only manifest entry lost its metadata panel"
+  -- Duplicate internal IDs across parts, blocks, or inlines must be rejected.
+  let st0 := TraverseState.initialize {}
+  let (dupId, st1) := (freshId (m := StateM TraverseState)).run st0
+  let (otherId, _) := (freshId (m := StateM TraverseState)).run st1
+  let partA : Doc.Part Genre.Manual := {
+    title := #[.text "Chapter A"]
+    titleString := "Chapter A"
+    metadata := some { id := some dupId }
+    content := #[]
+    subParts := #[]
+  }
+  let partB : Doc.Part Genre.Manual := {
+    title := #[.text "Chapter B"]
+    titleString := "Chapter B"
+    metadata := some { id := some dupId }
+    content := #[]
+    subParts := #[]
+  }
+  let uniquePartB : Doc.Part Genre.Manual := { partB with metadata := some { id := some otherId } }
+  let rootDup : Doc.Part Genre.Manual := {
+    title := #[.text "Root"]
+    titleString := "Root"
+    metadata := none
+    content := #[]
+    subParts := #[partA, partB]
+  }
+  let rootOk : Doc.Part Genre.Manual := { rootDup with subParts := #[partA, uniquePartB] }
+  match Informal.checkDuplicatePartIds rootOk with
+  | .ok () => pure ()
+  | .error err => throw <| IO.userError s!"Unexpected duplicate-ID error on distinct parts: {err}"
+  match Informal.checkDuplicatePartIds rootDup with
+  | .ok () => throw <| IO.userError "Expected checkDuplicatePartIds to reject duplicate part IDs"
+  | .error err =>
+    unless hasSubstr err "Duplicate internal ID" && hasSubstr err "part 'Chapter A'" && hasSubstr err "part 'Chapter B'" do
+      throw <| IO.userError s!"Unexpected duplicate-ID diagnostic: {err}"
+
+-- End-to-end `HtmlDocument.traverse` must reject a document with duplicate internal IDs.
+#eval withCapturedModel fun model => do
+  let (dupId, _) := (freshId (m := StateM TraverseState)).run (TraverseState.initialize {})
+  let partA : Doc.Part Genre.Manual := {
+    title := #[.text "Chapter A"]
+    titleString := "Chapter A"
+    metadata := some { id := some dupId }
+    content := #[]
+    subParts := #[]
+  }
+  let partB : Doc.Part Genre.Manual := {
+    title := #[.text "Chapter B"]
+    titleString := "Chapter B"
+    metadata := some { id := some dupId }
+    content := #[]
+    subParts := #[]
+  }
+  let rootDup : Doc.Part Genre.Manual := {
+    title := #[.text "Root"]
+    titleString := "Root"
+    metadata := none
+    content := #[]
+    subParts := #[partA, partB]
+  }
+  let errorsRef ← IO.mkRef (#[] : Array String)
+  let logger : Verso.Logger IO := {
+    log := fun sev msg _ => if sev == .error then errorsRef.modify (·.push msg) else pure ()
+    errors := pure #[]
+    warnings := pure #[]
+  }
+  let res ← (Informal.HtmlDocument.traverse .multi {} rootDup).run (model.withExtensions manualImpls) |>.run logger
+  let errs ← errorsRef.get
+  unless res.isNone && errs.any (hasSubstr · "Duplicate internal ID") do
+    throw <| IO.userError s!"Expected HtmlDocument.traverse to reject duplicate internal IDs, got isSome={res.isSome}, errs={repr errs}"
 
 end Verso.VersoBlueprintTests.BlueprintMetadataPanel
