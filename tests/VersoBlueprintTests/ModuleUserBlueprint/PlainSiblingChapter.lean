@@ -33,6 +33,33 @@ Non-module sibling reference to undocumented exposed structure `UndocStruct`.
 :::theorem "mod.user.sibling_doc_nat" (lean := "docNatThm")
 Non-module sibling reference to documented `docNatThm`.
 :::
+
+:::theorem "mod.user.sibling_inline_proved"
+Non-module control inline theorem using `Nat`, `hiddenDef`, `provedThm`, and `simp`.
+:::
+
+```lean "mod.user.sibling_inline_proved"
+theorem plainSiblingInlineProved (n : Nat) :
+    hiddenDef n = n + 1 ∧ n + 0 = n :=
+  ⟨provedThm n, by simp⟩
+```
+
+:::theorem "mod.user.sibling_inline_sorry"
+Non-module control inline theorem using `sorry`.
+:::
+
+```lean "mod.user.sibling_inline_sorry"
+theorem plainSiblingInlineSorry : True := by
+  sorry
+```
+
+```InlineLean.lean
+example (n : Nat) :
+    hiddenDef n = n + 1 ∧ n + 0 = n :=
+  ⟨provedThm n, by simp⟩
+```
+
+Inline role probes: {InlineLean.lean}`provedThm`, {InlineLean.lean}`Nat`, {InlineLean.name}`provedThm`, and {InlineLean.name}`Nat`.
 :::::::
 
 end Verso.VersoBlueprintTests.ModuleUserBlueprint.PlainSiblingChapter

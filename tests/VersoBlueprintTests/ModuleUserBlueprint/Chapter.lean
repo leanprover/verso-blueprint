@@ -78,3 +78,11 @@ Links to an undocumented exposed structure from a `module` chapter.
 
 :::definition "mod.user.adopted" (lean := "documentedForAdoption") (leanDocstring := "Verso.VersoBlueprintTests.ModuleUserBlueprint.Formalization.documentedForAdoption")
 :::
+
+```InlineLean.lean
+example (n : Nat) :
+    hiddenDef n = n + 1 ∧ n + 0 = n :=
+  ⟨provedThm n, by simp⟩
+```
+
+Inline role probes: {InlineLean.lean}`provedThm`, {InlineLean.lean}`Nat`, {InlineLean.name}`provedThm`, and {InlineLean.name}`Nat`.
