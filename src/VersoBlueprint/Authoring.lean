@@ -36,6 +36,7 @@ public import VersoBlueprint.Attribute
 public import VersoBlueprint.Cite
 public import VersoBlueprint.Commands.Graph
 public import VersoBlueprint.Commands.Summary
+public import VersoBlueprint.Commands.Progress
 public import VersoBlueprint.Commands.Bibliography
 public import VersoBlueprint.Informal.Block.Config
 public import VersoBlueprint.Informal.Code

@@ -14,6 +14,7 @@ public import VersoBlueprint.Data
 public import VersoBlueprint.Environment
 public import VersoBlueprint.Graph
 public import VersoBlueprint.Informal.Block.Common
+public import VersoBlueprint.Progress
 
 public section
 
@@ -586,42 +587,42 @@ private def collectProofDebtHotspots (ctx : SummaryBuildContext) : List DebtHots
       }
   (sortDebtHotspotItems items).toList
 
-private def collectOwnerRollups (ctx : SummaryBuildContext) : List OwnerRollupItem :=
-  let rollups := ctx.entries.foldl (init := ({} : NameMap OwnerRollupItem)) fun acc (label, node) =>
-    match node.owner with
-    | none => acc
-    | some owner =>
-      let actionableItem? := ctx.actionableItem? label node
-      let actionable := actionableItem?.isSome
-      let quickWin := actionableItem?.map priorityItemIsQuickWin |>.getD false
-      let linkedPr := node.prUrl.isSome
-      let displayName := (ownerDisplayName ctx.state node).getD owner.toString
-      let cur := acc.getD owner { owner, displayName }
-      acc.insert owner {
+/-- Build owner and tag rollups from the shared `Informal.Progress.computeRollupWithActions`
+projection so `blueprint_summary`, `vbp query stats`, and live prose directives
+share one definition of `total` and `ready` without recomputing frontier actions. -/
+def collectOwnerAndTagRollups
+    (entries : Array Informal.Progress.Entry)
+    (actionsByNode : NameMap Informal.Progress.ReadyActions) :
+    List OwnerRollupItem × List TagRollupItem := Id.run do
+  let rollup := Informal.Progress.computeRollupWithActions entries actionsByNode
+  let mut owners : NameMap OwnerRollupItem := {}
+  let mut tags : Std.HashMap String TagRollupItem := {}
+  for entry in entries do
+    let actions := rollup.actionsByNode.getD entry.label {}
+    let isQuickWin := actions.hasNative && metadataIsQuickWin entry.priority entry.effort
+    let hasPr := entry.prUrl.isSome
+    if let some owner := entry.owner then
+      let displayName := entry.ownerDisplayName.getD owner.toString
+      let counts := rollup.byOwner.getD owner {}
+      let cur := owners.getD owner { owner, displayName, counts }
+      owners := owners.insert owner {
         cur with
-          totalEntries := cur.totalEntries + 1
-          actionableEntries := cur.actionableEntries + (if actionable then 1 else 0)
-          quickWins := cur.quickWins + (if quickWin then 1 else 0)
-          linkedPrs := cur.linkedPrs + (if linkedPr then 1 else 0)
+        counts
+        quickWins := cur.quickWins + (if isQuickWin then 1 else 0)
+        linkedPrs := cur.linkedPrs + (if hasPr then 1 else 0)
       }
-  (sortOwnerRollupItems (rollups.toArray.map fun pair => pair.2)).toList
-
-private def collectTagRollups (ctx : SummaryBuildContext) : List TagRollupItem :=
-  let rollups := ctx.entries.foldl (init := ({} : Std.HashMap String TagRollupItem)) fun acc (label, node) =>
-    let actionableItem? := ctx.actionableItem? label node
-    let actionable := actionableItem?.isSome
-    let quickWin := actionableItem?.map priorityItemIsQuickWin |>.getD false
-    let linkedPr := node.prUrl.isSome
-    node.tags.foldl (init := acc) fun acc tag =>
-      let cur := acc.getD tag { tag }
-      acc.insert tag {
+    for tag in entry.tags do
+      let counts := rollup.byTag.getD tag {}
+      let cur := tags.getD tag { tag, counts }
+      tags := tags.insert tag {
         cur with
-          totalEntries := cur.totalEntries + 1
-          actionableEntries := cur.actionableEntries + (if actionable then 1 else 0)
-          quickWins := cur.quickWins + (if quickWin then 1 else 0)
-          linkedPrs := cur.linkedPrs + (if linkedPr then 1 else 0)
+        counts
+        quickWins := cur.quickWins + (if isQuickWin then 1 else 0)
+        linkedPrs := cur.linkedPrs + (if hasPr then 1 else 0)
       }
-  (sortTagRollupItems (rollups.toArray.map fun pair => pair.2)).toList
+  let ownerList := (sortOwnerRollupItems (owners.toArray.map Prod.snd)).toList
+  let tagList := (sortTagRollupItems (tags.toArray.map Prod.snd)).toList
+  return (ownerList, tagList)
 
 def buildSummaryPure (state : Environment.State) (snapshot : Realizations.Assessment.Snapshot)
     (showDebugDiagnostics : Bool := false)
@@ -650,8 +651,6 @@ def buildSummaryPure (state : Environment.State) (snapshot : Realizations.Assess
         (ctx.usageMap.getD label {}).directUses == 0
       proofDebtHotspots := collectProofDebtHotspots ctx
       quickWins := actionableItems.filter priorityItemIsQuickWin
-      ownerRollups := collectOwnerRollups ctx
-      tagRollups := collectTagRollups ctx
   }
 
 def buildSummary (snapshot : Realizations.Assessment.Snapshot)

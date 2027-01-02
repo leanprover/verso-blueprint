@@ -9,6 +9,7 @@ module
 public import Lean
 public import VersoManual
 public import VersoBlueprint.Data
+public import VersoBlueprint.Progress
 public import VersoBlueprint.ProvedStatus
 public import VersoBlueprint.Realizations.Progress
 
@@ -133,16 +134,14 @@ deriving Inhabited, FromJson, ToJson
 structure OwnerRollupItem where
   owner : Name
   displayName : String := ""
-  totalEntries : Nat := 0
-  actionableEntries : Nat := 0
+  counts : Informal.Progress.ProgressCounts := {}
   quickWins : Nat := 0
   linkedPrs : Nat := 0
 deriving Inhabited, FromJson, ToJson
 
 structure TagRollupItem where
   tag : String
-  totalEntries : Nat := 0
-  actionableEntries : Nat := 0
+  counts : Informal.Progress.ProgressCounts := {}
   quickWins : Nat := 0
   linkedPrs : Nat := 0
 deriving Inhabited, FromJson, ToJson
@@ -185,8 +184,6 @@ structure Summary where
   noDependents : List IndexItem := []
   proofDebtHotspots : List DebtHotspotItem := []
   quickWins : List PriorityItem := []
-  ownerRollups : List OwnerRollupItem := []
-  tagRollups : List TagRollupItem := []
 deriving Inhabited, FromJson, ToJson
 
 register_option verso.blueprint.summary.debugDiagnostics : Bool := {

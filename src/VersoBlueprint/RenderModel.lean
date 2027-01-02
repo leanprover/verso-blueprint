@@ -124,10 +124,13 @@ private def projectSite (collected : CollectedSite) : ProjectedSite :=
   let summary := Commands.buildSummaryPure state snapshot showDebugDiagnostics
     (assessmentFor := assessmentFor) (actionableStages := actionableStages) (completion := completion.progress)
   let tags : Array Data.TagDeclaration := state.declaredTags
+  let authors := state.authors.toArray.qsort fun a b =>
+    Data.Label.publicString a.1 < Data.Label.publicString b.1
   {
     model := {
       nodes
       tags
+      authors
       graph
       summary
       frontier

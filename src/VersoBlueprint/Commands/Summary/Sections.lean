@@ -51,14 +51,30 @@ private def requestedWorkCards (data : Summary) : Output.Html :=
         (Option.some s!"Among nodes with requested work. Excludes {progress.unassessedNodes} unassessed.")}
     }
 
-private def summaryOverviewSection (data : Summary) (rows : SummaryRows) : Output.Html :=
+private def summaryOverviewSection (data : Summary) (rows : SummaryRows)
+    (siteEntryCount? : Option Nat := none) (outsideSiteCount : Nat := 0) : Output.Html :=
   let showBlockers := !rows.blockerRows.isEmpty
   let showPendingInformal := !rows.pendingInformalRows.isEmpty
   let showQuickWins := !rows.quickWinRows.isEmpty
+  let totalCardTitle :=
+    if outsideSiteCount > 0 then "Total project entries" else "Total entries"
+  let totalCardSubtitle :=
+    match siteEntryCount? with
+    | some siteCount =>
+      if outsideSiteCount > 0 then
+        s!"Project-wide ({siteCount} in this site). {statusCountsText data.totalStatus}"
+      else
+        statusCountsText data.totalStatus
+    | Option.none => statusCountsText data.totalStatus
   summarySection "Overview" html%{
       <div class="bp_summary_grid">
         {requestedWorkCards data}
-        {summaryCard "Total entries" (toString data.totalEntries) (Option.some (statusCountsText data.totalStatus))}
+        {summaryCard totalCardTitle (toString data.totalEntries) (Option.some totalCardSubtitle)}
+        {summaryOptionalCard
+            (outsideSiteCount > 0)
+            "Outside this site"
+            (toString outsideSiteCount)
+            (Option.some "Captured project entries not rendered in this site; owner and tag rollups count site entries.")}
         {summaryCard
             "Ready now"
             (toString data.coverageSplit.readyToFormalize)
@@ -410,7 +426,8 @@ def SummaryBlockData.resolve (data : SummaryBlockData) (state : TraverseState) :
 
 private def summaryBlockToHtml
     (renderPreview : PreviewResources.Render := PreviewResources.immediate)
-    (previewFor? : Option (Lean.Name → Option Informal.PreviewKey) := none) :
+    (previewFor? : Option (Lean.Name → Option Informal.PreviewKey) := none)
+    (progressSession? : Option TraversalIndex.Progress.Session := none) :
     BlockToHtml Manual (ReaderT AllRemotes (ReaderT ExtensionImpls (BuildLogT IO))) :=
   fun _goI _goB _id json _blocks => do
     let some data ←
@@ -423,7 +440,7 @@ private def summaryBlockToHtml
     let resolved? ← match data.resolve s with
       | .ok data => pure (some data)
       | .error message => Verso.reportError message; pure none
-    let some data := resolved? | pure .empty
+    let some resolved := resolved? | pure .empty
     let previewKeys := match previewFor? with
       | Option.none => (Informal.PreviewSource.traversalPreviewCandidateKeys s ·)
       | some previewFor => fun label => (previewFor label).toArray
@@ -437,20 +454,36 @@ private def summaryBlockToHtml
       previewKeys
       renderPreview
     }
-    let rows ← SummaryRows.render ctx data
-    let frontier : Frontier.Snapshot ←
-      match TraversalIndex.RenderOverviews.required s `frontier with
-      | .ok frontier => pure frontier
-      | .error message => Verso.reportError message; pure default
+    let (frontier, ownerRollups, tagRollups, siteEntryCount?, outsideSiteCount) ←
+      if data.summary.isNone then
+        let siteIndexRes ← match progressSession? with
+          | some session => liftM (m := IO) <| session.resolve s
+          | Option.none => pure (TraversalIndex.Progress.buildFromState s)
+        match siteIndexRes with
+        | .ok siteIndex =>
+          let (ownerRollups, tagRollups) :=
+            collectOwnerAndTagRollups siteIndex.siteEntries siteIndex.actionsByNode
+          pure (siteIndex.frontier, ownerRollups, tagRollups,
+            some siteIndex.siteEntries.size, siteIndex.outsideSiteEntries.size)
+        | .error message =>
+          Verso.reportError message
+          pure (default, [], [], Option.none, 0)
+      else
+        let frontier : Frontier.Snapshot ←
+          match TraversalIndex.RenderOverviews.required s `frontier with
+          | .ok frontier => pure frontier
+          | .error message => Verso.reportError message; pure default
+        pure (frontier, [], [], Option.none, 0)
+    let rows ← SummaryRows.render ctx resolved ownerRollups tagRollups
     pure html%{
       <div class="bp_summary">
-        {summaryOverviewSection data rows}
+        {summaryOverviewSection resolved rows siteEntryCount? outsideSiteCount}
         {summaryOpenWorkSection (OpenWork.withoutCard s frontier)}
-        {summaryEntryIndexSection data rows}
+        {summaryEntryIndexSection resolved rows}
         {summaryDependencyInsightsSection rows}
         {summaryMetadataSection rows}
-        {summaryDiagnosticsSection data rows}
-        {summaryStructureSection data rows}
+        {summaryDiagnosticsSection resolved rows}
+        {summaryStructureSection resolved rows}
       </div>
     }
 
@@ -458,8 +491,7 @@ open Verso Doc Elab Genre Manual in
 @[block_extension Block.summary]
 public def Block.summary.descr : BlockDescr where
   usePackages := Informal.TeX.standardMathUsePackages
-  traverse _id _data _contents := do
-    return none
+  traverse _id _data _contents := pure none
   toTeX :=
     open Verso.Output.TeX in
     some <| fun _goI _goB _id _data _blocks =>
@@ -468,12 +500,15 @@ public def Block.summary.descr : BlockDescr where
   extraCss := summaryAssetBundle.css
   extraJs := summaryAssetBundle.js
 
-/-- Choose summary preview links through the same resource pipeline as inline and relation previews. -/
+/-- Choose summary preview links through the same resource pipeline as inline and relation previews,
+optionally sharing a read-only per-emission `TraversalIndex.Progress.Session`. -/
 def withSummaryPreviewRendering (impls : ExtensionImpls) (renderPreview : PreviewResources.Render)
-    (previewFor? : Option (Lean.Name → Option Informal.PreviewKey) := none) : ExtensionImpls :=
+    (previewFor? : Option (Lean.Name → Option Informal.PreviewKey) := none)
+    (progressSession? : Option TraversalIndex.Progress.Session := none) : ExtensionImpls :=
   match impls.getBlock? ``Block.summary with
   | Option.none => impls
   | some descriptor =>
-    impls.insertBlock ``Block.summary { descriptor with toHtml := some (summaryBlockToHtml renderPreview previewFor?) }
+    impls.insertBlock ``Block.summary
+      { descriptor with toHtml := some (summaryBlockToHtml renderPreview previewFor? progressSession?) }
 
 end Informal.Commands

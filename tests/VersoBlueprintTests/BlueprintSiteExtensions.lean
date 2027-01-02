@@ -40,6 +40,7 @@ private def expectedBlockExtensions : Array Name := sortedNames #[
   `Informal.Block.informalCode,
   `Informal.Block.informalForeignCode,
   `Informal.Commands.Block.bibliography,
+  `Informal.Commands.Block.blueprintList,
   `Informal.Commands.Block.graph,
   `Informal.Commands.Block.summary,
   `Informal.Graft.Block.blueprintGraftNode,
@@ -48,6 +49,7 @@ private def expectedBlockExtensions : Array Name := sortedNames #[
 
 private def expectedInlineExtensions : Array Name := sortedNames #[
   `Informal.Cite.Inline.bpCite,
+  `Informal.Commands.Inline.blueprintCount,
   `Informal.Docstring.Inline.bpExternalImage,
   `Informal.Inline.informal,
   `Informal.Math.Inline.bpMath
