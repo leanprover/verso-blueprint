@@ -324,6 +324,7 @@ structure NodeMetadata where
   owner : Option AuthorId := none
   tags : Array String := #[]
   policyOptOuts : Array PolicyOptOut := #[]
+  authoredTitle : Option String := none
   effort : Option String := none
   prUrl : Option String := none
   issueUrl : Option String := none
@@ -338,6 +339,7 @@ structure NodeContribution where
   owner : Option AuthorId := none
   tags : Array String := #[]
   policyOptOuts : Array PolicyOptOut := #[]
+  authoredTitle : Option String := none
   effort : Option String := none
   prUrl : Option String := none
   issueUrl : Option String := none

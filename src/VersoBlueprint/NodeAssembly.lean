@@ -79,6 +79,7 @@ def mergeContribution (label : Label) (node : NodeInventory)
   let planning := node.planning ++ incoming.planning
   let parent ← mergeMetadata label "parents" node.parent incoming.parent
   let owner ← mergeMetadata label "owners" node.owner incoming.owner
+  let authoredTitle ← mergeMetadata label "titles" node.authoredTitle incoming.authoredTitle
   let effort ← mergeMetadata label "effort values" node.effort incoming.effort
   let prUrl ← mergeMetadata label "PR URLs" node.prUrl incoming.prUrl
   let issueUrl ← mergeMetadata label "issue URLs" node.issueUrl incoming.issueUrl
@@ -93,7 +94,7 @@ def mergeContribution (label : Label) (node : NodeInventory)
   return { node with
     kind, kindIsExplicit
     count := if node.count == 0 then incoming.count else node.count
-    sources, authoredUses, autoDeps, planning, parent, owner, effort, prUrl, issueUrl
+    sources, authoredUses, autoDeps, planning, parent, owner, authoredTitle, effort, prUrl, issueUrl
     tags := incoming.tags.foldl pushUnique node.tags
     policyOptOuts := Realizations.canonical (node.policyOptOuts ++ incoming.policyOptOuts) }
 

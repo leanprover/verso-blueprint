@@ -157,6 +157,7 @@ private def occurrenceSummaryFields (index : ManifestIndex) (node : NodeOccurren
     ("key", optionStringJson (entry.map (·.key))),
     ("label", nameJson node.label),
     ("authoredLabel", Json.str node.authoredLabel),
+    ("authoredTitle", optionStringJson node.authoredTitle),
     ("title", Json.str node.title),
     ("kind", toJson node.kind),
     ("facet", toJson (entry.map (·.facet))),
@@ -203,6 +204,7 @@ def compactNodeSummaryFields (index : ManifestIndex) (resolved : ResolvedNode) :
   (if !node.authoredLabel.isEmpty && node.authoredLabel != labelStr then
     [("authoredLabel", Json.str node.authoredLabel)] else []) ++
   [("title", Json.str node.title)] ++
+  optField "authoredTitle" node.authoredTitle ++
   optField "kind" node.kind ++
   (match entry with
    | some e => if e.facet == .statement then [] else [("facet", toJson e.facet)]

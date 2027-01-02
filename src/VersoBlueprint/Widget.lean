@@ -808,7 +808,7 @@ def statementView (env : Lean.Environment) (uri : Lsp.DocumentUri) (version : Na
   let source? ← if statement.blocks.isEmpty then statementTarget? env disk? node.label else pure none
   let (decls, targets) ← declarationLinks env uri node.externalRefs node.statementExternalChecks hasErrors
   let panel : StatementData := {
-    heading := { caption := toString node.kind, displayLabel := "" }
+    heading := { caption := toString node.kind, displayLabel := "", authoredTitle? := node.authoredTitle }
     label := Data.Label.publicString node.label
     decls, blocks := statement.blocks, canOpen := source?.isSome
     warning := if hasErrors then some "Lean reported errors in this file. Declaration status is unavailable."

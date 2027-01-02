@@ -242,6 +242,7 @@ def BlockData.display (data : BlockData) (st : TraverseState)
   kind := data.kind
   number? := (Informal.TraversalIndex.Nodes.occurrence? st data.label).map fun stored =>
     occurrenceNumber (data.withStoredNumbering stored.toBlockPresentation fallbackPrefix?)
+  authoredTitle? := data.authoredTitle
 }
 
 /-- Resolve node presentation without turning an elaboration count into a document number. -/
@@ -253,6 +254,11 @@ def BlockData.displayTitle (data : BlockData) (st : TraverseState)
     (fallbackPrefix? : Option String := none) : String :=
   let display := data.display st fallbackPrefix?
   if data.isProof then display.proofTitle else display.title
+
+def BlockData.displayTeXTitle (data : BlockData) (st : TraverseState)
+    (fallbackPrefix? : Option String := none) : String :=
+  let display := data.display st fallbackPrefix?
+  if data.isProof then display.proofTitle else display.texTitle
 
 /--
 Save one traversed informal block in the semantic node index.

@@ -13,9 +13,12 @@ local override. The authored node identity stays with the enclosing block. -/
 structure BlockHeading where
   caption : String
   displayLabel : String
+  /-- Optional author-supplied short title shown beside the numbered heading. -/
+  authoredTitle? : Option String := none
 deriving Inhabited, Repr
 
-/-- Plain text for surfaces that name a statement, including proofs and code panels. -/
+/-- Plain text for surfaces that name a statement, including proofs and code panels.
+Deliberately omits `authoredTitle?` so `"Theorem 1.3"` stays stable. -/
 def BlockHeading.title (heading : BlockHeading) : String :=
   if heading.displayLabel.isEmpty then heading.caption
   else if heading.caption.isEmpty then heading.displayLabel

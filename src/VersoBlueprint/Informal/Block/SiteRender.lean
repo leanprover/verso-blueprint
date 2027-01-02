@@ -146,7 +146,11 @@ private def informalBlockToHtml
         return renderInformalBlockModel {
           data
           context := InformalBlockRenderContext.forBlock data
-            (display.numberedHeading?.getD { caption := toString data.kind, displayLabel := data.label.toString })
+            (display.numberedHeading?.getD {
+              caption := toString data.kind
+              displayLabel := data.label.toString
+              authoredTitle? := if data.isProof then none else data.authoredTitle
+            })
             (proofOf? := some display.title)
             (attrs := attrs)
             (headerExtras := headerExtras)
@@ -183,7 +187,7 @@ public def Block.informal.descr : BlockDescr where
       let st ← Verso.Doc.TeX.state
       let some data ← ExtensionDecode.report? (RenderingResolution.occurrence st occurrence)
         | pure .empty
-      let title := data.displayTitle st
+      let title := data.displayTeXTitle st
       let body ← blocks.mapM goB
       pure <| Informal.TeX.quotedBlock title body
   extraCss := Informal.Block.Assets.blockCssAssets

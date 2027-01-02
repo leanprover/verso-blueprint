@@ -55,9 +55,13 @@ private def statementStyle : ReactM Node := do
   jsx%{<style @props={props}>{ProofWidgets.Html.text statementCss}</style>}
 
 private def renderHeading (title label : String) (decls : Array StatementDecl)
-    (reveal busy : Js.Any) (offset : Nat) : ReactM Node := do
+    (reveal busy : Js.Any) (offset : Nat) (authoredTitle? : Option String := none) : ReactM Node := do
   let mut items : Array Node := #[
     ← jsx%{<strong key="heading">{ProofWidgets.Html.text title}</strong>}]
+  if let some authoredTitle := authoredTitle? then
+    let trimmed := authoredTitle.trimAscii.toString
+    if !trimmed.isEmpty then items := items.push (
+      ← jsx%{<span key="authored-title" className="vbp-authored-title">{ProofWidgets.Html.text trimmed}</span>})
   if !label.isEmpty then items := items.push (
     ← jsx%{<code key="label">{ProofWidgets.Html.text label}</code>})
   for (decl, idx) in decls.zipIdx do
@@ -111,7 +115,7 @@ def createStatementPanel (math : @& Js.Any) : RuntimeM (FunctionComponent Props)
     let chip :=
       if title == label || data.heading.displayLabel.trimAscii.toString == label then "" else label
     let name := s!"{title} {chip}".trimAscii.toString
-    let heading ← renderHeading title chip data.decls reveal busy 0
+    let heading ← renderHeading title chip data.decls reveal busy 0 data.heading.authoredTitle?
     let mut content : Array Node := #[
       ← statementStyle,
       heading]
