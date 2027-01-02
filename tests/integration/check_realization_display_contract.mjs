@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+// `vbp` rejects other versions, so the fixture takes the current one from its Lean definition.
+const [, schemaVersion] = readFileSync(
+  new URL("../../src/VersoBlueprint/PreviewManifest/Data.lean", import.meta.url), "utf8",
+).match(/^def manifestInternalSchemaVersion : Nat := (\d+)$/m);
 const label = "n";
 const prose = { node: label, origin: "P", format: "verso", role: "statement" };
 const lean = { ...prose, format: "lean" };
@@ -16,7 +20,7 @@ const check = {
 };
 const missing = { status: "pending", codes: ["witness-unavailable"], blockedBy: [] };
 const manifest = {
-  vbpInternalSchemaVersion: 47, offsiteOrder: [],
+  vbpInternalSchemaVersion: Number(schemaVersion), offsiteOrder: [],
   completion: { blueprint: { satisfied: 1, total: 3 }, nodes: { satisfied: 0, total: 1 }, unassessedNodes: 0 },
   groups: [], previews: [], realizationDocuments: [], sourceDocuments: [], texPrelude: "",
   frontier: {

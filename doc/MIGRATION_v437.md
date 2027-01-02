@@ -1,8 +1,8 @@
 # Migrating from v4.36 to v4.37 (Realizations)
 
 This guide covers upgrading an existing Verso Blueprint project from `v4.36.0`
-to the `v4.37.0` release line (Lean `v4.37.1`, internal manifest schema **46**,
-graph schema **12**, validation binding **`vbp-binding-sha256-v6`**).
+to the `v4.37.0` release line (Lean `v4.37.1`, validation binding
+**`vbp-binding-sha256-v6`**).
 
 ## 1. Preflight on `v4.36.0` and Safe Rollback
 
