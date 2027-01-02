@@ -131,7 +131,7 @@ open Verso.Genre.Manual.Bibliography
 private def mkItems (config : Cite.CiteConfig) : DocElabM (Array (TSyntax `term)) := do
   let citations ← config.citations.mapM (fun c => Cite.resolveCitation c.syntax c.val)
   citations.toArray.mapM fun (label, decl) =>
-    `(Informal.Cite.CiteItem.mk $(quote label) $(mkIdent decl))
+    Informal.Cite.CiteItem.mkTerm label decl
 
 private def citeRoleImpl (style : Cite.CitationStyle) (config : Cite.CiteConfig)
     (extra : Array (Lean.Doc.VersoInline)) : DocElabM Term := do
