@@ -26,7 +26,7 @@ pdf := "arithmetic.pdf"
 A neutral element preserves its argument under {bpref "addition"}[addition].
 :::
 
-:::theorem "zero_add" (lean := "Nat.zero_add")
+:::theorem "zero_add" (title := "Additive identity") (lean := "Nat.zero_add")
 %%%
 source := {
   document := "arithmetic"

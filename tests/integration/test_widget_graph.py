@@ -507,6 +507,8 @@ def test_statement_ssr_and_hydration(page, browser, statement_site):
     def check_static_facets(view):
         theorem = view.get_by_role("region", name="Theorem 2 zero_add", exact=True)
         proof = view.get_by_role("region", name="Proof of Theorem 2 zero_add", exact=True)
+        expect(theorem.locator(".vbp-authored-title")).to_have_text("Additive identity")
+        expect(proof.locator(".vbp-authored-title")).to_have_count(0)
         expect(theorem).to_contain_text("For every natural number")
         expect(theorem.locator("math")).to_have_count(2)
         expect(theorem.locator(".decl")).to_have_text("✓ Nat.zero_add")
