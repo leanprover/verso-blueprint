@@ -327,9 +327,13 @@ class BlueprintHarnessToolchainTests(unittest.TestCase):
         assert match is not None
         self.assertEqual(match.group("ref"), active_release_branch(PACKAGE_ROOT))
 
-    def test_bump_toolchain_checkout_manages_all_five_direct_dependencies(self) -> None:
+    def test_bump_toolchain_checkout_manages_all_direct_dependencies(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             package_root = Path(tmp)
+            initial_cast_sha = "a" * 40
+            initial_rosetta_sha = "b" * 40
+            updated_cast_sha = "c" * 40
+            updated_rosetta_sha = "d" * 40
             root_lakefile = "\n".join(
                 [
                     "import Lake",
@@ -339,6 +343,11 @@ class BlueprintHarnessToolchainTests(unittest.TestCase):
                     'require subverso from git "https://github.com/leanprover/subverso"@"verso-v4.28.0"',
                     'require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.119"',
                     'require lean_vir from git "https://github.com/ejgallego/lean-vir"@"v4.28.0"',
+                    f'require «verso-cast» from git "https://github.com/ejgallego/verso-cast"@"{initial_cast_sha}"',
+                    f'require rosetta from git "https://github.com/ejgallego/rosetta"@"{initial_rosetta_sha}"',
+                    f'require «verso-rosetta» from git "https://github.com/ejgallego/rosetta"@"{initial_rosetta_sha}" / "verso"',
+                    "",
+                    "package VersoBlueprint where",
                     "",
                 ]
             )
@@ -349,14 +358,15 @@ class BlueprintHarnessToolchainTests(unittest.TestCase):
                 package_root / "project_template" / "lakefile.lean",
                 f"{official_blueprint_require(SAMPLE_PREVIOUS_RELEASE)}\n",
             )
-            self.write(
-                package_root / "tests" / "test_blueprints" / "preview_runtime_showcase" / "lean-toolchain",
-                f"{lean_toolchain(SAMPLE_DEFAULT_RC_REF)}\n",
-            )
-            self.write(
-                package_root / "tests" / "test_blueprints" / "preview_runtime_showcase" / "lakefile.lean",
-                'require VersoBlueprint from "../../../"\n',
-            )
+            for fixture in ("preview_runtime_showcase", "visual_inspection"):
+                self.write(
+                    package_root / "tests" / "test_blueprints" / fixture / "lean-toolchain",
+                    f"{lean_toolchain(SAMPLE_DEFAULT_RC_REF)}\n",
+                )
+                self.write(
+                    package_root / "tests" / "test_blueprints" / fixture / "lakefile.lean",
+                    'require VersoBlueprint from "../../../"\n',
+                )
 
             originals = {
                 "resolve_remote_verso_tag_oid": toolchains_mod.resolve_remote_verso_tag_oid,
@@ -364,50 +374,248 @@ class BlueprintHarnessToolchainTests(unittest.TestCase):
                 "resolve_remote_subverso_tag_oid": toolchains_mod.resolve_remote_subverso_tag_oid,
                 "resolve_remote_proofwidgets_tag_oid": toolchains_mod.resolve_remote_proofwidgets_tag_oid,
                 "resolve_remote_lean_vir_tag_oid": toolchains_mod.resolve_remote_lean_vir_tag_oid,
+                "resolve_remote_verso_cast_tag_oid": toolchains_mod.resolve_remote_verso_cast_tag_oid,
+                "resolve_remote_rosetta_tag_oid": toolchains_mod.resolve_remote_rosetta_tag_oid,
                 "run": toolchains_mod.run,
             }
+            commands: list[tuple[list[str], Path]] = []
             try:
                 toolchains_mod.resolve_remote_verso_tag_oid = lambda _root, _ref: "1111"
                 toolchains_mod.resolve_remote_verso_slides_tag_oid = lambda _root, _ref: "2222"
                 toolchains_mod.resolve_remote_subverso_tag_oid = lambda _root, _ref: "3333"
                 toolchains_mod.resolve_remote_proofwidgets_tag_oid = lambda _root, _ref: "4444"
                 toolchains_mod.resolve_remote_lean_vir_tag_oid = lambda _root, _ref: "5555"
-                toolchains_mod.run = lambda _command, *, cwd: None
+                toolchains_mod.resolve_remote_verso_cast_tag_oid = lambda _root, ref: ref
+                toolchains_mod.resolve_remote_rosetta_tag_oid = lambda _root, ref: ref
+                toolchains_mod.run = lambda command, *, cwd: commands.append((command, cwd))
 
-                result = toolchains_mod.bump_toolchain_checkout(
+                # Omitting --verso-cast-ref and --rosetta-ref preserves existing pins.
+                preserved = toolchains_mod.bump_toolchain_checkout(
                     package_root,
                     SAMPLE_DEFAULT_RELEASE,
                     proofwidgets_ref="v0.0.120",
+                    validate=False,
+                )
+                self.assertEqual(preserved.subverso_ref, f"verso-{SAMPLE_DEFAULT_RELEASE}")
+                self.assertEqual(preserved.proofwidgets_ref, "v0.0.120")
+                self.assertEqual(preserved.lean_vir_ref, SAMPLE_DEFAULT_RELEASE)
+                self.assertEqual(preserved.verso_cast_ref, initial_cast_sha)
+                self.assertIsNone(preserved.verso_cast_tag_oid)
+                self.assertEqual(preserved.rosetta_ref, initial_rosetta_sha)
+                self.assertIsNone(preserved.rosetta_tag_oid)
+                lakefile_text = (package_root / "lakefile.lean").read_text(encoding="utf-8")
+                self.assertIn(
+                    f'require subverso from git "https://github.com/leanprover/subverso"@"verso-{SAMPLE_DEFAULT_RELEASE}"',
+                    lakefile_text,
+                )
+                self.assertIn(
+                    'require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.120"',
+                    lakefile_text,
+                )
+                self.assertIn(
+                    f'require lean_vir from git "https://github.com/leanprover/lean-vir"@"{SAMPLE_DEFAULT_RELEASE}"',
+                    lakefile_text,
+                )
+                self.assertIn(
+                    f'require «verso-cast» from git "https://github.com/ejgallego/verso-cast"@"{initial_cast_sha}"',
+                    lakefile_text,
+                )
+                self.assertIn(
+                    f'require rosetta from git "https://github.com/ejgallego/rosetta"@"{initial_rosetta_sha}"',
+                    lakefile_text,
+                )
+                self.assertIn(
+                    f'require «verso-rosetta» from git "https://github.com/ejgallego/rosetta"@"{initial_rosetta_sha}" / "verso"',
+                    lakefile_text,
+                )
+
+                # Explicit --verso-cast-ref and --rosetta-ref rewrite verso-cast, rosetta,
+                # and «verso-rosetta» (keeping / "verso") and refresh all managed manifests.
+                commands.clear()
+                updated = toolchains_mod.bump_toolchain_checkout(
+                    package_root,
+                    SAMPLE_DEFAULT_RELEASE,
+                    verso_cast_ref=updated_cast_sha,
+                    rosetta_ref=updated_rosetta_sha,
                     validate=False,
                 )
             finally:
                 for name, value in originals.items():
                     setattr(toolchains_mod, name, value)
 
-            self.assertEqual(result.subverso_ref, f"verso-{SAMPLE_DEFAULT_RELEASE}")
-            self.assertEqual(result.proofwidgets_ref, "v0.0.120")
-            self.assertEqual(result.lean_vir_ref, SAMPLE_DEFAULT_RELEASE)
-            lakefile_text = (package_root / "lakefile.lean").read_text(encoding="utf-8")
+            self.assertEqual(updated.verso_cast_ref, updated_cast_sha)
+            self.assertEqual(updated.verso_cast_tag_oid, updated_cast_sha)
+            self.assertEqual(updated.rosetta_ref, updated_rosetta_sha)
+            self.assertEqual(updated.rosetta_tag_oid, updated_rosetta_sha)
+            updated_lakefile = (package_root / "lakefile.lean").read_text(encoding="utf-8")
             self.assertIn(
-                f'require subverso from git "https://github.com/leanprover/subverso"@"verso-{SAMPLE_DEFAULT_RELEASE}"',
-                lakefile_text,
+                f'require «verso-cast» from git "https://github.com/ejgallego/verso-cast"@"{updated_cast_sha}"',
+                updated_lakefile,
             )
             self.assertIn(
-                'require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.120"',
-                lakefile_text,
+                f'require rosetta from git "https://github.com/ejgallego/rosetta"@"{updated_rosetta_sha}"',
+                updated_lakefile,
             )
             self.assertIn(
-                f'require lean_vir from git "https://github.com/ejgallego/lean-vir"@"{SAMPLE_DEFAULT_RELEASE}"',
-                lakefile_text,
+                f'require «verso-rosetta» from git "https://github.com/ejgallego/rosetta"@"{updated_rosetta_sha}" / "verso"\n\npackage VersoBlueprint where\n',
+                updated_lakefile,
+            )
+            expected_script = str(package_root / "scripts" / "lean-low-priority")
+            self.assertEqual(
+                commands,
+                [
+                    ([expected_script, "lake", "update"], package_root),
+                    ([expected_script, "lake", "update"], package_root / "project_template"),
+                    (
+                        [expected_script, "lake", "update"],
+                        package_root / "tests" / "test_blueprints" / "preview_runtime_showcase",
+                    ),
+                    (
+                        [expected_script, "lake", "update"],
+                        package_root / "tests" / "test_blueprints" / "visual_inspection",
+                    ),
+                ],
             )
 
+    def test_bump_toolchain_checkout_rejects_missing_verso_cast_and_rosetta_refs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            package_root = Path(tmp)
+            original_lakefile = "\n".join(
+                [
+                    f"{official_verso_require(SAMPLE_DEFAULT_RELEASE)}",
+                    f"{official_verso_slides_require(SAMPLE_DEFAULT_RELEASE)}",
+                    'require «verso-cast» from git "https://github.com/ejgallego/verso-cast"@"v4.37.0"',
+                    'require rosetta from git "https://github.com/ejgallego/rosetta"@"v4.37.0"',
+                    'require «verso-rosetta» from git "https://github.com/ejgallego/rosetta"@"v4.37.0" / "verso"',
+                    "",
+                ]
+            )
+            self.write(package_root / "lean-toolchain", lean_toolchain(SAMPLE_DEFAULT_RELEASE))
+            self.write(package_root / "lakefile.lean", original_lakefile)
+
+            originals = {
+                "resolve_remote_verso_tag_oid": toolchains_mod.resolve_remote_verso_tag_oid,
+                "resolve_remote_verso_slides_tag_oid": toolchains_mod.resolve_remote_verso_slides_tag_oid,
+                "resolve_remote_verso_cast_tag_oid": toolchains_mod.resolve_remote_verso_cast_tag_oid,
+                "resolve_remote_rosetta_tag_oid": toolchains_mod.resolve_remote_rosetta_tag_oid,
+            }
+            try:
+                toolchains_mod.resolve_remote_verso_tag_oid = lambda _root, _ref: "1111"
+                toolchains_mod.resolve_remote_verso_slides_tag_oid = lambda _root, _ref: "2222"
+                toolchains_mod.resolve_remote_verso_cast_tag_oid = lambda _root, _ref: None
+                toolchains_mod.resolve_remote_rosetta_tag_oid = lambda _root, _ref: None
+
+                with self.assertRaisesRegex(SystemExit, "no matching `verso-cast` tag or commit.*commit SHA"):
+                    toolchains_mod.bump_toolchain_checkout(
+                        package_root,
+                        SAMPLE_DEFAULT_RELEASE,
+                        verso_cast_ref="v9.99.0",
+                        validate=False,
+                    )
+                with self.assertRaisesRegex(SystemExit, "no matching `rosetta` tag or commit.*commit SHA"):
+                    toolchains_mod.bump_toolchain_checkout(
+                        package_root,
+                        SAMPLE_DEFAULT_RELEASE,
+                        rosetta_ref="v9.99.0",
+                        validate=False,
+                    )
+            finally:
+                for name, value in originals.items():
+                    setattr(toolchains_mod, name, value)
+
+            self.assertEqual((package_root / "lakefile.lean").read_text(encoding="utf-8"), original_lakefile)
+
+            # Reject a mismatched «verso-rosetta» source instead of leaving rosetta and «verso-rosetta» out of sync.
+            self.write(
+                package_root / "lakefile.lean",
+                "\n".join(
+                    [
+                        'require rosetta from git "https://github.com/ejgallego/rosetta"@"v4.37.0"',
+                        'require «verso-rosetta» from git "https://github.com/example/fork"@"v4.37.0" / "verso"',
+                        "",
+                    ]
+                ),
+            )
+            with self.assertRaisesRegex(SystemExit, "verso-rosetta"):
+                toolchains_mod.rewrite_pinned_rosetta_dependency(package_root, "v4.38.0-rc2")
+
+    def test_bump_toolchain_checkout_preserves_lean_vir_commit_sha_unless_overridden(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            package_root = Path(tmp)
+            existing_vir_sha = "7d3e04ca4797ccbe4f8e8b8f7163cdb0847593a3"
+            updated_vir_sha = "e" * 40
+            root_lakefile = "\n".join(
+                [
+                    "import Lake",
+                    "open Lake DSL",
+                    'require verso from git "https://github.com/leanprover/verso"@"main"',
+                    'require «verso-slides» from git "https://github.com/leanprover/verso-slides"@"main"',
+                    f'require lean_vir from git "https://github.com/leanprover/lean-vir"@"{existing_vir_sha}"',
+                    "",
+                    "package VersoBlueprint where",
+                    "",
+                ]
+            )
+            self.write(package_root / "lean-toolchain", lean_toolchain(SAMPLE_DEFAULT_RC_REF))
+            self.write(package_root / "lakefile.lean", root_lakefile)
+            self.write(package_root / "project_template" / "lean-toolchain", f"{lean_toolchain(SAMPLE_DEFAULT_RC_REF)}\n")
+            self.write(
+                package_root / "project_template" / "lakefile.lean",
+                f"{official_blueprint_require(SAMPLE_PREVIOUS_RELEASE)}\n",
+            )
+
+            originals = {
+                "resolve_remote_verso_tag_oid": toolchains_mod.resolve_remote_verso_tag_oid,
+                "resolve_remote_verso_slides_tag_oid": toolchains_mod.resolve_remote_verso_slides_tag_oid,
+                "resolve_remote_lean_vir_tag_oid": toolchains_mod.resolve_remote_lean_vir_tag_oid,
+                "run": toolchains_mod.run,
+            }
+            vir_lookups: list[str] = []
+            try:
+                toolchains_mod.resolve_remote_verso_tag_oid = lambda _root, _ref: "1111"
+                toolchains_mod.resolve_remote_verso_slides_tag_oid = lambda _root, _ref: "2222"
+
+                def fake_vir_lookup(_root: Path, ref: str) -> str:
+                    vir_lookups.append(ref)
+                    return ref
+
+                toolchains_mod.resolve_remote_lean_vir_tag_oid = fake_vir_lookup
+                toolchains_mod.run = lambda _command, *, cwd: None
+
+                # Omitting --lean-vir-ref preserves an existing commit-SHA pin even if
+                # upstream has a matching toolchain tag (never downgrades a SHA pin).
+                preserved = toolchains_mod.bump_toolchain_checkout(
+                    package_root,
+                    SAMPLE_DEFAULT_RELEASE,
+                    validate=False,
+                )
+                self.assertEqual(preserved.lean_vir_ref, existing_vir_sha)
+                self.assertIsNone(preserved.lean_vir_tag_oid)
+                self.assertEqual(vir_lookups, [])
+                self.assertIn(
+                    f'require lean_vir from git "https://github.com/leanprover/lean-vir"@"{existing_vir_sha}"\n\npackage VersoBlueprint where\n',
+                    (package_root / "lakefile.lean").read_text(encoding="utf-8"),
+                )
+
+                # Explicit --lean-vir-ref overrides the SHA pin cleanly.
+                overridden = toolchains_mod.bump_toolchain_checkout(
+                    package_root,
+                    SAMPLE_DEFAULT_RELEASE,
+                    lean_vir_ref=updated_vir_sha,
+                    validate=False,
+                )
+                self.assertEqual(overridden.lean_vir_ref, updated_vir_sha)
+                self.assertEqual(overridden.lean_vir_tag_oid, updated_vir_sha)
+                self.assertEqual(vir_lookups, [updated_vir_sha])
+                self.assertIn(
+                    f'require lean_vir from git "https://github.com/leanprover/lean-vir"@"{updated_vir_sha}"\n\npackage VersoBlueprint where\n',
+                    (package_root / "lakefile.lean").read_text(encoding="utf-8"),
+                )
+            finally:
+                for name, value in originals.items():
+                    setattr(toolchains_mod, name, value)
+
     def test_root_release_dependencies_track_managed_release_pins(self) -> None:
-        text = (PACKAGE_ROOT / "lakefile.lean").read_text(encoding="utf-8")
-        verso_match = next(toolchains_mod.VERSO_REQUIRE_PATTERN.finditer(text), None)
-        slides_match = next(toolchains_mod.VERSO_SLIDES_REQUIRE_PATTERN.finditer(text), None)
-        subverso_match = next(toolchains_mod.SUBVERSO_REQUIRE_PATTERN.finditer(text), None)
-        proofwidgets_match = next(toolchains_mod.PROOFWIDGETS_REQUIRE_PATTERN.finditer(text), None)
-        lean_vir_match = next(toolchains_mod.LEAN_VIR_REQUIRE_PATTERN.finditer(text), None)
         manifest = json.loads((PACKAGE_ROOT / "lake-manifest.json").read_text(encoding="utf-8"))
         manifest_refs = {
             package["name"]: package["inputRev"]
@@ -418,21 +626,48 @@ class BlueprintHarnessToolchainTests(unittest.TestCase):
             (PACKAGE_ROOT / "lean-toolchain").read_text(encoding="utf-8")
         )
 
-        self.assertIsNotNone(verso_match)
-        self.assertIsNotNone(slides_match)
-        self.assertIsNotNone(subverso_match)
-        self.assertIsNotNone(proofwidgets_match)
-        self.assertIsNotNone(lean_vir_match)
-        assert verso_match is not None
-        assert slides_match is not None
-        assert subverso_match is not None
-        assert proofwidgets_match is not None
-        assert lean_vir_match is not None
-        verso_ref = verso_match.group("ref")
-        slides_ref = slides_match.group("ref")
-        subverso_ref = subverso_match.group("ref")
-        proofwidgets_ref = proofwidgets_match.group("ref")
-        lean_vir_ref = lean_vir_match.group("ref")
+        verso_ref = toolchains_mod.current_pinned_release_dependency_ref(PACKAGE_ROOT, toolchains_mod.VERSO_DEPENDENCY)
+        slides_ref = toolchains_mod.current_pinned_release_dependency_ref(
+            PACKAGE_ROOT, toolchains_mod.VERSO_SLIDES_DEPENDENCY
+        )
+        subverso_ref = toolchains_mod.current_pinned_release_dependency_ref(
+            PACKAGE_ROOT, toolchains_mod.SUBVERSO_DEPENDENCY
+        )
+        proofwidgets_ref = toolchains_mod.current_pinned_release_dependency_ref(
+            PACKAGE_ROOT, toolchains_mod.PROOFWIDGETS_DEPENDENCY
+        )
+        lean_vir_ref = toolchains_mod.current_pinned_release_dependency_ref(
+            PACKAGE_ROOT, toolchains_mod.LEAN_VIR_DEPENDENCY
+        )
+        verso_cast_ref = toolchains_mod.current_pinned_release_dependency_ref(
+            PACKAGE_ROOT, toolchains_mod.VERSO_CAST_DEPENDENCY
+        )
+        rosetta_ref = toolchains_mod.current_pinned_release_dependency_ref(
+            PACKAGE_ROOT, toolchains_mod.ROSETTA_DEPENDENCY
+        )
+        verso_rosetta_ref = toolchains_mod.current_pinned_release_dependency_ref(
+            PACKAGE_ROOT, toolchains_mod.VERSO_ROSETTA_DEPENDENCY
+        )
+
+        for dep_name, ref in (
+            ("verso", verso_ref),
+            ("«verso-slides»", slides_ref),
+            ("subverso", subverso_ref),
+            ("proofwidgets", proofwidgets_ref),
+            ("lean_vir", lean_vir_ref),
+            ("«verso-cast»", verso_cast_ref),
+            ("rosetta", rosetta_ref),
+            ("«verso-rosetta»", verso_rosetta_ref),
+        ):
+            self.assertIsNotNone(ref, f"missing managed official git pin for {dep_name}")
+        assert verso_ref is not None
+        assert slides_ref is not None
+        assert subverso_ref is not None
+        assert proofwidgets_ref is not None
+        assert lean_vir_ref is not None
+        assert verso_cast_ref is not None
+        assert rosetta_ref is not None
+        assert verso_rosetta_ref is not None
 
         def assert_compatible_release_pin(ref: str) -> None:
             if re.fullmatch(r"[0-9a-f]{40}", ref):
@@ -448,6 +683,10 @@ class BlueprintHarnessToolchainTests(unittest.TestCase):
         self.assertEqual(subverso_ref, manifest_refs["subverso"])
         self.assertEqual(proofwidgets_ref, manifest_refs["proofwidgets"])
         self.assertEqual(lean_vir_ref, manifest_refs["lean_vir"])
+        self.assertEqual(verso_cast_ref, manifest_refs["«verso-cast»"])
+        self.assertEqual(rosetta_ref, manifest_refs["rosetta"])
+        self.assertEqual(verso_rosetta_ref, manifest_refs["«verso-rosetta»"])
+        self.assertEqual(rosetta_ref, verso_rosetta_ref)
 
     def test_resolve_remote_tag_oid_preflights_commit_sha_and_requires_exact_tag_match(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
