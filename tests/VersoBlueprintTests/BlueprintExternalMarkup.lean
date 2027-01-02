@@ -44,7 +44,7 @@ private def previewEntry?
 
 private def entryExternalDeclNames (entry : Informal.PreviewManifest.Entry) : Array Name :=
   match entry.codeData with
-  | some code => code.externalDecls.map (·.canonical)
+  | some code => code.externalDecls.map (·.requestName)
   | _ => #[]
 
 private def entryHasExternalMarkup
@@ -908,11 +908,11 @@ external markup.
       | return false
     let bodylessExternalRefs : Array Name :=
       match bodylessEntry.codeData with
-      | some code => code.externalDecls.map (·.canonical)
+      | some code => code.externalDecls.map (·.requestName)
       | _ => #[]
     let punctuationExternalRefs : Array Name :=
       match punctuationEntry.codeData with
-      | some code => code.externalDecls.map (·.canonical)
+      | some code => code.externalDecls.map (·.requestName)
       | _ => #[]
     let (_sourcedWitnessOut, sourcedWitnessState) ← renderManualDocHtmlStringAndState extension_impls% sourcedExternalMarkupWitnessDoc (model := model)
     let sourcedWitnessFiles ← Informal.PreviewManifest.buildPreviewDataFiles none extension_impls% (fun _ => pure ())
@@ -1036,7 +1036,7 @@ external markup.
       for decl in cd.externalDecls do
         if let some path := decl.provenance.sourcePath? then
           if Informal.SourcePath.isHostAbsoluteOrFileUri path then
-            throw <| IO.userError s!"Decl {decl.canonical} emitted non-relative provenance path: {path}"
+            throw <| IO.userError s!"Decl {decl.requestName} emitted non-relative provenance path: {path}"
 
 /-- error: External markup location path must be project-relative -/
 #guard_msgs in

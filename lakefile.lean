@@ -331,6 +331,7 @@ lean_lib VersoBlueprintLaws where
     .one `VersoBlueprint.Node.MembershipLaws,
     .one `VersoBlueprint.NodeAssembly.Laws,
     .one `VersoBlueprint.NodeAssembly.MembershipLaws,
+    .one `VersoBlueprint.Realizations.CaptureLaws,
     .one `VersoBlueprint.Realizations.DeclarationSelectionLaws,
     .one `VersoBlueprint.Realizations.Laws,
     .one `VersoBlueprint.Util.NameMapLaws,

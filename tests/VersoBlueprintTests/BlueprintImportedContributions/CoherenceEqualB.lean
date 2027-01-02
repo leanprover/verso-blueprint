@@ -15,9 +15,8 @@ theorem declaration : True := trivial
 
 run_cmd do
   let ref : Data.ExternalRef := {
-    canonical := `CoherenceEqualB.declaration
     written := `CoherenceEqualB.declaration
-    present := true }
+    binding? := some { canonical := `CoherenceEqualB.declaration } }
   discard <| Environment.contributeRecord
     { id := {
         moduleName := Name.mkSimple "CoherenceEqualB"

@@ -141,7 +141,7 @@ private def batchingAndKindControl : CoreM Bool := do
   return statuses == individual && statuses[0]!.isProved &&
     statuses[1]!.isUnverified && statuses[2]!.hasKnownSorry &&
     statuses[3]!.isAxiomLike && refs.all (fun ref => ref.present && ref.provedStatus.isNone) &&
-    refs[1]!.kind == .thm && refs[2]!.kind == .thm
+    refs[1]!.binding?.any (·.kind == .thm) && refs[2]!.binding?.any (·.kind == .thm)
 
 -- Independently inspecting actual bodies resolves both clean and omitted-hole
 -- cases. Import-all must verify complete controls, not merely lack evidence.
@@ -165,22 +165,18 @@ private def importAllBodyCoverageControl : CoreM Bool := do
 private def externalRefRenderingControl : CoreM Bool := do
   let checkedReference (reference : ExternalRef) : CoreM ExternalRef := do
     let reference ← registerExternalRef reference
-    return { reference with provedStatus := some (← statusOf reference.canonical) }
-  let ref ← checkedReference {
-    (ExternalRef.ofName `sorryImportTypeOnly) with kind := .thm }
-  let proofRef ← checkedReference {
-    (ExternalRef.ofName `sorryImportComposed) with kind := .thm }
-  let completeRef ← registerExternalRef {
-    (ExternalRef.ofName `sorryImportComplete) with kind := .thm }
+    return reference.withStatus (some (← statusOf reference.requestName))
+  let ref ← checkedReference (ExternalRef.ofName `sorryImportTypeOnly)
+  let proofRef ← checkedReference (ExternalRef.ofName `sorryImportComposed)
+  let completeRef ← registerExternalRef (ExternalRef.ofName `sorryImportComplete)
   let missingRef ← registerExternalRef (ExternalRef.ofName `unknownSorryImport)
-  let nestedRef ← checkedReference {
-    (ExternalRef.ofName `sorryImportNestedHypothesis) with kind := .thm }
+  let nestedRef ← checkedReference (ExternalRef.ofName `sorryImportNestedHypothesis)
   let env ← getEnv
   let mut snippets : Lean.NameMap (VersoBlueprint.DeclSnippet.DenseSubVersoExport × VersoBlueprint.DeclSnippet.ManualDeclSnippet) := {}
   for r in #[ref, proofRef] do
-    if let some cinfo := env.find? r.canonical then
-      if let .ok payload ← (Informal.DeclSnippet.captureDeclPayload r.canonical cinfo).run' then
-        snippets := snippets.insert r.canonical (payload.exports, payload.snippet)
+    if let some cinfo := env.find? r.requestName then
+      if let .ok payload ← (Informal.DeclSnippet.captureDeclPayload r.requestName cinfo).run' then
+        snippets := snippets.insert r.requestName (payload.exports, payload.snippet)
   let lookupSnippet (name : Name) := snippets.get? name.eraseMacroScopes
   let html := (ExternalCode.renderPreviewHtml #[ref] lookupSnippet).render
   let proofHtml := (ExternalCode.renderPreviewHtml #[proofRef] lookupSnippet).render
@@ -193,7 +189,7 @@ private def externalRefRenderingControl : CoreM Bool := do
     ref.provedStatus.any (fun status => status.sorryEvidence == #[statementDependency, unlocalized] && status.hasUnverifiedCoverage) &&
     completeRef.present &&
     nestedRef.provedStatus.any (fun status => status.sorryEvidence == #[statementDependency] && status.hasUnverifiedCoverage) &&
-    !missingRef.present && missingRef.provedStatus == some .missing
+    !missingRef.present && missingRef.binding?.isNone && missingRef.observedStatus == some .missing
 
 -- A missing collector extension cannot authorize body absence. The exposed
 -- numeric consumer actually uses the admitted value; this is not an unused-let

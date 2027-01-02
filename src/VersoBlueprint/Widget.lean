@@ -761,12 +761,16 @@ private def declarationLinks (env : Lean.Environment) (uri : Lsp.DocumentUri)
   let mut decls : Array StatementDecl := #[]
   let mut targets : Array (Option Target) := #[]
   for decl in refs do
-    let target? ← if decl.present then declTarget? env uri decl.canonical else pure none
-    let status := checks.findSome? fun (name, status) =>
-      if name == decl.canonical then status else none
+    let target? ← match decl.boundName? with
+      | some name => declTarget? env uri name
+      | none => pure none
+    let status := match decl.boundName? with
+      | none => some Data.ProvedStatus.missing
+      | some target => checks.findSome? fun (name, status) =>
+        if name == target then status else none
     let badge := if hasErrors then none else
-      status.map fun checked => ExternalCode.headerBadgeForDecl { decl with provedStatus := some checked }
-    decls := decls.push { name := decl.canonical.toString, badge, canReveal := target?.isSome }
+      status.map fun checked => ExternalCode.headerBadgeForDecl (decl.withStatus (some checked))
+    decls := decls.push { name := decl.requestName.toString, badge, canReveal := target?.isSome }
     targets := targets.push target?
   return (decls, targets)
 

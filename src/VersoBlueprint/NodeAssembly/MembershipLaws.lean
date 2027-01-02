@@ -68,7 +68,7 @@ private theorem association_nativeAssociations_iff (records : List Record)
       ∃ record ∈ records, record.label = label ∧
         ∃ association ∈ record.nativeAssociations,
           association.reference.present = true ∧
-            association.reference.canonical.eraseMacroScopes = name := by
+            association.reference.requestName = name := by
   simp only [Association, Record.allReferences, Array.toList_map,
     Array.mem_toList_iff, List.mem_map]
   constructor
@@ -93,12 +93,12 @@ theorem assemble_ok_leanDecls_sources {label : Label}
       Association records label name ∨
         (∃ source ∈ base.sources, ∃ code, source.payload = .leanInline code ∧
           ∃ declaration ∈ code.definedDeclNames,
-            declaration.eraseMacroScopes = name) := by
+            declaration = name) := by
   rw [Informal.Data.NodeInventory.mem_leanDecls]
   have hassoc :
       (∃ association ∈ assembled.node.nativeAssociations,
         association.reference.present = true ∧
-          association.reference.canonical.eraseMacroScopes = name) ↔
+          association.reference.requestName = name) ↔
         Association records label name := by
     constructor
     · rintro ⟨association, hassociation, hpresent, hname⟩

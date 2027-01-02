@@ -615,7 +615,18 @@ assessment from unavailable validation. The captured response includes
 `standing.statement`, `standing.implementation`, `standing.proof`, `axiomLike`,
 `completionState`, `nativeState`, the graph status fields, `actionableStage`, `proseCorrespondence`,
 `sourceDiagnostics`, and `externalDeclarationChecks` (each captured external
-check alongside its facet and canonical name).
+check alongside its facet and canonical name). An unresolved request has
+`present: false`, a null kind and a missing verdict in `sourceDeclarationSnapshots`.
+It has no declaration to check. A selected declaration with the same spelling
+retains its own check and cannot satisfy the missing request. Realization
+cards list only selected declarations in `declarations`. For an unresolved
+request, find its spelling in `validation.sourceDiagnostics` under the
+`missing-declaration` code and its placement in `sourceDeclarationSnapshots`.
+
+Declaration names in `status`, `node-compact` and `frontier` retain Lean's
+structural spelling. For example, `«X.Y»` is one name component and `X.Y`
+is two. Keep the quotes when matching the inventory to a check. Readable
+Blueprint labels follow the separate label-addressing rules.
 
 Use the three `standing` fields to describe individual roles and
 `actionableStage` to choose the next action. The graph labels
@@ -648,13 +659,11 @@ than reconstructing readiness from status colors.
   `withDirectRefCounts`.
 - **Declaration display inventory:** the Lean resolver matches canonical and
   authored labels, and a statement lookup can fall back to external markup if
-  it has no block statement. `externalDecls` carries `provedStatus: null` while
-  awaiting capture; `externalChecks` pairs canonical names with captured
-  statuses (null when uncheckable). Inline facts and `externalDecls` record
-  each declaration's reader-facing kind (`"theorem"`, `"definition"`,
-  `"structure"`, `"class"`, `"instance"`, `"inductive"`, `"constructor"`,
-  `"recursor"`, `"axiom"`, `"opaque"`, `"quotient"`) across
-  `literateDeclarations.definedTheorems` (theorems) and `definedDefs` (all
-  other declarations). Missing external references (`present: false`) stay
-  visible in display inventory, while captured assessment remains completion
-  authority.
+  it has no block statement. In manifest `codeData`, an entry in
+  `externalDecls` has a `binding` only when elaboration selected a declaration.
+  The binding records its kind and has `provedStatus: null` while awaiting
+  capture. `externalChecks` pairs selected names with captured statuses
+  (null when uncheckable). Inline declarations carry their own kind under
+  `literateDeclarations.definedTheorems` and `literateDeclarations.definedDefs`.
+  In CLI snapshots a missing request has `present: false`. Use the captured
+  assessment for completion.

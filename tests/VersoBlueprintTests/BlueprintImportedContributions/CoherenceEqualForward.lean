@@ -13,6 +13,6 @@ open Lean Informal
   let labelsB := (← Environment.attachmentsForLeanDecl `CoherenceEqualB.declaration).map (·.node)
   return (← Environment.importedConflicts).isEmpty &&
     node.priority == some "high" &&
-    (node.nativeRefsOn `statement).any (·.canonical == `CoherenceEqualA.declaration) &&
-    (node.nativeRefsOn `statement).any (·.canonical == `CoherenceEqualB.declaration) &&
+    (node.nativeRefsOn `statement).any (·.requestName == `CoherenceEqualA.declaration) &&
+    (node.nativeRefsOn `statement).any (·.requestName == `CoherenceEqualB.declaration) &&
     labelsA == #[`coherent_equal] && labelsB == #[`coherent_equal]

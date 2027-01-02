@@ -40,7 +40,8 @@ Package identity is recorded for imported docstring selections. -/
 structure Request where
   project : Name
   canonical : Name
-  moduleName : Name
+  /-- A recorded owner must match. With none, use the checked declaration's owner. -/
+  moduleName? : Option Name
   package? : Option String := none
   range? : Option Lsp.Range := none
   selectionRange? : Option Lsp.Range := none
@@ -68,22 +69,24 @@ structure CompiledDocstring where
 /-- An owned declaration with a verified direct, nonempty docstring. -/
 structure Documented extends Prepared, CompiledDocstring
 
-private def checkOwner (request : Request) : CoreM (Except Diagnostic ConstantInfo) := do
+private def checkOwner (request : Request) : CoreM (Except Diagnostic (ConstantInfo × Name)) := do
   let name := request.canonical
-  if request.project.isAnonymous || name.isAnonymous || request.moduleName.isAnonymous then
-    return .error <| issue DiagnosticCode.invalidSourceRequest name "Expected explicit project, typed declaration and owning module"
+  if request.project.isAnonymous || name.isAnonymous || request.moduleName?.any (·.isAnonymous) then
+    return .error <| issue DiagnosticCode.invalidSourceRequest name "Expected a named project, declaration and any supplied module"
   unless (ObjectKey.leanSpelling name).toName == name do
     return .error <| issue DiagnosticCode.unsupportedIdentity name "Canonical Lean name cannot be represented losslessly by this adapter"
   let env ← getEnv
   let some info := env.checked.get.find? name |
     return .error <| issue DiagnosticCode.missingDeclaration name "Declaration is not in the current checked environment"
-  if ExternalModuleSource.moduleNameForDecl? env name != some request.moduleName then
+  let some owner := ExternalModuleSource.moduleNameForDecl? env name
+    | return .error <| issue DiagnosticCode.sourceAssociationUnavailable name "Cannot determine the current declaration owner"
+  if request.moduleName?.any (· != owner) then
     return .error <| issue DiagnosticCode.sourceAssociationUnavailable name "Source module disagrees with current declaration owner"
   if let some package := request.package? then
     unless (env.getModuleIdxFor? name).bind env.getModulePackageByIdx? == some package do
       return .error <| issue DiagnosticCode.sourceAssociationUnavailable name
         "Compiled declaration belongs to a different package"
-  return .ok info
+  return .ok (info, owner)
 
 -- Read direct compiled metadata and verify via Lean's `findInternalDocString?`
 -- (which consults private `inheritDocStringExt` first) that the effective
@@ -138,7 +141,7 @@ private def environmentRanges (request : Request) : CoreM (Except Diagnostic Dec
 /-- Verify ownership and ranges before planning which descriptors are needed. -/
 def identify (request : Request) :
     CoreM (Except Diagnostic Prepared) := do
-  let info ← match ← checkOwner request with
+  let (info, owner) ← match ← checkOwner request with
     | .ok info => pure info
     | .error diagnostic => return .error diagnostic
   let ranges ← match ← environmentRanges request with
@@ -148,7 +151,7 @@ def identify (request : Request) :
   return .ok {
     canonical := request.canonical
     declaration := .ofLean (.forSystem `lean request.project) request.canonical
-    roles := roles.map NativeLean.NativeRole.toName, moduleName := request.moduleName, ranges }
+    roles := roles.map NativeLean.NativeRole.toName, moduleName := owner, ranges }
 
 /-- Prepare an owned declaration from compiled identity, ranges and semantics. -/
 def prepare (request : Request)

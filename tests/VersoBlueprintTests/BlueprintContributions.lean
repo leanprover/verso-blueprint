@@ -64,9 +64,7 @@ theorem issue462_positive (rs : List Record) (h : List.Perm rs [a, b]) :
   refine ⟨v, hv, ?_, hp, hs⟩
   intro d
   rw [hd]
-  have ea : (`declA : Name).eraseMacroScopes = `declA := rfl
-  have eb : (`declB : Name).eraseMacroScopes = `declB := rfl
-  simp [Association, Record.allReferences, BlueprintNativeFixture.associations, a, b, ExternalRef.ofName, ea, eb] <;> simp only [eq_comm]
+  simp [Association, Record.allReferences, BlueprintNativeFixture.associations, a, b, ExternalRef.ofName, ExternalRef.requestName, ExternalRef.boundName?, ExternalRef.present] <;> simp only [eq_comm]
   constructor
   · intro h
     exact h.imp And.right And.right
@@ -99,10 +97,11 @@ private def otherA := { a with label := `other }
 
 -- Complete snapshot differences are not collapsed to declaration-name equality.
 private def snapshotA := { a with nativeAssociations := BlueprintNativeFixture.associations `shared `statement #[{
-  (ExternalRef.ofName `declA .blueprintAttr) with
+  written := `declA, origin := .blueprintAttr, binding? := some {
+  canonical := `declA
   provedStatus := some (.incomplete { knownSorry := #[{ location := .proof }] })
   provenance := .inWorkspace `A "formalization.lean"
-  renderError? := none
+  renderError? := none }
 }] }
 #guard rejects `shared [a, snapshotA] [(a.id, [a, snapshotA])] []
 -- Different contribution IDs retain BOTH snapshots as support. Status arbitration
@@ -128,9 +127,10 @@ private def proofA : Record := { a with
 -- Production assembly preserves both status axes across identified statement
 -- and proof-facet associations of the same declaration, in either order/replay.
 private def unverifiedRef : ExternalRef := {
-  (ExternalRef.ofName `declA .directiveLean) with
+  written := `declA, binding? := some {
+  canonical := `declA
   provedStatus := some (.incomplete { unverified := #[{
-    location := .statement, declaration := `declA, reason := .bodyUnavailable }] }) }
+    location := .statement, declaration := `declA, reason := .bodyUnavailable }] }) } }
 private def unverifiedProof : Record := { proofA with nativeAssociations := BlueprintNativeFixture.associations `shared `proof #[unverifiedRef] }
 #guard [[snapshotA, unverifiedProof], [unverifiedProof, snapshotA],
     collector.collect [snapshotA, unverifiedProof, snapshotA, unverifiedProof]].all fun records =>
@@ -147,11 +147,11 @@ private def unverifiedProof : Record := { proofA with nativeAssociations := Blue
 -- Collision diagnostics name only the changed snapshot fields, including a
 -- render-error difference.
 private def diagnosticSnapshotA : Record := { a with
-  nativeAssociations := BlueprintNativeFixture.associations `shared `statement #[{ (ExternalRef.ofName `declA .directiveLean) with
-    present := false
+  nativeAssociations := BlueprintNativeFixture.associations `shared `statement #[{ written := `declA, binding? := some {
+    canonical := `declA
     provedStatus := some (.incomplete { knownSorry := #[{ location := .proof }] })
     provenance := .outWorkspace `Snapshot none
-    renderError? := none }]
+    renderError? := none } }]
   source := some { path := "Snapshot.lean", range := default } }
 
 private def collisionMessagesFor (records : List Record) : Array String :=
@@ -164,7 +164,6 @@ private def collisionMessagesFor (records : List Record) : Array String :=
   | .error messages =>
     messages.size == 3 && messages[1]? != messages[2]? &&
       messages.any (·.contains "origin (") &&
-      messages.any (·.contains "presence (") &&
       messages.any (·.contains "registration source") &&
       messages.any (·.contains "declaration owner") &&
       messages.any (·.contains "status (") &&
@@ -173,8 +172,8 @@ private def collisionMessagesFor (records : List Record) : Array String :=
 -- Formatting says only how many sorry locations were observed, so the typed
 -- snapshot comparison must run before that lossy diagnostic projection.
 private def differentSorryLocationSnapshotA : Record := { snapshotA with
-  nativeAssociations := BlueprintNativeFixture.associations `shared `statement #[{ snapshotA.allReferences[0]! with
-    provedStatus := some (.incomplete { knownSorry := #[{ location := .statement }] }) }] }
+  nativeAssociations := BlueprintNativeFixture.associations `shared `statement #[snapshotA.allReferences[0]!.withStatus
+    (some (.incomplete { knownSorry := #[{ location := .statement }] }))] }
 #guard let messages := collisionMessagesFor [snapshotA, differentSorryLocationSnapshotA]
   messages.any (·.contains "status (incomplete(known-sorry=1, unverified=0) → incomplete(known-sorry=1, unverified=0))")
 #guard collisionMessagesFor [a, diagnosticSnapshotA] ==
@@ -182,18 +181,21 @@ private def differentSorryLocationSnapshotA : Record := { snapshotA with
 
 -- Ordering uses complete evidence even when only equal-length render error messages differ.
 private def renderOnlySnapshotA : Record := { a with
-  nativeAssociations := BlueprintNativeFixture.associations `shared `statement #[{ (ExternalRef.ofName `declA .blueprintAttr) with
-    renderError? := some (.exception `declA "same-length-A") }] }
+  nativeAssociations := BlueprintNativeFixture.associations `shared `statement #[{
+    written := `declA, origin := .blueprintAttr
+    binding? := some { canonical := `declA, renderError? := some (.exception `declA "same-length-A") } }] }
 private def renderOnlySnapshotB : Record := { renderOnlySnapshotA with
-  nativeAssociations := BlueprintNativeFixture.associations `shared `statement #[{ (ExternalRef.ofName `declA .blueprintAttr) with
-    renderError? := some (.exception `declA "same-length-B") }] }
+  nativeAssociations := BlueprintNativeFixture.associations `shared `statement #[{
+    written := `declA, origin := .blueprintAttr
+    binding? := some { canonical := `declA, renderError? := some (.exception `declA "same-length-B") } }] }
 #guard collisionMessagesFor [renderOnlySnapshotA, renderOnlySnapshotB] ==
   collisionMessagesFor [renderOnlySnapshotB, renderOnlySnapshotA]
 #guard let messages := collisionMessagesFor [renderOnlySnapshotA, renderOnlySnapshotB]
   messages.any (·.contains "render differs (")
 
-private def missingB := { b with nativeAssociations := BlueprintNativeFixture.associations `shared `statement #[{ (ExternalRef.ofName `declB) with present := false }] }
+private def missingB := { b with nativeAssociations := BlueprintNativeFixture.associations `shared `statement #[ExternalRef.missing `declB] }
 #guard accepts `shared [a, missingB] [`declA] none [a, missingB]
+#guard (collisionMessagesFor [missingB, b]).any (·.contains "presence (")
 #guard rejects `shared [missingB, b] [(b.id, [missingB, b])] []
 
 -- The assembly capability follows every accepted support, rather than the

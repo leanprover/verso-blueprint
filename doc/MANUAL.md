@@ -65,7 +65,7 @@ not create a duplicate.
 | Different intents at the same authority | Error, including automatic disagreements hidden by a manual override; neither import order nor spelling order selects the meaning |
 | Repeated scalar metadata (`parent`, `owner`, `priority`, `effort`, `pr_url`, `issue_url`) | Accept equal values; reject unequal values |
 | Tags | Unique union |
-| External Lean associations | Union by canonical declaration, preferring resolved information |
+| External Lean associations | Union by selected declaration or unresolved spelling. A later selection never replaces a missing request. |
 | Literate Lean code | Keep every distinct block, its declarations, and its code preview |
 | Attribute docstrings | A first attribute may supply an initial statement from its declaration docstring; later attributes attach code and dependencies only |
 | Foreign code (`rust`, `rocq`, `c`, `isabelle`, `foreign`) | At most one attachment per `(node, origin, format, role)` realization destination (duplicates fail with `duplicate-source`) |

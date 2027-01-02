@@ -314,8 +314,8 @@ private def jsonArrayHasNullField (values : Array Json) (field : String) : Bool 
   let check (assessment : Informal.Validation.NodeAssessment)
       (expectedMark : Informal.StatusKeyEntry)
       (kind : Informal.Data.NodeKind := .theorem) : Bool :=
-    let statementSource : Informal.BlockCodeData := { externalDecls := #[{
-      (Informal.Data.ExternalRef.ofName `truthDecl) with
+    let statementSource : Informal.BlockCodeData := { externalDecls := #[
+      (Informal.Data.ExternalRef.ofName `truthDecl).mapBinding fun b => { b with
         kind := if kind == .definition then .defn else .thm, provedStatus := some .proved }] }
     let proofSource : Informal.BlockCodeData := { literateDeclarations := { definedTheorems := #[{
       kind := .thm
@@ -5000,7 +5000,7 @@ Two selected reviews have the same displayed spelling.
 :::
 
 :::theorem "query-missing-declaration" (lean := "No.Such.R3Single") (autoDeps := false)
-Its only selected declaration is missing.
+Its only request is unresolved.
 :::
 :::::::
 
@@ -5062,8 +5062,14 @@ open Verso Genre Manual Informal VersoBlueprintTests.Blueprint.Support in
     let missingSingle := "No.Such.R3Single"
     let #[checkedDecl] := complete.declarations
       | throw <| IO.userError "Expected exactly one declared name on the complete proof card"
-    unless mixed.declarations.contains missingMember && mixed.declarations.size == 2 &&
-        single.declarations == #[missingSingle] &&
+    let reportsMissing (key : Realizations.RealizationKey) (name : String) :=
+      frontier.sourceDiagnostics.any fun row =>
+        row.node == key.node && row.diagnostic.code == Realizations.DiagnosticCode.missingDeclaration &&
+          row.diagnostic.subject == name
+    unless mixed.declarations == #[checkedDecl] && single.declarations.isEmpty &&
+        reportsMissing mixed.key missingMember && reportsMissing single.key missingSingle &&
+        mixed.reasons.any (·.code == Realizations.DiagnosticCode.missingDeclaration) &&
+        single.reasons.any (·.code == Realizations.DiagnosticCode.missingDeclaration) &&
         wrong.requirements.any (fun req => req.name == "expectedProof" && req.localStatus != .complete) do
       throw <| IO.userError "Native evidence fixture lost the missing declarations or failed expectation"
     let cli (command : List String → IO UInt32) (args : List String) :=

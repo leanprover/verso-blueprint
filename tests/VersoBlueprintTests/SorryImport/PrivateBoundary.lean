@@ -44,8 +44,9 @@ private unsafe def withPrivateProvider (importAll : Bool) (action : CoreM Bool) 
 and narrow signatures have a single root, so expect a single rendering. -/
 private def rendersKind (ref : ExternalRef) (kind : String) : CoreM Bool := do
   if ref.renderError?.isSome then return false
-  let some info := (← getEnv).find? ref.canonical | return false
-  let .ok payload ← (Informal.DeclSnippet.captureDeclPayload ref.canonical info).run' | return false
+  let some name := ref.boundName? | return false
+  let some info := (← getEnv).find? name | return false
+  let .ok payload ← (Informal.DeclSnippet.captureDeclPayload name info).run' | return false
   let html := (Informal.DeclSnippet.renderDeclSnippetSelfContained payload.exports payload.snippet).render
   let signatures := (html.splitOn "<pre class=\"bp_external_decl_signature signature hl lean block\">").drop 1
   let hasNarrow := payload.snippet.signatureNarrow?.isSome
@@ -68,7 +69,7 @@ private def rendersKind (ref : ExternalRef) (kind : String) : CoreM Bool := do
     | some (.axiomInfo _) => true
     | _ => false
   let register (name : Name) :=
-    Informal.registerExternalRef { written := name, canonical := name }
+    Informal.registerExternalRef (.ofName name)
   let thmRef ← register `PrivateSorryBoundary.completeBridge
   let defRef ← register `PrivateSorryBoundary.hiddenDef
   let opaqueRef ← register `PrivateSorryBoundary.hiddenOpaque
@@ -108,13 +109,13 @@ private def rendersKind (ref : ExternalRef) (kind : String) : CoreM Bool := do
     ({ decl := "A", declKind := .«axiom», originalKind? := some .«axiom», signatureWide := 0 :
         VersoBlueprint.DeclSnippet.DeclSnippet Unit }).presentation ==
       { kindClass := "axiom", kindMarker := "axiom", keywordText := "axiom" } &&
-    thmRef.present && thmRef.kind == .thm &&
+    thmRef.binding?.any (·.kind == .thm) &&
     (← rendersKind thmRef "theorem") &&
-    defRef.present && defRef.kind == .defn &&
+    defRef.binding?.any (·.kind == .defn) &&
     (← rendersKind defRef "def") &&
-    opaqueRef.present && opaqueRef.kind == .opaque &&
+    opaqueRef.binding?.any (·.kind == .opaque) &&
     (← rendersKind opaqueRef "opaque") &&
-    axRef.present && axRef.kind == .axiom &&
+    axRef.binding?.any (·.kind == .axiom) &&
     (← rendersKind axRef "axiom")
 
 /-- info: true -/
@@ -126,14 +127,11 @@ private def rendersKind (ref : ExternalRef) (kind : String) : CoreM Bool := do
   let env ← getEnv
   let some opaqueInfo := env.find? `PrivateSorryBoundary.hiddenOpaque | return false
   let isOpaque := match opaqueInfo with | .opaqueInfo _ => true | _ => false
-  let opaqueRef ← Informal.registerExternalRef {
-    written := `PrivateSorryBoundary.hiddenOpaque
-    canonical := `PrivateSorryBoundary.hiddenOpaque
-  }
+  let opaqueRef ← Informal.registerExternalRef (.ofName `PrivateSorryBoundary.hiddenOpaque)
   return isOpaque &&
     ConstantInfo.originalKind env opaqueInfo == some .opaque &&
     (match ConstantInfo.blueprintBodyAccess env opaqueInfo with | .available _ => true | _ => false) &&
-    opaqueRef.present && opaqueRef.kind == .opaque &&
+    opaqueRef.binding?.any (·.kind == .opaque) &&
     (← rendersKind opaqueRef "opaque")
 
 end Verso.VersoBlueprintTests.SorryImport.PrivateBoundary

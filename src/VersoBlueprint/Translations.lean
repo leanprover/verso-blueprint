@@ -481,7 +481,7 @@ def Registry.objectReferenceIssues (r : Registry) : Array Diagnostic := Id.run d
 /-- All the material selected by a realization must be available. -/
 def hasAvailableContent (model : Realization) (document? : DocumentKey → Option Document)
     (object? : ObjectKey → Option ObjectObservation) : Bool :=
-  !model.isPlanned &&
+  !model.isPlanned && model.unresolved.isEmpty &&
     model.documents.all (fun key => (document? key).any (!blank ·.text)) &&
     model.declarations.all (fun decl =>
       decl.sourceIssues.isEmpty && (object? decl.object).any (·.resolution == .resolved))
@@ -501,7 +501,11 @@ def Registry.realizationReferenceIssues (r : Registry) : Array Diagnostic := Id.
     if !(expectedSystem? realization.key.format).all (· == realization.context.system) then
       diagnostics := diagnostics.push <| issue DiagnosticCode.wrongFormatContext realization.key
         "Realization format does not match the context system"
-    if realization.body matches .materialized #[] #[] then
+    if !realization.unresolved.isEmpty &&
+        (!r.isOrdinaryNativeRealization realization.key || realization.isPlanned) then
+      diagnostics := diagnostics.push <| issue DiagnosticCode.invalidRealization realization.key
+        "Only ordinary native capture can retain unresolved requests"
+    if realization.unresolved.isEmpty && (realization.body matches .materialized #[] #[]) then
       diagnostics := diagnostics.push <| issue DiagnosticCode.invalidRealization realization.key
         "A materialized realization requires a document or declaration selection"
     if realization.key.role.isAnonymous then
@@ -844,7 +848,7 @@ private def Registry.selectContent (r : Registry) (documents : Std.HashMap Docum
         availability.unmaterialized := true }
       continue
     let mut declarations := #[]
-    let mut associationIssues := #[]
+    let mut associationIssues := model.unresolvedIssues
     let mut observationIssues := #[]
     for declaration in model.declarations do
       let object := declaration.object
@@ -867,7 +871,7 @@ private def Registry.selectContent (r : Registry) (documents : Std.HashMap Docum
       content := content.insert subject selection
     let selectedDocuments := model.documents.map (selectDocument documents)
     let sourceIssues := associationIssues ++
-      if model.documents.isEmpty && declarations.isEmpty then
+      if model.documents.isEmpty && declarations.isEmpty && associationIssues.isEmpty then
         #[issue DiagnosticCode.contentUnavailable subject "Selected subject has no associated source content"]
       else selectedDocuments.flatMap (·.availability.sourceIssues) ++ observationIssues
     content := content.insert subject {

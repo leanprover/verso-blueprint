@@ -9,6 +9,7 @@ import VersoBlueprint.NodeAssembly.MembershipLaws
 import VersoBlueprint.ExternalRef.Laws
 import VersoBlueprint.ExternalRef.FoldLaws
 import VersoBlueprint.Node.MembershipLaws
+import VersoBlueprint.Realizations.CaptureLaws
 import VersoBlueprint.SorryAnalysis
 import VersoBlueprint.Util.NameMapLaws
 import VersoBlueprint.Util.QSortLaws
@@ -21,6 +22,7 @@ run_cmd VersoBlueprintTests.Verification.AxiomPolicy.auditModules #[
   `VersoBlueprint.ExternalRef.Laws,
   `VersoBlueprint.ExternalRef.FoldLaws,
   `VersoBlueprint.Node.MembershipLaws,
+  `VersoBlueprint.Realizations.CaptureLaws,
   `VersoBlueprint.SorryAnalysis,
   `VersoBlueprint.Util.NameMapLaws,
   `VersoBlueprint.Util.QSortLaws]

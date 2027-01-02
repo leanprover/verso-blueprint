@@ -15,4 +15,4 @@ open Lean Informal
   pure ((state.nodeRegistrations.getD `coherent_origin {}).conceptIntroducer? ==
       some `VersoBlueprintTests.BlueprintImportedContributions.CoherenceOriginAuthor &&
     registered.ownerModule == `VersoBlueprintTests.BlueprintImportedContributions.CoherenceOriginAuthor &&
-      (node.nativeRefsOn `statement).map (·.canonical) == #[`CoherenceOriginFact.declaration])
+      (node.nativeRefsOn `statement).map (·.requestName) == #[`CoherenceOriginFact.declaration])

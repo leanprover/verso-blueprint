@@ -95,13 +95,17 @@ private def proofModel : Realization := {
 #eval show IO Unit from do
   let association : NativeAssociation := {
     realization := key, context, placement := `statement
-    reference := { Data.ExternalRef.ofName `SyntheticNative with present := false } }
+    reference := Data.ExternalRef.missing `SyntheticNative }
   ensure ((association.rawIssues node).isEmpty && !association.reference.present)
     "Raw missing native associations remain discoverable; this is no successful declaration lookup"
   ensure (has (({ association with placement := .anonymous } : NativeAssociation).rawIssues node) "unknown-native-placement")
     "A native association needs an explicit presentation placement"
   -- Roles come from the checked declaration; placement is presentation only.
-  let name := association.reference.canonical
+  let name := association.reference.requestName
+  ensure (nativeNames #[association] #[] == #[] && unresolvedFor #[association] `statement == #[name] &&
+      (unresolvedFor #[association] `proof).isEmpty)
+    "An unresolved spelling belongs only to its placement and selects no object"
+  let association := { association with reference := Data.ExternalRef.ofName name }
   ensure (declarationRoles #[association] #[] #[`statement, `proof] name == #[`proof, `statement])
     "A checked theorem contributes both roles wherever it is placed"
   ensure (declarationRoles #[{ association with placement := `proof }] #[] #[`implementation] name == #[`implementation])
@@ -118,8 +122,8 @@ private def proofModel : Realization := {
   -- Retain the original typed Name, including metadata requiring the later
   -- selected-name admission gate. These structural checks do not replace #499.
   let internal := Name.str `SyntheticNative "bad»name"
-  let retained := { association with reference := { association.reference with canonical := internal } }
-  ensure ((retained.rawIssues node).isEmpty && retained.reference.canonical == internal)
+  let retained := { association with reference := { association.reference with binding? := some { canonical := internal } } }
+  ensure ((retained.rawIssues node).isEmpty && retained.reference.requestName == internal)
     "Raw native identity must not be normalized by source construction; name admission remains separate"
 
 #eval show IO Unit from do
@@ -346,7 +350,7 @@ private def proofModel : Realization := {
   let object (name : Name) : ObjectKey := ⟨context, name.toString⟩
   let association (name : Name) (placement : Name) : NativeAssociation := {
     realization := key, context, placement
-    reference := { Data.ExternalRef.ofName name with present := false } }
+    reference := Data.ExternalRef.ofName name }
   let associations := #[association a `statement, association b `proof,
     association missing `statement, association a `proof]
   let inlineDef := `SyntheticNative.inlineDef
@@ -453,7 +457,7 @@ private def proofModel : Realization := {
 run_cmd Lean.Elab.Command.liftTermElabM do
   let prepared ← NativeSource.prepare {
     project := context.project, canonical := `RealizationAdapterFixture.flagInvolutive
-    moduleName := `VersoBlueprintTests.BlueprintRealizationAdapter.Provider }
+    moduleName? := some `VersoBlueprintTests.BlueprintRealizationAdapter.Provider }
   let .ok prepared := prepared | throwError "Real native owning-source preparation failed"
   unless prepared.roles == #[`statement, `proof] do
     throwError "Prepared native theorem lost a checked declaration role"

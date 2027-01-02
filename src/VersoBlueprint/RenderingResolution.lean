@@ -73,7 +73,7 @@ def facetByKey? (state : TraverseState) (key : String) : Except String (Option F
 Captured declaration facts do not make omitted inline panels available. -/
 def codePreviewKeys (state : TraverseState) (resolved : Facet) : Array String := Id.run do
   let externalKeys := (resolved.data.codeData.toArray.flatMap (·.externalDecls)).filterMap fun decl =>
-    let key := TraversalIndex.LeanCodePreviews.lookupKey decl.canonical
+    let key := LeanCodePreviewKey.externalKey decl
     if (TraversalIndex.LeanCodePreviews.object? state key).isSome then some key else none
   let inlineIds := if resolved.preview.facet == .proof then #[] else
     TraversalIndex.InlineCode.blockIds state resolved.preview.label
@@ -99,8 +99,8 @@ def codePanel (state : TraverseState) (key : String) (preview : LeanCodePreview.
     Except String CodePanel := do
   let facts ← match preview.source with
     | .externalDecl decl =>
-      unless preview.target == decl.canonical &&
-          key == TraversalIndex.LeanCodePreviews.lookupKey preview.target do
+      unless preview.target == decl.requestName &&
+          key == LeanCodePreviewKey.externalKey decl do
         throw s!"Mismatched Blueprint Lean-code preview identity for '{key}'"
       let decl := Informal.ExternalCode.withResolvedRenderError
         (TraversalIndex.ExternalDeclSnippets.hasSnippet state) decl

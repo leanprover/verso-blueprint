@@ -63,14 +63,13 @@ def NoCollision (rs : List Record) (label : Label) : Prop :=
 
 def Association (rs : List Record) (label : Label) (decl : Name) : Prop :=
   ∃ r ∈ rs, r.label = label ∧ ∃ ref ∈ r.allReferences.toList,
-    ref.present = true ∧ ref.canonical.eraseMacroScopes = decl
+    ref.present = true ∧ ref.requestName = decl
 
-/-- Every selected native observation has a stable one-pass erased declaration
-key, including missing references and arbitrary named facets. This is checked,
-not assumed for arbitrary Lean names or supplied by name resolution. -/
-def StableReferences (rs : List Record) (label : Label) : Prop :=
+/-- Serialized attachments must use public names. Never rewrite a hidden name
+into a potentially unrelated public declaration. -/
+def ScopeFreeReferences (rs : List Record) (label : Label) : Prop :=
   ∀ record ∈ rs, record.label = label → ∀ ref ∈ record.allReferences,
-    ref.canonical.eraseMacroScopes.eraseMacroScopes = ref.canonical.eraseMacroScopes
+    ref.requestName.hasMacroScopes = false
 
 def Priority (rs : List Record) (label : Label) (value : String) : Prop :=
   ∃ r ∈ rs, r.label = label ∧ r.priority = some value
@@ -180,7 +179,7 @@ before admitting this data as an accepted result. -/
 def view (label : Label) (rs : List Record) : View := {
   declarations := ((recordsFor label rs).flatMap fun r =>
     (r.allReferences.toList.filterMap fun ref =>
-      if ref.present then some ref.canonical.eraseMacroScopes else none)).eraseDups
+      if ref.present then some ref.requestName else none)).eraseDups
   priority := (priorityValues label rs).head?
   supports := recordsFor label rs
 }

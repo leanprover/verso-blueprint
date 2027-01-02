@@ -1249,7 +1249,7 @@ private def materializeExternalCodePreviews
     input.facets.foldl (init := state) fun state facet =>
       let decls := facet.data.codeData.toArray.flatMap (·.externalDecls)
       decls.foldl (init := state) fun state decl =>
-        let key := Informal.TraversalIndex.LeanCodePreviews.lookupKey decl.canonical
+        let key := Informal.LeanCodePreviewKey.externalKey decl
         let canonicalDecl := Informal.LeanCodePreview.canonicalExternalDeclRef state decl
         let existingDecl? :=
           match Informal.TraversalIndex.LeanCodePreviews.entry? state key with
@@ -1257,12 +1257,11 @@ private def materializeExternalCodePreviews
           | _ => none
         let shouldWrite :=
           (Informal.TraversalIndex.LeanCodePreviews.object? state key).isNone ||
-            (existingDecl?.isSome &&
-              Informal.LeanCodePreview.shouldUpgradeExternalDecl existingDecl? canonicalDecl)
+            existingDecl?.any (Informal.LeanCodePreview.shouldUpgradeExternalDecl · canonicalDecl)
         if !shouldWrite then
           state
         else
-          let entry := Informal.LeanCodePreview.Entry.ofExternalDecl decl.canonical canonicalDecl
+          let entry := Informal.LeanCodePreview.Entry.ofExternalDecl decl.requestName canonicalDecl
           state.saveDomainObjectData Informal.LeanCodePreview.domainName key (toJson entry)
 
 private def prepareSiteInputs (state : TraverseState) (logError : String → IO Unit) :
@@ -1591,13 +1590,13 @@ private def externalDeclSourceLocation (decl : Informal.Data.ExternalRef) :
       }
   | none, none =>
       Informal.Data.SourceLocationResult.unavailable
-        s!"Lean declaration source path and range unavailable for {decl.canonical}"
+        s!"Lean declaration source path and range unavailable for {decl.requestName}"
   | none, some _ =>
       Informal.Data.SourceLocationResult.unavailable
-        s!"Lean declaration source path unavailable for {decl.canonical}"
+        s!"Lean declaration source path unavailable for {decl.requestName}"
   | some _, none =>
       Informal.Data.SourceLocationResult.unavailable
-        s!"Lean declaration source range unavailable for {decl.canonical}"
+        s!"Lean declaration source range unavailable for {decl.requestName}"
 
 private def leanCodePreviewManifestEntry
     (state : TraverseState) (snippets : DeclSnippet.Lookup)
@@ -1615,8 +1614,8 @@ private def leanCodePreviewManifestEntry
   let facts := match entry.source, sourceLocation.location with
     | .externalDecl decl, some loc =>
       { panel.facts with externalDecls := panel.facts.externalDecls.map fun (ref : Informal.Data.ExternalRef) =>
-          if ref.canonical == decl.canonical && ref.provenance.sourcePath? == some loc.path &&
-              ref.range? == some loc.range then { ref with range? := none }
+          if ref.snapshotKey == decl.snapshotKey && ref.provenance.sourcePath? == some loc.path &&
+              ref.range? == some loc.range then ref.mapBinding fun b => { b with range? := none }
           else ref }
     | _, _ => panel.facts
   {
@@ -1640,7 +1639,7 @@ private def leanCodePreviewManifestEntry
       | .inlineBlocks .. => #[]
       | .externalDecl decl =>
         let effectiveDecl :=
-          (panel.facts.displayExternalDecls.find? (·.canonical == decl.canonical)).getD decl
+          (panel.facts.displayExternalDecls.find? (·.snapshotKey == decl.snapshotKey)).getD decl
         #[ExternalCode.resolveDeclRow snippets.locator? effectiveDecl (Inline := VersoBlueprint.ChunkLocator)]
   }
 

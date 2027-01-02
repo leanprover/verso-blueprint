@@ -345,8 +345,10 @@ lake exe vbp query status <label>
 ```
 
 `sourceDeclarationSnapshots` reports the declaration inventory from registration
-in each facet. `validation.externalDeclarationChecks` reports the current checks
-for those external declarations when the site has a captured assessment.
+in each facet, including unresolved requests. When the site has a captured
+assessment, `validation.externalDeclarationChecks` reports checks only for
+declarations selected at elaboration. A later declaration with the same
+spelling cannot satisfy an unresolved request.
 
 Build the owning sources first. Queries read a generated capture; they do not
 recheck edited files. Preview declaration inventories remain display data and
