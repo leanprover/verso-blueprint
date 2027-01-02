@@ -177,6 +177,18 @@ Compute {InlineLean.lean}`Nat.pred 2`.
 example : Nat.pred 2 = 1 := rfl
 ```
 :::
+
+:::lemma_ "definition_inside"
+Try a definition.
+
+```InlineLean.lean
+def testNamedStatement : Nat := 42
+```
+:::
+
+:::proof "definition_inside"
+Use {InlineLean.name}`testNamedStatement`.
+:::
 :::::::
 
 -- A statement is compiled apart from its page, so it cannot use the page's named links or footnotes.
@@ -632,6 +644,20 @@ private def checkBodyLocators (files : PreviewManifest.Files) : IO Unit := do
     let text := (html.splitOn "<").map (fun part => (part.splitOn ">").getLast!) |> String.join
     for expected in [term, s!"example : {goal} := rfl"] do
       unless hasSubstr text expected do throw <| IO.userError s!"{key} lost {expected}: {text}"
+  -- The definition belongs to the page. A reference to it must keep its link.
+  let named := Name.mkSimple "definition_inside"
+  let some stmt := files.manifest.findEntry? (PreviewCache.statementKey named)
+    | throw <| IO.userError "Missing the named definition"
+  let some proof := files.manifest.findEntry? (PreviewCache.proofKey named)
+    | throw <| IO.userError "Missing the proof referencing the definition"
+  let some definition ← context.bodyHtml? stmt | throw <| IO.userError "No definition body"
+  let some reference ← context.bodyHtml? proof | throw <| IO.userError "No proof body"
+  unless stmt.typedBody.isSome && hasSubstr definition "testNamedStatement" &&
+      !hasSubstr definition " id=\"" && proof.typedBody.isNone &&
+      hasSubstr reference "title=\"Definition of example\"" && hasSubstr reference "testNamedStatement" do
+    throw <| IO.userError s!"Unexpected example definition or link: {definition} {reference}"
+  if files.bodyChunks.any (fun chunk => hasSubstr chunk.json "BlueprintPreviewBody.lean") then
+    throw <| IO.userError "Published the source filename in a preview"
   -- Code outside a statement still shares the page's table. Code inside carries itself.
   let table := statementLeanDoc.docReconstructionData
   unless hasSubstr table "Nat.add" && !hasSubstr table "Nat.pred" do

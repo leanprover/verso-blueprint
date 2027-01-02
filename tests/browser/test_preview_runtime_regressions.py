@@ -1484,9 +1484,9 @@ class TestPreviewRuntimeRegressions:
         expect(codes).to_have_count(2)
         for index in range(2):
             codes.nth(index).get_by_text("Nat.pred", exact=True).hover()
-            expect(page.get_by_text("The predecessor of a natural number").first).to_be_visible()
+            expect(tooltip).to_contain_text("predecessor")
             page.keyboard.press("Escape")
-            expect(page.get_by_text("The predecessor of a natural number")).to_have_count(0)
+            expect(tooltip).to_have_count(0)
         page.keyboard.press("Escape")
 
         page.locator('.bp_inline_preview_ref[data-bp-preview-key="typed_term_use--statement"]').first.hover()
