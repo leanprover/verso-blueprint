@@ -311,9 +311,10 @@ active element, so leaving an earlier link cannot close the later one.
 
 Traversal captures declaration docstrings before the site selects previews.
 Generation resolves references in each shared snippet, including member
-docstrings, then names the chunk from the final bytes. Cast, grafts and
-Slides render the stored references directly. Standalone widgets read the
-original capture and keep the text alone.
+docstrings, then names the chunk from the final bytes. Static declaration
+panels, Cast, grafts and Slides render the stored references directly.
+Post-render steps see the same finalized lookup in `prepared.state`.
+Standalone widgets read the original capture and keep the text alone.
 
 The preview key selects a body. A reference can preview a proof while
 showing the statement title and linking to the statement. The heading

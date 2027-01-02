@@ -303,14 +303,15 @@ adjacent parts of the same block and constructs the `PreparedPreviewState`
 relation indexes. Each `BlueprintExtraStep` receives the resulting wrapper.
 Custom steps read `text`, `config`, `mode` and `state` from it.
 
-`Informal.buildSite` also fills `previewFiles?` once before page
-emission. The standard graph HTML renderer consumes those finalized graphs;
-post-render export writes the same manifest/cache pair and merges hover docs only
-after Verso has written the page hover table. `emitBlueprintPreviewData` consumes
-this prepared result and no longer accepts extension implementations or markup
-configuration. Use `Informal.buildSite` to request preparation, rather
-than adding the exporter to plain `blueprintMain`'s extra steps. Plain generation
-leaves `previewFiles?` absent and performs no preview resource rendering.
+`Informal.buildSite` fills `previewFiles?` and installs the finalized
+declaration lookup in `state` before page emission. Post-render steps can use
+`TraversalIndex.ExternalDeclSnippets.lookupSnippet?` on that state to read
+the same linked docstrings as the page. The graph HTML renderer consumes
+the finalized graphs. After Verso writes the page hover table,
+`emitBlueprintPreviewData` exports the same manifest and cache and merges
+the hover documentation. Use `Informal.buildSite` to prepare those resources.
+Plain `blueprintMain` leaves `previewFiles?` absent and keeps the original
+declaration capture.
 
 `Files.withPageExtensions` binds the standard graph, informal-block, and Blueprint
 reference HTML implementations to the prepared output. Graphs reuse their finalized

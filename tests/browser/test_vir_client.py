@@ -198,6 +198,32 @@ def test_vir_selector_is_lazy_shared_and_disposed(page, vir_client_site):
     assert len([url for url in requests if "/vir/" in url and url.endswith(".wasm")]) == 1
 
 
+def test_native_preview_buttons_follow_page_lifetime(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    states = page.evaluate("""async () => {
+        const {createPagePreview, startPageUi, disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const preview = createPagePreview();
+        const body = document.createElement('div');
+        document.body.append(body);
+        body.innerHTML = '<button class="bp_preview_only" disabled>Page</button>';
+        const disabled = () => [...body.querySelectorAll('button')].map(b => b.disabled);
+        startPageUi(preview);
+        const initial = disabled();
+        const fragment = document.createElement('div');
+        fragment.innerHTML = '<button class="bp_preview_only" disabled>Fragment</button>';
+        body.append(fragment);
+        preview.hydrate(fragment);
+        const live = disabled();
+        disposePageUi();
+        const retired = disabled();
+        startPageUi(preview);
+        const resumed = disabled();
+        disposePageUi();
+        return [initial, live, retired, resumed];
+    }""")
+    assert states == [[False], [False, False], [True, True], [False, False]]
+
+
 def test_retired_bootstrap_cannot_start_graphs_on_document_ready(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     started = page.evaluate("""async () => {
@@ -912,6 +938,39 @@ def test_summary_preview_without_destination_accepts_a_cold_button_press(page, e
         expect(main).to_have_attribute("data-bp-inline-host", "summary")
         page.keyboard.press("Escape")
         expect(main).to_be_hidden()
+
+
+def test_expanded_declaration_keeps_site_docstring_links(browser, server):
+    # The adopted statement outside the declaration also contains this text.
+    # Inspect the declaration body itself, before any client can hydrate it.
+    context = browser.new_context(java_script_enabled=False)
+    try:
+        page = context.new_page()
+        page.goto(f"{server}/Code-Panels/")
+        docs = page.locator(
+            '[data-decl="PreviewRuntimeShowcase.CodePanelDecls.docstringReferenceSource"] '
+            '.bp_external_decl_body > .docstring'
+        )
+        docs.evaluate("""el => {
+            for (let p = el.parentElement; p; p = p.parentElement)
+                if (p instanceof HTMLDetailsElement) p.open = true;
+        }""")
+        expect(docs).to_be_visible()
+        proof = docs.locator('[data-bp-preview-key="panel_proof_default--proof"]')
+        expect(proof.get_by_role("link", name="a statement with a proof preview")).to_have_attribute(
+            "href", "Code-Panels/#--informal-preview-panel_proof_default--statement"
+        )
+        expect(docs.get_by_role("link", name="a link without a preview")).to_have_count(1)
+        button = docs.get_by_role("button", name="the Markdown source")
+        expect(button).to_be_disabled()
+        expect(button).to_be_visible()
+        docs.get_by_role("link", name="the related definition").focus()
+        page.keyboard.press("Tab")
+        expect(button).not_to_be_focused()
+        proof.get_by_role("link").click()
+        assert page.evaluate("!!document.getElementById(decodeURIComponent(location.hash.slice(1)))")
+    finally:
+        context.close()
 
 
 @pytest.mark.parametrize("where", ["native", "cast"])

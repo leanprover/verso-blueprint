@@ -86,6 +86,10 @@ def inlinePreviewTargetNode
 /-- Render a resolved reference in native Manual HTML and in generated fragments. -/
 def referenceHtml (reference : VersoBlueprint.PreviewBody.ResolvedReference)
     (children : Array Verso.Output.Html) (extraClass := "") : Verso.Output.Html :=
-  reference.render (m := Id) (fun tag attrs nodes => .element tag attrs (.seq nodes)) children extraClass
+  -- Static pages and fragments can be read without a preview host. Only
+  -- enable the preview action once the host has installed its handlers.
+  reference.render (m := Id) (fun tag attrs nodes =>
+    let attrs := if tag == "button" then attrs.push ("disabled", "") else attrs
+    .element tag attrs (.seq nodes)) children extraClass
 
 end Informal.HoverRender
