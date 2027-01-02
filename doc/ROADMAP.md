@@ -197,12 +197,10 @@ Update or remove each row when the second implementation disappears (see
 - **Local upstream override surface:** add minimal maintainer CLI support for
   testing a local `verso` checkout or external Blueprint without hand-editing
   manifests.
-- **Widget statement-target hardening** (extracted from closed `#631` without
-  adding a fourth parallel location store): switch
-  `Widget.moduleFromSourceLocation?` to `Lean.searchModuleNameOfFileName` and
-  reject stale host-absolute or already-loaded-module `disk?` fallback paths
-  in `Widget.statementTarget?`; revisit live empty-directive navigation only
-  when `SourceData.Registration` unifies producer provenance.
+- **Widget live empty-directive navigation** (remaining follow-up from closed
+  `#631` without adding a fourth parallel location store): revisit live
+  empty-directive navigation only when `SourceData.Registration` unifies
+  producer provenance.
 - **Large-blueprint authoring & scaling gaps (FIR v2 empirical tracking, 152
   nodes / 615 decls on Lean `v4.37.1`):**
   - Prominent CLI SCC reporting and deduplicated `requirement-cycle` codes in
