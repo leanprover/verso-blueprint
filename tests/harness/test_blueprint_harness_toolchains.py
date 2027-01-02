@@ -347,6 +347,8 @@ class BlueprintHarnessToolchainTests(unittest.TestCase):
                     f'require rosetta from git "https://github.com/ejgallego/rosetta"@"{initial_rosetta_sha}"',
                     f'require «verso-rosetta» from git "https://github.com/ejgallego/rosetta"@"{initial_rosetta_sha}" / "verso"',
                     "",
+                    "package VersoBlueprint where",
+                    "",
                 ]
             )
             self.write(package_root / "lean-toolchain", lean_toolchain(SAMPLE_DEFAULT_RC_REF))
@@ -455,7 +457,7 @@ class BlueprintHarnessToolchainTests(unittest.TestCase):
                 updated_lakefile,
             )
             self.assertIn(
-                f'require «verso-rosetta» from git "https://github.com/ejgallego/rosetta"@"{updated_rosetta_sha}" / "verso"',
+                f'require «verso-rosetta» from git "https://github.com/ejgallego/rosetta"@"{updated_rosetta_sha}" / "verso"\n\npackage VersoBlueprint where\n',
                 updated_lakefile,
             )
             expected_script = str(package_root / "scripts" / "lean-low-priority")
@@ -503,14 +505,14 @@ class BlueprintHarnessToolchainTests(unittest.TestCase):
                 toolchains_mod.resolve_remote_verso_cast_tag_oid = lambda _root, _ref: None
                 toolchains_mod.resolve_remote_rosetta_tag_oid = lambda _root, _ref: None
 
-                with self.assertRaisesRegex(SystemExit, "no matching `verso-cast` tag"):
+                with self.assertRaisesRegex(SystemExit, "no matching `verso-cast` tag or commit.*commit SHA"):
                     toolchains_mod.bump_toolchain_checkout(
                         package_root,
                         SAMPLE_DEFAULT_RELEASE,
                         verso_cast_ref="v9.99.0",
                         validate=False,
                     )
-                with self.assertRaisesRegex(SystemExit, "no matching `rosetta` tag"):
+                with self.assertRaisesRegex(SystemExit, "no matching `rosetta` tag or commit.*commit SHA"):
                     toolchains_mod.bump_toolchain_checkout(
                         package_root,
                         SAMPLE_DEFAULT_RELEASE,
@@ -536,6 +538,82 @@ class BlueprintHarnessToolchainTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(SystemExit, "verso-rosetta"):
                 toolchains_mod.rewrite_pinned_rosetta_dependency(package_root, "v4.38.0-rc2")
+
+    def test_bump_toolchain_checkout_preserves_lean_vir_commit_sha_unless_overridden(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            package_root = Path(tmp)
+            existing_vir_sha = "7d3e04ca4797ccbe4f8e8b8f7163cdb0847593a3"
+            updated_vir_sha = "e" * 40
+            root_lakefile = "\n".join(
+                [
+                    "import Lake",
+                    "open Lake DSL",
+                    'require verso from git "https://github.com/leanprover/verso"@"main"',
+                    'require «verso-slides» from git "https://github.com/leanprover/verso-slides"@"main"',
+                    f'require lean_vir from git "https://github.com/leanprover/lean-vir"@"{existing_vir_sha}"',
+                    "",
+                    "package VersoBlueprint where",
+                    "",
+                ]
+            )
+            self.write(package_root / "lean-toolchain", lean_toolchain(SAMPLE_DEFAULT_RC_REF))
+            self.write(package_root / "lakefile.lean", root_lakefile)
+            self.write(package_root / "project_template" / "lean-toolchain", f"{lean_toolchain(SAMPLE_DEFAULT_RC_REF)}\n")
+            self.write(
+                package_root / "project_template" / "lakefile.lean",
+                f"{official_blueprint_require(SAMPLE_PREVIOUS_RELEASE)}\n",
+            )
+
+            originals = {
+                "resolve_remote_verso_tag_oid": toolchains_mod.resolve_remote_verso_tag_oid,
+                "resolve_remote_verso_slides_tag_oid": toolchains_mod.resolve_remote_verso_slides_tag_oid,
+                "resolve_remote_lean_vir_tag_oid": toolchains_mod.resolve_remote_lean_vir_tag_oid,
+                "run": toolchains_mod.run,
+            }
+            vir_lookups: list[str] = []
+            try:
+                toolchains_mod.resolve_remote_verso_tag_oid = lambda _root, _ref: "1111"
+                toolchains_mod.resolve_remote_verso_slides_tag_oid = lambda _root, _ref: "2222"
+
+                def fake_vir_lookup(_root: Path, ref: str) -> str:
+                    vir_lookups.append(ref)
+                    return ref
+
+                toolchains_mod.resolve_remote_lean_vir_tag_oid = fake_vir_lookup
+                toolchains_mod.run = lambda _command, *, cwd: None
+
+                # Omitting --lean-vir-ref preserves an existing commit-SHA pin even if
+                # upstream has a matching toolchain tag (never downgrades a SHA pin).
+                preserved = toolchains_mod.bump_toolchain_checkout(
+                    package_root,
+                    SAMPLE_DEFAULT_RELEASE,
+                    validate=False,
+                )
+                self.assertEqual(preserved.lean_vir_ref, existing_vir_sha)
+                self.assertIsNone(preserved.lean_vir_tag_oid)
+                self.assertEqual(vir_lookups, [])
+                self.assertIn(
+                    f'require lean_vir from git "https://github.com/leanprover/lean-vir"@"{existing_vir_sha}"\n\npackage VersoBlueprint where\n',
+                    (package_root / "lakefile.lean").read_text(encoding="utf-8"),
+                )
+
+                # Explicit --lean-vir-ref overrides the SHA pin cleanly.
+                overridden = toolchains_mod.bump_toolchain_checkout(
+                    package_root,
+                    SAMPLE_DEFAULT_RELEASE,
+                    lean_vir_ref=updated_vir_sha,
+                    validate=False,
+                )
+                self.assertEqual(overridden.lean_vir_ref, updated_vir_sha)
+                self.assertEqual(overridden.lean_vir_tag_oid, updated_vir_sha)
+                self.assertEqual(vir_lookups, [updated_vir_sha])
+                self.assertIn(
+                    f'require lean_vir from git "https://github.com/leanprover/lean-vir"@"{updated_vir_sha}"\n\npackage VersoBlueprint where\n',
+                    (package_root / "lakefile.lean").read_text(encoding="utf-8"),
+                )
+            finally:
+                for name, value in originals.items():
+                    setattr(toolchains_mod, name, value)
 
     def test_root_release_dependencies_track_managed_release_pins(self) -> None:
         manifest = json.loads((PACKAGE_ROOT / "lake-manifest.json").read_text(encoding="utf-8"))

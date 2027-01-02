@@ -2272,7 +2272,11 @@ def add_release_management_commands(subparsers) -> None:
         command_parser.add_argument(
             "--lean-vir-ref",
             default=None,
-            help="Override the `lean_vir` release tag or commit SHA. Auto-uses `<toolchain>` when tagged upstream.",
+            help=(
+                "Override the `lean_vir` release tag or commit SHA. "
+                "Auto-uses `<toolchain>` when pinned to a tag and tagged upstream; "
+                "preserves a commit-SHA pin when omitted."
+            ),
         )
         command_parser.add_argument(
             "--verso-cast-ref",

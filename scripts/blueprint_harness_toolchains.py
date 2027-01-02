@@ -65,42 +65,42 @@ OFFICIAL_ROSETTA_URL_PATTERNS = (
     r"ssh://git@github\.com/ejgallego/rosetta\.git",
 )
 VERSO_REQUIRE_PATTERN = re.compile(
-    r'^(?P<indent>\s*)require\s+verso\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?\s*$',
+    r'^(?P<indent>[ \t]*)require\s+verso\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?[ \t]*$',
     re.MULTILINE,
 )
 VERSO_SLIDES_REQUIRE_PATTERN = re.compile(
-    r'^(?P<indent>\s*)require\s+«verso-slides»\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?\s*$',
+    r'^(?P<indent>[ \t]*)require\s+«verso-slides»\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?[ \t]*$',
     re.MULTILINE,
 )
 SUBVERSO_REQUIRE_PATTERN = re.compile(
-    r'^(?P<indent>\s*)require\s+subverso\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?\s*$',
+    r'^(?P<indent>[ \t]*)require\s+subverso\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?[ \t]*$',
     re.MULTILINE,
 )
 PROOFWIDGETS_REQUIRE_PATTERN = re.compile(
-    r'^(?P<indent>\s*)require\s+proofwidgets\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?\s*$',
+    r'^(?P<indent>[ \t]*)require\s+proofwidgets\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?[ \t]*$',
     re.MULTILINE,
 )
 LEAN_VIR_REQUIRE_PATTERN = re.compile(
-    r'^(?P<indent>\s*)require\s+lean_vir\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?\s*$',
+    r'^(?P<indent>[ \t]*)require\s+lean_vir\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?[ \t]*$',
     re.MULTILINE,
 )
 VERSO_CAST_REQUIRE_PATTERN = re.compile(
-    r'^(?P<indent>\s*)require\s+«verso-cast»\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?\s*$',
+    r'^(?P<indent>[ \t]*)require\s+«verso-cast»\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?[ \t]*$',
     re.MULTILINE,
 )
 ROSETTA_REQUIRE_PATTERN = re.compile(
-    r'^(?P<indent>\s*)require\s+rosetta\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?\s*$',
+    r'^(?P<indent>[ \t]*)require\s+rosetta\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?[ \t]*$',
     re.MULTILINE,
 )
 VERSO_ROSETTA_REQUIRE_PATTERN = re.compile(
-    r'^(?P<indent>\s*)require\s+«verso-rosetta»\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?\s*/\s*"verso"\s*$',
+    r'^(?P<indent>[ \t]*)require\s+«verso-rosetta»\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?\s*/\s*"verso"[ \t]*$',
     re.MULTILINE,
 )
 VERSO_ROSETTA_DECLARED_PATTERN = re.compile(
-    r'^\s*require\s+«verso-rosetta»(?:\s|$)',
+    r'^[ \t]*require\s+«verso-rosetta»(?:\s|$)',
     re.MULTILINE,
 )
-COMMIT_SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
+COMMIT_SHA_PATTERN = re.compile(r"[0-9a-fA-F]{40}")
 
 
 @dataclass(frozen=True)
@@ -523,7 +523,7 @@ def bump_toolchain_checkout(
                 f"`{LEAN_VIR_REPOSITORY_URL}`."
             )
         rewrite_lean_vir = True
-    elif existing_lean_vir_ref is not None:
+    elif existing_lean_vir_ref is not None and not COMMIT_SHA_PATTERN.fullmatch(existing_lean_vir_ref):
         auto_lean_vir_oid = resolve_remote_lean_vir_tag_oid(package_root, lean_ref)
         if auto_lean_vir_oid is not None:
             selected_lean_vir_ref = lean_ref
@@ -539,8 +539,8 @@ def bump_toolchain_checkout(
         verso_cast_tag_oid = resolve_remote_verso_cast_tag_oid(package_root, selected_verso_cast_ref)
         if verso_cast_tag_oid is None:
             raise SystemExit(
-                f"[blueprint-harness] no matching `verso-cast` tag `{selected_verso_cast_ref}` found in "
-                f"`{VERSO_CAST_REPOSITORY_URL}`."
+                f"[blueprint-harness] no matching `verso-cast` tag or commit `{selected_verso_cast_ref}` found in "
+                f"`{VERSO_CAST_REPOSITORY_URL}`. Pass a release tag or full 40-character commit SHA via `--verso-cast-ref`."
             )
         rewrite_verso_cast = True
 
@@ -553,8 +553,8 @@ def bump_toolchain_checkout(
         rosetta_tag_oid = resolve_remote_rosetta_tag_oid(package_root, selected_rosetta_ref)
         if rosetta_tag_oid is None:
             raise SystemExit(
-                f"[blueprint-harness] no matching `rosetta` tag `{selected_rosetta_ref}` found in "
-                f"`{ROSETTA_REPOSITORY_URL}`."
+                f"[blueprint-harness] no matching `rosetta` tag or commit `{selected_rosetta_ref}` found in "
+                f"`{ROSETTA_REPOSITORY_URL}`. Pass a release tag or full 40-character commit SHA via `--rosetta-ref`."
             )
         rewrite_rosetta = True
 
