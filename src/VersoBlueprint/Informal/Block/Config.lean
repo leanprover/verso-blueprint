@@ -43,6 +43,8 @@ structure Config where
   label : Data.Label
   /-- Syntax node of the original label argument. -/
   labelSyntax : Syntax := Syntax.missing
+  /-- Optional short human-readable title shown beside the statement heading. -/
+  title : Option String := none
   /-- Canonical declaration from the Lean attachment whose own comment supplies the statement. -/
   leanDocstring : Option String := none
   /-- Optional local override for automatic dependency inference. -/
@@ -96,13 +98,14 @@ variable [Monad m] [MonadInfoTree m] [MonadResolveName m] [MonadLiftT CoreM m] [
     [MonadError m] [MonadFileMap m] [MonadLog m] [AddMessageContext m] [MonadOptions m]
 
 def Config.parse : ArgParse m Config :=
-  (fun (labelArg : Verso.ArgParse.WithSyntax String) lean leanDocstring autoDeps parent priority owner tags effort prUrl
+  (fun (labelArg : Verso.ArgParse.WithSyntax String) title lean leanDocstring autoDeps parent priority owner tags effort prUrl
       issueUrl uses usesOrigin usesIntent optOuts =>
     let parsedLabel := LabelArg.parse labelArg
     let useMetadata := UseConfig.parseMetadata usesOrigin usesIntent
     {
       label := parsedLabel.label
       labelSyntax := parsedLabel.labelSyntax
+      title
       leanDocstring
       autoDeps := autoDeps
       parent := parent.map LabelNameParsing.parse
@@ -117,7 +120,8 @@ def Config.parse : ArgParse m Config :=
       invalidMetadataUseOrigin := useMetadata.invalidOrigin
       invalidMetadataUseIntent := useMetadata.invalidIntent
       externalCode := lean
-    }) <$> .positional `label (.withSyntax .string) <*> .named `lean .string true
+    }) <$> .positional `label (.withSyntax .string) <*> .named `title .string true
+        <*> .named `lean .string true
         <*> .named `leanDocstring .string true <*> .named' `autoDeps true
         <*> .named `parent .string true <*> .named `priority .string true <*> .named `owner .string true
         <*> .named `tags .string true <*> .named `effort .string true <*> .named `pr_url .string true
@@ -162,6 +166,23 @@ private def resolveOwner? {m}
       pure none
     else
       pure (some owner)
+
+private def resolveTitle? {m}
+    [Monad m] [MonadOptions m] [MonadLog m] [AddMessageContext m] [MonadFileMap m]
+    (cfg : Config) (isProof : Bool) : m (Option String) := do
+  match cfg.title with
+  | none => pure none
+  | some raw =>
+    if isProof then
+      logErrorAt cfg.labelSyntax m!"Label {cfg.label} cannot use '(title := ...)' in a proof block"
+      pure none
+    else
+      let trimmed := raw.trimAscii.toString
+      if trimmed.isEmpty then
+        logErrorAt cfg.labelSyntax m!"Label {cfg.label} has empty '(title := \"{raw}\")'; expected a nonempty title"
+        pure none
+      else
+        pure (some trimmed)
 
 private def resolveEffort? {m}
     [Monad m] [MonadOptions m] [MonadLog m] [AddMessageContext m] [MonadFileMap m]
@@ -260,6 +281,7 @@ def Config.resolveForDirective {m}
     logErrorAt cfg.labelSyntax m!"Label {cfg.label} has invalid '(uses_intent := \"{raw}\")'; expected one of {UseConfig.allowedIntentValues}"
   let priority ← resolvePriority? cfg isProof
   let owner ← resolveOwner? cfg isProof
+  let authoredTitle ← resolveTitle? cfg isProof
   let effort ← resolveEffort? cfg isProof
   let tags ← resolveTags cfg isProof
   let prUrl ← resolveHttpUrlOption? cfg isProof "pr_url" cfg.prUrl
@@ -297,6 +319,7 @@ def Config.resolveForDirective {m}
     owner
     tags
     policyOptOuts
+    authoredTitle
     effort
     prUrl
     issueUrl

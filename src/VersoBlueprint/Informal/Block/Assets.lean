@@ -75,6 +75,12 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   font-variant-numeric: tabular-nums;
 }
 
+.bp_heading_title {
+  margin-inline-start: 0.25em;
+  font-weight: inherit;
+  font-style: normal;
+}
+
 /*
  * Header extras sit at the right in fixed columns, so chips line up from block to
  * block and a missing chip leaves its column empty. Source and markup badges are

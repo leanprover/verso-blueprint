@@ -26,6 +26,7 @@ open Lean
 syntax blueprintDepTerm := "-"? (ident <|> str)
 syntax blueprintDepList := "[" blueprintDepTerm,* "]"
 declare_syntax_cat blueprintAttrOption
+syntax (name := blueprintTitleAttrOption) "(" &"title" " := " str ")" : blueprintAttrOption
 syntax (name := blueprintAutoDepsAttrOption) "(" &"autoDeps" " := " ident ")" : blueprintAttrOption
 syntax (name := blueprintDocstringAttrOption) "(" &"docstring" " := " ident ")" : blueprintAttrOption
 syntax (name := blueprintUsesAttrOption) "(" &"uses" " := " blueprintDepList ")" : blueprintAttrOption
@@ -60,6 +61,7 @@ private def AutoDepEntries.append (current incoming : AutoDepEntries) : AutoDepE
 
 private structure BlueprintAttrConfig where
   label : Data.Label
+  title : Option String := none
   autoDeps : Option Bool := none
   docstring : Bool := true
   uses : AutoDepEntries := {}
@@ -111,6 +113,14 @@ private def elabBlueprintOptions
   let mut cfg := cfg
   for opt in opts do
     match opt with
+    | `(blueprintAttrOption| (title := $value:str)) =>
+      let trimmed := value.getString.trimAscii.toString
+      if trimmed.isEmpty then
+        throwErrorAt value "'title' must be nonempty"
+      if let some existing := cfg.title then
+        if existing != trimmed then
+          throwErrorAt value "conflicting '(title := ...)' options: existing '{existing}', new '{trimmed}'"
+      cfg := { cfg with title := some trimmed }
     | `(blueprintAttrOption| (autoDeps := $value:ident)) =>
       match value.getId.eraseMacroScopes with
       | `true => cfg := { cfg with autoDeps := some true }
@@ -248,6 +258,7 @@ private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref
       (.ownDocstring { moduleName, canonical := decl, directUses }) ref
   discard <| Environment.contributeAttribute fact {
     introduces := true
+    authoredTitle := cfg.title
     sources
     planning := if manualUses.any (fun use => use.source == base.keyFor `proof) && !roles.contains .proof then
       #[⟨base.keyFor `proof, context⟩] else #[]

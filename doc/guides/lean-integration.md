@@ -141,7 +141,8 @@ realization key. Update claims to use the new key and review the new binding.
 Use `verso` with role `statement` for an authored `:::theorem` / `:::definition`
 body and `verso` with role `proof` for a `:::proof` body. Pass
 `(docstring := false)` to `@[blueprint]` to omit a declaration's docstring from
-Blueprint capture.
+Blueprint capture, and optional `(title := "...")` to attach a plain-text short
+title to the node's statement heading.
 
 Importing `VersoBlueprint` registers Lean docstring handlers for the same
 `Informal.uses` and `Informal.bpref` names used in Manual prose. Enable

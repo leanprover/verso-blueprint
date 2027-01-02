@@ -66,10 +66,16 @@ def renderBlockTitleRow (style : BlockKindRenderStyle)
       "bp_heading_title_row"
   let captionClass := s!"bp_caption bp_kind_{style.kindCss}_caption {style.captionCss}"
   let labelClass := s!"bp_label bp_kind_{style.kindCss}_label {style.labelCss}"
+  let authoredTitleNode : Verso.Output.Html :=
+    if !style.showLabel then .empty
+    else match heading.authoredTitle? with
+      | some title => html%{<span class="bp_heading_title">{.text title}</span>}
+      | none => .empty
   html%{
     <div class={titleRowClass}>
       <span class={captionClass} title={labelText}>{.text heading.caption}</span>
       {if style.showLabel then html%{<span class={labelClass}>{.text heading.displayLabel}</span>} else .empty}
+      {authoredTitleNode}
     </div>
   }
 
@@ -631,7 +637,7 @@ def InformalBlockRenderContext.forBlock
     else
       sourceRefs
   {
-    heading := if data.isProof then { caption := "Proof", displayLabel := "" } else heading
+    heading := if data.isProof then { caption := "Proof", displayLabel := "", authoredTitle? := none } else heading
     proofOf?
     attrs
     titleRowAttrs?

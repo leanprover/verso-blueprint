@@ -36,7 +36,7 @@ def manifestFilename : String := "blueprint-manifest.json"
 def htmlCacheFilename : String := "blueprint-html-cache.json"
 
 /-- Internal format marker for generated manifests. -/
-def manifestInternalSchemaVersion : Nat := 47
+def manifestInternalSchemaVersion : Nat := 48
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -204,7 +204,8 @@ def Entry.heading (entry : Entry) (displayLabelOverride? : Option String := none
   let caption := (entry.displayCaption.getD kindText).trimAscii.toString
   let fallbackLabel := entry.label.toString
   let displayLabel := ((displayLabelOverride? <|> entry.displayLabel).getD fallbackLabel).trimAscii.toString
-  { caption, displayLabel }
+  let authoredTitle? := if entry.facet == .proof then none else entry.authoredTitle
+  { caption, displayLabel, authoredTitle? }
 
 /-- Whether this manifest entry represents a source-backed external-markup node. -/
 def Entry.isExternalMarkup (entry : Entry) : Bool :=

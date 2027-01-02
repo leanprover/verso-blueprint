@@ -249,6 +249,8 @@ structure BlockMetadata where
   ownerImageUrl : Option String := none
   /-- Normalized tags attached to this informal node. -/
   tags : Array String := #[]
+  /-- Optional author-supplied short title shown beside the numbered heading. -/
+  authoredTitle : Option String := none
   /-- Declared effort estimate for this informal node, if any. -/
   effort : Option String := none
   /-- Declared triage priority for this informal node, if any. -/
@@ -540,6 +542,7 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     ownerUrl := author.bind (·.url)
     ownerImageUrl := author.bind (·.imageUrl)
     tags := node.tags
+    authoredTitle := node.authoredTitle
     effort := node.effort
     priority := node.priority
     prUrl := node.prUrl
@@ -608,14 +611,21 @@ structure NodeDisplay where
   label : Data.Label
   kind : Data.NodeKind
   number? : Option String := none
+  authoredTitle? : Option String := none
 
 /-- A proof shares the numbered heading of its statement. Only a document
 occurrence supplies a number. -/
 def NodeDisplay.numberedHeading? (display : NodeDisplay) : Option BlockHeading :=
-  display.number?.map fun number => { caption := toString display.kind, displayLabel := number }
+  display.number?.map fun number =>
+    { caption := toString display.kind, displayLabel := number, authoredTitle? := display.authoredTitle? }
 
 def NodeDisplay.title (display : NodeDisplay) : String :=
   display.numberedHeading?.map (·.title) |>.getD (display.label.toString (escape := false))
+
+def NodeDisplay.texTitle (display : NodeDisplay) : String :=
+  match display.authoredTitle? with
+  | some authoredTitle => s!"{display.title} ({authoredTitle})"
+  | none => display.title
 
 def NodeDisplay.proofTitle (display : NodeDisplay) : String :=
   s!"Proof of {display.title}"

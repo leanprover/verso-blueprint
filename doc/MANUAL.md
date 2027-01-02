@@ -63,7 +63,7 @@ not create a duplicate.
 | Dependencies without a body | Add edges without replacing the body or its authored kind |
 | Duplicate dependency metadata | Deduplicate; manual metadata takes precedence over automatic metadata |
 | Different intents at the same authority | Error, including automatic disagreements hidden by a manual override; neither import order nor spelling order selects the meaning |
-| Repeated scalar metadata (`parent`, `owner`, `priority`, `effort`, `pr_url`, `issue_url`) | Accept equal values; reject unequal values |
+| Repeated scalar metadata (`title`, `parent`, `owner`, `priority`, `effort`, `pr_url`, `issue_url`) | Accept equal values; reject unequal values |
 | Tags | Unique union |
 | External Lean associations | Union by canonical declaration, preferring resolved information |
 | Literate Lean code | Keep every distinct block, its declarations, and its code preview |
@@ -201,6 +201,10 @@ First chapter
 
 Statement-like directives can carry:
 
+- `(title := "Refinement relation")` — optional plain-text short title shown
+  beside the numbered heading in HTML and TeX (trimmed; empty values and
+  `:::proof` blocks are rejected; changing only the title does not invalidate
+  existing reviews)
 - `(parent := "group_1")`
 - `(owner := "author_1")`
 - `(tags := "starter, arithmetic")`
