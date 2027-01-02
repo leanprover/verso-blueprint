@@ -86,6 +86,14 @@ statement kind belongs to the author (attaching a Lean theorem to a lemma keeps
 it a lemma); for Lean-only nodes without an authored kind, theorem takes
 precedence over definition.
 
+Statements and proofs can include checked Lean terms such as
+`` {InlineLean.lean}`Nat.pred 3` `` and fenced `InlineLean.lean` examples.
+These examples illustrate the text. Use a labeled Lean code block to attach
+a formalization to the node. Blueprint compiles each directive body separately
+from its page, so page-level named Markdown links and footnotes are unavailable
+inside it. Use a direct link such as `[Lean](https://lean-lang.org/)` or
+`{bpref "addition_spec"}[]` for another Blueprint node.
+
 A statement's Lean status covers both external associations and literate code
 (an incomplete external declaration stays visible even when a literate block
 is complete). It also covers Lean attached only to the proof: if the `:::proof`

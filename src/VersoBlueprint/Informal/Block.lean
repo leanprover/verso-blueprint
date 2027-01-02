@@ -111,6 +111,14 @@ private opaque retainElaboratedBlocks
     (stxs : Array (TSyntax `term)) :
     TermElabM (Array (Doc.Block Genre.Manual) × TSyntax `term)
 
+/-- The retained definition must be closed. Tell Verso to quote highlighted
+code directly while elaborating this body, leaving the page's code table alone. -/
+private def retainDirectiveBody (body : Array Lean.Doc.VersoBlock) :
+    DocElabM (Array (Doc.Block Genre.Manual) × TSyntax `term) := do
+  let elabBody : DocElabM _ := body.mapM elabBlock
+  let terms ← fun ctx => elabBody { ctx with docReconstructionPlaceholder := none }
+  liftM <| retainElaboratedBlocks terms
+
 private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : DirectiveExpanderOf Config
   | cfg, contents => do
     let blockRef ← getRef
@@ -121,11 +129,7 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
       Environment.withDirective
         (cfg.resolveForDirective kind isProof hasAuthoredBody) blockRef do
         let parsedContents ← parseDirectiveSourceMetadata cfg contents
-        let (blocks, retainedContents) ←
-          if parsedContents.body.isEmpty then pure (#[], ← `(#[]))
-          else
-            let terms ← parsedContents.body.mapM elabBlock
-            liftM <| retainElaboratedBlocks terms
+        let (blocks, retainedContents) ← retainDirectiveBody parsedContents.body
         let sourceText := do
           let first ← parsedContents.body[0]?
           let last ← parsedContents.body.back?
