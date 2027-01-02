@@ -597,3 +597,36 @@ The target is elaborated after the reference.
         throw <| IO.userError "TeX rendering concealed a required reference lookup failure"
 
 end Verso.VersoBlueprintTests.BlueprintLinkHover
+
+-- Both the citation and the list must use the registered constant, even
+-- inside a namespace with a declaration of the same name.
+open Verso Verso.Genre.Manual Informal
+open Verso.VersoBlueprintTests.Blueprint.Support
+
+@[bib "scope.entry"]
+def scopePaper : Bibliography.Citable := .arXiv
+  { title := inlines!"Selected work", authors := #[inlines!"SelectedAuthor"], year := 2022, id := "selected" }
+
+namespace CitationReader
+def scopePaper : Bibliography.Citable := .arXiv
+  { title := inlines!"Unrelated work", authors := #[inlines!"ShadowAuthor"], year := 2025, id := "unrelated" }
+
+#docs (Genre.Manual) citationOnly "Citation" :=
+:::::::
+Read {Informal.citet scope.entry}[].
+:::::::
+
+#docs (Genre.Manual) listOnly "Bibliography" :=
+:::::::
+{blueprint_bibliography}
+:::::::
+
+/-- info: (true, true) -/
+#guard_msgs in
+#eval withCapturedModel fun model => do
+  let cite ← renderManualDocHtmlString extension_impls% citationOnly (model := model)
+  let bib ← renderManualDocHtmlString extension_impls% listOnly (model := model)
+  return (cite.contains "SelectedAuthor" && !cite.contains "ShadowAuthor",
+    bib.contains "Selected work" && !bib.contains "Unrelated work")
+
+end CitationReader

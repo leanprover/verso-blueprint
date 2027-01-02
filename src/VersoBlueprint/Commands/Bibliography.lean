@@ -53,7 +53,7 @@ def mkBibliographyPart (stx : Syntax) (endPos : String.Pos.Raw) : PartElabM Fini
   if verso.blueprint.debug.commands.get (← Lean.getOptions) then
     logInfo m!"Blueprint bibliography for {entries.length} entries"
   let refs : Array (TSyntax `term) ← entries.toArray.mapM fun (label, decl) =>
-    `(Informal.Cite.CiteItem.mk $(quote label) $(mkIdent decl))
+    Informal.Cite.CiteItem.mkTerm label decl
   let block ← ``(Verso.Doc.Block.other
     (Informal.Commands.Block.bibliography
       (BibliographyData.mk (entries := ([$refs,*] : List Informal.Cite.CiteItem)))) #[])
