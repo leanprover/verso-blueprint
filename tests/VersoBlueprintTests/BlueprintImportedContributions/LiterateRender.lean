@@ -203,7 +203,7 @@ theorem omittedMixedSorry : True := by sorry
         content.codeData.externalDecls.size
       unless panelSnapshotCount == expectedCount - 1 &&
           !content.codeData.literateDeclarations.declarations.any (·.name == declaration) &&
-          !content.codeData.externalDecls.any (·.canonical == declaration) do
+          !content.codeData.externalDecls.any (·.requestName == declaration) do
         throw <| IO.userError "A manifest-backed code panel counted an omitted declaration"
       let shell := (PreviewManifest.BlockRender.renderWithRenderedContent {} entry content).render
       unless hasSubstr shell "bp_code_link_status_warning" &&

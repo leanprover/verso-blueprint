@@ -387,17 +387,17 @@ inductive UndocumentedAnnotatedChoice where
 -- A canonical payload can coexist with a missing or failed occurrence.
 #eval show IO Unit from do
   let decl : Informal.Data.ExternalRef := {
-    written := `Alias, canonical := `Module.example, sourceHref? := some "#source" }
-  let lookup := fun (name : Name) => if name == decl.canonical then some "record" else none
+    written := `Alias, binding? := some { canonical := `Module.example, sourceHref? := some "#source" } }
+  let lookup := fun (name : Name) => if name == decl.requestName then some "record" else none
   let resolve := Informal.ExternalCode.resolveDeclRow lookup
   let .snippet "record" (some _) _ := resolve decl
     | throw <| IO.userError "expected a canonical snippet and an occurrence badge"
-  unless resolve { decl with present := false } == .missing "Alias" do
+  unless resolve { decl with binding? := none } == .missing "Alias" do
     throw <| IO.userError "missing reference should retain the written name"
-  let err := Informal.ExternalDeclRenderError.exception decl.canonical "failed"
-  unless resolve { decl with renderError? := some err } == .renderError "Alias" err.message decl.sourceHref? do
+  let err := Informal.ExternalDeclRenderError.exception decl.requestName "failed"
+  unless resolve (decl.mapBinding fun b => { b with renderError? := some err }) == .renderError "Alias" err.message decl.sourceHref? do
     throw <| IO.userError "an explicit render error must take precedence over a captured payload"
-  let unavailable := Informal.ExternalDeclRenderError.moduleUnavailable decl.canonical
+  let unavailable := Informal.ExternalDeclRenderError.moduleUnavailable decl.requestName
   unless Informal.ExternalCode.resolveDeclRow (fun _ => none : Name → Option String) decl ==
       .renderError "Alias" unavailable.message decl.sourceHref? do
     throw <| IO.userError "absent payload should produce a diagnostic row"
@@ -487,7 +487,7 @@ end ManifestDoc
   let .ok node := Informal.TraversalIndex.Nodes.required state label
     | throw <| IO.userError "Missing fixture node"
   let #[decl] := node.externalRefs | throw <| IO.userError "Expected one declaration"
-  let changed ← exportExternalStatement impls state node { decl with sourceHref? := some "#occurrence" }
+  let changed ← exportExternalStatement impls state node (decl.mapBinding fun b => { b with sourceHref? := some "#occurrence" })
   let some entry := changed.manifest.findEntry? key | throw <| IO.userError "Missing code-only statement"
   let some #[(panelKey, .snippet actual ..)] := entry.panelOverrides?
     | throw <| IO.userError "Missing occurrence override"

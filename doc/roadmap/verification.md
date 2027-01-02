@@ -102,9 +102,10 @@ implemented and audited by `tests/verification/AssemblyAxiomAudit.lean`
 `tests/verification/LeafValidationAxiomAudit.lean`).
 
 V2a proves that `ExternalRef.mergeSnapshots` preserves exactly the union of
-canonical names, normalizes macro scopes, emits unique canonical names, and
-preserves presence iff some corresponding input is present, keeping raw
-references distinct from present associations.
+normalized snapshot keys and emits each key once. The key pairs the request
+name with whether it has a binding. A missing request and a selected declaration
+can therefore coexist under one spelling. The merged snapshots contain a
+selected declaration exactly when an input selected it.
 
 V2b lifts through each facet's support fold independently and proves, for the
 actual accepted node, that `NodeInventory.leanDecls` contains exactly selected

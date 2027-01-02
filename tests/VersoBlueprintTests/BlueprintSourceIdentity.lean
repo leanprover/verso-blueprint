@@ -198,7 +198,7 @@ private def xrefTargets (state : TraverseState) : Except String Json := do
     | throw <| IO.userError "Expected an external declaration"
   unless decl.range?.isSome do
     throw <| IO.userError "The unresolved-source fixture needs a real range"
-  let unresolved := { decl with provenance := .outWorkspace `Missing.Claims none, sourceHref? := none }
+  let unresolved := (decl.mapBinding fun b => { b with provenance := .outWorkspace `Missing.Claims none, sourceHref? := none })
   let unresolvedState := TraversalIndex.LeanCodePreviews.saveData baseline.state codeKey
     (toJson { preview with source := .externalDecl unresolved })
   let unresolvedFiles ← PreviewManifest.buildPreviewDataFiles none impls

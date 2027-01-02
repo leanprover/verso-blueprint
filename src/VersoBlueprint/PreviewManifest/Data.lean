@@ -12,6 +12,7 @@ public import VersoBlueprint.ConceptMetadata
 public import VersoBlueprint.Data
 public import VersoBlueprint.DeclSnippet.Data
 public import VersoBlueprint.Informal.Block.Model
+public import VersoBlueprint.Informal.LeanCodePreviewKey
 public import VersoBlueprint.Informal.RealizationDisplay
 public import VersoBlueprint.Informal.RealizationDocuments
 public import VersoBlueprint.Lib.BrowserString
@@ -36,7 +37,7 @@ def manifestFilename : String := "blueprint-manifest.json"
 def htmlCacheFilename : String := "blueprint-html-cache.json"
 
 /-- Internal format marker for generated manifests. -/
-def manifestInternalSchemaVersion : Nat := 47
+def manifestInternalSchemaVersion : Nat := 48
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -251,12 +252,12 @@ def Entry.matchesCode (entry : Entry) (decl : String) : Bool :=
     entry.codeData.any fun code =>
       code.literateDeclarations.declarations.any (fun candidate => candidate.name.toString.contains decl) ||
       code.externalDecls.any fun externalRef =>
-        externalRef.canonical.toString.contains decl || externalRef.written.toString.contains decl
+        externalRef.requestName.toString.contains decl || externalRef.written.toString.contains decl
 
 /-- Keep the shared panel unless this facet has its own declaration evidence. -/
 def Entry.declarationFor? (entry panel : Entry) : Option Data.ExternalRef := do
   let facts ← entry.codeData
-  facts.displayExternalDecls.find? (·.canonical == panel.label)
+  facts.displayExternalDecls.find? (LeanCodePreviewKey.externalKey · == panel.key)
 
 /-- Exceptional ordinary links. Usually both title and destination come from
 the primary resource. A click can select another facet, or a statement anchor

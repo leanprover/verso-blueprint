@@ -649,15 +649,23 @@ def test_cast_declarations_match_the_page_without_javascript(browser, page, exte
                 expect(popup).to_be_hidden()
                 page.mouse.move(2, 2)
 
-            # A missing declaration has no snippet to load. Its name on the
-            # page can be an anchor, but its diagnosis is the same in Cast.
+            # No declaration link for an unresolved spelling. Ask the public
+            # preview surface for the diagnostic panel via its owning node.
             missing = "PreviewRuntimeShowcase.CodePanelDecls.previewExternalMissing"
-            trigger = summary_declaration_link(page, missing)
-            trigger.evaluate("el => el.scrollIntoView({block: 'center'})")
-            trigger.hover()
+            expect(page.locator(
+                f'[data-bp-preview-key="Informal.LeanCodePreview.{missing}"]'
+            )).to_have_count(0)
+            previews = json.loads(external_markup_manifest.read_text())["previews"]
+            group = next(e for e in previews if e["key"] == "panel_external_missing--statement")
+            [key] = group["leanCodePreviewKeys"]
+            page.evaluate("""async previewKey => {
+                const {blueprintPageRuntime: api} = await import('/-verso-data/blueprint-page-runtime.mjs');
+                const surface = api.createPreviewSurface({id: 'missing-reader'});
+                surface.showPreview({previewKey});
+            }""", key)
             row = ".bp_external_decl_item:has(.bp_external_decl_missing)"
             expected = native.locator(row).filter(has_text=missing).first
-            popup = page.locator("#bp-inline-preview-panel").locator(row)
+            popup = page.locator("#missing-reader").locator(row)
             expect(popup).to_be_visible(timeout=15000)
             expect(popup.locator("code")).to_have_text(missing)
             for part in (".bp_external_decl_missing", ".bp_external_decl_stmt"):

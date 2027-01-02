@@ -156,6 +156,10 @@ than assemble provider descriptors themselves.
 
 Standalone source adapters can use `NativeSource.prepare` for checked declaration
 identity and `NativeSource.prepareDocumented` for the declaration's own comment.
+Supply a canonical declaration name and set `NativeSource.Request.moduleName?`
+to `some owner` to check a recorded module. Use `none` only when no owner was
+recorded. Both paths require a current owner in the checked environment and
+return it in `Prepared.moduleName`. Neither performs namespace resolution.
 Ordinary graph and query consumers use `Assessment.run` for admitted models and
 validation evidence. For experiments on a single immutable source inventory,
 call `Capture.collect (Capture.Raw.ofState state)` with resolved inventory.

@@ -18,29 +18,27 @@ open Lean
 
 namespace Informal
 
-/-- Without a unique binding even a declaration matching the spelling is ineligible. -/
-def Data.ExternalRef.missing (ref : Data.ExternalRef) : Data.ExternalRef :=
-  { ref with present := false, provedStatus := some .missing
-             renderError? := some (.moduleUnavailable ref.canonical) }
-
 /-- Register source and presentation information for a native attachment.
 Canonical structured declaration snippets are stored once per declaration in
 `externalDeclSnippetExt`; current proof inspection belongs to capture. -/
 def registerExternalRef (ref : Data.ExternalRef) : Lean.CoreM Data.ExternalRef := do
+  let some binding := ref.binding? | return ref
+  let canonical := binding.canonical
+  -- A public alias can still select a macro-scoped constant. Removing its
+  -- scopes here could register an unrelated declaration as proof evidence.
+  if canonical.hasMacroScopes then
+    throwError m!"External Lean reference '{ref.written}' selects a hidden macro-generated declaration. Pass an explicit declaration name to the macro."
   let env ← getEnv
-  let canonical := ref.canonical.eraseMacroScopes
   match env.find? canonical with
-  | none => pure (Data.ExternalRef.missing { ref with canonical })
+  | none => pure (Data.ExternalRef.missing ref.written ref.origin)
   | some cinfo =>
     unless (Informal.Data.ConstantInfo.externalBlueprintNodeKind? env cinfo .definition).isSome do
       throwError m!"Unsupported external Lean reference '{ref.written}' (canonical '{canonical}') with kind '{Informal.Data.ConstantInfo.blueprintKindText cinfo}'. Only definition-like declarations, theorems, and axiom-like placeholders are currently supported."
     -- At registration even a local declaration has only a known owner.
     -- Capture classifies its location relative to the consuming workspace.
     let ranges? ← findDeclarationRanges? canonical
-    let ref : Data.ExternalRef := {
-      ref with
+    let binding : Data.DeclarationBinding := {
       canonical
-      present := true
       range? := ranges?.map (·.range.toLspRange)
       selectionRange? := ranges?.map (·.selectionRange.toLspRange)
       provenance := match ExternalModuleSource.moduleNameForDecl? env canonical with
@@ -62,7 +60,7 @@ def registerExternalRef (ref : Data.ExternalRef) : Lean.CoreM Data.ExternalRef :
           pure none
         | .error err =>
           pure (some err)
-    pure { ref with renderError? }
+    pure { ref with binding? := some { binding with renderError? } }
 
 /-- Checked extraction and deterministic packing of canonical external declaration
 snippet chunks for `RenderModel`, static page rendering, widget previews, and
@@ -86,8 +84,7 @@ def checkedExternalDeclSnippetStore (inventory : NameMap Data.NodeInventory) :
   let mut seen : Std.HashSet Name := {}
   for (_, node) in inventory do
     for ref in node.externalAssociationSnapshots do
-      if !ref.present then continue
-      let decl := ref.canonical.eraseMacroScopes
+      let some decl := ref.boundName? | continue
       if extState.groups.contains decl || seen.contains decl then continue
       seen := seen.insert decl
       if let some cinfo := env.find? decl then

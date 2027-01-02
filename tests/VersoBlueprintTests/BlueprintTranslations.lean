@@ -1226,7 +1226,8 @@ def withMissingProofHelper : IO Input := do
     let expected := Json.mkObj [
       ("key", toJson model.key), ("context", toJson model.context),
       ("required", toJson model.required), ("stub", toJson (body matches .planned)),
-      ("documents", toJson model.documents), ("declarations", toJson model.declarations)]
+      ("documents", toJson model.documents), ("declarations", toJson model.declarations),
+      ("unresolved", toJson model.unresolved)]
     expect "Realization reports retain their flat JSON schema" (toJson model == expected)
   let reqKey : RequirementKey := .named (.realization { model.key with role := `required }) `review
   let bound := { model.key with role := `bound }

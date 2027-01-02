@@ -61,7 +61,7 @@ def main() -> int:
     # axes/origins and mixed evidence must remain valid in generated manifests.
     for status in fixture["statusCases"]:
         with_status = deepcopy(manifest)
-        with_status["previews"][primary_index]["codeData"]["externalDecls"][0]["provedStatus"] = status
+        with_status["previews"][primary_index]["codeData"]["externalDecls"][0]["binding"]["provedStatus"] = status
         validator.validate(with_status)
 
     with_frontier = deepcopy(manifest)
@@ -147,7 +147,7 @@ def main() -> int:
     reject("lossy numeric reviewer component", invalid)
 
     def status_payload(data):
-        target = data["previews"][primary_index]["codeData"]["externalDecls"][0]
+        target = data["previews"][primary_index]["codeData"]["externalDecls"][0]["binding"]
         target["provedStatus"] = deepcopy(fixture["statusCases"][1])
         return target["provedStatus"]["incomplete"]
 
@@ -164,7 +164,7 @@ def main() -> int:
     payload["knownSorry"] = [{"location": "unknown", "origin": "invalid"}]
     reject("invalid sorry origin", invalid)
     invalid = deepcopy(manifest)
-    target = invalid["previews"][primary_index]["codeData"]["externalDecls"][0]
+    target = invalid["previews"][primary_index]["codeData"]["externalDecls"][0]["binding"]
     target["provedStatus"] = {"containsSorry": []}
     reject("obsolete sorry payload", invalid)
 
@@ -190,11 +190,11 @@ def main() -> int:
     if "graphs" in manifest:
         raise AssertionError("Manifest duplicates page graph data")
     invalid = deepcopy(manifest)
-    invalid["previews"][primary_index]["codeData"]["externalDecls"][0]["provedStatus"] = "unknown"
+    invalid["previews"][primary_index]["codeData"]["externalDecls"][0]["binding"]["provedStatus"] = "unknown"
     reject("unknown formalization status", invalid)
 
     def position(data):
-        return data["previews"][primary_index]["codeData"]["externalDecls"][0]["range"]["start"]
+        return data["previews"][primary_index]["codeData"]["externalDecls"][0]["binding"]["range"]["start"]
 
     for field in ("line", "character"):
         invalid = deepcopy(manifest)
@@ -204,7 +204,7 @@ def main() -> int:
         position(invalid)[field] = "invalid"
         reject(f"non-numeric LSP position {field}", invalid)
     invalid = deepcopy(manifest)
-    invalid["previews"][primary_index]["codeData"]["externalDecls"][0]["range"]["start"] = [1, 0]
+    invalid["previews"][primary_index]["codeData"]["externalDecls"][0]["binding"]["range"]["start"] = [1, 0]
     reject("obsolete LSP position tuple", invalid)
     print(f"Source schema: {len(cases)} serialized manifests, "
           f"{len(fixture['statusCases'])} status payloads and {rejection_count} rejection cases passed")

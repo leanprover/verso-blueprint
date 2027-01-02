@@ -141,7 +141,7 @@ def exportExternalStatement (impls : ExtensionImpls) (state : TraverseState)
   let node := { node with
     externalRefs := #[decl]
     statementExternalChecks := #[]
-    adoptedStatement := adoptedKey?.map fun key => { decl := decl.canonical, key } }
+    adoptedStatement := adoptedKey?.map fun key => { decl := decl.requestName, key } }
   let preview := { facet.preview with
     blocks := if adoptedKey?.isSome then facet.preview.blocks else #[]
     occurrenceRole := some (if adoptedKey?.isSome then .adoptedStatement else .authoredStatement) }

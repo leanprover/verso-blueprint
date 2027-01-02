@@ -130,6 +130,6 @@ def prepareOwnDocstring (project canonical : Lean.Name) :
     Lean.CoreM (Except Informal.Realizations.Diagnostic Informal.Realizations.NativeSource.Documented) :=
   Informal.Realizations.NativeSource.prepareDocumented {
     project, canonical
-    moduleName := `VersoBlueprintTests.BlueprintRealizationAdapter.Provider }
+    moduleName? := some `VersoBlueprintTests.BlueprintRealizationAdapter.Provider }
 
 end RealizationAdapterFixture

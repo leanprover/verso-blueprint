@@ -873,7 +873,7 @@ run_cmd liftTermElabM do
   let importedFacts := (fixture.factRecords.filter (·.label == one)).map fun fact => {
     fact with
     nativeAssociations := fact.nativeAssociations.map fun association =>
-      if association.reference.canonical == ``ExternalDocstringFixture.alternative then
+      if association.reference.requestName == ``ExternalDocstringFixture.alternative then
         { association with
           realization.origin := `alternate
           context := Context.forSystem `lean `alternate }

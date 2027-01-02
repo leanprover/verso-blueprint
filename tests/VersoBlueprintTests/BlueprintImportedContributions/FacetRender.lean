@@ -69,7 +69,7 @@ run_cmd liftTermElabM do
         | throw <| IO.userError "Could not resolve a page occurrence"
       unless toJson occurrence.toBlockMetadata == toJson canonical.toBlockMetadata &&
           occurrence.codeData.any (fun code =>
-            code.externalDecls.map (·.canonical) == #[`facetExternal] &&
+            code.externalDecls.map (·.requestName) == #[`facetExternal] &&
               code.literateDeclarations.isEmpty) &&
           occurrence.sourceRef.isNone && !occurrence.sourceLocation.ok &&
           occurrence.foldProofBlock && occurrence.foldCodeBlock == requested.foldCodeBlock &&

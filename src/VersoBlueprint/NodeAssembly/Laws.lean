@@ -22,20 +22,20 @@ open Lean Informal.Data Informal.Contributions
 /-- The executable name check is exact over every selected observation, including
 missing references and all named facets. -/
 theorem referenceNameErrors_isEmpty_iff (label : Label) (records : List Record) :
-    (referenceNameErrors label records).isEmpty = true ↔ StableReferences records label := by
-  simp [referenceNameErrors, List.flatMap_eq_nil_iff, StableReferences, recordsFor]
+    (referenceNameErrors label records).isEmpty = true ↔ ScopeFreeReferences records label := by
+  simp [referenceNameErrors, List.flatMap_eq_nil_iff, ScopeFreeReferences, recordsFor]
 
 theorem referenceNameErrors_eq_empty_iff (label : Label) (records : List Record) :
-    referenceNameErrors label records = #[] ↔ StableReferences records label := by
+    referenceNameErrors label records = #[] ↔ ScopeFreeReferences records label := by
   simpa only [Array.isEmpty_iff] using referenceNameErrors_isEmpty_iff label records
 
 /-- The final admission check succeeds exactly when raw keyed destinations are
-valid and every retained native name is stable under the next erasure. -/
+valid and every retained native name is free of macro scopes. -/
 theorem admissionErrors_isEmpty_iff (label : Label) (payloads : Array SourceData.Registration)
     (records : List Record) :
     (admissionErrors label payloads records).isEmpty = true ↔
       (sourceDestinationIssues label payloads records).isEmpty = true ∧
-        StableReferences records label := by
+        ScopeFreeReferences records label := by
   simp only [admissionErrors, Array.isEmpty_iff, Array.append_eq_empty_iff]
   constructor
   · rintro ⟨hsource, hnames⟩
@@ -43,10 +43,10 @@ theorem admissionErrors_isEmpty_iff (label : Label) (payloads : Array SourceData
   · rintro ⟨hsource, hstable⟩
     exact ⟨hsource, (referenceNameErrors_eq_empty_iff label records).mpr hstable⟩
 
-/-- Successful admission proves stability for every selected native name. -/
-theorem assemble_ok_stableReferences {label : Label} {payloads : Array SourceData.Registration}
+/-- Successful admission excludes macro scopes for every selected native name. -/
+theorem assemble_ok_scopeFreeReferences {label : Label} {payloads : Array SourceData.Registration}
     {records : List Record} {assembled : Assembly}
-    (h : assemble label payloads records = .ok assembled) : StableReferences records label := by
+    (h : assemble label payloads records = .ok assembled) : ScopeFreeReferences records label := by
   unfold assemble at h
   cases hn : NodeInventory.applyRegistrations label {} payloads with
   | error _ => simp [hn] at h
@@ -135,7 +135,7 @@ theorem assemble_success_iff (label : Label) (payloads : Array SourceData.Regist
       (∃ node, NodeInventory.applyRegistrations label {} payloads = .ok node) ∧
         (NoCollision records label ∧ ¬ PriorityDisagreement records label) ∧
         ((sourceDestinationIssues label payloads records).isEmpty = true ∧
-          StableReferences records label) := by
+          ScopeFreeReferences records label) := by
   constructor
   · rintro ⟨assembled, h⟩
     have accepted := (resolverLaws.success_iff label records).mp

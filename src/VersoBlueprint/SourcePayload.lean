@@ -124,7 +124,6 @@ theorem ProvedStatus.mergeConservative_eq_proved_iff (a b : ProvedStatus) :
 /-- Canonical declaration status union, independent of the selected display source. -/
 def ProvedStatus.indexByName (observations : Array (Name × ProvedStatus)) : NameMap ProvedStatus :=
   observations.foldl (init := {}) fun statuses (name, status) =>
-    let name := name.eraseMacroScopes
     statuses.insert name ((statuses.getD name .proved).mergeConservative status)
 
 /--
@@ -405,57 +404,61 @@ instance [Quote ε] [Quote α] : Quote (Except ε α) where
     | .ok value => Syntax.mkApp (mkCIdent ``Except.ok) #[quote value]
     | .error error => Syntax.mkApp (mkCIdent ``Except.error) #[quote error]
 
-/--
-Reference to an external declaration mentioned by a blueprint node.
-{lit}`written` preserves the user spelling, while {lit}`canonical` is scope-erased for
-environment lookup and duplicate detection. Declaration names are Lean-owned;
-Blueprint label policies must not rewrite them. Rendered HTML fragments live in the
-canonical `RenderExternalDeclSnippets` store keyed by `canonical`, not on this record.
--/
-structure ExternalRef where
-  written : Name
+/-- Facts that only a selected declaration can supply. Proof evidence and
+rendering errors are optional because they may first be observed at capture. -/
+structure DeclarationBinding where
   canonical : Name
-  origin : ExternalOrigin := .directiveLean
-  /--
-  Whether registration uniquely selected a declaration present in the Lean
-  environment. A missing reference retains its spelling for diagnostics only.
-  -/
-  present : Bool := true
-  /--
-  Proof/completeness status observed at registration, if checked then.
-  Ordinary chapter references leave checking to project capture.
-  -/
+  kind : DeclarationKind := .defn
   provedStatus : Option ProvedStatus := none
-  /--
-  Snapshot of declaration provenance metadata.
-  -/
   provenance : ExternalDeclProvenance := .unknown
-  /--
-  Declaration and name spans in zero-based UTF-16 coordinates, when known.
-  -/
   range? : Option Lean.Lsp.Range := none
   selectionRange? : Option Lean.Lsp.Range := none
-  /--
-  What the declaration is, read from the environment at registration: the same kind
-  that inline declarations record.
-  -/
-  kind : DeclarationKind := .defn
   sourceHref? : Option String := none
-  /--
-  Snapshot of any external declaration rendering error observed at registration.
-  `none` means rendering succeeded (or has not failed); the rendered fragment
-  itself lives in the canonical `RenderExternalDeclSnippets` store keyed by `canonical`.
-  -/
   renderError? : Option Informal.ExternalDeclRenderError := none
 deriving Repr, Inhabited, DecidableEq, ToJson, FromJson, Quote
 
-def ExternalRef.ofName (name : Name) (origin : ExternalOrigin := .directiveLean) : ExternalRef :=
-  { written := name, canonical := name.eraseMacroScopes, origin
-    renderError? := some (.moduleUnavailable name.eraseMacroScopes) }
+/-- A written request has a binding only when elaboration selected a declaration.
+An unresolved spelling can label a missing request but cannot supply evidence. -/
+structure ExternalRef where
+  written : Name
+  origin : ExternalOrigin := .directiveLean
+  binding? : Option DeclarationBinding
+deriving Repr, Inhabited, DecidableEq, ToJson, FromJson, Quote
 
-/-- Absence at registration is known even when no proof check was performed. -/
-def ExternalRef.observedStatus (ref : ExternalRef) : Option ProvedStatus :=
+namespace ExternalRef
+
+def missing (written : Name) (origin : ExternalOrigin := .directiveLean) : ExternalRef :=
+  { written, origin, binding? := none }
+
+/-- Build a reference from an already selected declaration. -/
+def ofName (name : Name) (origin : ExternalOrigin := .directiveLean) : ExternalRef :=
+  { written := name, origin, binding? := some {
+    canonical := name
+    renderError? := some (.moduleUnavailable name) } }
+
+def present (ref : ExternalRef) : Bool := ref.binding?.isSome
+def boundName? (ref : ExternalRef) : Option Name := ref.binding?.map (·.canonical)
+
+/-- Name for reporting requests. Use snapshotKey for identity and boundName? for declarations. Declaration
+lookups must use the binding itself. -/
+def requestName (ref : ExternalRef) : Name := ref.boundName?.getD ref.written
+
+def provenance (ref : ExternalRef) := (ref.binding?.map (·.provenance)).getD .unknown
+def range? (ref : ExternalRef) := ref.binding?.bind (·.range?)
+def selectionRange? (ref : ExternalRef) := ref.binding?.bind (·.selectionRange?)
+def sourceHref? (ref : ExternalRef) := ref.binding?.bind (·.sourceHref?)
+def renderError? (ref : ExternalRef) := ref.binding?.bind (·.renderError?)
+def provedStatus (ref : ExternalRef) := ref.binding?.bind (·.provedStatus)
+def observedStatus (ref : ExternalRef) : Option ProvedStatus :=
   if ref.present then ref.provedStatus else some .missing
+
+def mapBinding (ref : ExternalRef) (f : DeclarationBinding → DeclarationBinding) : ExternalRef :=
+  { ref with binding? := ref.binding?.map f }
+
+def withStatus (ref : ExternalRef) (status : Option ProvedStatus) : ExternalRef :=
+  ref.mapBinding fun b => { b with provedStatus := status }
+
+end ExternalRef
 
 /-- Preserve direct sorry evidence (and syntax-counted reference counts) from
 {lit}`original` when refreshing a chapter-elaborated status with a
@@ -477,7 +480,7 @@ def ProvedStatus.preserveDirectRefCounts (captured original : ProvedStatus) : Pr
 
 /-- Only the selected declaration can provide a link. -/
 def ExternalRef.href? (ref : ExternalRef) (lookup : Name → Option String) : Option String :=
-  if ref.present then lookup ref.canonical else none
+  ref.boundName?.bind lookup
 
 /-- A reference awaiting capture contributes no evidence to a source-status merge. -/
 def ExternalRef.mergeStatus (previous next : Option ProvedStatus) : Option ProvedStatus :=
@@ -486,7 +489,6 @@ def ExternalRef.mergeStatus (previous next : Option ProvedStatus) : Option Prove
   | _, _ => previous <|> next
 
 def pushUniqueNativeName (names : Array Name) (name : Name) : Array Name :=
-  let name := name.eraseMacroScopes
   pushUnique names name
 
 def Code.definedDeclNames (code : Code) : Array Name :=
@@ -501,21 +503,25 @@ deriving Repr, Inhabited
 def InformalBody.hasBody (data : InformalBody) : Bool :=
   !data.blocks.isEmpty
 
-/-- Stable canonical union; build an ephemeral index once for this incoming group. -/
-def ExternalRef.mergeSnapshots (current incoming : Array ExternalRef) : Array ExternalRef := Id.run do
-  let mut positions : NameMap Nat := {}
-  let mut refs := #[]
-  for ref in current ++ incoming do
-    let ref := { ref with canonical := ref.canonical.eraseMacroScopes }
-    match positions.get? ref.canonical with
-    | some i =>
-      let previous := refs[i]!
-      let selected := if !previous.present && ref.present then ref else previous
-      refs := refs.set! i { selected with
-        provedStatus := mergeStatus previous.provedStatus ref.provedStatus }
-    | none =>
-      positions := positions.insert ref.canonical refs.size
-      refs := refs.push ref
-  return refs
+/-- Unresolved spellings and selected declarations occupy separate namespaces.
+The discriminator is derived from the binding and never stored. -/
+def ExternalRef.snapshotKey (ref : ExternalRef) : Name × Bool :=
+  (ref.requestName, ref.present)
+
+private def snapshotStep
+    (state : Std.HashMap (Name × Bool) Nat × Array ExternalRef) (ref : ExternalRef) :
+    Std.HashMap (Name × Bool) Nat × Array ExternalRef :=
+  let (positions, refs) := state
+  match positions[ref.snapshotKey]? with
+  | some i =>
+    let previous := refs[i]!
+    let status := ExternalRef.mergeStatus previous.provedStatus ref.provedStatus
+    (positions, refs.set! i (previous.withStatus status))
+  | none => (positions.insert ref.snapshotKey refs.size, refs.push ref)
+
+/-- Stable union of requests. A declaration cannot satisfy a missing reference
+just because it happens to have the same name. -/
+def ExternalRef.mergeSnapshots (current incoming : Array ExternalRef) : Array ExternalRef :=
+  ((current ++ incoming).foldl snapshotStep ({}, #[])).2
 
 end Informal.Data

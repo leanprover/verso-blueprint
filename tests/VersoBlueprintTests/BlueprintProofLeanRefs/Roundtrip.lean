@@ -27,8 +27,8 @@ open Verso.VersoBlueprintTests.BlueprintProofLeanRefs
     (records.filter fun r => !(refs r `statement).isEmpty && (refs r `proof).isEmpty).length == 1 &&
     (records.filter fun r => (refs r `statement).isEmpty && !(refs r `proof).isEmpty).length == 1 &&
     proofOnly.length == 2 && proofOnly.all (fun r => (refs r `statement).isEmpty && !(refs r `proof).isEmpty) &&
-    (node.nativeRefsOn `statement).map (·.canonical) == #[``Provider.crossFacetProof] &&
-    (node.nativeRefsOn `proof).map (·.canonical) == #[``Provider.crossFacetProof] &&
+    (node.nativeRefsOn `statement).map (·.requestName) == #[``Provider.crossFacetProof] &&
+    (node.nativeRefsOn `proof).map (·.requestName) == #[``Provider.crossFacetProof] &&
     node.leanDecls == #[``Provider.crossFacetProof] &&
     state.leanNameLabels.getD ``Provider.crossFacetProof #[] == #[⟨label, `blueprintFixtures, `lean⟩] &&
     node.associatedExternalRefs.size == 1
@@ -41,7 +41,7 @@ open Verso.VersoBlueprintTests.BlueprintProofLeanRefs
   return node.leanDecls == #[``Provider.firstProof, ``Provider.secondProof] &&
     (← Environment.attachmentsForLeanDecl ``Provider.firstProof).map (·.node) == #[Name.mkSimple "proof.imported.associations"] &&
     (← Environment.attachmentsForLeanDecl ``Provider.secondProof).map (·.node) == #[Name.mkSimple "proof.imported.associations"] &&
-    (node.nativeRefsOn `proof).map (·.canonical) == #[``Provider.firstProof, ``Provider.secondProof]
+    (node.nativeRefsOn `proof).map (·.requestName) == #[``Provider.firstProof, ``Provider.secondProof]
 
 /-- info: true -/
 #guard_msgs in

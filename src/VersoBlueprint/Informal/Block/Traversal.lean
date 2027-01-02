@@ -55,7 +55,7 @@ def registerBlockPreviewData
   let previewKey := PreviewCache.key blockData.label previewFacet
   let leanCodePreviewKeys :=
     (externalDeclsOfBlock blockData).map fun decl =>
-      Informal.TraversalIndex.LeanCodePreviews.lookupKey decl.canonical
+      Informal.LeanCodePreviewKey.externalKey decl
   let previewData := {
     PreviewCache.Entry.ofBlocks blockData.label previewFacet contents
       (sourceLocation := blockData.sourceLocation)
@@ -91,16 +91,16 @@ private def registerExternalCodePreview
     (decl : Data.ExternalRef) :
     m Unit := do
   let state ← get
-  let codePreviewKey := Informal.TraversalIndex.LeanCodePreviews.lookupKey decl.canonical
+  let codePreviewKey := Informal.LeanCodePreviewKey.externalKey decl
   let canonicalDecl := LeanCodePreview.canonicalExternalDeclRef state decl
-  let codePreviewData := toJson (LeanCodePreview.Entry.ofExternalDecl decl.canonical canonicalDecl)
+  let codePreviewData := toJson (LeanCodePreview.Entry.ofExternalDecl decl.requestName canonicalDecl)
   let existingCodePreview? := Informal.TraversalIndex.LeanCodePreviews.object? state codePreviewKey
   let existingDecl? :=
     match Informal.TraversalIndex.LeanCodePreviews.entry? state codePreviewKey with
     | some { source := .externalDecl existingDecl, .. } => some existingDecl
     | _ => none
   let upgradeExisting :=
-    existingDecl?.isSome && LeanCodePreview.shouldUpgradeExternalDecl existingDecl? canonicalDecl
+    existingDecl?.any (LeanCodePreview.shouldUpgradeExternalDecl · canonicalDecl)
   if shouldWritePreviewData existingCodePreview? id || upgradeExisting then
     modify λ s => Informal.TraversalIndex.LeanCodePreviews.saveData s codePreviewKey codePreviewData
   if existingCodePreview?.isNone then
@@ -130,14 +130,15 @@ private def registerExternalDeclAnchor
     (label : Data.Label)
     (decl : Data.ExternalRef) :
     m Unit := do
-  let key := Resolve.externalRenderedDeclTargetKey occurrence decl.canonical
+  let some name := decl.boundName? | return
+  let key := Resolve.externalRenderedDeclTargetKey occurrence name
   if (Informal.TraversalIndex.ExternalDeclAnchors.object? (← get) key).isNone then
     let declId ← Verso.Genre.Manual.freshId
     let path := (← read).path
     let _ ← Verso.Genre.Manual.externalTag declId path
-      s!"--informal-external-decl-{(toJson occurrence).compress}-{decl.canonical}"
+      s!"--informal-external-decl-{(toJson occurrence).compress}-{name}"
     modify λ s => Informal.TraversalIndex.ExternalDeclAnchors.saveId s key declId
-    let fallbackKey := Resolve.externalRenderedDeclFallbackKey label decl.canonical
+    let fallbackKey := Resolve.externalRenderedDeclFallbackKey label name
     if (Informal.TraversalIndex.ExternalDeclAnchors.object? (← get) fallbackKey).isNone then
       modify λ s => Informal.TraversalIndex.ExternalDeclAnchors.saveId s fallbackKey declId
 

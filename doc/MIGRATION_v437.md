@@ -353,10 +353,10 @@ count before display-level deduplication.
   `-verso-data/snippets/` and `-verso-data/bodies/` and never fall back to the
   HTML cache (prose or rich inline extensions outside the Cast subset
   intentionally keep rendered fragments in `blueprint-html-cache.json`).
-- **Declaration kinds & `Lsp.Range`:** `externalDecls[].kind` reports the
-  Lean environment's actual declaration kind (`"theorem"`, `"definition"`,
-  `"structure"`, ...). External declaration ranges use zero-based `Lsp.Range`
-  (UTF-16 column units; source-link templates keep 1-based line numbers).
+- **External declarations and ranges.** Rebuild the site for manifest schema 48.
+  Read the selected declaration's kind and ranges under `externalDecls[].binding`.
+  Unresolved requests omit `binding`. External declaration ranges use zero-based
+  `Lsp.Range` with UTF-16 column units. Source-link templates keep 1-based line numbers.
 - **Updated CSS hooks:** declaration rows use `.bp_external_decl_end`,
   `.bp_external_decl_header_status`, `.bp_code_status_symbol`,
   `.bp_code_origin`, `.bp_inline_code_end`, and `.bp_inline_code_body` (old

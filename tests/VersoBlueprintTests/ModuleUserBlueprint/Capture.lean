@@ -29,7 +29,7 @@ private def externalCheckOf? (model : RenderModel) (label : String) (decl : Name
 
 private def externalRefOf? (model : RenderModel) (label : String) (decl : Name) : Option ExternalRef := do
   let node ← nodeOf? model label
-  node.externalRefs.find? (·.canonical == decl)
+  node.externalRefs.find? (·.requestName == decl)
 
 private def inlineThmStatusOf? (model : RenderModel) (label : String) (decl : Name) : Option ProvedStatus := do
   let node ← nodeOf? model label

@@ -74,17 +74,18 @@ private def nodeStatusJson (manifest : ManifestFile) (row : NodeRow)
       let status := decl.observedStatus.map Informal.Data.ProvedStatus.reportJson |>.getD
         (Json.mkObj [("verdict", Json.str "awaiting-capture")])
       declarations := declarations.push <| Json.mkObj [
-        ("name", nameJson decl.canonical), ("facet", toJson facet.facet),
-        ("association", Json.str "external"), ("kind", toJson decl.kind),
+        ("name", toJson decl.requestName), ("facet", toJson facet.facet),
+        ("association", Json.str "external"), ("kind", toJson (decl.binding?.map (·.kind))),
+        ("present", toJson decl.present),
         ("sourceSnapshotStatus", status)]
     for (name, status) in code.externalChecks do
       nativeDeclarations := nativeDeclarations.push <| Json.mkObj [
-        ("name", nameJson name), ("facet", toJson facet.facet),
+        ("name", toJson name), ("facet", toJson facet.facet),
         ("status", status.map Informal.Data.ProvedStatus.reportJson |>.getD
           (Json.mkObj [("verdict", Json.str "unavailable")]))]
     for decl in code.literateDeclarations.declarations do
       declarations := declarations.push <| Json.mkObj [
-        ("name", nameJson decl.name), ("facet", toJson facet.facet),
+        ("name", toJson decl.name), ("facet", toJson facet.facet),
         ("association", Json.str "inline"),
         ("sourceSnapshotStatus", decl.provedStatus.reportJson)]
   let sourceDiagnostics := manifest.frontier.sourceDiagnostics.filterMap fun entry =>

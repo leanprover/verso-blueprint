@@ -604,12 +604,13 @@ run_cmd liftTermElabM do
   let forward ← capture { raw with nodes := raw.nodes.filter (·.1 == forwardLabel), authored := #[] }
   let models := forward.nativeRealizationsFor forwardLabel
   let proof := proofContract forwardLabel `iris_v1 ``laterHere
-  let unresolved : Subject := .declaration ⟨forwardLabel, `iris_v2, `lean, `statement⟩
-    ⟨Context.forSystem `lean `iris_v2, (``laterHere).toString⟩
+  let unresolved : RealizationKey := ⟨forwardLabel, `iris_v2, `lean, `statement⟩
   ensure (models.any (fun m => m.key.origin == `iris_v1 && m.key.role == `proof &&
     m.context == Context.forSystem `lean `iris_v1) &&
     (forward.registry.resultForRequirement proof).complete &&
-    (forward.registry.resultFor unresolved).diagnostics.any (·.code == DiagnosticCode.missingDeclaration))
+    models.any (fun m => m.key == unresolved && m.declarations.isEmpty && m.unresolved == #[``laterHere]) &&
+    (forward.registry.resultFor (.realization unresolved)).diagnostics.any (fun issue =>
+      issue.code == DiagnosticCode.missingDeclaration && issue.subject == (``laterHere).toString))
     "An unresolved placement changed the later declaration's edition or lost its own diagnostic"
 
   let stubLabel := Name.mkSimple "n1b.sourceFreeStub"
@@ -767,7 +768,7 @@ run_cmd liftTermElabM do
   let mut packages : Std.HashSet String := {}
   let mut bases : Std.HashSet RealizationBase := {}
   for association in node.nativeAssociations do
-    let name := association.reference.canonical
+    let name := association.reference.requestName
     let some package := (env.getModuleIdxFor? name).bind env.getModulePackageByIdx?
       | throwError "Expected imported Lake package metadata for {name}"
     ensure (association.realization.origin == project &&

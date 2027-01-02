@@ -140,7 +140,7 @@ def LiterateDeclarations.isEmpty (code : LiterateDeclarations) : Bool :=
 /-- Restrict captured declarations to those defined by one inline code block. -/
 def LiterateDeclarations.forNames (captured : LiterateDeclarations) (names : Array Name) :
     LiterateDeclarations :=
-  let keep (d : CodeDeclData) := names.any (·.eraseMacroScopes == d.name.eraseMacroScopes)
+  let keep (d : CodeDeclData) := names.any (· == d.name)
   { definedDefs := captured.definedDefs.filter keep
     definedTheorems := captured.definedTheorems.filter keep }
 
@@ -179,10 +179,9 @@ def BlockCodeData.displayExternalDecls (code : BlockCodeData) : Array Data.Exter
     fun checks (name, status) =>
       checks.insert name (Data.ExternalRef.mergeStatus (checks.getD name none) status)
   code.externalDecls.map fun decl =>
-    if !decl.present then decl else
-    match checked.get? decl.canonical with
+    match decl.boundName?.bind checked.get? with
     | none => decl
-    | some status => { decl with provedStatus := some (status.getD (.incomplete {})) }
+    | some status => decl.withStatus (some (status.getD (.incomplete {})))
 
 def BlockCodeData.isEmpty (code : BlockCodeData) : Bool :=
   code.literateDeclarations.isEmpty && code.externalDecls.isEmpty
@@ -203,27 +202,27 @@ def BlockCodeData.nonempty? (code : BlockCodeData) : Option BlockCodeData :=
 /-- Prefer the inline display source when an external association names the same constant. -/
 def BlockCodeData.summaryExternalDecls (code : BlockCodeData) : Array Data.ExternalRef :=
   let names := code.literateDeclarations.declarations.foldl
-    (fun (names : NameSet) decl => names.insert decl.name.eraseMacroScopes) {}
+    (fun (names : NameSet) decl => names.insert decl.name) {}
   (Data.ExternalRef.mergeSnapshots #[] code.displayExternalDecls).filter fun decl =>
-    !names.contains decl.canonical.eraseMacroScopes
+    !decl.boundName?.any (fun name => names.contains name)
 
 /-- Canonical inline summary entries retain external and repeated inline status
 observations even when the corresponding external display entry is omitted. -/
 def BlockCodeData.summaryLiterateDeclarations (code : BlockCodeData) : LiterateDeclarations := Id.run do
   let observations := code.displayExternalDecls.filterMap
-      (fun ref => ref.observedStatus.map (ref.canonical, ·)) ++
+      (fun ref => do return (← ref.boundName?, ← ref.provedStatus)) ++
     code.literateDeclarations.declarations.map (fun decl => (decl.name, decl.provedStatus))
   let statuses := Data.ProvedStatus.indexByName observations
   let mut seen : NameSet := {}
   let mut definitions := #[]
   let mut theorems := #[]
   for decl in code.literateDeclarations.definedDefs do
-    let name := decl.name.eraseMacroScopes
+    let name := decl.name
     unless seen.contains name do
       seen := seen.insert name
       definitions := definitions.push { decl with provedStatus := statuses.getD name decl.provedStatus }
   for decl in code.literateDeclarations.definedTheorems do
-    let name := decl.name.eraseMacroScopes
+    let name := decl.name
     unless seen.contains name do
       seen := seen.insert name
       theorems := theorems.push { decl with provedStatus := statuses.getD name decl.provedStatus }
@@ -449,7 +448,7 @@ private def acceptedNativeStatus?
     (acceptedStatuses : Std.HashMap (Realizations.RealizationKey × Realizations.ObjectKey) Data.ProvedStatus)
     (base : Realizations.RealizationBase) (context : Realizations.Context) (name : Name) :
     Option Data.ProvedStatus :=
-  let object : Realizations.ObjectKey := .ofLean context name.eraseMacroScopes
+  let object : Realizations.ObjectKey := .ofLean context name
   Validation.NativeLean.NativeRole.all.findSome? fun role =>
     acceptedStatuses.get? (base.keyFor role.toName, object)
 
@@ -462,15 +461,10 @@ private def externalChecksOn (node : Data.NodeInventory) (placement : Name)
   let mut selected : NameMap SourceData.NativeAssociation := {}
   for association in node.nativeAssociations do
     if association.placement == placement then
-      let name := association.reference.canonical.eraseMacroScopes
-      let previous := selected.get? name
-      if previous.isNone || (association.reference.present && !previous.any (·.reference.present)) then
-        selected := selected.insert name association
+      let some name := association.reference.boundName? | continue
+      if !selected.contains name then selected := selected.insert name association
   return selected.toArray.map fun (name, association) =>
-    let status := if association.reference.present then
-      acceptedNativeStatus? acceptedStatuses association.realization association.context name
-      else some .missing
-    (name, status)
+    (name, acceptedNativeStatus? acceptedStatuses association.realization association.context name)
 
 private def docstringKey? (verified : Realizations.DocumentKey → Bool)
     (source : SourceData.SourceSelection) : Option String := do

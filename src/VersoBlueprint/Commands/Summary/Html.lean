@@ -408,10 +408,9 @@ private def SummaryHtmlContext.externalDeclNode (ctx : SummaryHtmlContext) (labe
     html%{<span><code>{s!"{written}"}</code> (resolved as {canonicalNode})</span>}
 
 private def SummaryHtmlContext.externalDeclIssueRow (ctx : SummaryHtmlContext) (label : Name)
-    (kind : String) (written canonical : Name) (bodyPrefix : String) (badge : Output.Html)
+    (kind : String) (declNode : Output.Html) (bodyPrefix : String) (badge : Output.Html)
     (actions : Output.Html := .empty) : Output.Html :=
   let entryRef := ctx.entryRef label
-  let declNode := ctx.externalDeclNode label written canonical
   let body := html%{
     <div class="bp_summary_item_body">
       {.text bodyPrefix}{declNode}{.text " "}
@@ -422,12 +421,12 @@ private def SummaryHtmlContext.externalDeclIssueRow (ctx : SummaryHtmlContext) (
 
 private def SummaryHtmlContext.missingRow (ctx : SummaryHtmlContext) (item : MissingLeanDeclItem) :
     Output.Html :=
-  ctx.externalDeclIssueRow item.label item.kind item.written item.canonical
+  ctx.externalDeclIssueRow item.label item.kind html%{<code>{s!"{item.written}"}</code>}
     "Missing external Lean declaration: " (summaryErrorBadge "[missing declaration]")
 
 private def SummaryHtmlContext.renderFailureRow (ctx : SummaryHtmlContext) (item : RenderFailureItem) :
     Output.Html :=
-  ctx.externalDeclIssueRow item.label item.kind item.written item.canonical
+  ctx.externalDeclIssueRow item.label item.kind (ctx.externalDeclNode item.label item.written item.canonical)
     "External render failed for " (summaryWarnBadge "[render failure]")
     (summaryItemActions html%{<code>{.text item.message}</code>})
 

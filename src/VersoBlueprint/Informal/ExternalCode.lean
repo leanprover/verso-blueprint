@@ -36,15 +36,15 @@ private def resolveExternalNameCandidates [MonadResolveName m] [MonadOptions m] 
 private def pushExternalRefUnique [MonadError m]
     (label : Name) (labelSyntax : Syntax)
     (acc : Array Data.ExternalRef) (ref : Data.ExternalRef) : m (Array Data.ExternalRef) := do
-  match acc.find? (fun entry => entry.canonical == ref.canonical) with
+  match acc.find? (fun entry => entry.requestName == ref.requestName) with
   | some prev =>
     throwErrorAt labelSyntax
-      m!"Label {label} has duplicate external Lean reference '{ref.written}' (canonical '{ref.canonical}'); previously declared as '{prev.written}'"
+      m!"Label {label} has duplicate external Lean reference '{ref.written}' (canonical '{ref.requestName}'); previously declared as '{prev.written}'"
   | none =>
     return acc.push ref
 
 /--
-Resolve parsed external refs in the current namespace/open scope.
+Resolve written names in the current namespace/open scope.
 
 Resolution keeps provenance snapshots and rejects duplicate canonical names as errors.
 When strict mode is disabled, unresolved/ambiguous names stay missing and produce warnings.
@@ -52,26 +52,25 @@ When strict mode is disabled, unresolved/ambiguous names stay missing and produc
 def resolveExternalCodeList [MonadResolveName m] [MonadOptions m] [MonadLiftT CoreM m] [MonadEnv m]
     [MonadLog m] [AddMessageContext m] [MonadError m]
     (label : Name) (labelSyntax : Syntax)
-    (refs : Array Data.ExternalRef) : m (Array Data.ExternalRef) := do
+    (names : Array Name) : m (Array Data.ExternalRef) := do
   let strictResolve :=
     (← getOptions).get
       verso.blueprint.externalCode.strictResolve.name
       verso.blueprint.externalCode.strictResolve.defValue
-  let resolvedRefs ← refs.foldlM (init := #[]) fun acc ref => do
-    let candidates ← resolveExternalNameCandidates ref.written
-    let selected ← match candidates.toList with
-      | [resolved] => pure { ref with canonical := resolved.eraseMacroScopes }
+  let resolvedRefs ← names.foldlM (init := #[]) fun acc written => do
+    let candidates ← resolveExternalNameCandidates written
+    let selected : Data.ExternalRef ← match candidates.toList with
+      | [resolved] => pure { written, binding? := some { canonical := resolved } }
       | others => do
         let msg := if others.isEmpty then
-            m!"Label {label}: external Lean name '{ref.written}' could not be resolved in current namespace/open declarations"
+            m!"Label {label}: external Lean name '{written}' could not be resolved in current namespace/open declarations"
           else
-            m!"Label {label}: external Lean name '{ref.written}' is ambiguous ({String.intercalate ", " (others.map toString)})"
+            m!"Label {label}: external Lean name '{written}' is ambiguous ({String.intercalate ", " (others.map toString)})"
         if strictResolve then throwErrorAt labelSyntax msg
         logWarningAt labelSyntax m!"{msg}; reference remains unresolved"
-        pure ref.missing
+        pure (Data.ExternalRef.missing written)
     pushExternalRefUnique label labelSyntax acc selected
-  liftM <| resolvedRefs.mapM fun ref =>
-    if ref.present then registerExternalRef ref else pure ref
+  liftM <| resolvedRefs.mapM registerExternalRef
 
 end
 

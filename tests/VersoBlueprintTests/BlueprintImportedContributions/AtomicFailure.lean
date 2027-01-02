@@ -30,7 +30,7 @@ run_cmd discard <| Environment.contributeRecord (testRecord `key_theorem 1 (prio
 #eval show CoreM Unit from do
   let before := Environment.informalExt.getState (← getEnv)
   discard <| Environment.contributeRecord
-    (testRecord `rejected_new_node 2 #[{ canonical := `rejectedNewDecl, written := `rejectedNewDecl, present := true }]) {
+    (testRecord `rejected_new_node 2 #[{ written := `rejectedNewDecl, binding? := some { canonical := `rejectedNewDecl } }]) {
     count := before.nextCount + 100
     uses := SourceData.usesFor ⟨`rejected_new_node, `blueprintFixtures, `lean, `proof⟩ .complete #[{ label := `dep }, { label := `dep, intent := .technical }]
   }
@@ -53,7 +53,7 @@ error: AtomicFailure.«test.synthetic»:key_theorem@3/0 label=key_theorem refs=[
 #eval show CoreM Unit from do
   let before := Environment.informalExt.getState (← getEnv)
   discard <| Environment.contributeRecord
-    (testRecord `key_theorem 3 #[{ canonical := `rejectedDecl, written := `rejectedDecl, present := true }] (some "low")) {
+    (testRecord `key_theorem 3 #[{ written := `rejectedDecl, binding? := some { canonical := `rejectedDecl } }] (some "low")) {
     count := before.nextCount + 100
     tags := #["rejected"]
     issueUrl := some "https://example.com/issues/1"
@@ -94,11 +94,11 @@ theorem atomicWitness : True := atomicDependency
 /--
 error: Label atomic_directive declares conflicting priorities including 'high'
 ---
-error: VersoBlueprintTests.BlueprintImportedContributions.AtomicFailure.blueprint.directive:atomic_directive@3948/0 label=atomic_directive refs=[] priority=(some high)
+error: VersoBlueprintTests.BlueprintImportedContributions.AtomicFailure.blueprint.directive:atomic_directive@3956/0 label=atomic_directive refs=[] priority=(some high)
 ---
 error: Label atomic_directive declares conflicting priorities including 'low'
 ---
-error: VersoBlueprintTests.BlueprintImportedContributions.AtomicFailure.blueprint.directive:atomic_directive@4651/0 label=atomic_directive refs=[atomicWitness] priority=(some low)
+error: VersoBlueprintTests.BlueprintImportedContributions.AtomicFailure.blueprint.directive:atomic_directive@4659/0 label=atomic_directive refs=[atomicWitness] priority=(some low)
 -/
 #guard_msgs in
 #check_blueprint_atomic

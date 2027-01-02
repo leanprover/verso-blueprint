@@ -40,8 +40,8 @@ open Lean Informal Verso.Genre
       | throw <| IO.userError "Summary omitted the selected formalization"
     unless model.summary.totalEntries == 1 && graphNode.kind == some .definition &&
         rendered.priority == some "high" &&
-        rendered.externalRefs.any (·.canonical == `CoherenceEqualA.declaration) &&
-        rendered.externalRefs.any (·.canonical == `CoherenceEqualB.declaration) &&
+        rendered.externalRefs.any (·.requestName == `CoherenceEqualA.declaration) &&
+        rendered.externalRefs.any (·.requestName == `CoherenceEqualB.declaration) &&
         summaryItem.leanObjects.contains `CoherenceEqualA.declaration &&
         summaryItem.leanObjects.contains `CoherenceEqualB.declaration do
       throw <| IO.userError "Capture, graph, and summary lost accepted selected associations"

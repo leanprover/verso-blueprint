@@ -353,8 +353,9 @@ For every natural number $`n`, $`n + 0 = n`.
 
 Manifest clients should read `entry.sources`; there is no singular
 `entry.source` field. Lean code preview entries may contain multiple refs when
-several sourced Blueprint nodes share the same rendered Lean preview. External
-declaration previews are keyed by canonical declaration, while inline code
+several sourced Blueprint nodes share the same rendered Lean preview. A
+selected external declaration has a preview keyed by its canonical name.
+Unresolved requests share a separate preview by spelling. Inline code
 previews are keyed by the source code-block identity and use
 `targetKind: "inlineLeanCode"`. Declaration-specific inline identity is the
 source code-block identity plus the declaration's position in the owning block

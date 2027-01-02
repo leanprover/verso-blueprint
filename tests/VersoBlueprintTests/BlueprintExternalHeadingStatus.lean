@@ -17,28 +17,22 @@ private def inlineProofGapStatus : Data.ProvedStatus :=
   .incomplete { knownSorry := #[{ location := .proof, refs? := some 1 }] }
 
 private def missingExternalRef (name : Lean.Name) : Data.ExternalRef :=
-  {
-    (Data.ExternalRef.ofName name) with
-      present := false
-      kind := .defn
-  }
+  Data.ExternalRef.missing name
 
 private def proofGapExternalRef (name : Lean.Name) : Data.ExternalRef :=
-  {
-    (Data.ExternalRef.ofName name) with
-      present := true
+  { written := name, binding? := some {
+      canonical := name
       kind := .thm
       provedStatus := some (.incomplete { knownSorry := #[{ location := .proof, refs? := some 1 }] })
-  }
+  } }
 
 private def renderFailedExternalRef (name : Lean.Name) : Data.ExternalRef :=
-  {
-    (Data.ExternalRef.ofName name) with
-      present := true
+  { written := name, binding? := some {
+      canonical := name
       kind := .thm
       provedStatus := some .proved
       renderError? := some (.exception name "synthetic render failure")
-  }
+  } }
 
 private def unavailableHeading (rendered : CodeSummary.RenderParts) : Bool :=
   match rendered.statusMark with
@@ -95,10 +89,7 @@ private def unavailableHeading (rendered : CodeSummary.RenderParts) : Bool :=
 /-- info: true -/
 #guard_msgs in
 #eval!
-  let ref : Data.ExternalRef := {
-    (proofGapExternalRef `Ext.def.proof_only) with
-      kind := .defn
-  }
+  let ref := (proofGapExternalRef `Ext.def.proof_only).mapBinding fun b => { b with kind := .defn }
   let data : BlockData := {
     kind := .definition
     codeData := some { externalDecls := #[ref] }
@@ -210,7 +201,7 @@ private def unavailableHeading (rendered : CodeSummary.RenderParts) : Bool :=
   let status : ProvedStatus := .incomplete { knownSorry := #[
     { location := .statement, origin := .dependency },
     { location := .unknown, origin := .unknown }] }
-  let ref : ExternalRef := { (ExternalRef.ofName `Hidden.typeOnly) with provedStatus := some status }
+  let ref : ExternalRef := (ExternalRef.ofName `Hidden.typeOnly).withStatus (some status)
   let data : BlockData := {
     kind := .theorem, label := `hidden.typeOnly, count := 1, codeData := some { externalDecls := #[ref] } }
   unavailableHeading (CodeSummary.renderParts data { source := data.codeData } (fun _ => none))
@@ -221,8 +212,8 @@ private def unavailableHeading (rendered : CodeSummary.RenderParts) : Bool :=
   let direct : ProvedStatus := .incomplete { knownSorry := #[{ location := .proof, refs? := some 2 }] }
   let inherited : ProvedStatus := .incomplete { knownSorry := #[{ location := .proof, origin := .dependency }] }
   let refs := #[
-    { (ExternalRef.ofName `Direct) with provedStatus := some direct },
-    { (ExternalRef.ofName `Inherited) with provedStatus := some inherited }]
+    (ExternalRef.ofName `Direct).withStatus (some direct),
+    (ExternalRef.ofName `Inherited).withStatus (some inherited)]
   let data : BlockData := {
     kind := .theorem, label := `mixed.origins, count := 1, codeData := some { externalDecls := refs } }
   unavailableHeading (CodeSummary.renderParts data { source := data.codeData } (fun _ => none))
@@ -233,7 +224,7 @@ private def unavailableHeading (rendered : CodeSummary.RenderParts) : Bool :=
 #guard_msgs in
 #eval!
   let check (status : ProvedStatus) :=
-    let ref : ExternalRef := { (ExternalRef.ofName `Hidden.clean) with provedStatus := some status }
+    let ref : ExternalRef := (ExternalRef.ofName `Hidden.clean).withStatus (some status)
     let data : BlockData := {
       kind := .theorem, label := `hidden.clean, count := 1,
       codeData := some { externalDecls := #[ref] } }

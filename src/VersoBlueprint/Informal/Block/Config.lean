@@ -221,7 +221,7 @@ private def docstringSelection (refs : Array Data.ExternalRef) (name : String) (
   let name := name.trimAscii.toString
   let canonical := name.toName
   unless !canonical.isAnonymous && canonical.toString == name &&
-      refs.any (fun r => r.canonical == canonical && r.present) do
+      refs.any (fun r => r.boundName? == some canonical) do
     throwError "'leanDocstring' must select the canonical name of one present declaration in 'lean'"
   let env ← getEnv
   let some idx := env.getModuleIdxFor? canonical
@@ -270,9 +270,9 @@ def Config.resolveForDirective {m}
       liftM (m := CoreM) do
         let mut specs : Array SourceData.AutoDepSpec := #[]
         for reference in resolvedExternalCode do
-          if reference.present then
-            let (base, _) ← Environment.nativeOwner cfg.label reference.canonical
-            let decls ← DependencyAnalysis.autoDepDecls #[reference.canonical]
+          if let some canonical := reference.boundName? then
+            let (base, _) ← Environment.nativeOwner cfg.label canonical
+            let decls ← DependencyAnalysis.autoDepDecls #[canonical]
             if !decls.isEmpty then
               specs := specs.push { base, decls, expandHelpers }
         pure specs
