@@ -346,10 +346,28 @@ count before display-level deduplication.
   Lean environment's actual declaration kind (`"theorem"`, `"definition"`,
   `"structure"`, ...). External declaration ranges use zero-based `Lsp.Range`
   (UTF-16 column units; source-link templates keep 1-based line numbers).
+- **Do not scrape `externalDecls[].provedStatus` from private `blueprint-manifest.json`:**
+  in `v4.37`, `externalDecls[].provedStatus` is typically `null` (checked native
+  statuses live in `codeData.externalChecks` and `nodes[].assessment` /
+  `completion`). Scripts that compute per-kind or per-tag progress/verified
+  counts should query `lake exe vbp query stats`, `vbp query labels`, or
+  `vbp query status <label>` instead of reading private manifest internals.
+- **Multi-page hover docs (`-verso-docs.json`):** Verso `v4.37` emits
+  `<base href="..."/>` on nested multi-page HTML routes, so hover fetches of
+  `-verso-docs.json` resolve to the site root automatically. Custom
+  post-build helpers in `<Lib>/Site.lean` that copy `-verso-docs.json` into
+  every chapter subdirectory are no longer required.
+- **Duplicate internal HTML IDs:** HTML document admission now rejects documents
+  where two parts, blocks, or inlines share an internal `Multi.InternalId`
+  instead of emitting duplicate HTML `id` attributes.
 - **Updated CSS hooks:** declaration rows use `.bp_external_decl_end`,
   `.bp_external_decl_header_status`, `.bp_code_status_symbol`,
   `.bp_code_origin`, `.bp_inline_code_end`, and `.bp_inline_code_body` (old
   `bp_external_decl_kicker*`, `bp_external_decl_kind`, `bp_external_decl_source*`,
   `bp_preview_panel_label`, `bp_preview_panel_footer`, and `bp_code_summary_go`
-  classes are removed). `Informal.StatusKeyEntry` defines the marks.
+  classes are removed). Statement wrappers (`.bp_wrapper`) also expose
+  whitespace-separated `data-bp-tags="..."` for semantic styling such as
+  `.bp_wrapper[data-bp-tags~="main-result"]`, and both `.bp_wrapper` and
+  `.bp_external_decl_item` set `scroll-margin-top: 5rem` to clear the fixed page
+  header. `Informal.StatusKeyEntry` defines the marks.
   `Informal.statusKeyHtml` displays them in `Informal.statusKey` order.

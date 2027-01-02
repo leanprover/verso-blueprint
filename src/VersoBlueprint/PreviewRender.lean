@@ -83,6 +83,51 @@ partial def collectPartIds (ids : Std.TreeSet Multi.InternalId) :
       let ids := content.foldl collectBlockIds ids
       subParts.foldl collectPartIds ids
 
+private abbrev IdOwnerMap := Std.HashMap Multi.InternalId String
+
+private def recordInternalId (seen : IdOwnerMap) (id? : Option Multi.InternalId) (desc : String) :
+    Except String IdOwnerMap := do
+  let some id := id? | return seen
+  if let some first := seen[id]? then
+    throw s!"Duplicate internal ID {id}: both {first} and {desc}"
+  return seen.insert id desc
+
+private partial def checkDuplicateInlineIds (seen : IdOwnerMap) :
+    Doc.Inline Manual → Except String IdOwnerMap
+  | .emph children | .bold children | .concat children | .footnote _ children | .link children _ =>
+      children.foldlM checkDuplicateInlineIds seen
+  | .other container children => do
+      let seen ← recordInternalId seen container.id s!"inline '{container.name}'"
+      children.foldlM checkDuplicateInlineIds seen
+  | .text .. | .linebreak .. | .image .. | .code .. | .math .. => pure seen
+
+private partial def checkDuplicateBlockIds (seen : IdOwnerMap) :
+    Doc.Block Manual → Except String IdOwnerMap
+  | .para inlines => inlines.foldlM checkDuplicateInlineIds seen
+  | .blockquote children | .concat children => children.foldlM checkDuplicateBlockIds seen
+  | .ul items | .ol _ items =>
+      items.foldlM (fun seen item => item.contents.foldlM checkDuplicateBlockIds seen) seen
+  | .dl items => items.foldlM (fun seen item => do
+      let seen ← item.term.foldlM checkDuplicateInlineIds seen
+      item.desc.foldlM checkDuplicateBlockIds seen) seen
+  | .other container children => do
+      let seen ← recordInternalId seen container.id s!"block '{container.name}'"
+      children.foldlM checkDuplicateBlockIds seen
+  | .code .. => pure seen
+
+private partial def checkDuplicatePartIdsAux (seen : IdOwnerMap) :
+    Doc.Part Manual → Except String IdOwnerMap
+  | .mk title titleString «meta» content subParts => do
+      let seen ← recordInternalId seen («meta».bind (·.id)) s!"part '{titleString}'"
+      let seen ← title.foldlM checkDuplicateInlineIds seen
+      let seen ← content.foldlM checkDuplicateBlockIds seen
+      subParts.foldlM checkDuplicatePartIdsAux seen
+
+/-- Verify that no two parts, blocks, or inlines in a traversed Manual document share an internal ID. -/
+def checkDuplicatePartIds (part : Doc.Part Manual) : Except String Unit := do
+  let _ ← checkDuplicatePartIdsAux {} part
+  pure ()
+
 def traverseManualBlocks
     (blocks : Array (Verso.Doc.Block Verso.Genre.Manual))
     (impls : Verso.Genre.Manual.ExtensionImpls)

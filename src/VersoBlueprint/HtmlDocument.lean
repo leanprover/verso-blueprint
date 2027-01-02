@@ -56,6 +56,9 @@ private def check (mode : Mode) (config : RenderConfig)
   unless text' == text && state' == state do
     reportError "Blueprint HTML traversal has not converged; increase maxTraversals or fix an unstable traversal extension"
     return none
+  if let .error error := Informal.checkDuplicatePartIds text then
+    reportError error
+    return none
   return some (HtmlDocument.mk text state config mode)
 
 /-- Run Manual traversal and verify convergence before making the result available

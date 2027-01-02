@@ -17,7 +17,7 @@ namespace Informal.Block.Assets
 
 def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##"
 .bp_wrapper {
-  scroll-margin-top: 1rem;
+  scroll-margin-top: 5rem;
   margin: 0.85rem 0;
   border: 1px solid var(--bp-color-border);
   border-radius: var(--bp-radius-lg);
@@ -1330,6 +1330,7 @@ a.bp_relation_target:hover {
 }
 
 .bp_external_decl_item {
+  scroll-margin-top: 5rem;
   margin: 0;
   padding: 0;
 }

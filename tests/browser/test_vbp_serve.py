@@ -71,6 +71,16 @@ def test_preview_reload_after_same_second_publication(page, tmp_path, vbp_binary
             probe, headers={"If-Modified-Since": published.headers["last-modified"]},
         )
         assert revalidated.status == 200 and revalidated.json() == "B"
+        # Nested multi-page chapters rely on `<base href="../"/>` to fetch root `-verso-docs.json`
+        # without duplicating `-verso-docs.json` into every chapter subdirectory.
+        (site / "Chapter1").mkdir(exist_ok=True)
+        (site / "Chapter1" / "index.html").write_text(
+            '<!doctype html><head><base href="../"/><title>Chapter 1</title></head><body>ok</body>',
+            encoding="utf-8",
+        )
+        page.goto(url + "Chapter1/")
+        nested_docs = page.evaluate('async () => (await fetch("-verso-docs.json")).json()')
+        assert nested_docs == "B"
     finally:
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGTERM)

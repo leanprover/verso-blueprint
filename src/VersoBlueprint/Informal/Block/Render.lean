@@ -678,6 +678,8 @@ structure InformalBlockShell where
   showHeader : Bool := true
   /-- Set for a proof: the title of the statement it proves. -/
   proofOf? : Option String := none
+  /-- Statement tags exposed as whitespace-separated `data-bp-tags` for CSS selectors. -/
+  tags : Array String := #[]
 
 /-- A proof is titled LaTeX style, "Proof of Theorem 1.1.4.". When it directly
 follows its statement, the page joins the two and CSS hides "of Theorem 1.1.4",
@@ -712,6 +714,9 @@ def renderInformalBlockShell (shell : InformalBlockShell)
   -- The page joins a proof or code panel to the block just before it when both
   -- carry the same owner, so the parts of one node read as one card.
   let attrs := shell.attrs.push ("data-bp-owner", shell.labelText)
+  let attrs :=
+    if shell.tags.isEmpty then attrs
+    else attrs.push ("data-bp-tags", String.intercalate " " shell.tags.toList)
   if !shell.showHeader then
     html%{
       <div class={wrapperClass} title={shell.labelText} {...attrs}>
@@ -770,6 +775,7 @@ def renderInformalBlockHtml (data : BlockData) (ctx : InformalBlockRenderContext
       folded := ctx.folded
       showHeader
       proofOf? := ctx.proofOf?
+      tags := if data.isProof then #[] else data.tags
     }
     (.seq content)
 
