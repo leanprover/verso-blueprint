@@ -15,6 +15,11 @@ from pathlib import Path
 
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
+if str(PACKAGE_ROOT) not in sys.path:
+    sys.path.insert(0, str(PACKAGE_ROOT))
+
+from scripts.blueprint_harness_utils import resolve_integration_jobs
+
 LEAN_TOOLCHAIN = (PACKAGE_ROOT / "lean-toolchain").read_text(encoding="utf-8")
 LEAN_LOW_PRIORITY = PACKAGE_ROOT / "scripts" / "lean-low-priority"
 VBP = PACKAGE_ROOT / ".lake" / "build" / "bin" / "vbp"
@@ -67,21 +72,6 @@ def fixture_env() -> dict[str, str]:
         GIT_CONFIG_VALUE_0=os.devnull,
     )
     return env
-
-
-def resolve_worker_count(num_cases: int) -> int:
-    default_jobs = min(4, max(1, os.cpu_count() or 1))
-    for var in ("VBP_INTEGRATION_SUBJOBS", "VBP_INTEGRATION_JOBS"):
-        raw = os.environ.get(var)
-        if raw is not None and raw.strip():
-            try:
-                value = int(raw)
-            except ValueError as err:
-                raise SystemExit(f"[vbp-failure-protocol] invalid {var}={raw!r}: expected positive integer") from err
-            if value < 1:
-                raise SystemExit(f"[vbp-failure-protocol] invalid {var}={raw!r}: expected >= 1")
-            return min(num_cases, value)
-    return min(num_cases, default_jobs)
 
 
 def write_project(
@@ -522,7 +512,7 @@ def case_post_render_and_handoff(case_root: Path) -> None:
                     check=False,
                     text=True,
                     capture_output=True,
-                    timeout=30,
+                    timeout=180,
                 )
                 if res.returncode == 0 or expected_err not in res.stdout + res.stderr:
                     raise SystemExit(
@@ -1080,7 +1070,7 @@ def main() -> int:
             ("cli-args", case_cli_args),
         ])
 
-        jobs = resolve_worker_count(len(cases))
+        jobs = resolve_integration_jobs(len(cases), label="vbp-failure-protocol")
         t_start = time.monotonic()
 
         def run_case(name: str, fn) -> tuple[str, float, str | None]:

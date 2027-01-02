@@ -14,6 +14,11 @@ import time
 from urllib.parse import urlsplit
 
 REPO = Path(__file__).resolve().parents[2]
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from scripts.blueprint_harness_utils import resolve_integration_jobs
+
 LEAN_LOW_PRIORITY = REPO / "scripts/lean-low-priority"
 VBP = REPO / ".lake/build/bin/vbp"
 MARKER = "Saved Rosetta fixture diagnostic"
@@ -48,21 +53,6 @@ class GraftHtmlAudit(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if self.ref_depth > 0:
             self.ref_depth -= 1
-
-
-def resolve_worker_count(num_tasks: int) -> int:
-    default_jobs = min(4, max(1, os.cpu_count() or 1))
-    for var in ("VBP_INTEGRATION_SUBJOBS", "VBP_INTEGRATION_JOBS"):
-        raw = os.environ.get(var)
-        if raw is not None and raw.strip():
-            try:
-                value = int(raw)
-            except ValueError as err:
-                raise SystemExit(f"[check-vbp-replay] invalid {var}={raw!r}: expected positive integer") from err
-            if value < 1:
-                raise SystemExit(f"[check-vbp-replay] invalid {var}={raw!r}: expected >= 1")
-            return min(num_tasks, value)
-    return min(num_tasks, default_jobs)
 
 
 def populate_fixture_project(
@@ -671,6 +661,11 @@ def check(
     fallback_packages_dir: Path,
 ) -> None:
     t_total_start = time.monotonic()
+    # Build the repository libraries and `vbp` binary once up-front so standalone
+    # runs never test a stale `.lake/build/bin/vbp` and parallel downstream
+    # fixtures never race to build repository modules concurrently.
+    lake(REPO, "build", "VersoBlueprint", "VersoBlueprintSite", "vbp")
+
     repo_packages = REPO / ".lake/packages"
     use_prebuilt_manifest = repo_packages.is_dir() and (REPO / "lake-manifest.json").is_file()
     if use_prebuilt_manifest:
@@ -688,7 +683,7 @@ def check(
     else:
         lake(project, "update", "VersoBlueprint")
 
-    jobs = resolve_worker_count(6)
+    jobs = resolve_integration_jobs(6, label="check-vbp-replay")
 
     def prepare_primary_project() -> tuple[str, str, str, bytes, bytes, str, bytes, bytes, str]:
         lake(project, "build", "replay-main")

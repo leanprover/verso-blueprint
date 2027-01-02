@@ -17,7 +17,7 @@ PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
 
-from scripts.blueprint_harness_utils import lean_low_priority_command
+from scripts.blueprint_harness_utils import lean_low_priority_command, resolve_integration_jobs
 
 SMOKE_SOURCE = """import Verso
 import VersoManual
@@ -58,21 +58,6 @@ CASES = (
     Case(name="default"),
     Case(name="alt-packages-dir", packages_dir="vendor/packages"),
 )
-
-
-def resolve_worker_count(num_cases: int) -> int:
-    default_jobs = min(num_cases, max(1, os.cpu_count() or 1))
-    for var in ("VBP_INTEGRATION_SUBJOBS", "VBP_INTEGRATION_JOBS"):
-        raw = os.environ.get(var)
-        if raw is not None and raw.strip():
-            try:
-                value = int(raw)
-            except ValueError as err:
-                raise SystemExit(f"[math-lint-smoke] invalid {var}={raw!r}: expected positive integer") from err
-            if value < 1:
-                raise SystemExit(f"[math-lint-smoke] invalid {var}={raw!r}: expected >= 1")
-            return min(num_cases, value)
-    return default_jobs
 
 
 def run(
@@ -265,7 +250,7 @@ def main() -> int:
     lean_toolchain = current_lean_toolchain()
     verso_require_line = current_verso_require_line()
 
-    jobs = resolve_worker_count(len(CASES))
+    jobs = resolve_integration_jobs(len(CASES), label="math-lint-smoke", default_cap=len(CASES))
     t_total_start = time.monotonic()
 
     with tempfile.TemporaryDirectory(prefix="verso-blueprint-math-lint-smoke-") as tmp:

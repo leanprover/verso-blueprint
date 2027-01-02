@@ -27,21 +27,12 @@ import sys
 import time
 
 
-def resolve_jobs(env_var: str, default: int) -> int:
-    raw = os.environ.get(env_var)
-    if raw is None or not raw.strip():
-        return default
-    try:
-        value = int(raw)
-    except ValueError as err:
-        raise SystemExit(f"[run-lean-tests] invalid {env_var}={raw!r}: expected a positive integer") from err
-    if value < 1:
-        raise SystemExit(f"[run-lean-tests] invalid {env_var}={raw!r}: expected >= 1")
-    return value
-
-
 def main() -> int:
     package_root = Path(sys.argv[1])
+    if str(package_root) not in sys.path:
+        sys.path.insert(0, str(package_root))
+    from scripts.blueprint_harness_utils import resolve_integration_jobs
+
     has_node = shutil.which("node") is not None
     if not has_node:
         print(
@@ -88,8 +79,11 @@ def main() -> int:
         ),
     ])
 
-    default_jobs = min(4, max(1, os.cpu_count() or 1))
-    jobs = min(len(checks), resolve_jobs("VBP_INTEGRATION_JOBS", default_jobs))
+    jobs = resolve_integration_jobs(
+        len(checks),
+        label="run-lean-tests",
+        env_vars=("VBP_INTEGRATION_JOBS",),
+    )
 
     child_env = os.environ.copy()
     if "VBP_INTEGRATION_SUBJOBS" not in child_env:
